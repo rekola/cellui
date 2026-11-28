@@ -174,6 +174,8 @@ struct Window::Impl {
   int cell_h = 0, cell_w = 0;
   float baseline = 0;  // from a cell's top to the text's baseline
   int client_w = 0, client_h = 0;
+  bool is_fullscreen = false;
+  WINDOWPLACEMENT windowed_placement = { sizeof(WINDOWPLACEMENT) };  // where the window goes back to
 
   std::deque<BackendEvent> queue;
 
@@ -1262,6 +1264,29 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
   impl_->text_runs = info ? info->text_runs : std::vector<TextRun>();
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
 }
+
+bool Window::setFullscreen(bool on) {
+  Impl & i = *impl_;
+  if (on == i.is_fullscreen) return true;
+  HWND hwnd = i.hwnd;
+  if (on) {
+    MONITORINFO monitor = { sizeof(MONITORINFO) };
+    if (!GetWindowPlacement(hwnd, &i.windowed_placement) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+    const RECT & r = monitor.rcMonitor;
+    SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+    SetWindowPlacement(hwnd, &i.windowed_placement);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  }
+  i.is_fullscreen = on;
+  return true;
+}
+
+bool Window::fullscreen() const { return impl_->is_fullscreen; }
 
 void Window::redraw() {
   impl_->bitmaps.clear();

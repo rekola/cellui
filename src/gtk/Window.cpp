@@ -2529,6 +2529,14 @@ void Window::setNativeSelection(bool on) {
   impl_->clearSelection();
 }
 
+bool Window::setFullscreen(bool on) {
+  if (on) gtk_window_fullscreen(GTK_WINDOW(impl_->window));
+  else gtk_window_unfullscreen(GTK_WINDOW(impl_->window));
+  return true;
+}
+
+bool Window::fullscreen() const { return gtk_window_is_fullscreen(GTK_WINDOW(impl_->window)); }
+
 void Window::redraw() {
   impl_->forgetTextures();
   gtk_widget_queue_draw(impl_->view);

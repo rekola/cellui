@@ -44,6 +44,15 @@ TEST(testbackend_reports_its_size_and_wants_frame_info) {
   CHECK(!t.nextDeadline());
 }
 
+TEST(testbackend_fullscreen_is_kept_and_a_default_backend_has_none) {
+  TestBackend t(5, 20);
+  CHECK(!t.fullscreen());
+  CHECK(t.setFullscreen(true));
+  CHECK(t.fullscreen());
+  CHECK(t.setFullscreen(false));
+  CHECK(!t.fullscreen());
+}
+
 TEST(testbackend_input_is_readable_until_polled) {
   TestBackend t;
   CHECK(!ready(t, false));
