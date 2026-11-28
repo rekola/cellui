@@ -70,18 +70,17 @@ void MenuBar::draw() {
     bool any_enabled = std::any_of(s.items.begin(), s.items.end(), [](const Item & it) { return !it.separator && it.enabled; });
     ink(any_enabled ? colors_.header_fg : colors_.disabled_fg, colors_.header_bg);
     int x = sectionColumn(static_cast<int>(i));
-    auto clusters = utf8::clusters(s.name);
-    bool marked = false;
-    for (const std::string & c : clusters) {
-      bool mark = !marked && s.mnemonic && c.size() == 1 && lower(c[0]) == lower(s.mnemonic);
-      if (mark) {
-        plane_.setUnderline(true);
-        marked = true;
+    // The name in the display's proportional face, the mnemonic letter bold.
+    TextEmphasis mnemonic{{}, colors_.header_fg};
+    if (s.mnemonic) {
+      for (size_t k = 0; k < s.name.size(); k++) {
+        if (lower(static_cast<unsigned char>(s.name[k])) == lower(s.mnemonic)) {
+          mnemonic.ranges.emplace_back(static_cast<int>(k), static_cast<int>(k) + 1);
+          break;
+        }
       }
-      plane_.putstr(0, x, c, mark ? kBoldFace : kPlainFace);
-      if (mark) plane_.setUnderline(false);
-      x += utf8::displayWidth(c);
     }
+    plane_.putEmphasisedText(0, x, utf8::displayWidth(s.name), s.name, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::LEFT}, mnemonic);
   }
   if (open_ < 0) {
     panel_.reset();
@@ -128,14 +127,14 @@ void MenuBar::draw() {
       panel.putstr(y - 1, kPad, rule);
       continue;
     }
-    std::string text = std::string(kPad, ' ') + utf8::padToWidth(item.label, body) + std::string(kPad, ' ');
     if (i == selected_) {
       // The highlighted item, across the panel.
       panelInk(colors_.selected_fg, colors_.selected_bg);
     } else {
       panelInk(item.enabled ? colors_.section_fg : colors_.disabled_fg, colors_.section_bg);
     }
-    panel.putstr(y - 1, 0, text);
+    panel.putstr(y - 1, 0, std::string(static_cast<size_t>(width), ' '));
+    panel.putText(y - 1, kPad, body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
   }
 }
 
