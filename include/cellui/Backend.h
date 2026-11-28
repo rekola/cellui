@@ -83,6 +83,11 @@ class Backend {
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }
+  // Fills the screen with the window (no frame, no title bar) or goes back to its normal size; says whether
+  // the display can, which a terminal cannot (its window is the user's to resize). The size reported
+  // through poll() follows once the display has changed.
+  virtual bool setFullscreen(bool) { return false; }
+  virtual bool fullscreen() const { return false; }
   // How wide `text` is when the display lays it out in `face` (Plane::putText() in a proportional face), in cells
   // and not whole ones: what a wrapping dialog needs to fill its lines. The default is the cells' own width.
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }

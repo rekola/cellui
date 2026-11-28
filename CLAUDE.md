@@ -358,7 +358,7 @@ colours, display scale, sextants, `hdr`, size, keymap profile, escape-as-meta,
 smooth scroll, proportional text), `BackendEvent`s (`cellui/BackendEvent.h`:
 input, resize, paste, close, display changed, focus), a frame to show, and
 `setNativeSelection()` (the user selects text with the mouse instead of the
-app getting clicks). `TerminalSession`, the GTK and Win32 `Window`s and
+app getting clicks) and `setFullscreen()`/`fullscreen()` (the GTK and Win32 windows; a terminal answers false, its window not being ours to resize). `TerminalSession`, the GTK and Win32 `Window`s and
 `cellui::test::TestBackend` implement it (`TestBackend` builds everywhere: its
 signals are `Wakeup`s and its loop `PlatformEventLoop`, so `inputFd()`/`wakeFd()`
 are descriptors on POSIX and `inputHandles()` events on Windows); `InteractiveUI` and its tests use

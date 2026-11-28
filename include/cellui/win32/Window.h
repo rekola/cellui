@@ -51,6 +51,8 @@ class Window : public Backend {
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
   void redraw() override;
+  bool setFullscreen(bool on) override;
+  bool fullscreen() const override;
 
   // Manual-reset events (HANDLEs), signalled while poll() has events to
   // give and after wake(). poll() resets both.
