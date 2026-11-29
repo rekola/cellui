@@ -1525,6 +1525,35 @@ bool pixelsDiffer(const Image & a, const Image & b, int x, int y, int w, int h) 
 
 }  // namespace
 
+Image snapEncodedToSixelLevels(const Image & image, int origin_x, int origin_y) {
+  Image out;
+  out.width = image.width;
+  out.height = image.height;
+  out.version = image.version;
+  out.cols = image.cols;
+  out.rows = image.rows;
+  out.pad = image.pad;
+  const size_t count = static_cast<size_t>(std::max(image.width, 0)) * static_cast<size_t>(std::max(image.height, 0));
+  if (image.encoded.size() < count * 4) return out;
+  out.pixels.resize(count);
+  for (int y = 0; y < image.height; y++) {
+    for (int x = 0; x < image.width; x++) {
+      const size_t i = static_cast<size_t>(y) * static_cast<size_t>(image.width) + static_cast<size_t>(x);
+      const float * p = &image.encoded[i * 4];
+      // The level a percentage of the colour range is, moved by the matrix's offset (in levels, the same
+      // as the offset the 8-bit path adds, (threshold - 0.5) of a percent) and rounded.
+      const float offset = bayer8(origin_x + x, origin_y + y) - 0.5f;
+      uint8_t level[3];
+      for (int c = 0; c < 3; c++) {
+        float percent = std::clamp(p[c], 0.0f, 1.0f) * 100.0f + offset;
+        level[c] = static_cast<uint8_t>(std::lround(std::clamp(std::lround(percent), 0L, 100L) * 255.0 / 100.0));
+      }
+      out.pixels[i] = Image::pack(level[0], level[1], level[2], static_cast<uint8_t>(std::lround(std::clamp(p[3], 0.0f, 1.0f) * 255.0f)));
+    }
+  }
+  return out;
+}
+
 std::string ImageEncoder::sixel(const CellBuffer & frame, const ImagePlacement & p, Shown & shown, bool fresh, bool cleared) {
   std::vector<Rect> rects = visibleRects(frame, p, true);
   bool changed = fresh || cleared || shown.version != p.image->version || rects != shown.rects || p.row != shown.row || p.col != shown.col;
@@ -1537,9 +1566,16 @@ std::string ImageEncoder::sixel(const CellBuffer & frame, const ImagePlacement &
   if (!changed || rects.empty()) return "";
   int ch = profile_.cell_px_height, cw = profile_.cell_px_width;
   // Sixel draws a pixel to a pixel, so a stretched picture is scaled here.
+  // A picture given as encoded floats is snapped to the Sixel levels here, where it is placed (the dither
+  // follows its screen pixels), and the palette is made from that. Such a picture is not stretched.
   Image natural;
-  if (p.image->stretched()) natural = scaleImage(withoutPad(*p.image), p.image->cols * cw, p.image->rows * ch);
-  const Image & img = p.image->stretched() ? natural : *p.image;
+  const bool from_floats = p.image->isEncodedFloat();
+  if (from_floats) {
+    natural = snapEncodedToSixelLevels(*p.image, p.col * cw, p.row * ch);
+  } else if (p.image->stretched()) {
+    natural = scaleImage(withoutPad(*p.image), p.image->cols * cw, p.image->rows * ch);
+  }
+  const Image & img = from_floats || p.image->stretched() ? natural : *p.image;
   size_t upload_before = sizes_.upload;
   bool diff = same_place && shown.sent.width == img.width && shown.sent.height == img.height && shown.sent.pixels.size() == img.pixels.size();
   std::string out;

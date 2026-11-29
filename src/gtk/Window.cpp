@@ -1084,7 +1084,7 @@ GdkTexture * Window::Impl::imageTexture(const ImagePlacement & placement) {
       return texture;
     };
     if (image.isHdr()) {
-      HdrLayers cut = splitHdr(image.hdr, image.width, image.height);
+      HdrLayers cut = splitHdr(image.hdr, image.width, image.height, image.hdr_scale, image.hdr_peak);
       if (!cut.base.empty()) entry.texture = upload(cut.base);
       entry.opaque = std::all_of(cut.base.begin(), cut.base.end(), [](uint32_t p) { return Image::alpha(p) == 255; });
       if (!cut.glow.empty()) entry.glow = upload(cut.glow);

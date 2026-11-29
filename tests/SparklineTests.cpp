@@ -61,13 +61,13 @@ TEST(sparkline_image_float_picture_lights_the_loud_end_of_the_bar_past_white) {
   CHECK(pic.hdr.size() == 10u * 40u * 4u);
   // Past white is judged in linear sRGB, where Color::toSrgb8() maps it.
   auto peak = [&](unsigned x, unsigned y) {
-    const float * p = &pic.hdr[(y * 10 + x) * 4];
-    auto v = Color::linear(p[0], p[1], p[2]).linearSrgb();
+    const float * p = &pic.hdr[(y * 10 + x) * 4];  // as stored: the light is the colour channels times hdr_scale
+    auto v = Color::linear(p[0] * pic.hdr_scale, p[1] * pic.hdr_scale, p[2] * pic.hdr_scale).linearSrgb();
     return std::max({v[0], v[1], v[2]});
   };
   auto green_share = [&](unsigned y) {
     const float * p = &pic.hdr[(y * 10 + 5) * 4];
-    auto v = Color::linear(p[0], p[1], p[2]).linearSrgb();
+    auto v = Color::linear(p[0] * pic.hdr_scale, p[1] * pic.hdr_scale, p[2] * pic.hdr_scale).linearSrgb();
     return v[1] / std::max(v[0] + v[1] + v[2], 1e-6f);
   };
   CHECK(peak(5, 1) > 1.5f);  // the top
@@ -184,8 +184,8 @@ TEST(waveform_row_float_picture_lights_only_the_loud_slices_past_white) {
   if (!pic.isHdr()) return;  // no float surfaces here; the 8-bit picture is checked above
   CHECK(pic.hdr.size() == 40u * 40u * 4u);
   auto peak = [&](unsigned x, unsigned y) {
-    const float * p = &pic.hdr[(y * 40 + x) * 4];
-    return std::max({p[0], p[1], p[2]});
+    const float * p = &pic.hdr[(y * 40 + x) * 4];  // stored: times hdr_scale is the light
+    return std::max({p[0], p[1], p[2]}) * pic.hdr_scale;
   };
   // The first band's bar is past white; a half-amplitude band's is the colour as given, under it.
   CHECK(peak(20, 0) > 1.5f);

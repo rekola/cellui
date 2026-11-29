@@ -649,7 +649,8 @@ void TerminalSession::present(const CellBuffer & frame, const CursorRequest & cu
 }
 
 // A terminal has no float surface: a float picture is tone mapped and its light past white bloomed
-// here, once per version, and the placements carry the 8-bit result.
+// here, once per version, and the placements carry the result: dithered 8-bit pixels (Kitty, iTerm2), or for
+// Sixel the encoded floats before any rounding.
 std::vector<ImagePlacement> TerminalSession::flattenPictures(const std::vector<ImagePlacement> & images) {
   std::vector<ImagePlacement> out = images;
   for (auto & entry : flattened_) entry.second.used = false;
@@ -657,7 +658,10 @@ std::vector<ImagePlacement> TerminalSession::flattenPictures(const std::vector<I
     if (!placement.image || !placement.image->isHdr()) continue;
     Flattened & entry = flattened_[placement.key];
     if (!entry.flat || entry.version != placement.image->version) {
-      entry.flat = std::make_shared<const Image>(flattenHdr(*placement.image, caps_.display.cell_px_height, &entry.state));
+      // Sixel is given the encoded floats of stage A, undithered: it snaps them to its own 101 levels. Kitty and
+      // iTerm2 are given stage B's 8-bit pixels (as is a picture stretched over cells, which Sixel scales).
+      const bool quantise = caps_.pixels != PixelProtocol::SIXEL || placement.image->stretched();
+      entry.flat = std::make_shared<const Image>(flattenHdr(*placement.image, caps_.display.cell_px_height, &entry.state, quantise));
       entry.version = placement.image->version;
     }
     entry.used = true;

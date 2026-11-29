@@ -239,6 +239,15 @@ std::string encodeSixel(const Image & image, int x, int y, int width, int height
 // A rectangle of the pixels as a PNG file (8-bit RGBA, deflated). Exposed for tests.
 std::vector<uint8_t> encodePng(const Image & image, int x, int y, int width, int height);
 
+// A picture given as encoded floats (Image::encoded, which HdrBloom.h's stage A makes) snapped straight to the
+// terminal's 101 Sixel colour levels, never through 8-bit values first: each channel is put on its level
+// with the ordered (Bayer) dither at the pixel's screen position (`origin_x`, `origin_y`: the picture's own
+// top-left pixel on the screen), and comes back as that level's exact 8-bit colour (the one a Sixel colour
+// definition of that percentage shows). A value on a level stays on it, and the same floats and place always
+// give the same pixels. The encoder's palette is then made from these pixels, so the check for a picture
+// whose colours fit the registers runs after the snapping.
+Image snapEncodedToSixelLevels(const Image & image, int origin_x, int origin_y);
+
 // The same as a palette PNG (colour type 3) of at most `colours` colours: the picture's own when they
 // fit, else their median cut (dithered where `dither` says: a smooth picture such as a blurred
 // backdrop bands without it, a chart only grows noise); 8 bits an index, or 4 for 16 colours or fewer.

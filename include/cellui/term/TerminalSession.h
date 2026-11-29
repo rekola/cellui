@@ -170,7 +170,7 @@ class TerminalSession : public Backend {
   // Every kitty id the session transmits, from every image feature; deleted when the terminal is restored.
   std::shared_ptr<KittyImageRegistry> kitty_ids_ = std::make_shared<KittyImageRegistry>();
   ImageEncoder images_;
-  // Float pictures flattened to 8-bit (flattenHdr()), by the placement's key, with what each was made from so a
+  // Float pictures flattened (flattenHdr(): 8-bit pixels, or encoded floats for Sixel), by the placement's key, with what each was made from so a
   // changed picture is recomputed only where it changed. Kept while a frame shows the picture.
   struct Flattened {
     HdrFlattenState state;

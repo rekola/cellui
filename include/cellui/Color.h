@@ -84,6 +84,10 @@ class Color {
   // comes back exactly. The mapping is canvas' linearRec2020ToSrgb(), the same
   // one an 8-bit canvas surface applies, so a picture and a cell agree.
   std::array<uint8_t, 3> toSrgb8() const;
+  // The same mapping as encoded floats, 0..1, not rounded: what a picture is dithered from before it is
+  // quantised to 8 bits (HdrBloom.h). Rounded to the nearest level it is toSrgb8(), to within one level
+  // at a rounding boundary.
+  std::array<float, 3> toSrgbFloat() const;
   // The same, one channel at a time. Prefer toSrgb8() when you need more than
   // one.
   int getRed() const { return toSrgb8()[0]; }
