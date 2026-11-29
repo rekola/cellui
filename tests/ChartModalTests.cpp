@@ -113,11 +113,37 @@ TEST(chart_modal_up_and_down_go_to_the_owner_who_may_give_it_another_series) {
     d.labels.resize(3);
     chart.setData(std::move(d));
   };
+  // 4 of 5 along the six, 2 of 2 along the three: the same place, near the right end.
   f.key(Key::Left);
   f.key(Key::Down);
-  f.then([&] { CHECK(steps == std::vector<int>{1} && chart.size() == 3 && chart.cursor() == 2); CHECK(f.screenText().find("Other") != std::string::npos); });
+  f.then([&] { CHECK(steps == std::vector<int>{1} && chart.size() == 3 && chart.cursor() == 2);  CHECK(f.screenText().find("Other") != std::string::npos); });
   f.key(Key::Up);
   f.then([&] { CHECK((steps == std::vector<int>{1, -1})); });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
+TEST(chart_modal_another_series_keeps_the_cursor_where_it_was_along_the_chart) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  auto shorter = [](size_t n) {
+    ChartData d = prices();
+    d.values.resize(n);
+    d.labels.resize(n);
+    return d;
+  };
+  f.key(Key::Home);
+  f.then([&] {
+    CHECK(chart.cursor() == 0);
+    chart.setData(shorter(3));
+    CHECK(chart.cursor() == 0);  // not thrown to the right end
+    chart.setCursor(1);
+    chart.setData(prices());
+    CHECK(chart.cursor() == 3);  // the middle of three, the middle of six (2.5 rounds up)
+    chart.setCursor(5);
+    chart.setData(shorter(4));
+    CHECK(chart.cursor() == 3);  // the latest stays the latest
+  });
   f.key(Key::Enter);
   CHECK(chart.showModal() == 0);
 }

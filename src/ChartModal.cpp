@@ -59,7 +59,11 @@ void ChartModal::assign(ChartData data) {
 }
 
 void ChartModal::setData(ChartData data) {
+  // The cursor stays where it is along the chart (a mouse resting on it still has it under the pointer, and one at the latest value
+  // stays there), whatever the length of the new series.
+  const double along = values_.size() > 1 ? static_cast<double>(cursor_) / static_cast<double>(values_.size() - 1) : 1.0;
   assign(std::move(data));
+  if (values_.size() > 1) cursor_ = static_cast<size_t>(std::lround(along * static_cast<double>(values_.size() - 1)));
   relayout();
 }
 

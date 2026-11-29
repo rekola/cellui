@@ -46,7 +46,7 @@ class ChartModal : public ModalDialog {
   size_t cursor() const { return cursor_; }
   size_t size() const { return values_.size(); }
   void setCursor(size_t index);
-  // Shows another series in place of this one: the cursor goes to the latest value and the chart is drawn again.
+  // Shows another series in place of this one: the cursor keeps its place along the chart (the same fraction of its length) and the chart is drawn again.
   void setData(ChartData data);
   // Called with -1 for Up and +1 for Down; without it they do nothing.
   std::function<void(int)> onStep;
