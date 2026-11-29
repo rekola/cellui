@@ -110,6 +110,9 @@ void ChartModal::layout(Plane & screen, int rows, int cols) {
     plane_->setBorder(color_.value_or(screen.getStyles().line_high_color), kBorderWidth, kBorderAlpha);
   }
   plane_->resize(rows_, cols_);
+  // Everything is drawn again, the picture included: a series with wider value labels starts the line further right, and a picture
+  // left at its old place would stay under or over the new one. (The same picture drawn again is not sent again.)
+  plane_->erase();
   const StyleProvider & styles = plane_->getStyles();
   const Color bg = styles.window_bg_color, fg = styles.window_fg_color, strong = styles.window_accent_fg_color, quiet = styles.theme.text_secondary;
   plane_->setFgColor(fg);

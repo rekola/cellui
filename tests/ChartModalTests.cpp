@@ -122,6 +122,26 @@ TEST(chart_modal_up_and_down_go_to_the_owner_who_may_give_it_another_series) {
   CHECK(chart.showModal() == 0);
 }
 
+TEST(chart_modal_a_series_with_wider_labels_leaves_no_picture_at_the_old_place) {
+  Fixture f;
+  f.charts = pixelCharts();
+  f.screen.setCellPixelSize(8, 4);
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  f.then([&] {
+    f.screen.refresh();
+    CHECK(f.screen.images().size() == 1);
+    ChartData d = prices();  // the value axis is wider, so the line starts further right
+    for (float & v : d.values) v *= 100000;
+    chart.setData(std::move(d));
+  });
+  f.then([&] {
+    f.screen.refresh();
+    CHECK(f.screen.images().size() == 1);
+  });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
 TEST(chart_modal_arrow_keys_move_the_cursor_and_the_reading_follows) {
   Fixture f;
   ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
