@@ -101,6 +101,27 @@ TEST(chart_modal_shows_the_title_the_axis_and_the_latest_value_and_nothing_else)
   CHECK(f.root.activeModal() == nullptr);
 }
 
+TEST(chart_modal_up_and_down_go_to_the_owner_who_may_give_it_another_series) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  std::vector<int> steps;
+  chart.onStep = [&](int delta) {
+    steps.push_back(delta);
+    ChartData d = prices();
+    d.title = "Other";
+    d.values.resize(3);
+    d.labels.resize(3);
+    chart.setData(std::move(d));
+  };
+  f.key(Key::Left);
+  f.key(Key::Down);
+  f.then([&] { CHECK(steps == std::vector<int>{1} && chart.size() == 3 && chart.cursor() == 2); CHECK(f.screenText().find("Other") != std::string::npos); });
+  f.key(Key::Up);
+  f.then([&] { CHECK((steps == std::vector<int>{1, -1})); });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
 TEST(chart_modal_arrow_keys_move_the_cursor_and_the_reading_follows) {
   Fixture f;
   ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());

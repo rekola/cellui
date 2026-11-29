@@ -35,7 +35,18 @@ const TextStyle kTitle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kBoldFace
 }  // namespace
 
 ChartModal::ChartModal(Widget & root, Plane & screen, EventLoop & loop, const Charts & charts, ChartData data)
-    : ModalDialog(root, screen, loop), charts_(charts), title_(std::move(data.title)), format_(std::move(data.format)), color_(data.color) {
+    : ModalDialog(root, screen, loop), charts_(charts) {
+  assign(std::move(data));
+}
+
+void ChartModal::assign(ChartData data) {
+  title_ = std::move(data.title);
+  format_ = std::move(data.format);
+  color_ = data.color;
+  values_.clear();
+  labels_.clear();
+  notes_.clear();
+  light_.clear();
   const bool labelled = data.labels.size() == data.values.size(), lit = data.light.size() == data.values.size(), noted = data.notes.size() == data.values.size();
   for (size_t i = 0; i < data.values.size(); i++) {
     if (!std::isfinite(data.values[i])) continue;
@@ -44,7 +55,12 @@ ChartModal::ChartModal(Widget & root, Plane & screen, EventLoop & loop, const Ch
     if (noted) notes_.push_back(std::move(data.notes[i]));
     if (lit) light_.push_back(data.light[i]);
   }
-  if (!values_.empty()) cursor_ = values_.size() - 1;
+  cursor_ = values_.empty() ? 0 : values_.size() - 1;
+}
+
+void ChartModal::setData(ChartData data) {
+  assign(std::move(data));
+  relayout();
 }
 
 std::string ChartModal::formatted(float v) const { return format_ ? format_(v) : shortNumber(v); }
@@ -162,6 +178,10 @@ void ChartModal::keyDown(const KeyDown & e) {
   const bool plain = !e.mods.alt && !e.mods.meta;
   if (e.key == Key::Escape || e.key == Key::Enter || (plain && !e.mods.ctrl && e.key == 'q') || (e.mods.ctrl && e.key == 'g')) {
     done(0);
+    return;
+  }
+  if (e.key == Key::Up || e.key == Key::Down) {
+    if (onStep) onStep(e.key == Key::Up ? -1 : 1);
     return;
   }
   const long last = static_cast<long>(values_.size()) - 1;
