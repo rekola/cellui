@@ -505,7 +505,8 @@ glyph keeps no glow node, and the glow's cache print holds the strengths, since
 the cells' own prints are of the colours scaled to white. An app only says how
 bright; this window decides that bright means light around it. A float picture
 (`Image::hdr`) is cut once per version on the CPU by `splitHdr()` (`HdrSplit.h`, a pass with no
-blur): the picture as `Color::toSrgb8()` maps it, and the light past white as a second texture whose colour
+blur, which applies the picture's `hdr_scale` in the pass itself and looks for no glow where `hdr_peak` is 1 or less): the picture as `Color::toSrgb8()` maps it
+(rounded to 8 bits with the terminal's stage B dither, `ditherNoise()`, so a slow gradient does not band), and the light past white as a second texture whose colour
 is the hue of that light (each channel's excess, scaled so the strongest is full) and whose alpha is how
 much of it there is. The bloom is on the GPU and in the light's own colour: the glow blurred wide as a halo
 and blurred a little as a core, each with its alpha multiplied after the blur (a thin line's light is thin
@@ -520,6 +521,7 @@ table of dozens of traces costs no more than without the light. The core thicken
 brightest: what is near a bright line reaches full strength, so the line looks wider the more light it
 carries, as an overexposed filament does. The glow has a clip of its own, wider than the picture's cells: a
 lamp at the picture's edge glows past it. A frame without light past white costs only the first texture.
+**The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with the old gain constants (`kPictureCore*`/`kPictureHalo*`, whose alpha gain and core threshold only the window uses), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
 Native selection (`setNativeSelection(true)`, which an application sets while a
 dialog that `wantsNativeSelection()` is up, as a terminal's mouse reporting is
 off then): the window takes the left button itself, so the application hears no
