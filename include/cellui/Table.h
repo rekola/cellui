@@ -193,6 +193,20 @@ class Table : public Widget {
   // The selection does not move: the click is about that row, not a choice of it.
   Signal<int, int, int> button_clicked;
 
+  // What is under a screen cell: the model row of a body cell and its column, row -1 on the heading (the column of the
+  // heading, whether sortable or not); {-1, -1} for the gap between columns, the scrollbar, a cell past the last row and what is outside the table.
+  struct CellHit {
+    int row = -1, column = -1;
+    bool operator==(const CellHit &) const = default;
+  };
+  CellHit cellAt(int screen_row, int screen_col) const;
+  // Where a column is on the screen: its first cell and its width in cells ({0, 0} for a column that is not there).
+  std::pair<int, int> columnSpan(int column) const;
+  // The pointer, with no button held, moved onto another cell (a heading, a body cell, or none: {-1, -1}, also when it leaves the table):
+  // the model row and the column. Said once for each change, not for each move; a view that moves under a resting pointer says nothing, so a
+  // listener that shows what is under the pointer asks `cellAt()` again.
+  Signal<int, int> cell_hovered;
+
   // Draws the table; every change above does it already.
   void render();
 
@@ -263,6 +277,8 @@ class Table : public Widget {
   int press_position_ = -1;                   // the row it went down on (-1: none, or a heading)
   bool pressing_ = false;
   ScrollbarDrag thumb_drag_;
+  CellHit hover_;  // the cell cell_hovered last said
+  void hoverAt(int screen_row, int screen_col);
   std::vector<Connection> connections_;
 };
 

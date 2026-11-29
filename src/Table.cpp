@@ -71,6 +71,8 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
   }));
   // The pointer is grabbed from the press to the release, so a drag is still ours: the pressed look moves with it.
   connections_.push_back(on<MouseMove>([this](const MouseMove & e, EventContext &) {
+    if (!e.buttons && !thumb_drag_.active()) hoverAt(e.row, e.col);
+    else hoverAt(-1, -1);  // a drag is not a rest on a cell
     if (thumb_drag_.active()) {
       if (e.buttons & 1) dragThumb(e.row);
       return Handled::yes;
@@ -85,6 +87,10 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
       setPressed(-1, dragPosition(e.row, true));
     }
     return Handled::yes;
+  }));
+  connections_.push_back(on<Leave>([this](const Leave &, EventContext &) {
+    hoverAt(-1, -1);
+    return Handled::no;
   }));
   connections_.push_back(on<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button == 1 && thumb_drag_.active()) {
@@ -267,6 +273,36 @@ void Table::hitAt(int screen_row, int screen_col, int & heading, int & position)
   // The row under the middle of the cell, as the view moves.
   int at = rows_.indexAt((y - 1) / row_height_);
   if ((y - 1) / row_height_ < visibleRows() && at >= 0 && at < static_cast<int>(order_.size())) position = at;
+}
+
+Table::CellHit Table::cellAt(int screen_row, int screen_col) const {
+  auto [py, px] = getPosition();
+  const int y = screen_row - py, x = screen_col - px;
+  if (y < 0 || y >= getDim().first || x < 0 || x >= getDim().second) return {};
+  if (scrollable() && x == getDim().second - 1) return {};  // the scrollbar's column
+  const int column = columnAt(x);
+  if (column < 0) return {};
+  const Layout l = layout();
+  if (x >= l.x[static_cast<size_t>(column)] + l.width[static_cast<size_t>(column)]) return {};  // the gap after it
+  if (y == 0) return {-1, column};
+  const int line = (y - 1) / row_height_;
+  if (line >= visibleRows()) return {};
+  const int at = rows_.indexAt(line);
+  if (at < 0 || at >= static_cast<int>(order_.size())) return {};
+  return {order_[static_cast<size_t>(at)], column};
+}
+
+std::pair<int, int> Table::columnSpan(int column) const {
+  if (column < 0 || column >= static_cast<int>(columns_.size()) || !shown(static_cast<size_t>(column))) return {0, 0};
+  const Layout l = layout();
+  return {getPosition().second + l.x[static_cast<size_t>(column)], l.width[static_cast<size_t>(column)]};
+}
+
+void Table::hoverAt(int screen_row, int screen_col) {
+  const CellHit hit = screen_row < 0 ? CellHit{} : cellAt(screen_row, screen_col);
+  if (hit == hover_) return;
+  hover_ = hit;
+  cell_hovered.emit(hit.row, hit.column);
 }
 
 // A press on the scrollbar's column below the heading takes the thumb (or jumps it to the pointer).
