@@ -113,11 +113,65 @@ TEST(chart_modal_up_and_down_go_to_the_owner_who_may_give_it_another_series) {
     d.labels.resize(3);
     chart.setData(std::move(d));
   };
+  // 4 of 5 along the six, 2 of 2 along the three: the same place, near the right end.
   f.key(Key::Left);
   f.key(Key::Down);
-  f.then([&] { CHECK(steps == std::vector<int>{1} && chart.size() == 3 && chart.cursor() == 2); CHECK(f.screenText().find("Other") != std::string::npos); });
+  f.then([&] { CHECK(steps == std::vector<int>{1} && chart.size() == 3 && chart.cursor() == 2);  CHECK(f.screenText().find("Other") != std::string::npos); });
   f.key(Key::Up);
   f.then([&] { CHECK((steps == std::vector<int>{1, -1})); });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
+TEST(chart_modal_another_series_keeps_the_cursor_where_it_was_along_the_chart) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  auto shorter = [](size_t n) {
+    ChartData d = prices();
+    d.values.resize(n);
+    d.labels.resize(n);
+    return d;
+  };
+  f.key(Key::Home);
+  f.then([&] {
+    CHECK(chart.cursor() == 0);
+    chart.setData(shorter(3));
+    CHECK(chart.cursor() == 0);  // not thrown to the right end
+    chart.setCursor(1);
+    chart.setData(prices());
+    CHECK(chart.cursor() == 3);  // the middle of three, the middle of six (2.5 rounds up)
+    chart.setCursor(5);
+    chart.setData(shorter(4));
+    CHECK(chart.cursor() == 3);  // the latest stays the latest
+  });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
+TEST(chart_modal_another_series_puts_the_cursor_under_a_pointer_resting_on_the_chart_and_up_and_down_do_not_show_it_away) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  size_t under = 0;
+  f.hover(10, 45);
+  f.then([&] {
+    CHECK(chart.cursor() < chart.size() - 1);  // not the right end
+    ChartData d = prices();
+    for (float & v : d.values) v *= 100000;  // wider labels: the line starts further right
+    d.values.resize(4);
+    d.labels.resize(4);
+    chart.setData(std::move(d));
+    under = chart.cursor();
+  });
+  f.hover(10, 45);  // the same place again
+  f.then([&] {
+    CHECK(chart.cursor() == under);
+    CHECK(under < chart.size() - 1);
+  });
+  f.hover(0, 0);  // away from the box: the cursor is not drawn
+  f.key(Key::Down);
+  f.then([&] { CHECK(!chart.cursorShown()); });
+  f.key(Key::Left);  // a key of the chart's own does show it
+  f.then([&] { CHECK(chart.cursorShown()); });
   f.key(Key::Enter);
   CHECK(chart.showModal() == 0);
 }

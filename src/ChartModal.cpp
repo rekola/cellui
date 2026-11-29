@@ -59,8 +59,15 @@ void ChartModal::assign(ChartData data) {
 }
 
 void ChartModal::setData(ChartData data) {
+  // The cursor stays where it is along the chart, whatever the length of the new series, unless the pointer is over the chart: the
+  // cursor is under it, as if it had just moved there (the line may start elsewhere, with other value labels).
+  const double along = values_.size() > 1 ? static_cast<double>(cursor_) / static_cast<double>(values_.size() - 1) : 1.0;
   assign(std::move(data));
+  if (values_.size() > 1) cursor_ = static_cast<size_t>(std::lround(along * static_cast<double>(values_.size() - 1)));
   relayout();
+  if (pointer_known_ && !pointer_away_) {
+    if (const int i = indexAt(pointer_row_, pointer_col_, pointer_x_); i >= 0) setCursor(static_cast<size_t>(i));
+  }
 }
 
 std::string ChartModal::formatted(float v) const { return format_ ? format_(v) : shortNumber(v); }
@@ -177,14 +184,15 @@ void ChartModal::layout(Plane & screen, int rows, int cols) {
 }
 
 void ChartModal::keyDown(const KeyDown & e) {
+  // Up and Down are the owner's and say nothing of the cursor: it is not drawn again where the pointer is not.
+  if (e.key == Key::Up || e.key == Key::Down) {
+    if (onStep) onStep(e.key == Key::Up ? -1 : 1);
+    return;
+  }
   showCursor();
   const bool plain = !e.mods.alt && !e.mods.meta;
   if (e.key == Key::Escape || e.key == Key::Enter || (plain && !e.mods.ctrl && e.key == 'q') || (e.mods.ctrl && e.key == 'g')) {
     done(0);
-    return;
-  }
-  if (e.key == Key::Up || e.key == Key::Down) {
-    if (onStep) onStep(e.key == Key::Up ? -1 : 1);
     return;
   }
   const long last = static_cast<long>(values_.size()) - 1;
@@ -202,12 +210,20 @@ void ChartModal::keyDown(const KeyDown & e) {
 
 void ChartModal::mouseDown(const MouseDown & e) {
   if (e.button != 1) return;
+  pointer_known_ = true;
+  pointer_row_ = e.row;
+  pointer_col_ = e.col;
+  pointer_x_ = e.x;
   if (inside(e.row, e.col)) showCursor();
   if (const int i = indexAt(e.row, e.col, e.x); i >= 0) setCursor(static_cast<size_t>(i));
   else if (!inside(e.row, e.col)) done(0);  // a click away from the chart puts it away
 }
 
 void ChartModal::mouseMove(const MouseMove & e) {
+  pointer_known_ = true;
+  pointer_row_ = e.row;
+  pointer_col_ = e.col;
+  pointer_x_ = e.x;
   // The cursor is drawn while the pointer is over the box; away from it only the reading stays.
   if (inside(e.row, e.col)) showCursor();
   else if (!pointer_away_) {
