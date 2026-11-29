@@ -695,14 +695,16 @@ void BufferPlane::drawImageAt(int row, int col, const std::vector<uint32_t> & pi
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
-void BufferPlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id) {
+void BufferPlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
   // A whole-plane image replaces any others, as drawImage() does.
   images_.erase(std::remove_if(images_.begin(), images_.end(), [](const PlacedImage & p) { return p.row != 0 || p.col != 0; }), images_.end());
-  drawHdrImageAt(0, 0, rgba, width, height, id);
+  drawHdrImageAt(0, 0, rgba, width, height, id, INT_MIN, INT_MAX, scale, peak);
 }
 
 void BufferPlane::drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id, int clip_top,
-                                 int clip_bottom) {
+                                 int clip_bottom, float scale, float peak) {
+  if (!(scale > 0.0f) || !std::isfinite(scale)) scale = 1.0f;
+  if (!(peak >= 0.0f) || !std::isfinite(peak)) peak = 0.0f;
   size_t count = static_cast<size_t>(std::max(width, 0)) * static_cast<size_t>(std::max(height, 0)) * 4;
   if (width <= 0 || height <= 0 || rgba.size() < count) return;
   bool explicit_id = id != 0;
@@ -717,16 +719,21 @@ void BufferPlane::drawHdrImageAt(int row, int col, const std::vector<float> & rg
       std::memcpy(&bits, &rgba[i], sizeof bits);
       mix(bits);
     }
+    uint32_t bits;
+    std::memcpy(&bits, &scale, sizeof bits);
+    mix(bits);
   }
   auto equal = [&](const PlacedImage & placed) {
-    return placed.image->width == width && placed.image->height == height && placed.image->isHdr() &&
-           std::memcmp(placed.image->hdr.data(), rgba.data(), count * sizeof(float)) == 0;
+    return placed.image->width == width && placed.image->height == height && placed.image->isHdr() && placed.image->hdr_scale == scale &&
+           placed.image->hdr_peak == peak && std::memcmp(placed.image->hdr.data(), rgba.data(), count * sizeof(float)) == 0;
   };
   auto fresh = [&]() {
     auto image = std::make_shared<Image>();
     image->width = width;
     image->height = height;
     image->hdr.assign(rgba.begin(), rgba.begin() + static_cast<long>(count));
+    image->hdr_scale = scale;
+    image->hdr_peak = peak;
     image->version = nextImageVersion();
     return image;
   };

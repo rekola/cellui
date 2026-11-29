@@ -18,6 +18,13 @@ struct Image {
   // floats, R, G, B, A in linear Rec.2020, 1.0 = SDR white, above it HDR. Straight alpha, which the
   // pictures drawn so far never use (all opaque). `pixels` is empty then.
   std::vector<float> hdr;
+  // What the floats are worth, as canvas reports it for a float surface (Surface::getScale()/getPeak()):
+  // the true light is the colour channels times `hdr_scale` (alpha is never scaled), so a picture carries
+  // its scale instead of being multiplied in a pass of its own, and every loop that reads it applies it.
+  // `hdr_peak` is an upper bound on any true colour component (0: not known); a picture whose peak is
+  // 1 or less has no light past white and is not bloomed.
+  float hdr_scale = 1.0f;
+  float hdr_peak = 0.0f;
   uint64_t version = 0;
   // The cells the picture is stretched over (a picture drawn at a lower
   // resolution than the display's, a blurred backdrop); 0 for its natural

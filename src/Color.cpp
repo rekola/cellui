@@ -339,6 +339,18 @@ std::array<uint8_t, 3> Color::toSrgb8() const {
   return {level(mapped.red), level(mapped.green), level(mapped.blue)};
 }
 
+std::array<float, 3> Color::toSrgbFloat() const {
+  const Tables & t = tables();
+  float c[3] = {r_, g_, b_}, v[3];
+  apply(t.m2020to709, c, v);
+  if (std::fmin(v[0], std::fmin(v[1], v[2])) >= -kGamutSlack * 0.1f && std::fmax(v[0], std::fmax(v[1], v[2])) <= 1.0f + kGamutSlack * 0.1f) {
+    auto encode = [](float x) { return srgbEncode(std::clamp(x, 0.0f, 1.0f)); };
+    return {encode(v[0]), encode(v[1]), encode(v[2])};
+  }
+  canvas::Color mapped = canvas::linearRec2020ToSrgb(canvas::Color(finite(r_), finite(g_), finite(b_), 1.0f));
+  return {std::clamp(mapped.red, 0.0f, 1.0f), std::clamp(mapped.green, 0.0f, 1.0f), std::clamp(mapped.blue, 0.0f, 1.0f)};
+}
+
 std::array<float, 3> Color::linearSrgb() const {
   float c[3] = {r_, g_, b_}, v[3];
   apply(tables().m2020to709, c, v);

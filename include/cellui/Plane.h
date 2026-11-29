@@ -136,8 +136,11 @@ class Plane {
   // with drawImage() when it is false.
   virtual bool hdrPictures() const { return false; }
   // Shows `rgba` (width*height*4 floats, row 0 at the top, linear Rec.2020, 1.0 = SDR white) like
-  // drawImage(). Only where hdrPictures() said yes.
-  virtual void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0) {
+  // drawImage(). Only where hdrPictures() said yes. The colour channels are stored: the light is
+  // them times `scale`, and `peak` bounds it (0: not known), as Image::hdr_scale and hdr_peak say.
+  virtual void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) {
+    (void)scale;
+    (void)peak;
     (void)rgba;
     (void)width;
     (void)height;
@@ -146,7 +149,9 @@ class Plane {
   // drawHdrImage() from cell (row, col), as drawImageAt() does it (the cells it covers, the id, the rows
   // it shows in).
   virtual void drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
-                              int clip_bottom = INT_MAX) {
+                              int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) {
+    (void)scale;
+    (void)peak;
     (void)row;
     (void)col;
     (void)rgba;

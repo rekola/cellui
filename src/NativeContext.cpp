@@ -83,14 +83,24 @@ LinearContext nativeLinearContext(unsigned width, unsigned height, float display
 Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, float display_scale) {
   Picture out;
   if (!drawn.context || width == 0 || height == 0) return out;
-  auto image = drawn.context->getDefaultSurface().createImage(display_scale);
-  const canvas::ImageData & data = image->getData();
+  canvas::Surface & surface = drawn.context->getDefaultSurface();
+  // A float picture is read as stored, with the scale it carries: nothing multiplies it in a pass of its own.
+  std::unique_ptr<canvas::ImageData> stored;
+  std::unique_ptr<canvas::Image> image;
+  if (drawn.is_float) {
+    stored = surface.getStoredImageData();
+  } else {
+    image = surface.createImage(display_scale);
+  }
+  const canvas::ImageData & data = stored ? *stored : image->getData();
   if (data.getNumChannels() != 4 || data.getWidth() < width || data.getHeight() < height) return out;
   bool bgr = data.getChannelOrder() == canvas::ChannelOrder::BGR;
   out.width = static_cast<int>(width);
   out.height = static_cast<int>(height);
   if (drawn.is_float) {
     if (data.getPixelType() != canvas::PixelType::FLOAT32) return Picture();
+    out.hdr_scale = surface.getScale();
+    out.hdr_peak = surface.getPeak();
     out.hdr.resize(static_cast<size_t>(width) * height * 4);
     const float * src = data.getFloatData();
     const size_t stride = static_cast<size_t>(data.getWidth()) * 4;

@@ -159,9 +159,9 @@ class BufferPlane : public Plane {
   bool cellPixelSize(int & height, int & width) const override;
   void drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0) override;
   bool hdrPictures() const override { return root().hdr_pictures_; }
-  void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0) override;
+  void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) override;
   void drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
-                      int clip_bottom = INT_MAX) override;
+                      int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) override;
   // Whether the display takes float pictures (root only).
   void setHdrPictures(bool on) { hdr_pictures_ = on; }
   void drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
