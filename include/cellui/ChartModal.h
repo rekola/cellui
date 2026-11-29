@@ -35,7 +35,8 @@ struct ChartData {
 // title and a cursor with a reading (where the display draws pictures the cursor is a hairline and a dot on the line; in cells only the reading shows it). It is drawn by the display's Charts::drawTrace(), the same line a table's trace
 // column draws, so it is pictures where the display has them and braille where it has not. The cursor starts at the latest
 // value; Left and Right (Ctrl+B, Ctrl+F) move it, Page Up and Page Down by a tenth, Home and End to the ends, and the pointer
-// moves it over the chart. Escape, Enter, q or Ctrl+G close it, and so does a click outside the chart.
+// moves it over the chart. Up and Down are the owner's: they call onStep(-1) and onStep(+1), which may give the modal another series
+// with setData() (to move on to the next instrument, say). Escape, Enter, q or Ctrl+G close it, and so does a click outside the chart.
 // showModal() returns 0.
 class ChartModal : public ModalDialog {
  public:
@@ -45,6 +46,10 @@ class ChartModal : public ModalDialog {
   size_t cursor() const { return cursor_; }
   size_t size() const { return values_.size(); }
   void setCursor(size_t index);
+  // Shows another series in place of this one: the cursor goes to the latest value and the chart is drawn again.
+  void setData(ChartData data);
+  // Called with -1 for Up and +1 for Down; without it they do nothing.
+  std::function<void(int)> onStep;
   // Whether the cursor is drawn: not while the pointer is outside the box.
   bool cursorShown() const { return !pointer_away_; }
   // The reading under the cursor as the chart shows it: "2026-11-20  4.52", and a note after the value ("2026-11-20  4.52  vol 1.2M").
@@ -58,6 +63,7 @@ class ChartModal : public ModalDialog {
   void close() override { plane_.reset(); }
 
  private:
+  void assign(ChartData data);
   std::string formatted(float v) const;
   // The value under a screen column of the chart, or -1 where the chart is not.
   int indexAt(int screen_row, int screen_col, float screen_x) const;
