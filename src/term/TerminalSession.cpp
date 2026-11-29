@@ -749,8 +749,8 @@ std::vector<BackendEvent> TerminalSession::poll() {
       pointer_row_ = e.y;
       pointer_col_ = e.x;
       updateMouseCursor();
-      // Hovering is for the pointer's shape alone.
-      if (e.kind == TermEvent::Kind::MOVE) continue;
+      // A move with no button held is the pointer hovering (DisplayInfo::hover): a widget hears it, as in a window. A program
+      // that cannot afford it says so with setPointerDetail(false, ...), and the terminal then sends none.
     }
     if (auto event = toBackendEvent(e)) out.push_back(std::move(*event));
   }
