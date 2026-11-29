@@ -148,6 +148,34 @@ TEST(chart_modal_another_series_keeps_the_cursor_where_it_was_along_the_chart) {
   CHECK(chart.showModal() == 0);
 }
 
+TEST(chart_modal_another_series_puts_the_cursor_under_a_pointer_resting_on_the_chart_and_up_and_down_do_not_show_it_away) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  size_t under = 0;
+  f.hover(10, 45);
+  f.then([&] {
+    CHECK(chart.cursor() < chart.size() - 1);  // not the right end
+    ChartData d = prices();
+    for (float & v : d.values) v *= 100000;  // wider labels: the line starts further right
+    d.values.resize(4);
+    d.labels.resize(4);
+    chart.setData(std::move(d));
+    under = chart.cursor();
+  });
+  f.hover(10, 45);  // the same place again
+  f.then([&] {
+    CHECK(chart.cursor() == under);
+    CHECK(under < chart.size() - 1);
+  });
+  f.hover(0, 0);  // away from the box: the cursor is not drawn
+  f.key(Key::Down);
+  f.then([&] { CHECK(!chart.cursorShown()); });
+  f.key(Key::Left);  // a key of the chart's own does show it
+  f.then([&] { CHECK(chart.cursorShown()); });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
 TEST(chart_modal_a_series_with_wider_labels_leaves_no_picture_at_the_old_place) {
   Fixture f;
   f.charts = pixelCharts();

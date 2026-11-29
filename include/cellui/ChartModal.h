@@ -35,7 +35,7 @@ struct ChartData {
 // title and a cursor with a reading (where the display draws pictures the cursor is a hairline and a dot on the line; in cells only the reading shows it). It is drawn by the display's Charts::drawTrace(), the same line a table's trace
 // column draws, so it is pictures where the display has them and braille where it has not. The cursor starts at the latest
 // value; Left and Right (Ctrl+B, Ctrl+F) move it, Page Up and Page Down by a tenth, Home and End to the ends, and the pointer
-// moves it over the chart. Up and Down are the owner's: they call onStep(-1) and onStep(+1), which may give the modal another series
+// moves it over the chart. Up and Down are the owner's (they leave the cursor alone, drawn or not): they call onStep(-1) and onStep(+1), which may give the modal another series
 // with setData() (to move on to the next instrument, say). Escape, Enter, q or Ctrl+G close it, and so does a click outside the chart.
 // showModal() returns 0.
 class ChartModal : public ModalDialog {
@@ -46,7 +46,8 @@ class ChartModal : public ModalDialog {
   size_t cursor() const { return cursor_; }
   size_t size() const { return values_.size(); }
   void setCursor(size_t index);
-  // Shows another series in place of this one: the cursor keeps its place along the chart (the same fraction of its length) and the chart is drawn again.
+  // Shows another series in place of this one: the cursor keeps its place along the chart (the same fraction of its length), or goes under the pointer if that is over the chart,
+  // and the chart is drawn again.
   void setData(ChartData data);
   // Called with -1 for Up and +1 for Down; without it they do nothing.
   std::function<void(int)> onStep;
@@ -80,6 +81,9 @@ class ChartModal : public ModalDialog {
   std::function<std::string(float)> format_;
   std::optional<Color> color_;
   size_t cursor_ = 0;
+  bool pointer_known_ = false;  // the pointer has been over the dialog: where it last was, for a series that is given while it rests
+  int pointer_row_ = 0, pointer_col_ = 0;
+  float pointer_x_ = 0;
   bool pointer_away_ = false;  // the pointer is outside the box: the cursor is not drawn
   std::unique_ptr<Plane> plane_;
   // Where it is on the screen, and the chart's box in it, as the last layout left them.
