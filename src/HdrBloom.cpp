@@ -203,7 +203,7 @@ std::vector<uint32_t> quantiseEncoded(const std::vector<float> & rgba, int width
 
 namespace {
 
-Image flattenFull(const Image & image, int cell_h, std::vector<float> * encoded_out) {
+Image flattenFull(const Image & image, int cell_h, std::vector<float> * encoded_out, bool quantise) {
   if (!image.isHdr()) return image;
   Image out = image;
   out.hdr.clear();
@@ -211,7 +211,12 @@ Image flattenFull(const Image & image, int cell_h, std::vector<float> * encoded_
   out.hdr_scale = 1.0f;
   out.hdr_peak = 0.0f;
   std::vector<float> encoded = flattenEncoded(image, cell_h);
-  out.pixels = quantiseEncoded(encoded, image.width, image.height);
+  if (quantise) {
+    out.pixels = quantiseEncoded(encoded, image.width, image.height);
+  } else {
+    out.pixels.clear();
+    out.encoded = encoded;
+  }
   if (encoded_out) *encoded_out = std::move(encoded);
   return out;
 }
@@ -223,19 +228,20 @@ int hdrBloomReach(int cell_h) {
   return static_cast<int>(std::ceil(3.5 * sigma)) + 4 + haloFactor(cell_h);
 }
 
-Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state) {
-  if (!image.isHdr() || !state) return flattenFull(image, cell_h, nullptr);
+Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state, bool quantise) {
+  if (!image.isHdr() || !state) return flattenFull(image, cell_h, nullptr, quantise);
   const int w = image.width, h = image.height;
   HdrFlattenState & s = *state;
   const bool same = s.source.size() == image.hdr.size() && s.result.width == w && s.result.height == h && s.cell_h == cell_h &&
-                    s.scale == image.hdr_scale && s.peak == image.hdr_peak && s.result.pixels.size() == static_cast<size_t>(w) * static_cast<size_t>(h) &&
-                    s.encoded.size() == static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
+                    s.scale == image.hdr_scale && s.peak == image.hdr_peak && s.quantised == quantise &&
+                    (!quantise || s.result.pixels.size() == static_cast<size_t>(w) * static_cast<size_t>(h)) && s.encoded.size() == static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
   if (!same) {
-    s.result = flattenFull(image, cell_h, &s.encoded);
+    s.result = flattenFull(image, cell_h, &s.encoded, quantise);
     s.source = image.hdr;
     s.cell_h = cell_h;
     s.scale = image.hdr_scale;
     s.peak = image.hdr_peak;
+    s.quantised = quantise;
     return s.result;
   }
   // The rectangle of pixels whose floats differ.
@@ -257,7 +263,7 @@ Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state) {
   s.result.cols = image.cols;
   s.result.rows = image.rows;
   s.result.pad = image.pad;
-  if (x1 < 0) return s.result;
+  if (x1 < 0) return s.result;  // nothing changed
   const int reach = hdrBloomReach(cell_h);
   const int grid = haloFactor(cell_h);
   // What changes is the damage grown by the reach; it is computed from a crop twice the reach around the
@@ -284,6 +290,11 @@ Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state) {
   for (int y = uy0; y < uy1; y++) {
     const float * from = &done[(static_cast<size_t>(y - cy0) * static_cast<size_t>(crop.width) + static_cast<size_t>(ux0 - cx0)) * 4];
     std::copy(from, from + static_cast<size_t>(ux1 - ux0) * 4, &s.encoded[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(ux0)) * 4]);
+  }
+  if (!quantise) {
+    s.source = image.hdr;
+    s.result.encoded = s.encoded;
+    return s.result;
   }
   // Stage B for the rectangle, from the picture's own positions (the noise does not depend on the crop).
   const int rw = ux1 - ux0, rh = uy1 - uy0;

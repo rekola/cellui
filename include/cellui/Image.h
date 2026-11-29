@@ -25,6 +25,10 @@ struct Image {
   // 1 or less has no light past white and is not bloomed.
   float hdr_scale = 1.0f;
   float hdr_peak = 0.0f;
+  // Instead of `pixels` too, for a Sixel terminal (HdrBloom.h's stage A, flattenHdr() with quantise off): the
+  // picture as sRGB-encoded floats, R, G, B, A, 0..1, straight alpha, nothing rounded and nothing dithered.
+  // The Sixel encoder snaps them straight to the terminal's 101 colour levels with its own ordered dither.
+  std::vector<float> encoded;
   uint64_t version = 0;
   // The cells the picture is stretched over (a picture drawn at a lower
   // resolution than the display's, a blurred backdrop); 0 for its natural
@@ -36,6 +40,7 @@ struct Image {
   int pad = 0;
 
   bool isHdr() const { return !hdr.empty(); }
+  bool isEncodedFloat() const { return !encoded.empty(); }
   bool stretched() const { return cols > 0 && rows > 0; }
   // The cells it covers at the display's cell size.
   int coveredRows(int cell_h) const { return stretched() ? rows : (height + cell_h - 1) / cell_h; }

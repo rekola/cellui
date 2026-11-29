@@ -30,8 +30,9 @@ constexpr double kPictureCoreRadius = 0.1, kPictureCoreGain = 10.0, kPictureCore
 // always gives the same bytes. Alpha is rounded as it is.
 //
 // flattenHdr() is A then B, as an 8-bit picture (`pixels`, same size, version, stretch and pad), for
-// Kitty and iTerm2; a display that can take the floats (Sixel) uses A alone. An 8-bit picture is returned
-// as it is.
+// Kitty and iTerm2. With `quantise` false it is A alone, for a display that takes the floats (Sixel, which
+// snaps them to its own 101 levels with its own dither): the result is an Image with `encoded` set and no
+// `pixels`. An 8-bit picture is returned as it is.
 std::vector<float> flattenEncoded(const Image & image, int cell_h);
 
 // `rgba` is width*height*4 encoded floats (0..1, straight alpha), the pixel (0, 0) being at
@@ -52,9 +53,10 @@ struct HdrFlattenState {
   Image result;                // stage B's
   int cell_h = 0;
   float scale = 1.0f, peak = 0.0f;
+  bool quantised = true;  // whether `result` has stage B's pixels (else only `encoded`)
 };
 
-Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state = nullptr);
+Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state = nullptr, bool quantise = true);
 
 // How far, in pixels, the glow of one pixel reaches at this cell height.
 int hdrBloomReach(int cell_h);

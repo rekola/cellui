@@ -8,6 +8,7 @@
 #include <set>
 
 #include <cellui/BufferPlane.h>
+#include <cellui/HdrBloom.h>
 #include <cellui/term/FrameEncoder.h>
 #include <cellui/term/ImageEncoder.h>
 
@@ -1514,4 +1515,121 @@ TEST(kitty_a_placement_answered_enoent_sends_the_picture_again) {
   root.refresh();
   std::string again = enc.encode(b, root.images(), false);
   CHECK(count(again, "a=t,") == 1 && count(again, "a=p,") == 1);
+}
+
+namespace {
+// A frame holding one picture of encoded floats (Image::encoded, no pixels), as the terminal gives a Sixel one.
+struct FloatPicture {
+  StyleProvider styles;
+  CellBuffer b{3, 4};
+  BufferPlane root{b, styles};
+  std::vector<ImagePlacement> images;
+  FloatPicture(int w, int h, const std::function<void(int, int, float *)> & colour) {
+    root.setCellPixelSize(6, 2);
+    auto chart = root.createChild();
+    chart->resize(3, 2);
+    chart->drawImage(solid(w, h, Image::pack(1, 2, 3)), w, h);  // a place for it; the pixels are replaced below
+    root.refresh();
+    images = root.images();
+    auto floats = std::make_shared<Image>(*images[0].image);
+    floats->pixels.clear();
+    floats->encoded.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        float * p = &floats->encoded[(static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4];
+        p[3] = 1.0f;
+        colour(x, y, p);
+      }
+    }
+    images[0].image = floats;
+  }
+};
+
+// The percentages of the colour definitions (#n;2;R;G;B) of a Sixel stream.
+std::set<int> definedPercents(const std::string & s) {
+  std::set<int> out;
+  for (size_t at = s.find(";2;"); at != std::string::npos; at = s.find(";2;", at + 1)) {
+    int v[3] = {0, 0, 0}, n = 0;
+    size_t i = at + 3;
+    while (n < 3 && i < s.size()) {
+      size_t used = 0;
+      v[n++] = std::stoi(s.substr(i), &used);
+      i += used + 1;
+    }
+    out.insert(v[0]);
+    out.insert(v[1]);
+    out.insert(v[2]);
+  }
+  return out;
+}
+}  // namespace
+
+TEST(sixel_float_picture_is_snapped_to_the_101_levels_with_the_ordered_dither_from_the_floats) {
+  // 37.5 % of the range is between two Sixel levels: the ordered dither puts about half the pixels on each, from
+  // the float itself (no 8-bit rounding first, which would move the fraction).
+  Image img;
+  img.width = 64;
+  img.height = 64;
+  img.encoded.assign(64u * 64u * 4u, 0.375f);
+  for (size_t i = 3; i < img.encoded.size(); i += 4) img.encoded[i] = 1.0f;
+  Image snapped = snapEncodedToSixelLevels(img, 0, 0);
+  int upper = 0;
+  std::set<uint8_t> values;
+  for (uint32_t p : snapped.pixels) {
+    values.insert(Image::red(p));
+    upper += Image::red(p) == static_cast<uint8_t>(std::lround(38 * 2.55));
+  }
+  CHECK(values == (std::set<uint8_t>{static_cast<uint8_t>(std::lround(37 * 2.55)), static_cast<uint8_t>(std::lround(38 * 2.55))}));
+  CHECK(upper > 64 * 64 * 4 / 10 && upper < 64 * 64 * 6 / 10);
+  CHECK(snapEncodedToSixelLevels(img, 0, 0).pixels == snapped.pixels);  // deterministic
+  // A value on a level stays on it, wherever the picture is.
+  for (int level = 0; level <= 100; level += 7) {
+    Image flat;
+    flat.width = 8;
+    flat.height = 8;
+    flat.encoded.assign(8u * 8u * 4u, static_cast<float>(level) / 100.0f);
+    for (uint32_t p : snapEncodedToSixelLevels(flat, 13, 5).pixels) CHECK(Image::red(p) == static_cast<uint8_t>(std::lround(level * 2.55)));
+  }
+}
+
+TEST(sixel_float_picture_makes_its_palette_from_the_snapped_pixels) {
+  // 72 distinct floats between 20 % and 25 % snap to a handful of levels, and those are the colours defined.
+  FloatPicture pic(4, 18, [](int x, int y, float * p) { p[0] = p[1] = p[2] = 0.2f + static_cast<float>(y * 4 + x) * 0.0007f; });
+  ImageEncoder enc(profile(PixelProtocol::SIXEL));
+  std::string s = enc.encode(pic.b, pic.images, true);
+  std::set<int> percents = definedPercents(s);
+  CHECK(!percents.empty());
+  for (int v : percents) CHECK(v >= 20 && v <= 26);  // snapped levels, none of the in-between 8-bit values
+  CHECK(count(s, ";2;") <= 8);
+  ImageEncoder again(profile(PixelProtocol::SIXEL));
+  CHECK(again.encode(pic.b, pic.images, true) == s);
+}
+
+TEST(sixel_float_picture_with_floats_on_levels_is_drawn_exactly) {
+  FloatPicture pic(4, 18, [](int, int y, float * p) {
+    p[0] = 0.20f;
+    p[1] = 0.40f;
+    p[2] = y < 9 ? 0.60f : 0.80f;
+  });
+  ImageEncoder enc(profile(PixelProtocol::SIXEL));
+  CHECK(definedPercents(enc.encode(pic.b, pic.images, true)) == (std::set<int>{20, 40, 60, 80}));
+}
+
+TEST(flatten_hdr_without_quantising_hands_sixel_the_floats_of_stage_a_and_no_pixels) {
+  Image img;
+  img.width = 48;
+  img.height = 40;
+  img.hdr.assign(48u * 40u * 4u, 0.0f);
+  for (size_t i = 0; i < 48u * 40u; i++) img.hdr[i * 4 + 3] = 1.0f, img.hdr[i * 4 + 1] = 0.3f;
+  img.hdr[(20u * 48u + 24u) * 4] = 7.0f;
+  HdrFlattenState state;
+  Image out = flattenHdr(img, 20, &state, false);
+  CHECK(out.pixels.empty() && out.isEncodedFloat() && !out.isHdr());
+  CHECK(out.encoded == flattenEncoded(img, 20));
+  CHECK(flattenHdr(img, 20, nullptr, false).encoded == out.encoded);
+  // The same floats again, and incrementally, give the same floats: bit for bit.
+  Image next = img;
+  next.version = 1;
+  next.hdr[(5u * 48u + 5u) * 4] = 9.0f;
+  CHECK(flattenHdr(next, 20, &state, false).encoded == flattenEncoded(next, 20));
 }
