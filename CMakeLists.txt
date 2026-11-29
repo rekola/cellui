@@ -131,6 +131,7 @@ add_library(cellui STATIC
   src/Markdown.cpp
   src/MenuBar.cpp
   src/Table.cpp
+  src/Tooltip.cpp
   src/TagBar.cpp
   src/Charts.cpp
   src/term/CellCharts.cpp
@@ -354,6 +355,7 @@ add_executable(cellui_tests
   tests/TextFieldTests.cpp
   tests/MenuBarTests.cpp
   tests/TableTests.cpp
+  tests/TooltipTests.cpp
   tests/LayoutTests.cpp
   tests/StatusLineTests.cpp
   tests/TestBackendTests.cpp

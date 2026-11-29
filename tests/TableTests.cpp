@@ -835,3 +835,27 @@ TEST(table_scrolls_to_a_position_and_leaves_the_selection) {
   f.table.scrollToPosition(-3);
   CHECK(f.table.firstVisiblePosition() == 0);
 }
+
+TEST(table_says_the_cell_under_a_resting_pointer_once_and_none_when_it_leaves_or_is_dragged) {
+  using IntPair = std::pair<int, int>;
+  const IntPair none{-1, -1}, price_cell{1, 1}, heading{-1, 0}, span{11, 8};
+  Fixture f;
+  f.root.refresh();
+  std::vector<IntPair> said;
+  auto c = f.table.cell_hovered.connect([&](int row, int column) { said.push_back({row, column}); });
+  auto move = [&](int row, int col, unsigned buttons = 0) { f.table.post(MouseMove{static_cast<float>(col), static_cast<float>(row), row, col, buttons, {}}); };
+  move(3, 11);  // the second row (the table is at row 1: its heading, then the rows), the Price column starts at 11
+  move(3, 12);  // the same cell: nothing said
+  CHECK(said.size() == 1 && said[0] == price_cell);
+  move(1, 1);  // the heading
+  CHECK(said.size() == 2 && said[1] == heading);
+  move(3, 10);  // the gap between Name and Price
+  CHECK(said.size() == 3 && said[2] == none);
+  move(3, 1, 1);  // a drag
+  CHECK(said.size() == 3);
+  move(3, 1);
+  f.table.postDirect(Leave{3, 1});
+  CHECK(said.size() == 5 && said[4] == none);
+  CHECK(f.table.cellAt(0, 0) == Table::CellHit());  // above the table
+  CHECK(f.table.columnSpan(1) == span);
+}
