@@ -52,11 +52,12 @@ inline void layoutStack(int extent, std::initializer_list<LayoutPart> parts, boo
     if (part.widget) {
       int width = std::max(0, across - part.margin_start - part.margin_end);
       if (rows) {
-        part.widget->resize(size, width);
+        // Moved first: a widget that lays out planes of its own in resize() (TagBar's chips) reads its position.
         part.widget->move(top + at, left + part.margin_start);
+        part.widget->resize(size, width);
       } else {
-        part.widget->resize(width, size);
         part.widget->move(top + part.margin_start, left + at);
+        part.widget->resize(width, size);
       }
     }
     at += size;
