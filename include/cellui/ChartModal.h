@@ -34,7 +34,7 @@ struct ChartData {
 // A series drawn large over the dimmed screen, and nothing else: no window around it, only the line with its axis labels, the
 // title and a cursor with a reading (where the display draws pictures the cursor is a hairline and a dot on the line; in cells only the reading shows it). It is drawn by the display's Charts::drawTrace(), the same line a table's trace
 // column draws, so it is pictures where the display has them and braille where it has not. The cursor starts at the latest
-// value; Left and Right (Ctrl+B, Ctrl+F) move it, Page Up and Page Down by a tenth, Home and End to the ends, and the pointer
+// value, undrawn until the pointer is over the box or a key moves it; Left and Right (Ctrl+B, Ctrl+F) move it, Page Up and Page Down by a tenth, Home and End to the ends, and the pointer
 // moves it over the chart. Up and Down are the owner's (they leave the cursor alone, drawn or not): they call onStep(-1) and onStep(+1), which may give the modal another series
 // with setData() (to move on to the next instrument, say). Escape, Enter, q or Ctrl+G close it, and so does a click outside the chart.
 // showModal() returns 0.
@@ -84,7 +84,7 @@ class ChartModal : public ModalDialog {
   bool pointer_known_ = false;  // the pointer has been over the dialog: where it last was, for a series that is given while it rests
   int pointer_row_ = 0, pointer_col_ = 0;
   float pointer_x_ = 0;
-  bool pointer_away_ = false;  // the pointer is outside the box: the cursor is not drawn
+  bool pointer_away_ = true;  // the pointer is not over the box (it is not known to be at first): the cursor is not drawn until it is, or a key moves it
   std::unique_ptr<Plane> plane_;
   // Where it is on the screen, and the chart's box in it, as the last layout left them.
   int top_ = 0, left_ = 0, rows_ = 0, cols_ = 0;

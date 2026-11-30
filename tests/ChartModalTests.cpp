@@ -236,6 +236,13 @@ TEST(chart_modal_draws_no_cursor_in_cells_but_the_reading_follows_it) {
   CHECK(!at_end.empty() && at_end == at_start);
 }
 
+TEST(chart_modal_draws_no_cursor_until_the_pointer_is_over_it_or_a_key_moves_it) {
+  Fixture f;
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
+  chart.showModal();
+  f.then([&] { CHECK(!chart.cursorShown()); });
+}
+
 TEST(chart_modal_hides_the_cursor_while_the_pointer_is_outside_it) {
   Fixture f;
   ChartModal chart(f.root, f.screen, f.loop, *f.charts, prices());
