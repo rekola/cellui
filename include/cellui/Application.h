@@ -7,6 +7,8 @@
 #include <cellui/CommandPalette.h>
 #include <cellui/CommandRegistry.h>
 #include <cellui/InputDispatcher.h>
+#include <cellui/LineShell.h>
+#include <cellui/PlainConsole.h>
 #include <cellui/KeyReader.h>
 #include <cellui/Keymap.h>
 #include <cellui/Signal.h>
@@ -28,8 +30,16 @@ namespace cellui {
 // `--theme`).
 struct ApplicationOptions {
   BackendKind ui = BackendKind::AUTO;
-  // The title of a window display (a terminal has none).
+  // The title of a window display (a terminal has none), and the name `version` shows at a line prompt.
   std::string title = "cellui";
+  // The program's version, for `version` at a line prompt; empty says only the name.
+  std::string version;
+  // `--daemon`: run headless, detached from the terminal (fork before any thread exists, so
+  // open() is to be called first thing). `log_file` is where its stderr goes (appended; empty:
+  // /dev/null), `pid_file` where its process id is written.
+  bool daemon = false;
+  std::string log_file;
+  std::string pid_file;
   // A Theme::byName() name; empty follows the display. Ignored with `styles`.
   std::string theme;
   // The style provider every plane draws with, for a program with colours of
@@ -77,10 +87,18 @@ struct ApplicationOptions {
 // one); while the palette is open it has every key and pointer event, Escape
 // included at once.
 //
-// The command line: `--ui auto|terminal|window` (or `--ui=...`) picks the
-// backend, `auto` (the default) being a window where the build has one and a
-// display is there and the terminal otherwise. `--theme original|dark|light` overrides the theme. Everything
-// else is left in arguments() for the program.
+// The command line: `--ui auto|terminal|window|dumb|headless` (or `--ui=...`) picks the
+// platform, `auto` (the default) being a window where the build has one and a
+// display is there, the terminal otherwise, and the dumb platform where the terminal cannot be
+// addressed (BackendChoice.h). CELLUI_PLATFORM names one the same way where the command line and
+// the program do not. `--daemon` (`--log-file F`, `--pid-file F`) is headless, detached.
+// `--theme original|dark|light` overrides the theme. Everything else is left in arguments() for
+// the program.
+//
+// The dumb and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.
+// The program is its commands. Headless reads nothing and runs until SIGTERM or SIGINT; dumb
+// reads lines from stdin in the terminal's own cooked mode and runs each as a command
+// (LineShell.h), printing plain ASCII (print()).
 //
 // A program with a loop of its own (a tracker with audio and MIDI sources)
 // does not call run(): it uses the display's loop (backend().eventLoop()),
@@ -125,6 +143,10 @@ class Application {
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
+  // The platform and why it was chosen.
+  PlatformSelection platform() const { return {kind_, rule_}; }
+  // Whether there is a screen to draw on (not the dumb and headless platforms).
+  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
   int cols() const { return buffer_.cols(); }
@@ -156,6 +178,11 @@ class Application {
   Keymap & keymap() { return keymap_; }
   // Runs a command by name (commands(), then the command source's); false when there is none.
   bool execute(const std::string & name);
+  // Text for the person using the program, the one way a command says something on every platform:
+  // at a line prompt it is printed (ASCII, wrapped to the terminal's width), in a headless program it
+  // goes to stderr with a time, and with a screen it is the echo line's `message`. Outside a
+  // command (a notification) it is a line of its own that never lands in the middle of another.
+  void print(const std::string & text);
   // How `command` is bound on this display ("C-x C-c", "Ctrl+Q"; the command source's, then keymap()'s); "" if it is not.
   std::string bindingFor(const std::string & command) const;
 
@@ -244,7 +271,10 @@ class Application {
   void quit(int status = 0);
 
  private:
-  Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, BackendKind kind, bool light);
+  Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light);
+  void runLine(const std::string & line);
+  void startLinePrompt();
+  LineShell::Host shellHost();
   void configurePlane();
   void applyTheme(const std::string & name);
   void offerInput(const Input & input);
@@ -266,6 +296,7 @@ class Application {
   bool own_theme_;  // before styles_: the options' styles are moved out in making it
   std::unique_ptr<StyleProvider> styles_;
   BackendKind kind_;
+  std::string rule_;
   bool light_;
   CellBuffer buffer_;
   BufferPlane root_plane_;
@@ -296,6 +327,17 @@ class Application {
   // Runs what a key is bound to: commands(), then the source's.
   bool runBinding(const std::string & name);
   std::vector<Connection> root_handlers_;
+  // The line prompt of the dumb platform.
+  std::unique_ptr<LineShell> shell_;
+  std::unique_ptr<PlainConsole> console_;
+  std::string app_name_;
+  std::string app_version_;
+  bool prompting_ = false;
+  // quit() was called in this run: the lines still waiting are not run.
+  bool quitting_ = false;
+  int output_width_ = 72;
+  // Where print() goes while a command runs.
+  const LineShell::Say * say_ = nullptr;
 };
 
 }  // namespace cellui

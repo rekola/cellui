@@ -1,0 +1,49 @@
+#include "TestFramework.h"
+
+#include <cellui/PlainText.h>
+
+#include <cstdlib>
+
+using namespace cellui;
+
+TEST(plain_text_is_ascii_without_escapes_or_carriage_returns) {
+  CHECK(toAscii("a\x1b[31mb\x1b[0m") == "a[31mb[0m");
+  CHECK(toAscii("one\r\ntwo\r") == "one\ntwo");
+  CHECK(toAscii("a\tb") == "a b");
+  CHECK(toAscii("\xc2\x9b" "31m") == "31m");  // a C1 control some terminals take for an escape
+  CHECK(toAscii("caf\xc3\xa9 na\xc3\xaf" "ve \xc3\x9f") == "cafe naive ss");
+  CHECK(toAscii("\xe2\x80\x9cq\xe2\x80\x9d \xe2\x80\x98" "s\xe2\x80\x99 \xe2\x80\xa6 \xe2\x80\x93 \xe2\x80\x94") == "\"q\" 's' ... - --");
+  CHECK(toAscii("\xe2\x94\x8c\xe2\x94\x80\xe2\x94\x90\xe2\x94\x82") == "+-+|");
+  CHECK(toAscii("\xe2\x82\xac" "5 \xe2\x86\x92 \xe2\x89\xa5") == "EUR5 -> >=");
+  CHECK(toAscii("\xf0\x9f\x98\x80") == "?");           // no plain form
+  CHECK(toAscii("a\xe2\x80\x8d" "b\xef\xb8\x8f") == "ab");  // joiners and selectors vanish
+  CHECK(toAscii("bad \xff\xfe bytes") == "bad ?? bytes");
+}
+
+TEST(plain_text_wraps_at_spaces_and_breaks_a_word_that_cannot_fit) {
+  CHECK((wrapPlain("aaa bbb ccc", 7) == std::vector<std::string>{"aaa bbb", "ccc"}));
+  CHECK((wrapPlain("aaa bbb", 3) == std::vector<std::string>{"aaa", "bbb"}));
+  CHECK((wrapPlain("abcdefghij", 4) == std::vector<std::string>{"abcd", "efgh", "ij"}));
+  CHECK((wrapPlain("one\n\ntwo", 10) == std::vector<std::string>{"one", "", "two"}));
+  CHECK((wrapPlain("", 10) == std::vector<std::string>{""}));
+  CHECK((wrapPlain("  aaa bbb ccc", 9) == std::vector<std::string>{"  aaa bbb", "  ccc"}));
+  for (const std::string & line : wrapPlain("the quick brown fox jumps over the lazy dog", 11)) CHECK(line.size() <= 11);
+}
+
+#ifndef _WIN32
+TEST(plain_text_width_is_columns_then_terminfo_then_a_teletype) {
+  const char * saved_columns = std::getenv("COLUMNS");
+  const char * saved_term = std::getenv("TERM");
+  std::string columns = saved_columns ? saved_columns : "", term = saved_term ? saved_term : "";
+  setenv("COLUMNS", "55", 1);
+  CHECK(outputWidth().columns == 55 && outputWidth().source == "COLUMNS");
+  setenv("COLUMNS", "nonsense", 1);
+  setenv("TERM", "no-such-terminal-anywhere", 1);
+  CHECK(outputWidth().columns == 72 && outputWidth().source == "default");
+  unsetenv("COLUMNS");
+  unsetenv("TERM");
+  CHECK(outputWidth().columns == kTeletypeWidth);
+  if (saved_columns) setenv("COLUMNS", columns.c_str(), 1);
+  if (saved_term) setenv("TERM", term.c_str(), 1);
+}
+#endif

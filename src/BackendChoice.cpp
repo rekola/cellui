@@ -1,6 +1,13 @@
 #include <cellui/BackendChoice.h>
 
+#include <cellui/Terminfo.h>
+
 #include <cstdlib>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace cellui {
 
@@ -9,12 +16,14 @@ const char * backendName(BackendKind kind) {
     case BackendKind::AUTO: return "auto";
     case BackendKind::TERMINAL: return "terminal";
     case BackendKind::WINDOW: return "window";
+    case BackendKind::DUMB: return "dumb";
+    case BackendKind::HEADLESS: return "headless";
   }
   return "";
 }
 
 bool parseBackendKind(std::string_view name, BackendKind & kind) {
-  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW}) {
+  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW, BackendKind::DUMB, BackendKind::HEADLESS}) {
     if (name == backendName(k)) {
       kind = k;
       return true;
@@ -37,14 +46,58 @@ BackendEnvironment probeBackendEnvironment() {
   };
   environment.display = set("WAYLAND_DISPLAY") || set("DISPLAY");
 #endif
+#ifdef _WIN32
+  environment.stdin_tty = _isatty(0) != 0;
+  environment.stdout_tty = _isatty(1) != 0;
+#else
+  environment.stdin_tty = isatty(0) != 0;
+  environment.stdout_tty = isatty(1) != 0;
+#endif
+  const char * term = std::getenv("TERM");
+  environment.term_set = term && *term;
+  environment.term = term ? term : "";
+  if (environment.term_set && environment.term != "dumb") {
+    TerminfoEntry entry = lookupTerminfo(environment.term);
+    environment.term_known = entry.found;
+    environment.term_has_cup = entry.has_cup;
+    environment.term_hardcopy = entry.hardcopy;
+  }
   return environment;
+}
+
+std::string dumbRule(const BackendEnvironment & environment) {
+  if (!environment.term_set) return "TERM is unset or empty";
+  if (environment.term == "dumb") return "TERM is dumb";
+  if (environment.term_known && !environment.term_has_cup) return "terminfo for TERM has no cursor addressing (cup)";
+  if (environment.term_known && environment.term_hardcopy) return "terminfo for TERM is hardcopy (hc)";
+  if (!environment.stdin_tty) return "stdin is not a tty";
+  if (!environment.stdout_tty) return "stdout is not a tty";
+  return "";
+}
+
+PlatformSelection selectPlatform(BackendKind requested, const BackendEnvironment & environment) {
+  if (requested != BackendKind::AUTO) return {requested, "requested"};
+  if (environment.window_built && environment.display) return {BackendKind::WINDOW, "window built and a display is there"};
+  if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, rule};
+  return {BackendKind::TERMINAL, "a terminal that can be addressed"};
+}
+
+BackendKind platformFromEnvironment(bool * understood) {
+  if (understood) *understood = true;
+  const char * value = std::getenv("CELLUI_PLATFORM");
+  if (!value || !*value) return BackendKind::AUTO;
+  BackendKind kind = BackendKind::AUTO;
+  if (parseBackendKind(value, kind)) return kind;
+  if (understood) *understood = false;
+  return BackendKind::AUTO;
 }
 
 std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendEnvironment & environment) {
   if (requested != BackendKind::AUTO) return {requested};
   std::vector<BackendKind> candidates;
   if (environment.window_built && environment.display) candidates.push_back(BackendKind::WINDOW);
-  candidates.push_back(BackendKind::TERMINAL);
+  // Where the terminal cannot be addressed there is nothing to fall back to but the line prompt.
+  candidates.push_back(dumbRule(environment).empty() ? BackendKind::TERMINAL : BackendKind::DUMB);
   return candidates;
 }
 

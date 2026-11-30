@@ -19,6 +19,7 @@ class CommandRegistry {
     // Defining a name again replaces what it does; it is indexed once.
     if (auto it = commands_.find(name); it != commands_.end()) {
       it->second = std::move(fn);
+      arg_commands_.erase(name);
       return;
     }
     // Every prefix of `name` (including the empty one, so matching("")
@@ -36,6 +37,36 @@ class CommandRegistry {
   void define(std::string name, std::string description, std::function<void()> fn) {
     descriptions_[name] = std::move(description);
     define(std::move(name), std::move(fn));
+  }
+
+  // A command that takes the rest of the line a person typed (a line prompt:
+  // "show portfolio 21-40"). It also runs with no arguments, from a key or the
+  // palette, which pass an empty string.
+  void defineWithArgs(std::string name, std::string description, std::function<void(const std::string &)> fn) {
+    std::function<void(const std::string &)> with_args = fn;
+    define(name, std::move(description), [fn = std::move(fn)] { fn(std::string()); });
+    arg_commands_[std::move(name)] = std::move(with_args);
+  }
+
+  // Whether the command takes arguments (defineWithArgs()).
+  bool acceptsArgs(const std::string & name) const { return arg_commands_.count(name) > 0; }
+
+  // A longer description than the one-liner, for "help <command>".
+  void setDetail(const std::string & name, std::string text) { details_[name] = std::move(text); }
+  const std::string & detail(const std::string & name) const {
+    static const std::string kNone;
+    auto it = details_.find(name);
+    return it == details_.end() ? kNone : it->second;
+  }
+
+  // Runs `name` with `args`; false when there is no such command or it takes
+  // none and `args` is not empty.
+  bool execute(const std::string & name, const std::string & args) const {
+    if (auto it = arg_commands_.find(name); it != arg_commands_.end()) {
+      it->second(args);
+      return true;
+    }
+    return args.empty() && execute(name);
   }
 
   // What define() was told the command does; "" when it was not told.
@@ -72,6 +103,8 @@ class CommandRegistry {
   void undefine(const std::string & name) {
     if (commands_.erase(name) == 0) return;
     descriptions_.erase(name);
+    details_.erase(name);
+    arg_commands_.erase(name);
     for (size_t len = 0; len <= name.size(); len++) {
       auto it = prefixes_.find(name.substr(0, len));
       if (it == prefixes_.end()) continue;
@@ -93,6 +126,8 @@ class CommandRegistry {
   std::unordered_map<std::string, std::function<void()>> commands_;
   std::unordered_map<std::string, std::vector<std::string>> prefixes_;
   std::unordered_map<std::string, std::string> descriptions_;
+  std::unordered_map<std::string, std::string> details_;
+  std::unordered_map<std::string, std::function<void(const std::string &)>> arg_commands_;
 };
 
 }  // namespace cellui
