@@ -214,6 +214,7 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool light = false;
     if (auto backend = openOne(kind, options, light, &why)) {
       std::string rule = source;
+      if (requested == BackendKind::TERMINAL && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
       if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
       if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
       return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {kind, rule}, light));

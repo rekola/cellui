@@ -102,7 +102,7 @@ TEST(dumb_is_chosen_where_the_terminal_cannot_be_addressed_and_never_over_an_exp
   PlatformSelection chosen = selectPlatform(BackendKind::AUTO, piped);
   CHECK(chosen.kind == BackendKind::DUMB && chosen.rule == "stdin is not a tty");
   // Explicit requests stand, whatever the machine looks like.
-  CHECK(selectPlatform(BackendKind::TERMINAL, piped).kind == BackendKind::TERMINAL);
+  CHECK(selectPlatform(BackendKind::WINDOW, piped).kind == BackendKind::WINDOW);
   CHECK(selectPlatform(BackendKind::HEADLESS, terminalEnvironment()).kind == BackendKind::HEADLESS);
   CHECK(selectPlatform(BackendKind::DUMB, terminalEnvironment()).kind == BackendKind::DUMB);
   CHECK((backendCandidates(BackendKind::HEADLESS, piped) == std::vector{BackendKind::HEADLESS}));
@@ -132,3 +132,20 @@ TEST(dumb_platform_comes_from_the_environment_variable) {
   else unsetenv("CELLUI_PLATFORM");
 }
 #endif
+
+TEST(the_terminal_request_means_the_terminal_there_is_and_that_may_be_a_dumb_one) {
+  BackendEnvironment dumb_term;
+  dumb_term.term = "dumb";
+  CHECK((backendCandidates(BackendKind::TERMINAL, dumb_term) == std::vector{BackendKind::DUMB}));
+  PlatformSelection chosen = selectPlatform(BackendKind::TERMINAL, dumb_term);
+  CHECK(chosen.kind == BackendKind::DUMB);
+  CHECK(chosen.rule == "the terminal cannot be addressed (TERM is dumb), so a line prompt");
+  BackendEnvironment hardcopy;
+  hardcopy.term_known = true;
+  hardcopy.term_hardcopy = true;
+  CHECK(selectPlatform(BackendKind::TERMINAL, hardcopy).kind == BackendKind::DUMB);
+  // A terminal that can be addressed stays the terminal, and `dumb` still asks for the line prompt on it.
+  CHECK(selectPlatform(BackendKind::TERMINAL, BackendEnvironment{}).kind == BackendKind::TERMINAL);
+  CHECK((backendCandidates(BackendKind::TERMINAL, BackendEnvironment{}) == std::vector{BackendKind::TERMINAL}));
+  CHECK(selectPlatform(BackendKind::DUMB, BackendEnvironment{}).kind == BackendKind::DUMB);
+}
