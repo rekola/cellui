@@ -211,6 +211,38 @@ text = deferred_prompt()
 check(text.find("later: done") != -1 and text.find("later: done") < text.rfind("> "), "output a command sets going comes before the prompt: %r" % text)
 check(text == "later\r\nok\r\nlater: done\r\n> ", "and the prompt comes once, after all of it: %r" % text)
 
+# An empty line runs nothing, so its prompt is not held back as a command's is.
+def prompt_delay(line):
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([PROBE, "--ui", "dumb"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="xterm"), close_fds=True)
+    os.close(slave)
+    got = b""
+    end = time.time() + 5
+    while b"> " not in got and time.time() < end:
+        if select.select([master], [], [], 0.05)[0]:
+            got += os.read(master, 4096)
+    mark = len(got)
+    sent = time.time()
+    os.write(master, line)
+    end = time.time() + 3
+    while time.time() < end:
+        if select.select([master], [], [], 0.005)[0]:
+            got += os.read(master, 4096)
+        if got[mark:].count(b"> ") >= 1 and got.endswith(b"> "):
+            break
+    elapsed = time.time() - sent
+    os.write(master, b"quit\n")
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    os.close(master)
+    return elapsed
+
+
+blank, command = prompt_delay(b"\n"), prompt_delay(b"silent\n")
+check(blank + 0.05 < command, "the prompt after an empty line is not delayed (%.3f s against %.3f s after a command)" % (blank, command))
+
 # Ctrl-D (end of input) on a tty quits cleanly.
 def ctrl_d():
     master, slave = pty.openpty()
