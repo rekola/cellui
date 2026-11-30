@@ -495,10 +495,12 @@ runs and glyphs laid out.
 - Sixel pictures are hidden while they scroll (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget
   knows): Sixel resends a whole picture on every move, which costs the encoder and the terminal as well as the
   link, so this is done whatever the link class. A single move (a step, a page jump) hides nothing. A second
-  move within `kSettleDelay` (250 ms) of the previous one starts a run, and then the pictures that moved, and
+  move within `kMaxMoveGap` (600 ms: a terminal slow at Sixel spaces its frames more than 250 ms apart) of
+  the previous one starts a run, and then the pictures that moved, and
   those that appear during the run, are left out of the frame with their cells unmarked. A picture that stays
   put (a chart beside the table) stays; a picture stretched over its cells (a blurred backdrop) is never hidden.
-  The run ends `kSettleDelay` after the last move: `nextDeadline()` and `pumpFrame()` send the kept frame, which
+  The run ends after the last move once the quiet time has passed, `kSettleDelay` (250 ms) or one and a half
+  times the gap between the last two moves if that is longer: `nextDeadline()` and `pumpFrame()` send the kept frame, which
   has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full register count
   whatever the link class: it is only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
