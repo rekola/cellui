@@ -126,6 +126,27 @@ std::string toAscii(std::string_view text) {
   return out;
 }
 
+std::string toPrintable(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size();) {
+    size_t start = i;
+    bool bad = static_cast<uint8_t>(text[i]) >= 0x80;
+    uint32_t c = decode(text, i);
+    if (c < 0x80) {
+      if (c == '\n') out += '\n';
+      else if (c == '\t') out += ' ';
+      else if (c >= 0x20 && c != 0x7F) out += static_cast<char>(c);
+      continue;
+    }
+    if (c >= 0x80 && c < 0xA0) continue;  // C1 controls
+    // A real character is copied as it came; a bad byte (decode() gives U+FFFD for it) becomes one.
+    if (c == 0xFFFD && bad && i - start == 1) out += "\xEF\xBF\xBD";
+    else out.append(text.substr(start, i - start));
+  }
+  return out;
+}
+
 std::vector<std::string> wrapPlain(std::string_view text, int width) {
   if (width < 1) width = 1;
   std::vector<std::string> lines;

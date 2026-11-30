@@ -113,7 +113,7 @@ its stderr, MIDI and Launchpad sources and a frame rate of its own.
 ## Platforms with no screen: dumb, headless, daemon
 
 One `Application::open()` for every platform. `dumb` and `headless` run on
-`NoScreenBackend` (`cellui/NoScreenBackend.h`, POSIX only so far): a `Backend`
+`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals and a thread reads the lines, compiled in CI but never run): a `Backend`
 with a 0 by 0 display that shows nothing and is never asked for a frame, so the
 root plane is 0 by 0 and a program's widgets have nothing to lay out on (its
 commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
@@ -131,10 +131,10 @@ end of stdin too.
   `hc`, or stdin or stdout is not a tty; else the terminal. `Application::platform()` says
   which and why (`info` prints it).
 - **headless**: no input channel, nothing on stdout; `print()` writes timestamped lines to
-  stderr. Stdin at its end changes nothing; the signals above end it.
+  stderr, UTF-8 kept (`toPrintable()`: only control characters go). Stdin at its end changes nothing; the signals above end it.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached
   (fork and setsid before anything else exists, so call `open()` first thing); the launcher
-  exits 0 once `run()` is about to wait, 1 if startup failed. Not on Windows.
+  exits 0 once `run()` is about to wait, 1 if startup failed. Not on Windows (no daemons there).
 - **dumb**: stdin stays in the terminal's cooked mode (no line editing of ours, so
   erase and kill work on any teleprinter and `stty olcuc` makes upper-case-only ones
   work); each line is a `BackendEvent::LINE` and goes to `LineShell`

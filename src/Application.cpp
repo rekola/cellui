@@ -5,9 +5,7 @@
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/PlainText.h>
 #include <cellui/Version.h>
-#ifndef _WIN32
 #include <cellui/NoScreenBackend.h>
-#endif
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
 #endif
@@ -92,14 +90,9 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
     }
     case BackendKind::DUMB:
     case BackendKind::HEADLESS: {
-#ifndef _WIN32
       auto backend = std::make_unique<NoScreenBackend>(kind == BackendKind::DUMB);
       light = false;
       return backend;
-#else
-      if (error) *error = "there is no dumb or headless platform on Windows yet";
-      return nullptr;
-#endif
     }
     case BackendKind::AUTO: break;
   }
@@ -259,7 +252,6 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
   installRootHandlers();
-#ifndef _WIN32
   if (kind_ == BackendKind::DUMB) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
     prompting_ = screenless.inputIsTerminal();
@@ -276,7 +268,6 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     shell_ = std::make_unique<LineShell>(shellHost(), std::move(context));
     console_ = std::make_unique<PlainConsole>(stdout, "> ");
   }
-#endif
 }
 
 // What the line prompt sees of the program's commands: commands(), then the command source's.
@@ -331,7 +322,14 @@ void Application::print(const std::string & text) {
 #endif
       char stamp[16];
       std::strftime(stamp, sizeof stamp, "%H:%M:%S", &parts);
-      for (const std::string & line : wrapPlain(toAscii(text), 1000)) std::fprintf(stderr, "[%s.%03d] %s\n", stamp, static_cast<int>(ms), line.c_str());
+      // A log keeps what was said, accents and all; only what could act as a control sequence goes.
+      std::string printable = toPrintable(text);
+      for (size_t start = 0; start <= printable.size();) {
+        size_t end = printable.find('\n', start);
+        if (end == std::string::npos) end = printable.size();
+        std::fprintf(stderr, "[%s.%03d] %.*s\n", stamp, static_cast<int>(ms), static_cast<int>(end - start), printable.c_str() + start);
+        start = end + 1;
+      }
       std::fflush(stderr);
       break;
     }

@@ -104,6 +104,7 @@ add_library(cellui STATIC
   src/BackendChoice.cpp
   src/Daemon.cpp
   src/LineShell.cpp
+  src/NoScreenBackend.cpp
   src/PlainConsole.cpp
   src/PlainText.cpp
   src/Terminfo.cpp
@@ -165,7 +166,7 @@ if(NOT CELLUI_REVISION)
 endif()
 set_source_files_properties(src/Version.cpp PROPERTIES COMPILE_DEFINITIONS "CELLUI_REVISION=\"${CELLUI_REVISION}\"")
 if(NOT WIN32)
-  target_sources(cellui PRIVATE src/NoScreenBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
+  target_sources(cellui PRIVATE src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui PUBLIC Threads::Threads)
 endif()

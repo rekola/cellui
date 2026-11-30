@@ -3,6 +3,7 @@
 
 #include <cellui/Application.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -30,7 +31,16 @@ int main(int argc, char ** argv) {
   a.commands().setDetail("echo", "echo TEXT - says TEXT back, which is all this command is for.");
   a.commands().define("status", "Quit with status 3", [&a] { a.quit(3); });
   if (std::getenv("PROBE_OVERRIDE_VERSION")) a.commands().define("version", "The program's own version", [&a] { a.print("probe's own version"); });
+  if (std::getenv("PROBE_STAY")) {
+    // Goes on running after the end of the input, for 1.5 seconds, to show that waiting for nothing costs nothing.
+    a.setQuitOnClose(false);
+    auto start = std::chrono::steady_clock::now();
+    a.setBeforeTurn([] { return 100; });
+    a.setAfterTurn([&a, start](bool) {
+      if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(1500)) a.quit(0);
+    });
+  }
   // Headless has nothing else to show it is up: its diagnostics go to stderr.
-  if (a.kind() == cellui::BackendKind::HEADLESS) a.print("started");
+  if (a.kind() == cellui::BackendKind::HEADLESS) a.print("started caf\xc3\xa9 \xe2\x82\xac" "5");
   return a.run();
 }

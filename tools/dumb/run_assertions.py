@@ -88,6 +88,15 @@ check(out == "hello, world\n" and code == 0, "a last line with no newline is sti
 code, out, err = run("version\n", env=env_with(TERM="dumb", PROBE_OVERRIDE_VERSION="1"))
 check(out == "probe's own version\n", "the program's command wins over a built-in: %r" % out)
 
+# The end of input, where the program stays: the loop waits and does not spin on a descriptor at its end.
+import resource
+before = resource.getrusage(resource.RUSAGE_CHILDREN)
+code, out, err = run("hello\n", env=env_with(TERM="dumb", PROBE_STAY="1"))
+after = resource.getrusage(resource.RUSAGE_CHILDREN)
+cpu = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
+check(code == 0 and out == "hello, world\n", "a program that stays after the end of input still runs to its own end: %r" % out)
+check(cpu < 0.5, "and waits without spinning (%.2f s of cpu in 1.5 s)" % cpu)
+
 # Output: ASCII, no escapes, no CR, wrapped.
 for width in (72, 40, 20):
     code, out, err = run("long\nunicode\nhelp\ninfo\n", env=env_with(TERM="dumb", COLUMNS=str(width)))
@@ -201,7 +210,7 @@ for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     out, err = proc.communicate()
     check(code == 0, "headless exits 0 on %s (got %r)" % (sig.name, code))
     check(out == b"", "headless writes nothing to stdout: %r" % out)
-    check(b"] started" in err, "headless diagnostics go to stderr, timestamped: %r" % err)
+    check(b"] started caf\xc3\xa9 \xe2\x82\xac5" in err, "headless diagnostics go to stderr, timestamped, and keep their UTF-8: %r" % err)
 
 # Headless takes no commands from a pipe.
 proc = subprocess.Popen([PROBE, "--ui", "headless"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_with(TERM="dumb"))

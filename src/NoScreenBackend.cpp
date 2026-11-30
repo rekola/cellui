@@ -3,7 +3,18 @@
 #include <atomic>
 #include <csignal>
 #include <cerrno>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <condition_variable>
+#include <deque>
+#include <iostream>
+#include <mutex>
+#include <thread>
+#else
 #include <unistd.h>
+#endif
 
 namespace cellui {
 
@@ -11,7 +22,18 @@ namespace {
 
 volatile std::sig_atomic_t g_shutdown = 0;
 Wakeup * g_wakeup = nullptr;
-std::atomic<bool> g_alive{false};
+
+#ifdef _WIN32
+
+// Ctrl-C, Ctrl-Break, the console closing, logoff and shutdown arrive on a thread of the system's own.
+BOOL WINAPI onConsoleControl(DWORD) {
+  g_shutdown = 1;
+  if (g_wakeup) g_wakeup->signal();
+  return TRUE;
+}
+
+#else
+
 struct sigaction g_previous[3];
 const int kSignals[3] = {SIGINT, SIGTERM, SIGHUP};
 
@@ -20,14 +42,86 @@ void onSignal(int) {
   if (g_wakeup) g_wakeup->signal();
 }
 
+#endif
+
 }  // namespace
+
+#ifdef _WIN32
+
+// What the reader thread and the backend share; the thread may outlive the backend (it waits in a read nothing can
+// cancel), so it is held by both and the wakeup is only touched under the lock.
+struct NoScreenBackend::Channel {
+  std::mutex mutex;
+  std::deque<std::string> lines;
+  bool eof = false;
+  Wakeup * wake = nullptr;
+};
+
+NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_channel_(command_channel), fd_(input_fd) {
+  display_.palette_colours = 1;  // no colour, no pictures, nothing smooth
+  input_is_tty_ = command_channel_ && _isatty(0) != 0;
+  g_shutdown = 0;
+  g_wakeup = &wake_;
+  SetConsoleCtrlHandler(onConsoleControl, TRUE);
+  if (command_channel_) {
+    channel_ = std::make_shared<Channel>();
+    channel_->wake = &wake_;
+    std::thread([channel = channel_] {
+      std::string line;
+      while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::lock_guard<std::mutex> lock(channel->mutex);
+        channel->lines.push_back(std::move(line));
+        line.clear();
+        if (channel->wake) channel->wake->signal();
+      }
+      std::lock_guard<std::mutex> lock(channel->mutex);
+      channel->eof = true;
+      if (channel->wake) channel->wake->signal();
+    }).detach();
+  }
+}
+
+NoScreenBackend::~NoScreenBackend() {
+  SetConsoleCtrlHandler(onConsoleControl, FALSE);
+  g_wakeup = nullptr;
+  if (channel_) {
+    std::lock_guard<std::mutex> lock(channel_->mutex);
+    channel_->wake = nullptr;
+  }
+}
+
+void NoScreenBackend::requestClose() {
+  g_shutdown = 1;
+  wake_.signal();
+}
+
+std::vector<BackendEvent> NoScreenBackend::poll() {
+  std::vector<BackendEvent> events;
+  wake_.drain();
+  if (g_shutdown) {
+    if (!closed_) events.push_back(BackendEvent::makeClose());
+    closed_ = true;
+    return events;
+  }
+  if (!channel_ || closed_) return events;
+  std::lock_guard<std::mutex> lock(channel_->mutex);
+  for (std::string & line : channel_->lines) events.push_back(BackendEvent::makeLine(std::move(line)));
+  channel_->lines.clear();
+  if (channel_->eof) {
+    events.push_back(BackendEvent::makeClose());
+    closed_ = true;
+  }
+  return events;
+}
+
+#else
 
 NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_channel_(command_channel), fd_(input_fd) {
   display_.palette_colours = 1;  // no colour, no pictures, nothing smooth
   input_is_tty_ = command_channel_ && isatty(fd_);
   g_shutdown = 0;
   g_wakeup = &wake_;
-  g_alive = true;
   struct sigaction action {};
   action.sa_handler = onSignal;
   sigemptyset(&action.sa_mask);
@@ -37,12 +131,21 @@ NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_c
 NoScreenBackend::~NoScreenBackend() {
   for (int i = 0; i < 3; i++) sigaction(kSignals[i], &g_previous[i], nullptr);
   g_wakeup = nullptr;
-  g_alive = false;
+  if (idle_write_fd_ >= 0) close(idle_write_fd_);
 }
 
 void NoScreenBackend::requestClose() {
   g_shutdown = 1;
   wake_.signal();
+}
+
+void NoScreenBackend::quiesceInput() {
+  int ends[2];
+  if (pipe(ends) != 0) return;
+  // The loop keeps polling the number it was given at the start: make it a pipe nothing is ever written to.
+  dup2(ends[0], fd_);
+  close(ends[0]);
+  idle_write_fd_ = ends[1];
 }
 
 std::vector<BackendEvent> NoScreenBackend::poll() {
@@ -64,6 +167,7 @@ std::vector<BackendEvent> NoScreenBackend::poll() {
     pending_.clear();
     events.push_back(BackendEvent::makeClose());
     closed_ = true;
+    quiesceInput();
     return events;
   }
   pending_.append(buffer, static_cast<size_t>(n));
@@ -76,5 +180,7 @@ std::vector<BackendEvent> NoScreenBackend::poll() {
   pending_.erase(0, start);
   return events;
 }
+
+#endif
 
 }  // namespace cellui
