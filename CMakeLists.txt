@@ -151,6 +151,7 @@ add_library(cellui STATIC
   src/term/FramePacer.cpp
   src/term/Deflate.cpp
   src/term/ImageEncoder.cpp
+  src/term/PictureSettle.cpp
   src/ImageScale.cpp
   src/term/KittyImages.cpp
   src/term/InputParser.cpp
@@ -356,6 +357,7 @@ add_executable(cellui_tests
   tests/DeflateTests.cpp
   tests/LinkStatusTests.cpp
   tests/ImageEncoderTests.cpp
+  tests/PictureSettleTests.cpp
   tests/GalleryTests.cpp
   tests/HeatmapChartTests.cpp
   tests/InfoDialogTests.cpp

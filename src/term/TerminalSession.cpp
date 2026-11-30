@@ -467,6 +467,9 @@ std::optional<TerminalSession::TimePoint> TerminalSession::nextDeadline() const 
   // frame; the clock is still wanted for a stall.
   if (pacing_) {
     if (auto t = pacer_.deadline(out_.empty())) deadline = deadline ? std::min(*deadline, *t) : *t;
+    if (settle_held_) {
+      if (auto t = settle_.deadline()) deadline = deadline ? std::min(*deadline, *t) : *t;
+    }
   }
   return deadline;
 }
@@ -613,6 +616,12 @@ void TerminalSession::pumpFrame() {
   updateLink(now);
   pacer_.tick(now);
   late_replies_ += pacer_.takeLateReplies();
+  // The pictures hidden while they moved are due back: the frame they were hidden from is sent again.
+  if (settle_held_ && settle_.due(now) && !held_) {
+    held_ = std::move(settle_held_);
+    settle_held_.reset();
+    pacer_.requestFrame();
+  }
   if (!out_.empty() || !pacer_.mayStart(now)) return;
   pacer_.onFrameStart(now);
   in_frame_ = true;
@@ -681,19 +690,35 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   const std::vector<ImagePlacement> & images = any_hdr ? flat : raw_images;
   // What the link is worth decides how many colours a picture keeps.
   images_.setPictureQuality(pictureQualityFor(link_.status().cls));
+  // Sixel pictures that are moving are left out until they have settled.
+  CellBuffer settled_frame{0, 0};
+  std::vector<ImagePlacement> settled_images;
+  // Sixel is redrawn whole on every move, which costs the terminal and our encoder as well as the link, so
+  // pictures are hidden while they scroll whatever the link class says.
+  const bool hide = pacing_ && caps_.pixels == PixelProtocol::SIXEL && settle_.update(images, std::chrono::steady_clock::now());
+  if (hide) {
+    settled_frame = frame;
+    settled_images = images;
+    settle_.hide(settled_frame, settled_images);
+    settle_held_ = Held{frame, cursor, raw_images, layers, borders};
+  } else {
+    settle_held_.reset();
+  }
+  const CellBuffer & base = hide ? settled_frame : frame;
+  const std::vector<ImagePlacement> & drawn = hide ? settled_images : images;
   std::string body;
   // A backdrop is made of what the terminal can show; the frame and its
   // pictures are copied only then.
   if (!layers.empty() || backdrops_.holdsState()) {
-    CellBuffer shown = frame;
-    std::vector<ImagePlacement> placements = images;
+    CellBuffer shown = base;
+    std::vector<ImagePlacement> placements = drawn;
     backdrops_.setMode(backdropModeFor(link_.status().cls, caps_.display.pictures && caps_.display.cell_px_height > 0));
     backdrops_.apply(shown, placements, layers, caps_.display);
     std::string pixels = images_.encode(shown, placements, encoder_.willClear(shown), borders);
     body = encoder_.encode(shown, cursor, pixels);
   } else {
-    std::string pixels = images_.encode(frame, images, encoder_.willClear(frame), borders);
-    body = encoder_.encode(frame, cursor, pixels);
+    std::string pixels = images_.encode(base, drawn, encoder_.willClear(base), borders);
+    body = encoder_.encode(base, cursor, pixels);
   }
   if (body.empty()) return;  // nothing changed: no bytes, no frame
   if (link_log_) {

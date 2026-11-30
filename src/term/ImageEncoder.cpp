@@ -1590,6 +1590,10 @@ std::string ImageEncoder::sixel(const CellBuffer & frame, const ImagePlacement &
   };
   const BlurSwitches & blur = blurSwitches();
   const bool palette_mix = p.image->stretched() && quality_ == PictureQuality::FULL;
+  // An icon is drawn once it has settled, not while it moves, so it need not be quick: it keeps the colours
+  // it has, whatever the link.
+  const bool icon = p.shared.valid() && std::string_view(p.shared.kind).substr(0, 4) == "icon" && !p.image->stretched();
+  const bool dithered = quality_ == PictureQuality::FULL || p.image->stretched() || icon;
   auto piece = [&](Piece & into, const SixelPalette & palette, int x, int y, int w, int h, int row, int col) {
     std::vector<bool> keep(static_cast<size_t>(w) * static_cast<size_t>(h), true);
     std::string place = cup(row, col);
@@ -1598,7 +1602,7 @@ std::string ImageEncoder::sixel(const CellBuffer & frame, const ImagePlacement &
     Dither dither;
     // Dithering is noise to a chart and costs bytes: below full quality only a stretched picture (a blurred
     // backdrop, a gradient) is dithered, as it would band.
-    dither.method = quality_ == PictureQuality::FULL || p.image->stretched() ? profile_.dither : Dither::Method::NEAREST;
+    dither.method = dithered ? profile_.dither : Dither::Method::NEAREST;
     dither.origin_x = p.col * cw + x;
     dither.origin_y = p.row * ch + y;
     dither.mix = palette_mix;
@@ -1638,9 +1642,10 @@ std::string ImageEncoder::sixel(const CellBuffer & frame, const ImagePlacement &
     // One palette for the rectangle, so the pieces sent are drawn in the colours of the pieces not sent.
     std::vector<bool> all(static_cast<size_t>(w) * static_cast<size_t>(h), true);
     int registers = pictureColours(quality_) > 0 ? std::min(profile_.sixel_registers, pictureColours(quality_)) : profile_.sixel_registers;
+    if (icon) registers = std::clamp(profile_.sixel_registers_total, profile_.sixel_registers, 256);
     // The same dither as the pieces', for the rectangle's own origin.
     Dither palette_dither;
-    palette_dither.method = quality_ == PictureQuality::FULL || p.image->stretched() ? profile_.dither : Dither::Method::NEAREST;
+    palette_dither.method = dithered ? profile_.dither : Dither::Method::NEAREST;
     palette_dither.origin_x = p.col * cw + x;
     palette_dither.origin_y = p.row * ch + y;
     palette_dither.gradient = p.image->stretched();

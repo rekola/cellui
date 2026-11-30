@@ -13,6 +13,7 @@
 #include <cellui/term/ImageEncoder.h>
 #include <cellui/term/InputParser.h>
 #include <cellui/term/OutputQueue.h>
+#include <cellui/term/PictureSettle.h>
 
 #include <array>
 #include <chrono>
@@ -224,6 +225,10 @@ class TerminalSession : public Backend {
     std::vector<CellBorder> borders;
   };
   std::optional<Held> held_;
+  // Sixel pictures are hidden while they move (see PictureSettle); the frame they were hidden from is kept
+  // to be shown again when they are due back.
+  PictureSettle settle_;
+  std::optional<Held> settle_held_;
   // SYNTH_LINK_STATS=<file>: a line a second of what the link carried (see logLinkStats()).
   FILE * link_log_ = nullptr;
   std::chrono::steady_clock::time_point link_log_last_{};
