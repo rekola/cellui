@@ -47,3 +47,11 @@ TEST(plain_text_width_is_columns_then_terminfo_then_a_teletype) {
   if (saved_term) setenv("TERM", term.c_str(), 1);
 }
 #endif
+
+TEST(printable_text_keeps_utf8_and_drops_what_could_act_as_a_control_sequence) {
+  CHECK(toPrintable("caf\xc3\xa9 \xe2\x82\xac" "5 \xe2\x80\x9cq\xe2\x80\x9d") == "caf\xc3\xa9 \xe2\x82\xac" "5 \xe2\x80\x9cq\xe2\x80\x9d");
+  CHECK(toPrintable("a\x1b[31mb\r\nc\td") == "a[31mb\nc d");
+  CHECK(toPrintable("\xc2\x9b" "31m") == "31m");  // a C1 control
+  CHECK(toPrintable("bad \xff bytes") == "bad \xef\xbf\xbd bytes");
+  CHECK(toPrintable("\xf0\x9f\x98\x80") == "\xf0\x9f\x98\x80");  // an emoji is text too
+}

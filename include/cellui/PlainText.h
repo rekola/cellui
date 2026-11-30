@@ -19,6 +19,12 @@ constexpr int kTeletypeWidth = 72;
 // is dropped with them.
 std::string toAscii(std::string_view text);
 
+// `text` as it can be written to a log: valid UTF-8 kept as it is, control
+// characters other than the newline dropped (so no escape sequence or carriage
+// return survives), a tab a space, a byte that is not UTF-8 a replacement
+// character.
+std::string toPrintable(std::string_view text);
+
 // `text` (already ASCII) as lines of at most `width` characters: broken at
 // spaces, a word longer than a line broken where the line ends. Newlines in
 // the text stay line breaks, an empty line stays one. A leading indent of a
