@@ -56,13 +56,33 @@ TEST(continuous_moves_hide_until_they_settle) {
   CHECK(hidden(settle, {placed(1, 2, 0)}));
   CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(300)));
   CHECK(!settle.due(kT0 + ms(300)));
-  // A further move starts the delay again.
+  // A further move starts the delay again (the gap between the last two moves was 250 ms: 375 ms to settle).
   CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(350)));
-  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(550)));
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(650)));
   CHECK(settle.deadline().has_value());
-  CHECK(settle.due(kT0 + ms(600)));
-  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(600)));
+  CHECK(!settle.due(kT0 + ms(700)));
+  CHECK(settle.due(kT0 + ms(730)));
+  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(730)));
   CHECK(!settle.deadline().has_value());
+}
+
+TEST(a_slow_terminal_scrolls_continuously_too) {
+  // Frames 400 ms apart, as a terminal slow at Sixel gives: the second move hides, and the pictures do not come
+  // back between two frames of the scroll but 1.5 gaps after the last.
+  PictureSettle settle;
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(100)));
+  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(500)));
+  CHECK(hidden(settle, {placed(1, 2, 0)}));
+  CHECK(!settle.due(kT0 + ms(900)));
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(900)));
+  CHECK(!settle.due(kT0 + ms(1400)));
+  CHECK(settle.due(kT0 + ms(1500)));
+  // Moves further apart than kMaxMoveGap are single steps.
+  PictureSettle slow;
+  CHECK(!slow.update({placed(1, 0, 0)}, kT0));
+  CHECK(!slow.update({placed(1, 1, 0)}, kT0 + ms(100)));
+  CHECK(!slow.update({placed(1, 2, 0)}, kT0 + ms(800)));
 }
 
 TEST(a_picture_that_stays_put_stays_visible) {

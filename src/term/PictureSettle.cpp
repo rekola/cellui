@@ -20,9 +20,13 @@ bool PictureSettle::update(const std::vector<ImagePlacement> & images, TimePoint
   where_ = std::move(next);
   if (!moved.empty()) {
     // A second move soon after the first is continuous scrolling; one alone is drawn as it is.
-    if (last_move_ != TimePoint{} && now < last_move_ + kSettleDelay) running_ = true;
+    const auto gap = last_move_ == TimePoint{} ? std::chrono::milliseconds::max() : std::chrono::duration_cast<std::chrono::milliseconds>(now - last_move_);
+    if (gap < kMaxMoveGap) {
+      running_ = true;
+      gap_ = gap;
+    }
     last_move_ = now;
-  } else if (running_ && now >= last_move_ + kSettleDelay) {
+  } else if (running_ && now >= last_move_ + quiet()) {
     running_ = false;
     hidden_.clear();
   }
@@ -55,7 +59,7 @@ void PictureSettle::hide(CellBuffer & frame, std::vector<ImagePlacement> & image
 
 std::optional<PictureSettle::TimePoint> PictureSettle::deadline() const {
   if (!running_) return std::nullopt;
-  return last_move_ + kSettleDelay;
+  return last_move_ + quiet();
 }
 
 }  // namespace cellui::term
