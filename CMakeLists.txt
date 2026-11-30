@@ -102,6 +102,12 @@ endif()
 add_library(cellui STATIC
   src/Application.cpp
   src/BackendChoice.cpp
+  src/Daemon.cpp
+  src/LineShell.cpp
+  src/PlainConsole.cpp
+  src/PlainText.cpp
+  src/Terminfo.cpp
+  src/Version.cpp
   src/BufferPlane.cpp
   src/CellBuffer.cpp
   src/BlendMode.cpp
@@ -150,8 +156,15 @@ add_library(cellui STATIC
   src/term/InputParser.cpp
   src/term/TermEvent.cpp
   src/TestBackend.cpp)
+# The revision `version` says the toolkit was built from.
+execute_process(COMMAND git -C ${CMAKE_CURRENT_SOURCE_DIR} rev-parse --short HEAD
+  OUTPUT_VARIABLE CELLUI_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT CELLUI_REVISION)
+  set(CELLUI_REVISION "unknown")
+endif()
+set_source_files_properties(src/Version.cpp PROPERTIES COMPILE_DEFINITIONS "CELLUI_REVISION=\"${CELLUI_REVISION}\"")
 if(NOT WIN32)
-  target_sources(cellui PRIVATE src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
+  target_sources(cellui PRIVATE src/NoScreenBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui PUBLIC Threads::Threads)
 endif()
@@ -292,11 +305,17 @@ if(NOT WIN32)
   # Times the picture encoder and hashes its bytes, so a speed-up can be shown to leave them alone.
   add_executable(cellui_sixel_bench tools/sixel_bench.cpp)
   target_link_libraries(cellui_sixel_bench PRIVATE cellui)
+  # Driven by tools/dumb/run_assertions.py: the dumb and headless platforms through pipes, a pty and signals.
+  add_executable(cellui_dumb_probe tools/dumb_probe.cpp)
+  target_link_libraries(cellui_dumb_probe PRIVATE cellui)
   # The frame pacer against shaped ptys (bandwidth, latency, a silent terminal).
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(NAME cellui_pacing_harness
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/pacing/run_assertions.py $<TARGET_FILE:cellui_pacing_probe>)
+    add_test(NAME cellui_dumb_platform
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
+    set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
     # Timing-based: parallel load on a busy machine would fail its checks.
     set_tests_properties(cellui_pacing_harness PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE)
     # tools/e2e/ptyscreen.py, the pty screen reader applications' end-to-end
@@ -312,6 +331,9 @@ endif()
 add_executable(cellui_tests
   tests/test_main.cpp
   tests/BackendChoiceTests.cpp
+  tests/LineShellTests.cpp
+  tests/PlainTextTests.cpp
+  tests/TerminfoTests.cpp
   tests/BufferPlaneTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp

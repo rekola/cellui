@@ -1,7 +1,13 @@
 #include <cellui/Application.h>
 
 #include <cellui/BackendChoice.h>
+#include <cellui/Daemon.h>
 #include <cellui/KeyStrokeNames.h>
+#include <cellui/PlainText.h>
+#include <cellui/Version.h>
+#ifndef _WIN32
+#include <cellui/NoScreenBackend.h>
+#endif
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
 #endif
@@ -13,7 +19,10 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string_view>
 
 namespace cellui {
@@ -81,6 +90,17 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
       return nullptr;
 #endif
     }
+    case BackendKind::DUMB:
+    case BackendKind::HEADLESS: {
+#ifndef _WIN32
+      auto backend = std::make_unique<NoScreenBackend>(kind == BackendKind::DUMB);
+      light = false;
+      return backend;
+#else
+      if (error) *error = "there is no dumb or headless platform on Windows yet";
+      return nullptr;
+#endif
+    }
     case BackendKind::AUTO: break;
   }
   if (error) *error = "no backend";
@@ -102,13 +122,31 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (arg == "--ui") {
       is_ui = true;
       if (i + 1 >= argc) {
-        if (error) *error = "--ui needs a backend: auto, terminal or window";
+        if (error) *error = "--ui needs a platform: auto, terminal, window, dumb or headless";
         return nullptr;
       }
       name = argv[++i];
     } else if (arg.substr(0, 5) == "--ui=") {
       is_ui = true;
       name = arg.substr(5);
+    }
+    if (arg == "--daemon") {
+      options.daemon = true;
+      continue;
+    }
+    if (!is_ui && (arg == "--log-file" || arg == "--pid-file" || arg.substr(0, 11) == "--log-file=" || arg.substr(0, 11) == "--pid-file=")) {
+      bool log = arg.substr(0, 10) == "--log-file";
+      std::string value;
+      if (arg.size() > 10 && arg[10] == '=') {
+        value = std::string(arg.substr(11));
+      } else if (i + 1 < argc) {
+        value = argv[++i];
+      } else {
+        if (error) *error = std::string(arg) + " needs a file name";
+        return nullptr;
+      }
+      (log ? options.log_file : options.pid_file) = value;
+      continue;
     }
     if (!is_ui && (arg == "--theme" || arg.substr(0, 8) == "--theme=")) {
       if (arg == "--theme") {
@@ -132,7 +170,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal or window";
+      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, dumb or headless";
       return nullptr;
     }
   }
@@ -142,12 +180,43 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
 }
 
 std::unique_ptr<Application> Application::open(ApplicationOptions options, std::string * error) {
+  // An explicit request always wins: the program's, then CELLUI_PLATFORM; --daemon is a request for headless.
+  BackendKind requested = options.ui;
+  std::string source = "requested by --ui";
+  if (requested == BackendKind::AUTO) {
+    bool understood = true;
+    requested = platformFromEnvironment(&understood);
+    if (!understood) {
+      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, dumb or headless";
+      return nullptr;
+    }
+    source = "requested by CELLUI_PLATFORM";
+  }
+  if (options.daemon) {
+    if (requested != BackendKind::AUTO && requested != BackendKind::HEADLESS) {
+      if (error) *error = "--daemon runs headless; it cannot be combined with --ui " + std::string(backendName(requested));
+      return nullptr;
+    }
+    requested = BackendKind::HEADLESS;
+    source = "requested by --daemon";
+  }
+  if ((!options.log_file.empty() || !options.pid_file.empty()) && !options.daemon) {
+    if (error) *error = "--log-file and --pid-file need --daemon";
+    return nullptr;
+  }
+  BackendEnvironment environment = probeBackendEnvironment();
+  std::vector<BackendKind> candidates = backendCandidates(requested, environment);
+  // Detached before any thread or descriptor of the program exists; the launching process waits for run() to say it is up.
+  if (options.daemon && !daemonize(options.log_file, options.pid_file, error)) return nullptr;
   std::string failure;
-  for (BackendKind kind : backendCandidates(options.ui, probeBackendEnvironment())) {
+  for (BackendKind kind : candidates) {
     std::string why;
     bool light = false;
     if (auto backend = openOne(kind, options, light, &why)) {
-      return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), kind, light));
+      std::string rule = source;
+      if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
+      if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
+      return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {kind, rule}, light));
     }
     failure += (failure.empty() ? "" : "; ") + std::string(backendName(kind)) + ": " + why;
   }
@@ -156,21 +225,24 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
 }
 
 std::unique_ptr<Application> Application::adopt(std::unique_ptr<Backend> backend, ApplicationOptions options) {
-  return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), BackendKind::TERMINAL, false));
+  return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {BackendKind::TERMINAL, "adopted"}, false));
 }
 
-Application::Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, BackendKind kind, bool light)
+Application::Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light)
     : backend_(std::move(backend)),
       arguments_(std::move(arguments)),
       own_theme_(!options.styles),
       styles_(options.styles ? std::move(options.styles) : std::make_unique<StyleProvider>()),
-      kind_(kind),
+      kind_(platform.kind),
+      rule_(std::move(platform.rule)),
       light_(light),
       buffer_(backend_->rows(), backend_->cols()),
       root_plane_(buffer_, *styles_, std::move(options.app_context)),
       charts_(std::make_unique<DisplayCharts>()),
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
-      keymap_override_(options.keymap) {
+      keymap_override_(options.keymap),
+      app_name_(options.title),
+      app_version_(options.version) {
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
@@ -186,6 +258,94 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
   installRootHandlers();
+#ifndef _WIN32
+  if (kind_ == BackendKind::DUMB) {
+    auto & screenless = static_cast<NoScreenBackend &>(*backend_);
+    prompting_ = screenless.inputIsTerminal();
+    OutputWidth width = outputWidth();
+    output_width_ = width.columns;
+    LineShell::Context context;
+    context.app_name = app_name_;
+    context.app_version = app_version_;
+    context.platform = backendName(kind_);
+    if (const char * term = std::getenv("TERM")) context.term = term;
+    context.width = width.columns;
+    context.width_source = width.source;
+    context.rule = rule_;
+    shell_ = std::make_unique<LineShell>(shellHost(), std::move(context));
+    console_ = std::make_unique<PlainConsole>(stdout, "> ");
+  }
+#endif
+}
+
+// What the line prompt sees of the program's commands: commands(), then the command source's.
+LineShell::Host Application::shellHost() {
+  LineShell::Host host;
+  host.names = [this] {
+    std::vector<std::string> names = commands_.names();
+    if (command_source_.names) {
+      for (std::string & name : command_source_.names()) {
+        if (!commands_.has(name)) names.push_back(std::move(name));
+      }
+    }
+    // The palette has no screen to open on.
+    names.erase(std::remove(names.begin(), names.end(), "command-palette"), names.end());
+    return names;
+  };
+  host.description = [this](const std::string & name) {
+    std::string text = commands_.description(name);
+    if (text.empty() && command_source_.description) text = command_source_.description(name);
+    return text;
+  };
+  host.detail = [this](const std::string & name) { return commands_.detail(name); };
+  host.accepts_args = [this](const std::string & name) { return commands_.acceptsArgs(name); };
+  host.execute = [this](const std::string & name, const std::string & args, const LineShell::Say & say) {
+    const LineShell::Say * outer = say_;
+    say_ = &say;
+    bool ran = commands_.has(name) ? commands_.execute(name, args) : command_source_.execute && command_source_.execute(name);
+    say_ = outer;
+    return ran;
+  };
+  return host;
+}
+
+void Application::print(const std::string & text) {
+  if (say_) {
+    (*say_)(text);
+    return;
+  }
+  switch (kind_) {
+    case BackendKind::DUMB:
+      for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
+      break;
+    case BackendKind::HEADLESS: {
+      auto now = std::chrono::system_clock::now();
+      auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+      std::time_t t = std::chrono::system_clock::to_time_t(now);
+      std::tm parts{};
+#ifdef _WIN32
+      localtime_s(&parts, &t);
+#else
+      localtime_r(&t, &parts);
+#endif
+      char stamp[16];
+      std::strftime(stamp, sizeof stamp, "%H:%M:%S", &parts);
+      for (const std::string & line : wrapPlain(toAscii(text), 1000)) std::fprintf(stderr, "[%s.%03d] %s\n", stamp, static_cast<int>(ms), line.c_str());
+      std::fflush(stderr);
+      break;
+    }
+    default: message.emit(text); break;
+  }
+}
+
+void Application::runLine(const std::string & line) {
+  console_->lineTaken();
+  bool keep_going = shell_->run(line, [this](const std::string & out) { console_->writeLine(out); });
+  if (!keep_going) {
+    quit(0);
+    return;
+  }
+  if (prompting_) console_->showPrompt();
 }
 
 // On the root of the widget tree: the palette ahead of everything while it is
@@ -429,6 +589,9 @@ void Application::handle(const BackendEvent & event) {
         dispatcher_->paste(Paste{ std::move(line) });
       }
       break;
+    case BackendEvent::Type::LINE:
+      if (shell_ && !quitting_) runLine(event.text);
+      break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
       focus_changed.emit(event.focused);
@@ -522,6 +685,13 @@ int Application::run() {
   });
   backend_->requestFrame();
   exit_status_ = 0;
+  quitting_ = false;
+  // A daemon is up once it is about to wait for its first event.
+  daemonStarted();
+  if (shell_ && prompting_) {
+    print(app_version_.empty() ? app_name_ + ": help lists the commands" : app_name_ + " " + app_version_ + ": help lists the commands");
+    console_->showPrompt();
+  }
   loop.run();
   loop.setBefore(nullptr);
   loop.setAfter(nullptr);
@@ -540,6 +710,7 @@ void Application::echoEscape() {
 
 void Application::quit(int status) {
   exit_status_ = status;
+  quitting_ = true;
   backend_->eventLoop().quit();
 }
 

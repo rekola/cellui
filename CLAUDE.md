@@ -110,6 +110,49 @@ adds its sources to `backend().eventLoop()` before `run()` and sets
 says whether the frame is shown); synth's `InteractiveUI` runs this way, with
 its stderr, MIDI and Launchpad sources and a frame rate of its own.
 
+## Platforms with no screen: dumb, headless, daemon
+
+One `Application::open()` for every platform. `dumb` and `headless` run on
+`NoScreenBackend` (`cellui/NoScreenBackend.h`, POSIX only so far): a `Backend`
+with a 0 by 0 display that shows nothing and is never asked for a frame, so the
+root plane is 0 by 0 and a program's widgets have nothing to lay out on (its
+commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
+end of the program (`run()` returns 0, cleanly), and with a command channel the
+end of stdin too.
+
+- **Selection** (`selectPlatform()`, `dumbRule()`): an explicit request always
+  wins: `--ui` (or `ApplicationOptions::ui`), then `CELLUI_PLATFORM`, same names; `--daemon`
+  is a request for headless. Otherwise a window where built with a display
+  (a program started from a desktop launcher has no tty and stays a window),
+  else dumb when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
+  curses; an entry that is not found says nothing against the terminal) lacks `cup` or says
+  `hc`, or stdin or stdout is not a tty; else the terminal. `Application::platform()` says
+  which and why (`info` prints it).
+- **headless**: no input channel, nothing on stdout; `print()` writes timestamped lines to
+  stderr. Stdin at its end changes nothing; the signals above end it.
+- **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached
+  (fork and setsid before anything else exists, so call `open()` first thing); the launcher
+  exits 0 once `run()` is about to wait, 1 if startup failed. Not on Windows.
+- **dumb**: stdin stays in the terminal's cooked mode (no line editing of ours, so
+  erase and kill work on any teleprinter and `stty olcuc` makes upper-case-only ones
+  work); each line is a `BackendEvent::LINE` and goes to `LineShell`
+  (`cellui/LineShell.h`: pure, a line in and plain text out, so a socket could feed it
+  later). A line is a command name (any unambiguous prefix, case ignored) and the rest as
+  its arguments, which only `CommandRegistry::defineWithArgs()` commands take
+  (`setDetail()` is the longer text of `help NAME`). The shell has `help`, `quit`, `version`,
+  `info`; a program's command of the same name wins. EOF and Ctrl-C end it (there is no
+  cancellation to hand Ctrl-C to; a running command ends first). The prompt and a greeting
+  show only when stdin is a tty; a pipe gets none.
+- **Output** is `PlainConsole` fed by `Application::print()` (which is also how a command
+  says something with a screen: the echo line, `message`): `toAscii()` (no ESC, CR or
+  other control, accents and typographic and box characters replaced), `wrapPlain()` to
+  `outputWidth()` (`COLUMNS`, else terminfo `columns`, else 72), complete lines ended by
+  a bare newline, a notification never in the middle of the prompt's line. A command that said nothing says
+  `ok`.
+- Tests: `tools/dumb_probe.cpp` and `tools/dumb/run_assertions.py` (ctest
+  `cellui_dumb_platform`: pipes, a pty, signals, a daemon); unit tests in
+  `LineShellTests`, `PlainTextTests`, `TerminfoTests`, `BackendChoiceTests`.
+
 ## Events and input dispatch
 
 - `EventTypes.h`: an event is any struct; widgets form a tree via
@@ -371,10 +414,11 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 `Win32EventLoop` waits on the message queue and handles (no descriptors:
 `inputFd()`/`wakeFd()` are -1, `inputHandle()`/`wakeHandle()` are events).
 
-`--ui auto|terminal|window|headless`: `auto` tries the window when built with
-GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the
-terminal; a named backend that cannot start is an error; the choice is made
-once (`cellui/BackendChoice.h`). `CELLUI_WINDOW_STATS=<file>` appends a line at
+`--ui auto|terminal|window|dumb|headless`: `auto` tries the window when built with
+GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
+platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
+start is an error; the choice is made once (`cellui/BackendChoice.h`).
+`CELLUI_WINDOW_STATS=<file>` appends a line at
 exit (`Window` closing): frames, late ticks, the snapshot's time, the whole paint's (`FrameStats::paint_ms_*`, from the frame clock's
 before-paint to after-paint: the snapshot and GSK's rendering of it, the part a slow GPU or renderer shows in) and the counts of text
 runs and glyphs laid out.

@@ -11,6 +11,8 @@ TEST(backend_names_parse_and_nothing_else_does) {
   CHECK(parseBackendKind("auto", kind) && kind == BackendKind::AUTO);
   CHECK(parseBackendKind("terminal", kind) && kind == BackendKind::TERMINAL);
   CHECK(parseBackendKind("window", kind) && kind == BackendKind::WINDOW);
+  CHECK(parseBackendKind("dumb", kind) && kind == BackendKind::DUMB);
+  CHECK(parseBackendKind("headless", kind) && kind == BackendKind::HEADLESS);
   kind = BackendKind::WINDOW;
   CHECK(!parseBackendKind("raster", kind) && kind == BackendKind::WINDOW);
   CHECK(!parseBackendKind("gtk", kind) && kind == BackendKind::WINDOW);
@@ -54,5 +56,79 @@ TEST(backend_probe_sees_a_display_from_the_environment) {
   else unsetenv("WAYLAND_DISPLAY");
   if (x11) setenv("DISPLAY", saved_x11.c_str(), 1);
   else unsetenv("DISPLAY");
+}
+#endif
+
+namespace {
+
+BackendEnvironment terminalEnvironment() { return BackendEnvironment{}; }
+
+}  // namespace
+
+TEST(dumb_rules_say_when_the_terminal_cannot_be_addressed) {
+  CHECK(dumbRule(terminalEnvironment()).empty());
+  BackendEnvironment e = terminalEnvironment();
+  e.term_set = false;
+  e.term = "";
+  CHECK(dumbRule(e) == "TERM is unset or empty");
+  e = terminalEnvironment();
+  e.term = "dumb";
+  CHECK(dumbRule(e) == "TERM is dumb");
+  e = terminalEnvironment();
+  e.term_known = true;
+  e.term_has_cup = false;
+  CHECK(dumbRule(e) == "terminfo for TERM has no cursor addressing (cup)");
+  e = terminalEnvironment();
+  e.term_known = true;
+  e.term_hardcopy = true;
+  CHECK(dumbRule(e) == "terminfo for TERM is hardcopy (hc)");
+  e = terminalEnvironment();
+  e.stdin_tty = false;
+  CHECK(dumbRule(e) == "stdin is not a tty");
+  e = terminalEnvironment();
+  e.stdout_tty = false;
+  CHECK(dumbRule(e) == "stdout is not a tty");
+  // A terminal whose entry is not found is taken at its word: nothing is known against it.
+  e = terminalEnvironment();
+  e.term = "some-unknown-term";
+  CHECK(dumbRule(e).empty());
+}
+
+TEST(dumb_is_chosen_where_the_terminal_cannot_be_addressed_and_never_over_an_explicit_request) {
+  BackendEnvironment piped;
+  piped.stdin_tty = false;
+  piped.window_built = false;
+  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::DUMB}));
+  PlatformSelection chosen = selectPlatform(BackendKind::AUTO, piped);
+  CHECK(chosen.kind == BackendKind::DUMB && chosen.rule == "stdin is not a tty");
+  // Explicit requests stand, whatever the machine looks like.
+  CHECK(selectPlatform(BackendKind::TERMINAL, piped).kind == BackendKind::TERMINAL);
+  CHECK(selectPlatform(BackendKind::HEADLESS, terminalEnvironment()).kind == BackendKind::HEADLESS);
+  CHECK(selectPlatform(BackendKind::DUMB, terminalEnvironment()).kind == BackendKind::DUMB);
+  CHECK((backendCandidates(BackendKind::HEADLESS, piped) == std::vector{BackendKind::HEADLESS}));
+  // A window with a display stays a window although the program has no tty (a desktop launcher).
+  piped.window_built = true;
+  piped.display = true;
+  CHECK(selectPlatform(BackendKind::AUTO, piped).kind == BackendKind::WINDOW);
+  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::WINDOW, BackendKind::DUMB}));
+  // An ordinary terminal is a terminal.
+  CHECK(selectPlatform(BackendKind::AUTO, terminalEnvironment()).kind == BackendKind::TERMINAL);
+}
+
+#ifndef _WIN32
+TEST(dumb_platform_comes_from_the_environment_variable) {
+  const char * saved = std::getenv("CELLUI_PLATFORM");
+  std::string was = saved ? saved : "";
+  bool understood = false;
+  unsetenv("CELLUI_PLATFORM");
+  CHECK(platformFromEnvironment(&understood) == BackendKind::AUTO && understood);
+  setenv("CELLUI_PLATFORM", "dumb", 1);
+  CHECK(platformFromEnvironment(&understood) == BackendKind::DUMB && understood);
+  setenv("CELLUI_PLATFORM", "headless", 1);
+  CHECK(platformFromEnvironment(&understood) == BackendKind::HEADLESS && understood);
+  setenv("CELLUI_PLATFORM", "teletype", 1);
+  CHECK(platformFromEnvironment(&understood) == BackendKind::AUTO && !understood);
+  if (saved) setenv("CELLUI_PLATFORM", was.c_str(), 1);
+  else unsetenv("CELLUI_PLATFORM");
 }
 #endif

@@ -1,0 +1,36 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cellui {
+
+// Text for paper and for terminals with no cursor: ASCII, no escape
+// sequences, no carriage returns, lines no longer than a width.
+
+// The width of a Teletype Model 33.
+constexpr int kTeletypeWidth = 72;
+
+// `text` in ASCII only: common typographic characters become their plain
+// equivalents (quotes, dashes, box drawing, arrows, ...), letters with accents
+// lose them, anything else becomes '?'. Control characters other than the
+// newline are dropped, so no escape sequence survives, and a carriage return
+// is dropped with them.
+std::string toAscii(std::string_view text);
+
+// `text` (already ASCII) as lines of at most `width` characters: broken at
+// spaces, a word longer than a line broken where the line ends. Newlines in
+// the text stay line breaks, an empty line stays one. A leading indent of a
+// line is kept on the lines it wraps to.
+std::vector<std::string> wrapPlain(std::string_view text, int width);
+
+// The width of the output: COLUMNS if it is a positive number, else the
+// terminfo `columns` of TERM, else kTeletypeWidth. `rule` says which.
+struct OutputWidth {
+  int columns = kTeletypeWidth;
+  std::string source = "default";
+};
+OutputWidth outputWidth();
+
+}  // namespace cellui
