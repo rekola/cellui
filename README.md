@@ -114,6 +114,46 @@ The page is drawn by `Gallery` through `Plane` only, so any backend can show
 it. The text of the page is compared with `tests/golden/gallery.txt`; after a
 deliberate change, run the tests with `CELLUI_UPDATE_GOLDEN=1` to rewrite it.
 
+## GTK window
+
+The GTK window (`src/gtk/`, `cellui/gtk/Window.h`) is one custom `GtkWidget`
+(`CelluiView`) inside a `GtkWindow`. It draws the presented cell grid itself
+with GTK's scene-graph API (`GtkSnapshot` / GSK render nodes) and Pango for
+text. There are no per-control GTK widgets (no buttons, menus or text
+entries): the UI is the same cell-based UI as in the terminal.
+
+```mermaid
+flowchart TD
+    APP["Application<br/>widgets draw into a CellBuffer"]
+
+    subgraph gtk["cellui/gtk"]
+        WIN["Window::present(CellBuffer, images, FrameInfo)"]
+        LOOP["GlibEventLoop<br/>GSources on GTK's main context<br/>+ eventfd = inputFd()"]
+        subgraph view["CelluiView : GtkWidget  (inside a GtkWindow)"]
+            SNAP["snapshot(GtkSnapshot)<br/>per layer, bands of 4 rows,<br/>cached; only changed bands redone"]
+            BG["backgrounds<br/>gtk_snapshot_append_color"]
+            TXT["text<br/>Pango glyphs to GskTextNode<br/>one cell at a time"]
+            IMG["pictures<br/>GdkMemoryTexture, append_scaled_texture"]
+            FX["effects<br/>blur backdrops, outset shadows,<br/>glow (blur + color matrix + opacity)"]
+        end
+        TICK["GdkFrameClock tick callback<br/>paces frames, queue_draw"]
+        IN["input controllers<br/>GtkEventControllerKey (capture phase)<br/>GtkGestureClick, Motion, Scroll<br/>GtkIMContextSimple (dead keys)<br/>GdkClipboard (paste)"]
+    end
+
+    GSK["GSK renderer (GPU)"]
+    DISP["Display / compositor"]
+
+    APP -->|"frame (CellBuffer)"| WIN
+    WIN -->|"gtk_widget_queue_draw"| TICK
+    TICK --> SNAP
+    SNAP --> BG & TXT & IMG & FX
+    BG & TXT & IMG & FX -->|"render nodes"| GSK
+    GSK --> DISP
+    DISP -->|"keys, pointer, wheel"| IN
+    IN -->|"input events via eventfd"| LOOP
+    LOOP -->|"dispatch"| APP
+```
+
 ## Supported terminals
 
 The terminal backend works in any terminal with xterm-style escape sequences.
