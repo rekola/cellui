@@ -693,11 +693,9 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   // Sixel pictures that are moving are left out until they have settled.
   CellBuffer settled_frame{0, 0};
   std::vector<ImagePlacement> settled_images;
-  // Hiding is for a link that cannot resend pictures on every move. The link class says so: it is measured on
-  // the seconds the link held frames back, so a fast link stays FULL. The output queue would say nothing here,
-  // since a frame starts only once it has drained.
-  const bool hide = pacing_ && caps_.pixels == PixelProtocol::SIXEL &&
-                    settle_.update(images, std::chrono::steady_clock::now(), link_.status().cls != LinkClass::FULL);
+  // Sixel is redrawn whole on every move, which costs the terminal and our encoder as well as the link, so
+  // pictures are hidden while they scroll whatever the link class says.
+  const bool hide = pacing_ && caps_.pixels == PixelProtocol::SIXEL && settle_.update(images, std::chrono::steady_clock::now());
   if (hide) {
     settled_frame = frame;
     settled_images = images;

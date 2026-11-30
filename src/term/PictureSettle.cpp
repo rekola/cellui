@@ -6,7 +6,7 @@ namespace {
 bool hidable(const ImagePlacement & p) { return p.image && !p.image->stretched(); }
 }  // namespace
 
-bool PictureSettle::update(const std::vector<ImagePlacement> & images, TimePoint now, bool slow_link) {
+bool PictureSettle::update(const std::vector<ImagePlacement> & images, TimePoint now) {
   std::unordered_map<uint64_t, std::pair<int, int>> next;
   std::vector<uint64_t> moved, appeared;
   for (const ImagePlacement & p : images) {
@@ -26,7 +26,7 @@ bool PictureSettle::update(const std::vector<ImagePlacement> & images, TimePoint
     running_ = false;
     hidden_.clear();
   }
-  if (!running_ || !slow_link) {
+  if (!running_) {
     hidden_.clear();
     return false;
   }

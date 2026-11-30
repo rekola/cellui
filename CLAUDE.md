@@ -449,15 +449,14 @@ runs and glyphs laid out.
   links; ctest `cellui_ptyscreen` (`tools/e2e/selftest.py`, skipped without
   `pyte`) checks the replies.
 - Sixel pictures are hidden while they scroll (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget
-  knows): Sixel resends a whole picture on every move, which a slow link cannot afford. A single move (a
-  step, a page jump) hides nothing. A second move within `kSettleDelay` (250 ms) of the previous one starts a
-  run, and then, if the link class is below FULL (measured only on seconds the link held frames back, so a fast
-  link stays FULL; the output queue is always empty when a frame starts, so it says nothing), the pictures that
-  moved, and those that appear during the run, are left out of the frame with their cells unmarked. A picture
-  that stays put (a chart beside the table) stays; a picture stretched over its cells (a blurred backdrop) is
-  never hidden. The run ends `kSettleDelay` after the last move: `nextDeadline()` and `pumpFrame()` send the
-  kept frame, which has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full
-  register count whatever the link class: it is only ever sent once it has settled.
+  knows): Sixel resends a whole picture on every move, which costs the encoder and the terminal as well as the
+  link, so this is done whatever the link class. A single move (a step, a page jump) hides nothing. A second
+  move within `kSettleDelay` (250 ms) of the previous one starts a run, and then the pictures that moved, and
+  those that appear during the run, are left out of the frame with their cells unmarked. A picture that stays
+  put (a chart beside the table) stays; a picture stretched over its cells (a blurred backdrop) is never hidden.
+  The run ends `kSettleDelay` after the last move: `nextDeadline()` and `pumpFrame()` send the kept frame, which
+  has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full register count
+  whatever the link class: it is only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
   their neighbours with glyphs faded out, or with pictures draws, blurs and
   stretches the cells in 4x16-cell tiles redrawn only when changed. The link

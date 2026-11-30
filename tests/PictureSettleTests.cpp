@@ -40,46 +40,38 @@ bool hidden(const PictureSettle & settle, const std::vector<ImagePlacement> & im
 
 TEST(a_single_move_hides_nothing) {
   PictureSettle settle;
-  CHECK(!settle.update({placed(1, 0, 0)}, kT0, true));
-  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(100), true));
-  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(400), true));
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(100)));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(400)));
   // A move long after the last is a single one again.
-  CHECK(!settle.update({placed(1, 5, 0)}, kT0 + ms(900), true));
+  CHECK(!settle.update({placed(1, 5, 0)}, kT0 + ms(900)));
   CHECK(!settle.deadline().has_value());
 }
 
 TEST(continuous_moves_hide_until_they_settle) {
   PictureSettle settle;
-  CHECK(!settle.update({placed(1, 0, 0)}, kT0, true));
-  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(50), true));
-  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(100), true));
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(50)));
+  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(100)));
   CHECK(hidden(settle, {placed(1, 2, 0)}));
-  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(300), true));
+  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(300)));
   CHECK(!settle.due(kT0 + ms(300)));
   // A further move starts the delay again.
-  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(350), true));
-  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(550), true));
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(350)));
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(550)));
   CHECK(settle.deadline().has_value());
   CHECK(settle.due(kT0 + ms(600)));
-  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(600), true));
+  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(600)));
   CHECK(!settle.deadline().has_value());
-}
-
-TEST(a_fast_link_hides_nothing) {
-  PictureSettle settle;
-  CHECK(!settle.update({placed(1, 0, 0)}, kT0, false));
-  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(50), false));
-  CHECK(!settle.update({placed(1, 2, 0)}, kT0 + ms(100), false));
-  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(150), false));
 }
 
 TEST(a_picture_that_stays_put_stays_visible) {
   PictureSettle settle;
   std::vector<ImagePlacement> frame0{placed(1, 0, 0), placed(2, 5, 5)};
-  CHECK(!settle.update(frame0, kT0, true));
-  CHECK(!settle.update({placed(1, 1, 0), placed(2, 5, 5)}, kT0 + ms(50), true));
+  CHECK(!settle.update(frame0, kT0));
+  CHECK(!settle.update({placed(1, 1, 0), placed(2, 5, 5)}, kT0 + ms(50)));
   std::vector<ImagePlacement> moving{placed(1, 2, 0), placed(2, 5, 5)};
-  CHECK(settle.update(moving, kT0 + ms(100), true));
+  CHECK(settle.update(moving, kT0 + ms(100)));
   CellBuffer frame(10, 10);
   CellBuffer::Cell a = frame.at(0, 0), b = frame.at(5, 5);
   a.image = 1;
@@ -93,7 +85,7 @@ TEST(a_picture_that_stays_put_stays_visible) {
   CHECK(frame.at(5, 5).image == 2);
   // One that appears during the run is hidden too.
   std::vector<ImagePlacement> more{placed(1, 3, 0), placed(2, 5, 5), placed(3, 7, 7)};
-  CHECK(settle.update(more, kT0 + ms(150), true));
+  CHECK(settle.update(more, kT0 + ms(150)));
   settle.hide(frame, more);
   CHECK(!more[2].image);
   CHECK(more[1].image);

@@ -13,8 +13,8 @@
 namespace cellui::term {
 
 // Sixel redraws a picture by sending all of it, so while pictures move continuously (a table scrolling) a
-// slow link cannot keep up. Hiding starts at the second move within kSettleDelay of the previous one (a
-// single step or a page jump hides nothing), and only when the caller says the link is slow. Then the pictures
+// slow link, terminal or encoder cannot keep up. Hiding starts at the second move within kSettleDelay of the
+// previous one (a single step or a page jump hides nothing). Then the pictures
 // that moved, and those that appeared meanwhile, are hidden until none has moved for kSettleDelay; a picture
 // that stayed put is left alone. A picture stretched over its cells (a blurred backdrop) is never hidden.
 // The application knows nothing of this: it draws its pictures as always.
@@ -24,7 +24,7 @@ class PictureSettle {
   static constexpr std::chrono::milliseconds kSettleDelay{250};
 
   // Notes where this frame puts each picture; true when some are to be hidden from this frame.
-  bool update(const std::vector<ImagePlacement> & images, TimePoint now, bool slow_link);
+  bool update(const std::vector<ImagePlacement> & images, TimePoint now);
   // Hides them: their placements lose their image and the cells they marked lose the mark.
   void hide(CellBuffer & frame, std::vector<ImagePlacement> & images) const;
   // When the hidden pictures come back, if any are hidden now.
