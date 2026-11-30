@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 
 int main(int argc, char ** argv) {
   std::string error;
@@ -25,6 +27,16 @@ int main(int argc, char ** argv) {
   });
   a.commands().define("unicode", "Say text that is not ASCII", [&a] {
     a.print("caf\xc3\xa9 \xe2\x94\x80\xe2\x94\x80 \xe2\x82\xac" "5 \xe2\x80\x9cquoted\xe2\x80\x9d \x1b[31mred\x1b[0m\r");
+  });
+  // Says something 40 ms after it was run, as a status line from another part of a program does.
+  auto later_at = std::make_shared<std::optional<std::chrono::steady_clock::time_point>>();
+  a.commands().define("later", "Say something a moment later", [later_at] { *later_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(40); });
+  a.setBeforeTurn([later_at] { return later_at->has_value() ? 10 : -1; });
+  a.setAfterTurn([&a, later_at](bool) {
+    if (later_at->has_value() && std::chrono::steady_clock::now() >= **later_at) {
+      later_at->reset();
+      a.print("later: done");
+    }
   });
   a.commands().define("silent", "Do something and say nothing", [] {});
   a.commands().defineWithArgs("echo", "Say the arguments", [&a](const std::string & args) { a.print(args.empty() ? "(nothing)" : args); });

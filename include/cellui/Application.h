@@ -146,6 +146,9 @@ class Application {
   // The platform and why it was chosen.
   PlatformSelection platform() const { return {kind_, rule_}; }
   // Whether there is a screen to draw on (not the dumb and headless platforms).
+  // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
+  // status lines are better kept off stdout.
+  bool hasPrompt() const { return prompting_; }
   bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
@@ -333,6 +336,10 @@ class Application {
   std::string app_name_;
   std::string app_version_;
   bool prompting_ = false;
+  // After a command the prompt waits for a quiet moment, so what the command sets going (a status line that
+  // arrives a few milliseconds later) is printed before it and not after: when it may show.
+  std::optional<std::chrono::steady_clock::time_point> prompt_due_;
+  static constexpr std::chrono::milliseconds kPromptQuiet{100};
   // quit() was called in this run: the lines still waiting are not run.
   bool quitting_ = false;
   int output_width_ = 72;

@@ -144,7 +144,10 @@ end of stdin too.
   (`setDetail()` is the longer text of `help NAME`). The shell has `help`, `quit`, `version`,
   `info`; a program's command of the same name wins. EOF and Ctrl-C end it (there is no
   cancellation to hand Ctrl-C to; a running command ends first). The prompt and a greeting
-  show only when stdin is a tty; a pipe gets none.
+  show only when stdin is a tty (`hasPrompt()`); a pipe gets none. After a command the prompt waits
+  for `kPromptQuiet` (100 ms) with nothing printed, so what the command set going (a status line from
+  another thread's work) comes before it; a line printed while it shows goes on a line of its own and
+  the prompt is drawn again (what was half typed stays in the kernel's buffer, not on the paper).
 - **Output** is `PlainConsole` fed by `Application::print()` (which is also how a command
   says something with a screen: the echo line, `message`): `toAscii()` (no ESC, CR or
   other control, accents and typographic and box characters replaced), `wrapPlain()` to

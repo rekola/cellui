@@ -174,6 +174,43 @@ check("platform: dumb" in out, "--ui beats CELLUI_PLATFORM")
 code, out = on_pty([], env_with(TERM="xterm", CELLUI_PLATFORM="dumb"), ["^D"][:0] + ["hello"], timeout=3)
 check("hello, world" in out, "a command typed on a tty runs")
 
+# The prompt waits for a quiet moment after a command, so what the command sets going lands before it.
+def deferred_prompt():
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([PROBE, "--ui", "dumb"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="xterm"), close_fds=True)
+    os.close(slave)
+    out = b""
+
+    def read_for(seconds, until=None):
+        nonlocal out
+        end = time.time() + seconds
+        while time.time() < end:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    out += os.read(master, 4096)
+                except OSError:
+                    return
+            if until and until in out:
+                return
+
+    read_for(5, b"> ")
+    mark = len(out)
+    os.write(master, b"later\n")
+    read_for(0.8)
+    after_command = out[mark:].decode(errors="replace")
+    os.write(master, b"quit\n")
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    os.close(master)
+    return after_command
+
+
+text = deferred_prompt()
+check(text.find("later: done") != -1 and text.find("later: done") < text.rfind("> "), "output a command sets going comes before the prompt: %r" % text)
+check(text == "later\r\nok\r\nlater: done\r\n> ", "and the prompt comes once, after all of it: %r" % text)
+
 # Ctrl-D (end of input) on a tty quits cleanly.
 def ctrl_d():
     master, slave = pty.openpty()
