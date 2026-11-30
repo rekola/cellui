@@ -448,6 +448,12 @@ runs and glyphs laid out.
   `tools/pacing/ptylink.py` is the other terminal emulator here, for shaped
   links; ctest `cellui_ptyscreen` (`tools/e2e/selftest.py`, skipped without
   `pyte`) checks the replies.
+- Sixel pictures that move are hidden (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget knows):
+  Sixel resends a whole picture on every move, which a scrolling table cannot afford. While any picture
+  (not one stretched over its cells, a blurred backdrop) has moved within `kSettleDelay` (250 ms) they are all left out of
+  the frame, cells unmarked; `nextDeadline()` and `pumpFrame()` send the kept frame again when the delay is over.
+  A shared picture of kind `icon*` is sent at the terminal's full register count whatever the link class: it is
+  only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
   their neighbours with glyphs faded out, or with pictures draws, blurs and
   stretches the cells in 4x16-cell tiles redrawn only when changed. The link
