@@ -26,37 +26,77 @@ ImagePlacement placed(uint64_t key, int row, int col, std::shared_ptr<const Imag
 
 }  // namespace
 
-TEST(moving_pictures_are_hidden_until_they_settle) {
+namespace {
+using ms = std::chrono::milliseconds;
+const auto kT0 = PictureSettle::TimePoint{} + std::chrono::seconds(10);
+
+bool hidden(const PictureSettle & settle, const std::vector<ImagePlacement> & images) {
+  CellBuffer frame(10, 10);
+  std::vector<ImagePlacement> copy = images;
+  settle.hide(frame, copy);
+  return !copy[0].image;
+}
+}  // namespace
+
+TEST(a_single_move_hides_nothing) {
   PictureSettle settle;
-  const auto t0 = PictureSettle::TimePoint{} + std::chrono::seconds(10);
-  CHECK(!settle.update({placed(1, 0, 0)}, t0));
-  CHECK(!settle.update({placed(1, 0, 0)}, t0 + std::chrono::milliseconds(50)));
-  // It moves: hidden, and it stays hidden while the delay has not passed.
-  CHECK(settle.update({placed(1, 1, 0)}, t0 + std::chrono::milliseconds(100)));
-  CHECK(settle.update({placed(1, 1, 0)}, t0 + std::chrono::milliseconds(300)));
-  CHECK(settle.deadline().has_value());
-  CHECK(!settle.due(t0 + std::chrono::milliseconds(300)));
-  // A further move starts the delay again.
-  CHECK(settle.update({placed(1, 2, 0)}, t0 + std::chrono::milliseconds(350)));
-  CHECK(settle.update({placed(1, 2, 0)}, t0 + std::chrono::milliseconds(550)));
-  CHECK(settle.due(t0 + std::chrono::milliseconds(600)));
-  CHECK(!settle.update({placed(1, 2, 0)}, t0 + std::chrono::milliseconds(600)));
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0, true));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(100), true));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(400), true));
+  // A move long after the last is a single one again.
+  CHECK(!settle.update({placed(1, 5, 0)}, kT0 + ms(900), true));
   CHECK(!settle.deadline().has_value());
 }
 
-TEST(a_new_picture_is_not_a_move_and_hiding_clears_its_cells) {
+TEST(continuous_moves_hide_until_they_settle) {
   PictureSettle settle;
-  const auto t0 = PictureSettle::TimePoint{} + std::chrono::seconds(10);
-  CHECK(!settle.update({placed(1, 0, 0)}, t0));
-  CHECK(!settle.update({placed(1, 0, 0), placed(2, 3, 3)}, t0 + std::chrono::milliseconds(10)));
-  CellBuffer frame(4, 4);
-  CellBuffer::Cell cell = frame.at(0, 0);
-  cell.image = 1;
-  frame.put(0, 0, cell);
-  std::vector<ImagePlacement> images{placed(1, 0, 0)};
-  PictureSettle::hide(frame, images);
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0, true));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(50), true));
+  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(100), true));
+  CHECK(hidden(settle, {placed(1, 2, 0)}));
+  CHECK(settle.update({placed(1, 2, 0)}, kT0 + ms(300), true));
+  CHECK(!settle.due(kT0 + ms(300)));
+  // A further move starts the delay again.
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(350), true));
+  CHECK(settle.update({placed(1, 3, 0)}, kT0 + ms(550), true));
+  CHECK(settle.deadline().has_value());
+  CHECK(settle.due(kT0 + ms(600)));
+  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(600), true));
+  CHECK(!settle.deadline().has_value());
+}
+
+TEST(a_fast_link_hides_nothing) {
+  PictureSettle settle;
+  CHECK(!settle.update({placed(1, 0, 0)}, kT0, false));
+  CHECK(!settle.update({placed(1, 1, 0)}, kT0 + ms(50), false));
+  CHECK(!settle.update({placed(1, 2, 0)}, kT0 + ms(100), false));
+  CHECK(!settle.update({placed(1, 3, 0)}, kT0 + ms(150), false));
+}
+
+TEST(a_picture_that_stays_put_stays_visible) {
+  PictureSettle settle;
+  std::vector<ImagePlacement> frame0{placed(1, 0, 0), placed(2, 5, 5)};
+  CHECK(!settle.update(frame0, kT0, true));
+  CHECK(!settle.update({placed(1, 1, 0), placed(2, 5, 5)}, kT0 + ms(50), true));
+  std::vector<ImagePlacement> moving{placed(1, 2, 0), placed(2, 5, 5)};
+  CHECK(settle.update(moving, kT0 + ms(100), true));
+  CellBuffer frame(10, 10);
+  CellBuffer::Cell a = frame.at(0, 0), b = frame.at(5, 5);
+  a.image = 1;
+  b.image = 2;
+  frame.put(0, 0, a);
+  frame.put(5, 5, b);
+  settle.hide(frame, moving);
+  CHECK(!moving[0].image);
+  CHECK(moving[1].image);
   CHECK(frame.at(0, 0).image == 0);
-  CHECK(!images[0].image);
+  CHECK(frame.at(5, 5).image == 2);
+  // One that appears during the run is hidden too.
+  std::vector<ImagePlacement> more{placed(1, 3, 0), placed(2, 5, 5), placed(3, 7, 7)};
+  CHECK(settle.update(more, kT0 + ms(150), true));
+  settle.hide(frame, more);
+  CHECK(!more[2].image);
+  CHECK(more[1].image);
 }
 
 TEST(an_icon_keeps_its_colours_on_a_slow_link) {
