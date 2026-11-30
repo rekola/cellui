@@ -228,6 +228,9 @@ class TerminalSession : public Backend {
   // Sixel pictures are hidden while they move (see PictureSettle); the frame they were hidden from is kept
   // to be shown again when they are due back.
   PictureSettle settle_;
+  // The last unhidden frame's pictures took longer than this to encode: a frame at 60 Hz is 16 ms.
+  static constexpr std::chrono::milliseconds kSlowImageEncode{8};
+  bool encode_slow_ = false;
   std::optional<Held> settle_held_;
   // SYNTH_LINK_STATS=<file>: a line a second of what the link carried (see logLinkStats()).
   FILE * link_log_ = nullptr;

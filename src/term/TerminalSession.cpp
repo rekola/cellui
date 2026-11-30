@@ -693,11 +693,14 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   // Sixel pictures that are moving are left out until they have settled.
   CellBuffer settled_frame{0, 0};
   std::vector<ImagePlacement> settled_images;
-  // Hiding is for a link that cannot resend pictures on every move. The link class says so: it is measured on
-  // the seconds the link held frames back, so a fast link stays FULL. The output queue would say nothing here,
-  // since a frame starts only once it has drained.
+  // Hiding is for pictures that cannot be redrawn on every move. Either the link cannot carry them (the link
+  // class: measured on the seconds the link held frames back, so a fast link stays FULL; the output queue says
+  // nothing here, since a frame starts only once it has drained), or encoding them is itself too slow, which a
+  // fast link does not help: Sixel is made on the CPU, so the time the last unhidden frame's pictures took to
+  // encode says it. It is not measured while hiding, when there is little to encode, so it holds until the next
+  // unhidden frame.
   const bool hide = pacing_ && caps_.pixels == PixelProtocol::SIXEL &&
-                    settle_.update(images, std::chrono::steady_clock::now(), link_.status().cls != LinkClass::FULL);
+                    settle_.update(images, std::chrono::steady_clock::now(), link_.status().cls != LinkClass::FULL || encode_slow_);
   if (hide) {
     settled_frame = frame;
     settled_images = images;
@@ -716,10 +719,14 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
     std::vector<ImagePlacement> placements = drawn;
     backdrops_.setMode(backdropModeFor(link_.status().cls, caps_.display.pictures && caps_.display.cell_px_height > 0));
     backdrops_.apply(shown, placements, layers, caps_.display);
+    const auto encode_start = std::chrono::steady_clock::now();
     std::string pixels = images_.encode(shown, placements, encoder_.willClear(shown), borders);
+    if (!hide) encode_slow_ = std::chrono::steady_clock::now() - encode_start > kSlowImageEncode;
     body = encoder_.encode(shown, cursor, pixels);
   } else {
+    const auto encode_start = std::chrono::steady_clock::now();
     std::string pixels = images_.encode(base, drawn, encoder_.willClear(base), borders);
+    if (!hide) encode_slow_ = std::chrono::steady_clock::now() - encode_start > kSlowImageEncode;
     body = encoder_.encode(base, cursor, pixels);
   }
   if (body.empty()) return;  // nothing changed: no bytes, no frame
