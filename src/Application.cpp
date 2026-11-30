@@ -347,8 +347,14 @@ void Application::runLine(const std::string & line) {
     quit(0);
     return;
   }
+  if (!prompting_) return;
+  // An empty line ran nothing, so there is nothing to wait for: the prompt comes back at once.
+  if (line.find_first_not_of(" \t\r\n") == std::string::npos) {
+    console_->showPrompt();
+    return;
+  }
   // Not at once: the command may have set something going whose output should come before the prompt.
-  if (prompting_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+  prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
 }
 
 // On the root of the widget tree: the palette ahead of everything while it is
