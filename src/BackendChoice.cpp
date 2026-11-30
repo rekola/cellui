@@ -76,6 +76,11 @@ std::string dumbRule(const BackendEnvironment & environment) {
 }
 
 PlatformSelection selectPlatform(BackendKind requested, const BackendEnvironment & environment) {
+  // The terminal is whatever terminal there is: where it cannot be addressed, it is the line prompt.
+  if (requested == BackendKind::TERMINAL) {
+    if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, "the terminal cannot be addressed (" + rule + "), so a line prompt"};
+    return {BackendKind::TERMINAL, "requested"};
+  }
   if (requested != BackendKind::AUTO) return {requested, "requested"};
   if (environment.window_built && environment.display) return {BackendKind::WINDOW, "window built and a display is there"};
   if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, rule};
@@ -93,6 +98,7 @@ BackendKind platformFromEnvironment(bool * understood) {
 }
 
 std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendEnvironment & environment) {
+  if (requested == BackendKind::TERMINAL) return {dumbRule(environment).empty() ? BackendKind::TERMINAL : BackendKind::DUMB};
   if (requested != BackendKind::AUTO) return {requested};
   std::vector<BackendKind> candidates;
   if (environment.window_built && environment.display) candidates.push_back(BackendKind::WINDOW);

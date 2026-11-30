@@ -44,7 +44,10 @@ BackendEnvironment probeBackendEnvironment();
 std::string dumbRule(const BackendEnvironment & environment);
 
 // The platform a request names, as the program is to run on it. An explicit
-// request always stands. `auto` is the window where the build has one and a
+// request stands, except that `terminal` means the terminal there is: where
+// dumbRule() says it cannot be addressed (TERM=dumb, a teleprinter, an Emacs
+// shell) it is the dumb platform's line prompt. `dumb` itself is the way to ask
+// for the line prompt on a terminal that could be addressed. `auto` is the window where the build has one and a
 // display is there (a program started from a desktop launcher has no tty and
 // is still a window), else the dumb platform when dumbRule() says so, else the
 // terminal. `rule` says why: "requested", "window and display", the dumbRule()
@@ -62,8 +65,8 @@ BackendKind platformFromEnvironment(bool * understood = nullptr);
 // The backends to try, best first. A named backend is the only candidate, so
 // one that cannot start is an error and not a quiet change of look; `auto`
 // lists the window when the build has it and a display is there, then the
-// terminal, or only the dumb platform where dumbRule() says no terminal can be
-// addressed. The choice is made once, at start: nothing switches while the
+// terminal; the terminal is the dumb platform where dumbRule() says it cannot be
+// addressed, whether it was asked for or not. The choice is made once, at start: nothing switches while the
 // program runs.
 std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendEnvironment & environment);
 

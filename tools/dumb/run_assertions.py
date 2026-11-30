@@ -114,6 +114,13 @@ check("platform: dumb" in out and "selected by: TERM is unset or empty" in out, 
 code, out = rule_of(env_with(TERM="xterm"))
 check("platform: dumb" in out and "selected by: stdin is not a tty" in out, "piped stdin with TERM=xterm: %r" % out)
 
+# Asking for the terminal is asking for the terminal there is: where it cannot be addressed, the line prompt.
+code, out, err = run("info\nhello\n", args=("--ui", "terminal"), env=env_with(TERM="dumb", COLUMNS="200"))
+check(code == 0 and "platform: dumb" in out and "selected by: requested by --ui: the terminal cannot be addressed (TERM is dumb)" in out, "--ui terminal on TERM=dumb is the line prompt: %r %r" % (out, err))
+check("hello, world" in out, "and runs commands")
+code, out, err = run("info\n", args=("--ui", "terminal"), env=env_with(TERM="xterm", COLUMNS="200"))
+check("platform: dumb" in out and "the terminal cannot be addressed (stdin is not a tty)" in out, "--ui terminal with stdin on a pipe: %r" % out)
+
 # On a pty (stdin and stdout both ttys), an explicit request wins over what auto would pick.
 def on_pty(args, env, lines, timeout=5):
     master, slave = pty.openpty()
@@ -149,6 +156,8 @@ code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm"), ["info", "quit"])
 check(code == 0, "on a tty, quit exits 0 (got %r)" % code)
 check("platform: dumb" in out and "selected by: requested by --ui" in out, "--ui dumb wins on a tty with TERM=xterm: %r" % out)
 check("> " in out and "probe 1.2: help lists the commands" in out, "on a tty the prompt and a greeting are shown: %r" % out)
+code, out = on_pty(["--ui", "terminal"], env_with(TERM="dumb"), ["info", "quit"])
+check(code == 0 and "platform: dumb" in out and "> " in out, "--ui terminal on a tty with TERM=dumb: a prompt, then the line prompt: %r" % out)
 code, out = on_pty([], env_with(TERM="xterm", CELLUI_PLATFORM="dumb"), ["info", "quit"])
 check("selected by: requested by CELLUI_PLATFORM" in out, "CELLUI_PLATFORM=dumb wins: %r" % out)
 code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm", CELLUI_PLATFORM="headless"), ["info", "quit"])

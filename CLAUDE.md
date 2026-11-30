@@ -122,7 +122,9 @@ end of stdin too.
 
 - **Selection** (`selectPlatform()`, `dumbRule()`): an explicit request always
   wins: `--ui` (or `ApplicationOptions::ui`), then `CELLUI_PLATFORM`, same names; `--daemon`
-  is a request for headless. Otherwise a window where built with a display
+  is a request for headless. `terminal` means the terminal there is, so where `dumbRule()` says
+  it cannot be addressed it is the line prompt (`dumb` stays the way to ask for the line prompt
+  on a terminal that could be addressed). Otherwise a window where built with a display
   (a program started from a desktop launcher has no tty and stays a window),
   else dumb when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
   curses; an entry that is not found says nothing against the terminal) lacks `cup` or says
