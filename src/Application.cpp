@@ -309,6 +309,8 @@ void Application::print(const std::string & text) {
   switch (kind_) {
     case BackendKind::DUMB:
       for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
+      // More may follow: the prompt waits until it has been quiet for a moment.
+      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
       break;
     case BackendKind::HEADLESS: {
       auto now = std::chrono::system_clock::now();
@@ -339,12 +341,14 @@ void Application::print(const std::string & text) {
 
 void Application::runLine(const std::string & line) {
   console_->lineTaken();
+  prompt_due_.reset();
   bool keep_going = shell_->run(line, [this](const std::string & out) { console_->writeLine(out); });
   if (!keep_going) {
     quit(0);
     return;
   }
-  if (prompting_) console_->showPrompt();
+  // Not at once: the command may have set something going whose output should come before the prompt.
+  if (prompting_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
 }
 
 // On the root of the widget tree: the palette ahead of everything while it is
@@ -670,6 +674,7 @@ int Application::run() {
     auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
     if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline));
     if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due));
+    if (prompt_due_) sooner(msUntil(*prompt_due_));
     if (before_turn_) {
       if (int own = before_turn_(); own >= 0) sooner(own);
     }
@@ -680,6 +685,10 @@ int Application::run() {
       if (auto deadline = backend_->nextDeadline(); deadline && Clock::now() >= *deadline) pump();
     }
     echoEscape();
+    if (prompt_due_ && !quitting_ && Clock::now() >= *prompt_due_) {
+      prompt_due_.reset();
+      console_->showPrompt();
+    }
     if (after_turn_) after_turn_(woken);
   });
   backend_->requestFrame();
