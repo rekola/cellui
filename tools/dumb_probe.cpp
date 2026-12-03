@@ -38,6 +38,17 @@ int main(int argc, char ** argv) {
       a.print("later: done");
     }
   });
+  // A command of a CommandSource that takes the rest of the line, as synth's do.
+  cellui::Application::CommandSource source;
+  source.names = [] { return std::vector<std::string>{"sourced"}; };
+  source.description = [](const std::string & name) { return name == "sourced" ? std::string("Say the arguments, from a command source") : std::string(); };
+  source.accepts_args = [](const std::string & name) { return name == "sourced"; };
+  source.execute_with_args = [&a](const std::string & name, const std::string & args) {
+    if (name != "sourced") return false;
+    a.print("sourced: " + args);
+    return true;
+  };
+  a.setCommandSource(std::move(source));
   a.commands().define("silent", "Do something and say nothing", [] {});
   a.commands().defineWithArgs("echo", "Say the arguments", [&a](const std::string & args) { a.print(args.empty() ? "(nothing)" : args); });
   a.commands().setDetail("echo", "echo TEXT - says TEXT back, which is all this command is for.");
