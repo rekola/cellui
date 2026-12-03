@@ -290,11 +290,17 @@ LineShell::Host Application::shellHost() {
     return text;
   };
   host.detail = [this](const std::string & name) { return commands_.detail(name); };
-  host.accepts_args = [this](const std::string & name) { return commands_.acceptsArgs(name); };
+  host.accepts_args = [this](const std::string & name) {
+    if (commands_.has(name)) return commands_.acceptsArgs(name);
+    return command_source_.accepts_args && command_source_.accepts_args(name);
+  };
   host.execute = [this](const std::string & name, const std::string & args, const LineShell::Say & say) {
     const LineShell::Say * outer = say_;
     say_ = &say;
-    bool ran = commands_.has(name) ? commands_.execute(name, args) : command_source_.execute && command_source_.execute(name);
+    bool ran;
+    if (commands_.has(name)) ran = commands_.execute(name, args);
+    else if (command_source_.execute_with_args) ran = command_source_.execute_with_args(name, args);
+    else ran = command_source_.execute && command_source_.execute(name);
     say_ = outer;
     return ran;
   };

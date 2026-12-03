@@ -140,8 +140,9 @@ end of stdin too.
   work); each line is a `BackendEvent::LINE` and goes to `LineShell`
   (`cellui/LineShell.h`: pure, a line in and plain text out, so a socket could feed it
   later). A line is a command name (any unambiguous prefix, case ignored) and the rest as
-  its arguments, which only `CommandRegistry::defineWithArgs()` commands take
-  (`setDetail()` is the longer text of `help NAME`). The shell has `help`, `quit`, `version`,
+  its arguments, which only `CommandRegistry::defineWithArgs()` commands take, and a
+  `CommandSource`'s through `accepts_args`/`execute_with_args` (`setDetail()` is the longer text of
+  `help NAME`). The shell has `help`, `quit`, `version`,
   `info`; a program's command of the same name wins. EOF and Ctrl-C end it (there is no
   cancellation to hand Ctrl-C to; a running command ends first). The prompt and a greeting
   show only when stdin is a tty (`hasPrompt()`); a pipe gets none. After a command the prompt waits

@@ -204,6 +204,11 @@ class Application {
     // execute() would run (synth: a key runs the application's own command,
     // the palette the focused widget's first). Empty: execute.
     std::function<bool(const std::string &)> run_binding;
+    // For a line prompt, where a command may take the rest of the line it was typed on: whether `name` does, and
+    // running it with them (`args` is empty for none). Both empty: none of the source's commands takes any, and
+    // execute() runs them.
+    std::function<bool(const std::string &)> accepts_args;
+    std::function<bool(const std::string & name, const std::string & args)> execute_with_args;
   };
   void setCommandSource(CommandSource source) { command_source_ = std::move(source); }
 
