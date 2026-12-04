@@ -21,12 +21,13 @@ struct BloomLook {
   float core_radius, core_gain;
   float halo_radius, halo_gain;
   // How the excess is split into colour. false: each Rec.2020 channel's own excess over white, so a saturated
-  // source's glow is more saturated than the source (the dominant channel is the one over white). true: the
+  // source's glow is more saturated than the source (the dominant channel is the one over white). true (the
+  // default, kCpuBloom): the
   // source's hue (its channels scaled so the strongest is 1) times the strongest channel's excess, which is
   // what the window's glow layer does (glowOf()): the glow is the colour of the source.
   bool keep_hue;
 };
-constexpr BloomLook kCpuBloom{0.1f, 6.0f, 0.5f, 4.0f, false};
+constexpr BloomLook kCpuBloom{0.1f, 6.0f, 0.5f, 4.0f, true};
 
 // What a display with no GPU shows of a float picture (Image::hdr), in two stages.
 //
