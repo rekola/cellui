@@ -93,13 +93,13 @@ TEST(a_tooltip_holds_any_content_and_a_table_row_can_have_an_ink_of_its_own) {
   f.tip.show(1, 1, std::make_unique<Block>('#', 2, 6));
   CHECK(f.tip.place().height == 2 && f.tip.place().width == 6 + 4);
   CHECK(f.text().find("######") != std::string::npos);
-  f.tip.show(1, 1, table({{"used"}, {"left out"}, {"plain"}}, 0, {}, {TooltipInk::Amber, TooltipInk::Quiet}));
+  f.tip.show(1, 1, table({{"used"}, {"left out"}, {"plain"}}, 0, {}, {TooltipInk::Emphasis, TooltipInk::Quiet}));
   f.root.refresh();
   const Tooltip::Place p = f.tip.place();
   const auto & used = f.buffer.at(p.row, p.col + 2);
   const auto & left = f.buffer.at(p.row + 1, p.col + 2);
   const auto & plain = f.buffer.at(p.row + 2, p.col + 2);
-  CHECK(used.fg && *used.fg == f.styles.amber_color);
+  CHECK(used.fg && *used.fg == f.styles.emphasis_color);
   CHECK(left.fg && *left.fg == f.styles.theme.text_secondary);
   CHECK(plain.fg && *plain.fg == f.styles.window_fg_color);
 }
