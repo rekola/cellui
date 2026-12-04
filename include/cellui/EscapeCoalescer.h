@@ -15,9 +15,10 @@ namespace cellui {
 // Meta-modified command; Emacs shows "ESC-" in the echo area the whole time
 // it's waiting) rather than on a short timing window: a bare Escape arms an
 // indefinite wait for the next real keyboard event, which becomes this
-// shortcut's Alt modifier whenever it can be. There is deliberately no timeout
-// - see EscapeSequenceCoalescer::escapePending()'s own comment for how a
-// caller shows the waiting state without one. (The terminal backend's own
+// shortcut's Alt modifier whenever it can be. This class has deliberately no
+// timeout - see EscapeSequenceCoalescer::escapePending()'s own comment for how
+// a caller shows the waiting state without one; KeyReader adds the deadline
+// (cancelPending()), so a lone Escape can mean something. (The terminal backend's own
 // parser already folds an Escape and a key that arrive together, and
 // delivers a lone Escape after a short grace; this is the wait beyond it.)
 
@@ -53,6 +54,8 @@ public:
   // keystroke and leaves this true; any other real keyboard event ends the
   // wait, successfully or not). Callers use this to show an Emacs-style "ESC-" indicator.
   bool escapePending() const { return pending_; }
+  // Gives up the wait: the next key is an ordinary one, not a Meta key.
+  void cancelPending() { pending_ = false; }
   // Whether the input next() returned last was folded into an Alt shortcut
   // (its press; the key's release carries the Alt too).
   bool lastFolded() const { return last_folded_; }
