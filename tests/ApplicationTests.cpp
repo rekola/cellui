@@ -187,6 +187,13 @@ TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {
   CHECK(commands == 1);
 }
 
+TEST(application_ctrl_l_draws_the_whole_screen_again) {
+  Fixture f(20, 60);
+  size_t before = f.backend->redrawCount();
+  press(*f.app, 'l', kModCtrl);
+  CHECK(f.backend->redrawCount() == before + 1);
+}
+
 TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it_at_once) {
   Fixture f(20, 60);
   Widget a(f.app->root()), b(f.app->root());
