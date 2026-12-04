@@ -29,9 +29,9 @@ namespace cellui {
 class KeyReader {
  public:
   using Clock = std::chrono::steady_clock;
-  // How long a pending Escape waits before the "ESC-" indicator shows: none, so the echo line says an
-  // Escape is waiting as soon as it is pressed (a quick Meta shortcut flashes it).
-  static constexpr std::chrono::milliseconds kIndicatorDelay{0};
+  // How long a pending Escape waits before the "ESC-" indicator shows: short, so the echo line says an
+  // Escape is waiting almost as soon as it is pressed, but a quick Meta shortcut hardly flashes it.
+  static constexpr std::chrono::milliseconds kIndicatorDelay{100};
   // How long a pending Escape waits for its key before it counts as a lone Escape: an
   // `ESC x` typed as two strokes is well inside it, and a note pressed after one Escape is
   // an ordinary key again.
