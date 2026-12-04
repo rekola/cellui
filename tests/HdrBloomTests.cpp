@@ -220,3 +220,28 @@ TEST(flatten_hdr_incremental_is_bit_identical_outside_the_damage_and_its_reach) 
   CHECK(outside_same && changed);
   CHECK(inc.pixels == flattenHdr(b, 20).pixels);
 }
+
+TEST(to_srgb_float_table_matches_the_exact_curve) {
+  // An in-gamut grey: Rec.2020 grey is sRGB grey, so the result is the sRGB curve of the value.
+  float worst = 0.0f;
+  for (int i = 0; i <= 20000; i++) {
+    float x = static_cast<float>(i) / 20000.0f;
+    float exact = x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+    worst = std::max(worst, std::fabs(Color::linear(x, x, x).toSrgbFloat()[1] - exact) * 255.0f);
+  }
+  if (worst >= 0.005f) std::printf("worst %g levels\n", worst);
+  CHECK(worst < 0.005f);
+}
+
+TEST(bloom_keep_hue_makes_the_glow_the_colour_of_the_source) {
+  BloomLook per_channel = kCpuBloom, hue = kCpuBloom;
+  hue.keep_hue = true;
+  Image img = lamp(81, 81, 1.0f);
+  size_t mid = 40 * 81 + 40;
+  img.hdr[mid * 4] = 8.0f; img.hdr[mid * 4 + 1] = 2.5f; img.hdr[mid * 4 + 2] = 0.2f;
+  auto a = flattenEncoded(img, 20, per_channel), b = flattenEncoded(img, 20, hue);
+  size_t n = (40 * 81 + 44) * 4;  // a neighbour: both are lit, only the hue split differs
+  CHECK(a[n] > a[n + 2]);
+  CHECK(b[n] > b[n + 2]);
+  CHECK(b[n + 1] >= a[n + 1]);  // the middle channel is under white in the source, so only the hue split gives it a glow
+}
