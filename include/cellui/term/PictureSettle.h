@@ -17,7 +17,7 @@ namespace cellui::term {
 // slow link, terminal or encoder cannot keep up. Hiding starts at the second move within kMaxMoveGap of the
 // previous one (a single step or a page jump hides nothing). Then the pictures
 // that moved, and those that appeared meanwhile, are hidden until none has moved for kSettleDelay; a picture
-// that stayed put is left alone. A picture stretched over its cells (a blurred backdrop) is never hidden.
+// that stayed put is left alone.
 // The application knows nothing of this: it draws its pictures as always.
 class PictureSettle {
  public:

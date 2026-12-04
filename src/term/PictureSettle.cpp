@@ -3,7 +3,8 @@
 namespace cellui::term {
 
 namespace {
-bool hidable(const ImagePlacement & p) { return p.image && !p.image->stretched(); }
+// A fitted picture (a table icon) is stretched over its cells too; the blurred backdrop is made after this.
+bool hidable(const ImagePlacement & p) { return p.image != nullptr; }
 }  // namespace
 
 bool PictureSettle::update(const std::vector<ImagePlacement> & images, TimePoint now) {

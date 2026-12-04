@@ -558,7 +558,9 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
     marked.image = placement.index + 1;
     for (int r = r_lo; r < r_hi; r++) {
       for (int c = c_lo; c < c_hi; c++) {
-        // A picture on a lifted cell stands with it.
+        // A picture on a lifted cell stands with it, and the cell keeps its background (the band's, the table's)
+        // for where the picture is left out.
+        marked.bg = out.at(r, c).bg;
         marked.lift = out.at(r, c).lift;
         marked.lift_joined = out.at(r, c).lift_joined;
         marked.lift_shadow = out.at(r, c).lift_shadow;
