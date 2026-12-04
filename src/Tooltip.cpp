@@ -6,38 +6,28 @@
 namespace cellui {
 
 namespace {
-constexpr int kGap = 2;  // cells between columns
+constexpr int kGap = 2;  // cells between the columns of a table
 }
 
 void Tooltip::hide() {
   plane_.reset();
-  cells_.clear();
+  content_.reset();
   place_ = {};
 }
 
-void Tooltip::show(int row, int col, const Cells & cells, int heading_rows, const std::vector<TextAlign> & align) {
-  if (cells.empty()) return hide();
+void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
+  if (!content) return hide();
   const auto [screen_rows, screen_cols] = screen_.getDim();
-  const size_t columns = std::max_element(cells.begin(), cells.end(), [](const auto & a, const auto & b) { return a.size() < b.size(); })->size();
-  auto faceOf = [&](size_t r) { return static_cast<int>(r) < heading_rows ? kBoldFace : kPlainFace; };
-  // Each column is as wide as the display sets its widest cell, in whole cells.
-  std::vector<int> widths(columns, 0);
-  for (size_t r = 0; r < cells.size(); r++)
-    for (size_t c = 0; c < cells[r].size(); c++)
-      widths[c] = std::max(widths[c], static_cast<int>(std::ceil(screen_.textWidth(cells[r][c], faceOf(r)))));
-  int content = std::max(0, static_cast<int>(columns) - 1) * kGap;
-  for (int w : widths) content += w;
-  const int height = std::min(static_cast<int>(cells.size()), std::max(1, screen_rows));
-  const int width = std::min(content + 4, screen_cols);  // a cell of margin and a cell of breathing room either side, as a menu has
+  const auto [want_rows, want_cols] = content->size(screen_);
+  const int height = std::clamp(want_rows, 1, std::max(1, screen_rows));
+  const int width = std::min(want_cols + 4, screen_cols);  // a cell of margin and a cell of breathing room either side, as a menu has
   const int y = row + 1 + height <= screen_rows ? row + 1 : std::max(0, row - height);
   const int x = std::clamp(col, 0, std::max(0, screen_cols - width));
   const Place place{y, x, height, width};
-  if (plane_ && cells == cells_ && heading_rows == heading_rows_ && align == align_ && place.row == place_.row && place.col == place_.col &&
-      place.height == place_.height && place.width == place_.width)
+  if (plane_ && content_ && content->sameAs(*content_) && place.row == place_.row && place.col == place_.col && place.height == place_.height &&
+      place.width == place_.width)
     return;  // as it is
-  cells_ = cells;
-  heading_rows_ = heading_rows;
-  align_ = align;
+  content_ = std::move(content);
   if (!plane_) {
     plane_ = screen_.createChild();
     plane_->setMouseCursor(MouseCursor::DEFAULT);
@@ -53,21 +43,55 @@ void Tooltip::show(int row, int col, const Cells & cells, int heading_rows, cons
       plane_->clearFrosted();
       plane_->setBgColor(styles.picker_bg_color);
     }
-    const bool heading = i < heading_rows;
-    plane_->setFgColor(heading ? styles.theme.text_secondary : styles.window_fg_color);
+    plane_->setFgColor(styles.window_fg_color);
     plane_->putstr(i, 0, std::string(static_cast<size_t>(width), ' '));
-    int at = 2;
-    for (size_t c = 0; c < cells_[static_cast<size_t>(i)].size() && at < width; c++) {
-      const TextAlign a = c < align_.size() ? align_[c] : TextAlign::LEFT;
-      const int room = std::min(widths[c], width - at);
-      plane_->putText(i, at, room, cells_[static_cast<size_t>(i)][c], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, heading ? kBoldFace : kPlainFace, a});
-      at += widths[c] + kGap;
-    }
   }
+  content_->paint(*plane_, 0, 2, height, std::max(0, width - 4));
   const auto [origin_row, origin_col] = screen_.childOrigin();
   plane_->move(origin_row + y, origin_col + x);
   plane_->moveToTop();
   place_ = place;
+}
+
+std::vector<int> TooltipTable::widths(const Plane & screen) const {
+  size_t columns = 0;
+  for (const auto & r : cells_) columns = std::max(columns, r.size());
+  // Each column is as wide as the display sets its widest cell, in whole cells.
+  std::vector<int> out(columns, 0);
+  for (size_t r = 0; r < cells_.size(); r++)
+    for (size_t c = 0; c < cells_[r].size(); c++) out[c] = std::max(out[c], static_cast<int>(std::ceil(screen.textWidth(cells_[r][c], faceOf(r)))));
+  return out;
+}
+
+std::pair<int, int> TooltipTable::size(const Plane & screen) const {
+  const std::vector<int> w = widths(screen);
+  int cols = std::max(0, static_cast<int>(w.size()) - 1) * kGap;
+  for (int x : w) cols += x;
+  return {static_cast<int>(cells_.size()), cols};
+}
+
+void TooltipTable::paint(Plane & plane, int row, int col, int rows, int cols) const {
+  const std::vector<int> w = widths(plane);
+  const StyleProvider & styles = plane.getStyles();
+  for (int i = 0; i < rows && i < static_cast<int>(cells_.size()); i++) {
+    const size_t r = static_cast<size_t>(i);
+    const TooltipInk ink = static_cast<int>(r) < heading_rows_ ? TooltipInk::Quiet : inkOf(r);
+    plane.setFgColor(ink == TooltipInk::Quiet ? styles.theme.text_secondary : ink == TooltipInk::Amber ? styles.amber_color : styles.window_fg_color);
+    int at = col;
+    for (size_t c = 0; c < cells_[r].size() && at < col + cols; c++) {
+      const TextAlign a = c < align_.size() ? align_[c] : TextAlign::LEFT;
+      plane.putText(row + i, at, std::min(w[c], col + cols - at), cells_[r][c], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, faceOf(r), a});
+      at += w[c] + kGap;
+    }
+  }
+}
+
+bool TooltipTable::sameAs(const TooltipContent & other) const {
+  const auto * o = dynamic_cast<const TooltipTable *>(&other);
+  if (!o || cells_ != o->cells_ || heading_rows_ != o->heading_rows_ || align_ != o->align_) return false;
+  for (size_t r = 0; r < cells_.size(); r++)
+    if (inkOf(r) != o->inkOf(r)) return false;
+  return true;
 }
 
 }  // namespace cellui

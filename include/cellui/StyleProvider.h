@@ -42,6 +42,7 @@ class StyleProvider {
     level_mid_color = t.level_mid;
     line_low_color = t.line_low;
     line_high_color = t.line_high;
+    amber_color = t.amber;
     button_fg_color = t.button_fg;
     button_bg_color = t.button_bg;
     button_pressed_bg_color = t.button_pressed_bg;
@@ -95,6 +96,8 @@ class StyleProvider {
   // A level indicator's colours: the alarm colour (a Lamp's, lit), and sounding.
   Color level_full_color;
   Color level_active_color;
+  // A warm ink for what counts or is marked (`Tooltip`'s rows).
+  Color amber_color;
   // The level meters' bars are one hue, shaded by height from quiet to loud, like the spectrum's: the
   // theme's greens, low to level_active_color at the top. A warning is a Lamp's to show, not the bar's.
   Color level_low_color;
