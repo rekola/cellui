@@ -254,6 +254,12 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeBecameMeta();
     escape_given_to_widget_ = false;
   };
+  key_reader_.escapeStood = [this] {
+    clearEscapeEcho();
+    Widget * focused = dispatcher_->focused();
+    if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeStood();
+    escape_given_to_widget_ = false;
+  };
   commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
@@ -739,16 +745,20 @@ int Application::run() {
   return exit_status_;
 }
 
+void Application::clearEscapeEcho() {
+  if (!escape_echoed_) return;
+  escape_echoed_ = false;
+  message.emit("");
+}
+
 // A bare Escape no key followed in time is a lone Escape (KeyReader::setEscapeDeadline()).
 void Application::expireEscape() {
   auto due = key_reader_.escapeDue();
   if (!due || std::chrono::steady_clock::now() < *due) return;
+  // The "ESC-" echo goes first: what the expiry lets a widget say must not be wiped by it.
+  clearEscapeEcho();
   Input in(0, -1, -1, false, false, false, false);
   while (key_reader_.next(&in)) offerInput(in);
-  if (!key_reader_.escapePending() && escape_echoed_) {
-    escape_echoed_ = false;
-    message.emit("");
-  }
   backend_->requestFrame();
 }
 

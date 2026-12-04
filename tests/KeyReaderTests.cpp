@@ -240,3 +240,39 @@ TEST(key_reader_a_tapped_escape_is_taken_on_release_and_the_deadline_counts_from
   auto out = drain(r);
   CHECK(out.size() == 1 && out[0].hasAlt()); // ESC then x in time is still Meta
 }
+
+TEST(key_reader_an_arrow_after_escape_is_not_meta) {
+  KeyReader r;
+  r.push(key(Key::Escape));
+  r.push(key(Key::Down));
+  auto out = drain(r);
+  CHECK(out.size() == 2 && out[0].getId() == Key::Escape && out[1].getId() == Key::Down && !out[1].hasAlt());
+  // Enter and Backspace still are.
+  r.push(key(Key::Escape));
+  r.push(key(Key::Backspace));
+  out = drain(r);
+  CHECK(out.size() == 1 && out[0].getId() == Key::Backspace && out[0].hasAlt());
+}
+
+TEST(key_reader_says_when_a_taken_escape_stood_alone) {
+  KeyReader r;
+  FakeClock clock;
+  clock.install(r);
+  int stood = 0, folded = 0;
+  r.takeEscape = [](const Input &) { return true; };
+  r.escapeStood = [&] { stood++; };
+  r.escapeFolded = [&](const Input &) { folded++; };
+  r.push(key(Key::Escape));
+  drain(r);
+  clock.advance(1000);
+  drain(r);
+  CHECK(stood == 1 && folded == 0);
+  r.push(key(Key::Escape));
+  r.push(key(Key::Down)); // an arrow ends the wait without being Meta
+  drain(r);
+  CHECK(stood == 2 && folded == 0);
+  r.push(key(Key::Escape));
+  r.push(key('x'));
+  drain(r);
+  CHECK(stood == 2 && folded == 1);
+}

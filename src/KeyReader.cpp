@@ -24,6 +24,7 @@ bool KeyReader::next(Input * input) {
     // Nothing followed in time: a lone Escape, and the next key is an ordinary one.
     coalescer_.cancelPending();
     if (!taken_) out_.push_back(*held_);
+    else if (escapeStood) escapeStood();
     held_.reset();
     taken_ = false;
     pending_since_.reset();
@@ -61,6 +62,7 @@ bool KeyReader::next(Input * input) {
       take_when_released_ = false;
       if (!taken_ && !coalescer_.lastFolded()) out_.push_back(*held_);
       else if (taken_ && coalescer_.lastFolded() && escapeFolded) escapeFolded(in);
+      else if (taken_ && !coalescer_.lastFolded() && escapeStood) escapeStood();
       held_.reset();
       taken_ = false;
     }
