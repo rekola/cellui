@@ -1333,6 +1333,26 @@ TEST(bufferplane_a_band_border_leaves_out_a_skipped_span_and_what_is_drawn_over_
   CHECK(edgesAt(borders, 2, 0) == 0 && edgesAt(borders, 2, 1) == 0 && edgesAt(borders, 2, 2) == EDGE_BOTTOM);
 }
 
+TEST(bufferplane_a_backdrop_takes_the_borders_under_it_and_leaves_the_rest) {
+  StyleProvider styles;
+  CellBuffer b(4, 10);
+  BufferPlane root(b, styles);
+  auto list = root.createChild();
+  list->resize(4, 10);
+  list->setBand(Band{ 0.0, 2.0, 0, 10, Color(255, 0, 0), 0.0f, BlendMode::NORMAL, 0.0f, Color(0, 255, 0), 1.0f, 1.0 });
+  root.refresh();
+  CHECK(!root.takeBorders().empty());
+  // A backdrop over the left half: its borders go, since they would show sharp through the blur.
+  auto scrim = root.createChild();
+  scrim->resize(4, 5);
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < 4; r++) scrim->putstr(r, 0, "     ");
+  root.refresh();
+  auto borders = root.takeBorders();
+  CHECK(edgesAt(borders, 0, 0) == 0 && edgesAt(borders, 0, 4) == 0 && edgesAt(borders, 1, 0) == 0);
+  CHECK(edgesAt(borders, 0, 5) == EDGE_TOP && edgesAt(borders, 0, 9) == (EDGE_TOP | EDGE_RIGHT));
+}
+
 TEST(bufferplane_hdr_picture_is_the_planes_float_image) {
   StyleProvider styles;
   CellBuffer b(3, 6);

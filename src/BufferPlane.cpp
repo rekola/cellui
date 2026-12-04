@@ -455,6 +455,13 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
     if (found) {
       top.collectLifts(out, top.layers_.size());
       top.layers_.push_back(BackdropLayer{ setAside(out), *found, r_min, c_min, r_max - r_min, c_max - c_min, std::nullopt });
+      // The borders of what lies under the backdrop are placed over the whole frame, so they would show
+      // sharp through the blur: they go where it covers them.
+      for (int r = r_min; r < r_max; r++) {
+        for (int c = c_min; c < c_max; c++) {
+          if (local_.at(r - row, c - col).backdrop.active()) top.coverBorders(r, c);
+        }
+      }
     }
   }
   std::vector<int> run_map;
