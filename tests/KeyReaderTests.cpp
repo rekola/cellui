@@ -194,3 +194,49 @@ TEST(key_reader_says_when_a_taken_escape_became_meta) {
   drain(r);
   CHECK(folded_into == 0);
 }
+
+TEST(key_reader_a_held_escape_waits_and_its_key_is_meta_without_the_escape_being_taken) {
+  KeyReader r;
+  FakeClock clock;
+  clock.install(r);
+  int asked = 0;
+  r.takeEscape = [&](const Input &) {
+    asked++;
+    return true;
+  };
+  r.takeEscapeOnRelease = [](const Input &) { return true; };
+  r.push(key(Key::Escape, Input::Kind::PRESS));
+  CHECK(drain(r).empty());
+  clock.advance(5000); // held for long: no deadline while it is down
+  CHECK(drain(r).empty() && r.escapePending() && !r.escapeDue());
+  r.push(key('x', Input::Kind::PRESS));
+  auto out = drain(r);
+  CHECK(out.size() == 1 && out[0].getId() == 'x' && out[0].hasAlt() && asked == 0);
+  r.push(key('x', Input::Kind::RELEASE));
+  r.push(key(Key::Escape, Input::Kind::RELEASE));
+  drain(r);
+  CHECK(asked == 0 && !r.escapePending());
+}
+
+TEST(key_reader_a_tapped_escape_is_taken_on_release_and_the_deadline_counts_from_there) {
+  KeyReader r;
+  FakeClock clock;
+  clock.install(r);
+  int asked = 0;
+  r.takeEscape = [&](const Input &) {
+    asked++;
+    return true;
+  };
+  r.takeEscapeOnRelease = [](const Input &) { return true; };
+  r.push(key(Key::Escape, Input::Kind::PRESS));
+  drain(r);
+  clock.advance(3000);
+  r.push(key(Key::Escape, Input::Kind::RELEASE));
+  drain(r);
+  CHECK(asked == 1 && r.escapePending());
+  CHECK(r.escapeDue() && *r.escapeDue() == clock.t + KeyReader::kDefaultEscapeDeadline);
+  clock.advance(900);
+  r.push(key('x', Input::Kind::PRESS));
+  auto out = drain(r);
+  CHECK(out.size() == 1 && out[0].hasAlt()); // ESC then x in time is still Meta
+}

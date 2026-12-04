@@ -52,7 +52,9 @@ carries the app's object as an opaque `getAppContext()`.
   wait a deadline (`setEscapeDeadline()`, 1 s by default, 0 waits for ever): an ESC
   nothing followed in time is a lone ESC and the next key an ordinary one. A widget
   that `wantsBareEscape()` gets the ESC at once and `bareEscapeBecameMeta()` if a key
-  folds into it after all, to undo what it did.
+  folds into it after all, to undo what it did. Where the display reports releases (kitty) the ESC may be held while
+  the key is pressed: that key is Meta, the deadline counts from the ESC's release, and
+  `takeEscapeOnRelease` lets a widget have the take wait for the release too.
 - Theme (`Theme`, `StyleProvider`), `Plane`, `Widget` (`Widget.h`: the plane,
   drawing, keymap and prefix-key dispatch),
   `UIMenu`, `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,

@@ -23,7 +23,9 @@ namespace cellui {
 //
 // The wait ends at a deadline (setEscapeDeadline(), 1 s): an Escape no key
 // followed is a lone Escape, delivered then unless taken, and the key after it
-// is an ordinary one.
+// is an ordinary one. Where the display reports key releases the Escape may be
+// held while the key is pressed (that key is a Meta key); the deadline counts
+// from the Escape's release. takeEscapeOnRelease() puts the take off to then.
 class KeyReader {
  public:
   using Clock = std::chrono::steady_clock;
@@ -42,6 +44,10 @@ class KeyReader {
   // Asked on each bare Escape press; returns whether it took the Escape.
   std::function<bool(const Input &)> takeEscape;
 
+  // Asked first on each bare Escape press where the display reports releases: whether takeEscape() waits until
+  // the Escape is let go, for something that does its own thing on a tapped Escape and so must not on one
+  // held while a key is pressed. Unset, takeEscape() is asked at the press.
+  std::function<bool(const Input &)> takeEscapeOnRelease;
   // Told when an Escape that takeEscape() took became the prefix of a Meta key: the key
   // it folded into, which follows at once. What the Escape did can be undone here.
   std::function<void(const Input &)> escapeFolded;
@@ -55,7 +61,7 @@ class KeyReader {
   std::chrono::milliseconds escapeDeadline() const { return escape_deadline_; }
   // When the pending Escape expires; none while nothing is pending or with no deadline.
   std::optional<Clock::time_point> escapeDue() const {
-    if (!pending_since_ || escape_deadline_.count() <= 0) return std::nullopt;
+    if (!pending_since_ || escape_deadline_.count() <= 0 || escape_down_) return std::nullopt;
     return *pending_since_ + escape_deadline_;
   }
 
@@ -95,6 +101,8 @@ class KeyReader {
   std::deque<Input> out_;
   std::optional<Input> held_;  // the bare Escape waiting for its next input
   bool taken_ = false;         // takeEscape() took the held Escape
+  bool escape_down_ = false;   // the held Escape's key is still down (releases are reported)
+  bool take_when_released_ = false;  // takeEscape() is asked when the key is let go, not when it goes down
   bool escape_as_meta_ = true;
   std::chrono::milliseconds escape_deadline_ = kDefaultEscapeDeadline;
   bool escape_taken_ = false;  // without Escape as Meta: the press was taken
