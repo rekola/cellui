@@ -272,6 +272,9 @@ public:
   // (e.g. to close a popup), rather than only once the next key shows
   // whether it was the start of an Alt shortcut.
   virtual bool wantsBareEscape() const { return false; }
+  // The Escape this widget was given at once turned out to be the prefix of a Meta key,
+  // which follows next: undo what the Escape did.
+  virtual void bareEscapeBecameMeta() { }
 
 protected:
 

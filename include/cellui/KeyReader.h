@@ -19,13 +19,21 @@ namespace cellui {
 // Something on screen may want a bare Escape at once rather than when the
 // next key arrives, to close a popup: takeEscape() is asked on every bare
 // Escape press, and when it takes it the Escape is never delivered again,
-// though it can still become an Alt shortcut's prefix.
+// though it can still become an Alt shortcut's prefix (escapeFolded() says so).
+//
+// The wait ends at a deadline (setEscapeDeadline(), 1 s): an Escape no key
+// followed is a lone Escape, delivered then unless taken, and the key after it
+// is an ordinary one.
 class KeyReader {
  public:
   using Clock = std::chrono::steady_clock;
   // How long a pending Escape waits before an "ESC-" indicator is worth
   // showing: long enough that an ordinary Alt shortcut never flashes it.
   static constexpr std::chrono::milliseconds kIndicatorDelay{300};
+  // How long a pending Escape waits for its key before it counts as a lone Escape: an
+  // `ESC x` typed as two strokes is well inside it, and a note pressed after one Escape is
+  // an ordinary key again.
+  static constexpr std::chrono::milliseconds kDefaultEscapeDeadline{1000};
 
   KeyReader() : coalescer_(source_) { }
   KeyReader(const KeyReader &) = delete;
@@ -33,6 +41,23 @@ class KeyReader {
 
   // Asked on each bare Escape press; returns whether it took the Escape.
   std::function<bool(const Input &)> takeEscape;
+
+  // Told when an Escape that takeEscape() took became the prefix of a Meta key: the key
+  // it folded into, which follows at once. What the Escape did can be undone here.
+  std::function<void(const Input &)> escapeFolded;
+  // The clock the deadline reads (a test sets it).
+  std::function<Clock::time_point()> now = [] { return Clock::now(); };
+
+  // How long a bare Escape waits for a key to fold into; 0 waits for ever. Expiry is
+  // noticed by next() (call it when escapeDue() has passed): the Escape is then delivered
+  // unless it was taken, and the next key is an ordinary one.
+  void setEscapeDeadline(std::chrono::milliseconds deadline) { escape_deadline_ = deadline; }
+  std::chrono::milliseconds escapeDeadline() const { return escape_deadline_; }
+  // When the pending Escape expires; none while nothing is pending or with no deadline.
+  std::optional<Clock::time_point> escapeDue() const {
+    if (!pending_since_ || escape_deadline_.count() <= 0) return std::nullopt;
+    return *pending_since_ + escape_deadline_;
+  }
 
   // Queues an input from the terminal.
   void push(const Input & input) { source_.queue.push_back(input); }
@@ -71,6 +96,7 @@ class KeyReader {
   std::optional<Input> held_;  // the bare Escape waiting for its next input
   bool taken_ = false;         // takeEscape() took the held Escape
   bool escape_as_meta_ = true;
+  std::chrono::milliseconds escape_deadline_ = kDefaultEscapeDeadline;
   bool escape_taken_ = false;  // without Escape as Meta: the press was taken
   std::optional<Clock::time_point> pending_since_;
 };

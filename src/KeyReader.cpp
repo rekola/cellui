@@ -20,12 +20,20 @@ bool KeyReader::next(Input * input) {
     }
     return false;
   }
+  if (auto due = escapeDue(); due && held_ && now() >= *due) {
+    // Nothing followed in time: a lone Escape, and the next key is an ordinary one.
+    coalescer_.cancelPending();
+    if (!taken_) out_.push_back(*held_);
+    held_.reset();
+    taken_ = false;
+    pending_since_.reset();
+  }
   while (out_.empty()) {
     Input in(0, -1, -1, false, false, false, false);
     bool was_pending = coalescer_.escapePending();
     if (!coalescer_.next(&in)) return false;
     bool now_pending = coalescer_.escapePending();
-    if (now_pending && !was_pending) pending_since_ = Clock::now();
+    if (now_pending && !was_pending) pending_since_ = now();
     else if (!now_pending) pending_since_.reset();
 
     // A release, a mouse event or a resize says nothing about the held
@@ -40,11 +48,13 @@ bool KeyReader::next(Input * input) {
       // The held Escape goes ahead of what followed it, unless it was taken
       // or became that input's Alt prefix.
       if (!taken_ && !coalescer_.lastFolded()) out_.push_back(*held_);
+      else if (taken_ && coalescer_.lastFolded() && escapeFolded) escapeFolded(in);
       held_.reset();
       taken_ = false;
     }
     if (in.getId() == Key::Escape && !in.hasAlt() && in.getKind() != Input::Kind::RELEASE) {
       held_ = in;
+      pending_since_ = now();  // another Escape restarts the wait, the deadline included
       taken_ = takeEscape && takeEscape(in);
       continue;
     }
