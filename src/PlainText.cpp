@@ -18,9 +18,68 @@ const char * const kLatin1[64] = {
     "d", "n", "o", "o", "o", "o", "o", "/", "o", "u", "u", "u", "u", "y", "th", "y",   // F0
 };
 
+// The plain form of the Latin Extended-A letters U+0100..U+017F (macrons, carons, ogoneks, ...), nullptr where there is none.
+const char * const kLatinExtendedA[128] = {
+    "A", "a", "A", "a", "A", "a", "C", "c",
+    "C", "c", "C", "c", "C", "c", "D", "d",
+    "D", "d", "E", "e", "E", "e", "E", "e",
+    "E", "e", "E", "e", "G", "g", "G", "g",
+    "G", "g", "G", "g", "H", "h", "H", "h",
+    "I", "i", "I", "i", "I", "i", "I", "i",
+    "I", nullptr, "IJ", "ij", "J", "j", "K", "k",
+    "k", "L", "l", "L", "l", "L", "l", "L",
+    "l", "L", "l", "N", "n", "N", "n", "N",
+    "n", "'n", "N", "n", "O", "o", "O", "o",
+    "O", "o", "OE", "oe", "R", "r", "R", "r",
+    "R", "r", "S", "s", "S", "s", "S", "s",
+    "S", "s", "T", "t", "T", "t", "T", "t",
+    "U", "u", "U", "u", "U", "u", "U", "u",
+    "U", "u", "U", "u", "W", "w", "Y", "y",
+    "Y", "Z", "z", "Z", "z", "Z", "z", "s",
+};
+
+// The same for Latin Extended Additional, U+1E00..U+1EFF (dots below, breves below, tildes, ...).
+const char * const kLatinExtendedAdditional[256] = {
+    "A", "a", "B", "b", "B", "b", "B", "b",
+    "C", "c", "D", "d", "D", "d", "D", "d",
+    "D", "d", "D", "d", "E", "e", "E", "e",
+    "E", "e", "E", "e", "E", "e", "F", "f",
+    "G", "g", "H", "h", "H", "h", "H", "h",
+    "H", "h", "H", "h", "I", "i", "I", "i",
+    "K", "k", "K", "k", "K", "k", "L", "l",
+    "L", "l", "L", "l", "L", "l", "M", "m",
+    "M", "m", "M", "m", "N", "n", "N", "n",
+    "N", "n", "N", "n", "O", "o", "O", "o",
+    "O", "o", "O", "o", "P", "p", "P", "p",
+    "R", "r", "R", "r", "R", "r", "R", "r",
+    "S", "s", "S", "s", "S", "s", "S", "s",
+    "S", "s", "T", "t", "T", "t", "T", "t",
+    "T", "t", "U", "u", "U", "u", "U", "u",
+    "U", "u", "U", "u", "V", "v", "V", "v",
+    "W", "w", "W", "w", "W", "w", "W", "w",
+    "W", "w", "X", "x", "X", "x", "Y", "y",
+    "Z", "z", "Z", "z", "Z", "z", "h", "t",
+    "w", "y", nullptr, "s", nullptr, nullptr, "SS", nullptr,
+    "A", "a", "A", "a", "A", "a", "A", "a",
+    "A", "a", "A", "a", "A", "a", "A", "a",
+    "A", "a", "A", "a", "A", "a", "A", "a",
+    "E", "e", "E", "e", "E", "e", "E", "e",
+    "E", "e", "E", "e", "E", "e", "E", "e",
+    "I", "i", "I", "i", "O", "o", "O", "o",
+    "O", "o", "O", "o", "O", "o", "O", "o",
+    "O", "o", "O", "o", "O", "o", "O", "o",
+    "O", "o", "O", "o", "U", "u", "U", "u",
+    "U", "u", "U", "u", "U", "u", "U", "u",
+    "U", "u", "Y", "y", "Y", "y", "Y", "y",
+    "Y", "y", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+};
+
 // The plain form of a code point, "" for one that is dropped and nullptr for one with none.
 const char * plain(uint32_t c) {
   if (c >= 0xC0 && c <= 0xFF) return kLatin1[c - 0xC0];
+  if (c >= 0x100 && c <= 0x17F && kLatinExtendedA[c - 0x100]) return kLatinExtendedA[c - 0x100];
+  if (c >= 0x1E00 && c <= 0x1EFF && kLatinExtendedAdditional[c - 0x1E00]) return kLatinExtendedAdditional[c - 0x1E00];
+  if (c == 0x2BE || c == 0x2BF) return "'";  // the transliteration's ayin and alef
   switch (c) {
     case 0xA0: return " ";
     case 0xA2: return "c";
@@ -38,14 +97,6 @@ const char * plain(uint32_t c) {
     case 0xBC: return "1/4";
     case 0xBD: return "1/2";
     case 0xBE: return "3/4";
-    case 0x141: return "L";
-    case 0x142: return "l";
-    case 0x160: return "S";
-    case 0x161: return "s";
-    case 0x10C: return "C";
-    case 0x10D: return "c";
-    case 0x17D: return "Z";
-    case 0x17E: return "z";
     case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2212: return "-";
     case 0x2014: case 0x2015: return "--";
     case 0x2018: case 0x2019: case 0x201A: case 0x2032: return "'";
