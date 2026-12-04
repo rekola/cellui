@@ -88,7 +88,7 @@ spellings `describe()` writes). A key goes to the focused widget first, then the
 keymap (a root bubble handler; on the terminal keymap Meta is Alt), and Tab or
 Shift+Tab that nothing took moves the focus; the key after a prefix is the
 prefix's whatever has the focus (a root capture handler). `command-palette` is
-defined and bound (M-x, Ctrl+Shift+P); the open palette takes every key and
+defined and bound (M-x, Ctrl+Shift+P); `redraw-screen` (terminal keymap `C-l`, Emacs's) draws the next frame whole, pictures included, for a screen damaged from outside; the open palette takes every key and
 pointer event and a bare Escape at once, and the chosen command runs once it has
 closed. `message` says "C-x-", "C-x C-z is undefined" and "ESC-" (a bare
 Escape waiting for its key) for the program's echo line. A program whose

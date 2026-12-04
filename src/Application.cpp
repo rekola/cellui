@@ -251,6 +251,13 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
+  // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
+  // resize that left debris), so the next frame is drawn whole, pictures included.
+  commands_.define("redraw-screen", "Draw the whole screen again", [this] {
+    backend_->redraw();
+    backend_->requestFrame();
+  });
+  keymap_.bind(KeymapProfile::TERMINAL, "C-l", "redraw-screen");
   installRootHandlers();
   if (kind_ == BackendKind::DUMB) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
