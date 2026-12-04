@@ -20,6 +20,14 @@ TEST(plain_text_is_ascii_without_escapes_or_carriage_returns) {
   CHECK(toAscii("bad \xff\xfe bytes") == "bad ?? bytes");
 }
 
+TEST(plain_text_drops_the_marks_of_latin_letters_beyond_latin_1) {
+  // macrons, carons, dots below and the transliteration's ayin: the names of the Mesopotamian and Arabic scales
+  CHECK(toAscii("N\xc4\xab\xc5\xa1 tu\xe1\xb8\xabrim") == "Nis tuhrim");
+  CHECK(toAscii("\xe1\xb8\xa4ij\xc4\x81z R\xc4\x81st") == "Hijaz Rast");
+  CHECK(toAscii("\xca\xbf" "Ajam \xc5\x81\xc3\xb3" "d\xc5\xba \xc5\x92") == "'Ajam Lodz OE");
+  CHECK(toAscii("\xc7\x80") == "?");  // not a letter with a plain form
+}
+
 TEST(plain_text_wraps_at_spaces_and_breaks_a_word_that_cannot_fit) {
   CHECK((wrapPlain("aaa bbb ccc", 7) == std::vector<std::string>{"aaa bbb", "ccc"}));
   CHECK((wrapPlain("aaa bbb", 3) == std::vector<std::string>{"aaa", "bbb"}));
