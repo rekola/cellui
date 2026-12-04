@@ -43,6 +43,9 @@ struct Theme {
   Color level_mid;
   Color line_low;
   Color line_high;
+  // A warm ink for what counts or is marked in a list of things that may be left out (the rows a price is made from), apart from the
+  // accent (the selection's and the focus's) and from a trend's green and red.
+  Color amber;
   Color button_fg;
   Color button_bg;
   Color button_pressed_bg;
@@ -99,6 +102,7 @@ struct Theme {
     t.level_mid = Color("#0f9a3a");
     t.line_low = Color("#1e5fd0");
     t.line_high = Color("#7af0d8");
+    t.amber = Color("#e3b341");
     t.button_fg = Color("#ffffff");
     t.button_bg = Color("#c04080");
     t.button_pressed_bg = Color("#7a2850");
@@ -176,6 +180,7 @@ struct Theme {
     t.info_line_bg = t.surface_raised;
     t.line_low = Color("#4f4dd0");
     t.line_high = Color("#0071e3");
+    t.amber = Color("#9a6700");  // darker: a warm ink on a pale surface
     t.button_fg = t.text_primary;
     t.button_bg = t.surface_panel;
     t.button_pressed_bg = t.accent_dim;
@@ -214,6 +219,7 @@ struct Theme {
     t.level_low = t.level_mid = c(2);
     t.level_active = light ? c(2) : c(10);
     t.level_full = c(9);
+    t.amber = light ? c(3) : c(11);
     t.menu_bg = c(4);
     t.menu_fg = c(15);
     if (!light) {
