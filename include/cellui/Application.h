@@ -294,6 +294,7 @@ class Application {
   bool prefixedKey(const KeyDown & e);
   void layoutPalette();
   void echoEscape();
+  void expireEscape();
   void paletteResult(CommandPalette::Result result);
   KeymapProfile profile() const { return root_plane_.keymapProfile(); }
 
@@ -325,6 +326,7 @@ class Application {
   std::function<void(bool)> after_turn_;
   std::function<bool()> frame_hook_;
   bool escape_echoed_ = false;
+  bool escape_given_to_widget_ = false;  // the last taken Escape went to the focused widget
   CommandRegistry commands_;
   Keymap keymap_;
   CommandPalette palette_;

@@ -245,8 +245,14 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   key_reader_.takeEscape = [this](const Input & escape) {
     Widget * focused = dispatcher_->focused();
     if (!palette_.isOpen() && !own_root_widget_.activeModal() && (!focused || !focused->wantsBareEscape())) return false;
+    escape_given_to_widget_ = !palette_.isOpen() && !own_root_widget_.activeModal();
     dispatcher_->offer(escape);
     return true;
+  };
+  key_reader_.escapeFolded = [this](const Input &) {
+    Widget * focused = dispatcher_->focused();
+    if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeBecameMeta();
+    escape_given_to_widget_ = false;
   };
   commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
@@ -699,6 +705,7 @@ int Application::run() {
     auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
     if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline));
     if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due));
+    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due));
     if (prompt_due_) sooner(msUntil(*prompt_due_));
     if (before_turn_) {
       if (int own = before_turn_(); own >= 0) sooner(own);
@@ -709,6 +716,7 @@ int Application::run() {
     if (!woken) {
       if (auto deadline = backend_->nextDeadline(); deadline && Clock::now() >= *deadline) pump();
     }
+    expireEscape();
     echoEscape();
     if (prompt_due_ && !quitting_ && Clock::now() >= *prompt_due_) {
       prompt_due_.reset();
@@ -729,6 +737,19 @@ int Application::run() {
   loop.setBefore(nullptr);
   loop.setAfter(nullptr);
   return exit_status_;
+}
+
+// A bare Escape no key followed in time is a lone Escape (KeyReader::setEscapeDeadline()).
+void Application::expireEscape() {
+  auto due = key_reader_.escapeDue();
+  if (!due || std::chrono::steady_clock::now() < *due) return;
+  Input in(0, -1, -1, false, false, false, false);
+  while (key_reader_.next(&in)) offerInput(in);
+  if (!key_reader_.escapePending() && escape_echoed_) {
+    escape_echoed_ = false;
+    message.emit("");
+  }
+  backend_->requestFrame();
 }
 
 // Emacs's "ESC-" in the echo area while a bare Escape waits for the key it may be the Meta of.

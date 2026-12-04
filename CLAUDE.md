@@ -47,8 +47,14 @@ carries the app's object as an opaque `getAppContext()`.
   `Key::Up` etc.), key stroke packing and `KeyStroke::parse()`/`describe()`,
   `Keymap` (`bindingFor()`: the simplest binding as a person reads it),
   `CommandRegistry` (with descriptions), `KeymapProfile`. `EscapeCoalescer.h`/`KeyReader` fold a bare ESC followed
-  arbitrarily later by a key into one Meta event (Emacs's indefinite
-  ESC-as-Meta; no timing window) and know when the "ESC-" indicator is due.
+  by a key into one Meta event (Emacs's ESC-as-Meta, the coalescer itself with no
+  timing window) and know when the "ESC-" indicator is due. `KeyReader` gives the
+  wait a deadline (`setEscapeDeadline()`, 1 s by default, 0 waits for ever): an ESC
+  nothing followed in time is a lone ESC and the next key an ordinary one. A widget
+  that `wantsBareEscape()` gets the ESC at once and `bareEscapeBecameMeta()` if a key
+  folds into it after all, to undo what it did. Where the display reports releases (kitty) the ESC may be held while
+  the key is pressed: that key is Meta, the deadline counts from the ESC's release, and
+  `takeEscapeOnRelease` lets a widget have the take wait for the release too.
 - Theme (`Theme`, `StyleProvider`), `Plane`, `Widget` (`Widget.h`: the plane,
   drawing, keymap and prefix-key dispatch),
   `UIMenu`, `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,
