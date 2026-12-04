@@ -128,7 +128,7 @@ TEST(palette_moves_edits_chooses_and_cancels) {
   offer(f.palette, key(Key::Backspace));
   CHECK(f.palette.query().empty());
   f.feed("undo");
-  for (int i = 0; i < 4; i++) offer(f.palette, key(Key::Backspace));
+  offer(f.palette, key('u', true));
   CHECK(f.palette.query().empty());
   CHECK(offer(f.palette, key(Key::Enter)) == CommandPalette::Result::CHOSEN);
   CHECK(offer(f.palette, key(Key::Escape)) == CommandPalette::Result::CANCELLED);
