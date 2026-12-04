@@ -90,8 +90,6 @@ bool LineEditor::key(const KeyDown & e) {
     if (cursor_ < n) clusters_.erase(clusters_.begin() + static_cast<long>(cursor_));
   } else if (ctrl && id == 'k') {
     kill(cursor_, n);
-  } else if (ctrl && id == 'u') {
-    kill(0, cursor_);
   } else if (ctrl && id == 'w') {
     kill(wordBackward(cursor_), cursor_);
   } else if (alt && !ctrl && id == 'd') {

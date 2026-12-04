@@ -16,7 +16,7 @@ namespace cellui {
 //
 //   C-b/Left C-f/Right  a cluster      M-b M-f      a word
 //   C-a/Home C-e/End    the line ends  Backspace    delete before
-//   C-d/Delete          delete after   C-k C-u      kill to end, to start
+//   C-d/Delete          delete after   C-k          kill to end
 //   C-w M-Backspace     kill word before, M-d kill word after
 //   C-y                 yank (the kill text is shared by every field)
 //   C-t                 transpose the clusters around the cursor
