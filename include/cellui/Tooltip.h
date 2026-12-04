@@ -52,8 +52,8 @@ class Tooltip {
   Place place_;
 };
 
-// The ink of a row of a `TooltipTable`: the text colour, the quiet one, or the theme's amber (what counts or is marked).
-enum class TooltipInk { Normal, Quiet, Amber };
+// The ink of a row of a `TooltipTable`: the text colour, the quiet one, or the theme's emphasis (what counts or is marked).
+enum class TooltipInk { Normal, Quiet, Emphasis };
 
 // Rows of cells: each column as wide as the display sets its widest cell, aligned as asked, in the proportional face (a terminal, which
 // has none, in its cells). The heading rows are bold and quiet, so they read as a heading and not as data; a row may have an ink of its own.
