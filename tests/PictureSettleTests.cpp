@@ -1,5 +1,9 @@
 #include "TestFramework.h"
 
+#include <cellui/BufferPlane.h>
+#include <cellui/Charts.h>
+#include <cellui/StyleProvider.h>
+#include <cellui/Table.h>
 #include <cellui/term/ImageEncoder.h>
 #include <cellui/term/PictureSettle.h>
 
@@ -140,4 +144,73 @@ TEST(an_icon_keeps_its_colours_on_a_slow_link) {
     return n;
   };
   CHECK(registers("icon") > registers("dial"));
+}
+
+namespace {
+
+// Twenty rows, each with an icon of its own.
+struct ManyIcons : TableModel {
+  int rowCount() const override { return 20; }
+  std::string text(int r, int) const override { return "row " + std::to_string(r); }
+  std::shared_ptr<const TableIcon> icon(int r, int c) const override {
+    if (c != 0) return nullptr;
+    return std::make_shared<const TableIcon>(
+        TableIcon{static_cast<uint64_t>(r + 1), 2, 2, std::make_shared<const std::vector<uint32_t>>(std::vector<uint32_t>(4, Image::pack(static_cast<uint8_t>(10 * r), 30, 30)))});
+  }
+};
+
+}  // namespace
+
+TEST(scrolling_a_table_moves_its_icons) {
+  StyleProvider styles;
+  CellBuffer buffer{8, 30};
+  BufferPlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellCharts();
+  Table table{root, *charts};
+  root.setCellPixelSize(16, 8);
+  table.setColumns({{.title = "", .width = 2, .sortable = false, .icon = true}, {.title = "Name", .width = 10}});
+  table.resize(6, 30);
+  table.move(1, 0);
+  table.setModel(std::make_shared<ManyIcons>());
+  root.refresh();
+  if (root.images().empty()) return;  // no pixel backend in this build
+  PictureSettle settle;
+  CHECK(!settle.update(root.images(), kT0));
+  table.scrollToPosition(1);
+  root.refresh();
+  CHECK(!settle.update(root.images(), kT0 + ms(100)));
+  table.scrollToPosition(2);
+  root.refresh();
+  // The second step within the gap: the icons that moved are hidden.
+  CHECK(settle.update(root.images(), kT0 + ms(200)));
+  CellBuffer frame = buffer;
+  std::vector<ImagePlacement> images = root.images();
+  settle.hide(frame, images);
+  size_t hidden_icons = 0;
+  for (const ImagePlacement & p : images) if (!p.image) hidden_icons++;
+  CHECK(hidden_icons > 0);
+}
+
+TEST(a_cell_under_a_picture_keeps_its_background_for_when_the_picture_is_hidden) {
+  StyleProvider styles;
+  CellBuffer buffer{4, 8};
+  BufferPlane root{buffer, styles};
+  root.setCellPixelSize(6, 2);
+  auto chart = root.createChild();
+  chart->resize(2, 3);
+  chart->setBgColor(200, 10, 10);
+  chart->putstr(0, 0, "   ");
+  chart->putstr(1, 0, "   ");
+  chart->drawImage(std::vector<uint32_t>(6 * 12, Image::pack(10, 20, 30)), 6, 12);
+  root.refresh();
+  if (root.images().empty()) return;  // no pixel backend in this build
+  const CellBuffer::Cell & cell = buffer.at(0, 0);
+  CHECK(cell.image > 0);
+  CHECK(cell.bg.has_value());
+  PictureSettle settle;
+  CellBuffer frame = buffer;
+  std::vector<ImagePlacement> images = root.images();
+  CHECK(!settle.update(images, kT0));
+  settle.hide(frame, images);
+  CHECK(frame.at(0, 0).image > 0);  // nothing was hidden: it has not moved
 }
