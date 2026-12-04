@@ -28,6 +28,13 @@ isSequenceIntroducer(const Input & in) {
   return in.getId() == '[' || in.getId() == 'O';
 }
 
+// Only a character key, Enter and Backspace make a Meta key: an arrow, a function key or Home pressed after an
+// Escape is itself, and the Escape was an Escape.
+bool
+isFoldable(const Input & in) {
+  return in.getId() < Key::First || in.getId() == Key::Enter || in.getId() == Key::Backspace;
+}
+
 // A keystroke that already carries Ctrl, Shift or Meta is never folded: with
 // no deadline, an incidental Escape followed by ordinary continued use
 // (Ctrl-G, a Shift-modified note starting a shortcut column) is a real
@@ -81,7 +88,7 @@ EscapeSequenceCoalescer::next(Input * input) {
     pending_ = false;
     if (isUnmodifiedEscapePress(*input)) {
       pending_ = true; // another bare Escape just restarts the wait
-    } else if (!isSequenceIntroducer(*input) && !isAlreadyModified(*input)) {
+    } else if (!isSequenceIntroducer(*input) && !isAlreadyModified(*input) && isFoldable(*input)) {
       if (!input->hasAlt()) *input = withAlt(*input);
       last_folded_ = true;
       folded_id_ = input->getId();

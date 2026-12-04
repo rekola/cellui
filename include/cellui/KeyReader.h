@@ -51,6 +51,9 @@ class KeyReader {
   // Told when an Escape that takeEscape() took became the prefix of a Meta key: the key
   // it folded into, which follows at once. What the Escape did can be undone here.
   std::function<void(const Input &)> escapeFolded;
+  // Told when an Escape that takeEscape() took stood alone after all: the deadline passed, or a key came that is
+  // no Meta key (an arrow).
+  std::function<void()> escapeStood;
   // The clock the deadline reads (a test sets it).
   std::function<Clock::time_point()> now = [] { return Clock::now(); };
 

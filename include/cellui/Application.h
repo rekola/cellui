@@ -134,6 +134,8 @@ class Application {
   void setRootWidget(Widget & root);
   InputDispatcher & input() { return *dispatcher_; }
   KeyReader & keyReader() { return key_reader_; }
+  // Takes the "ESC-" echo off the echo line, before what an Escape's end has to say is said.
+  void clearEscapeEcho();
   // The style provider planes draw with: the one in the options, else the toolkit's.
   StyleProvider & styles() { return *styles_; }
   // The display's charts. The reference stays valid when the display changes.

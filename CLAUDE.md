@@ -47,12 +47,13 @@ carries the app's object as an opaque `getAppContext()`.
   `Key::Up` etc.), key stroke packing and `KeyStroke::parse()`/`describe()`,
   `Keymap` (`bindingFor()`: the simplest binding as a person reads it),
   `CommandRegistry` (with descriptions), `KeymapProfile`. `EscapeCoalescer.h`/`KeyReader` fold a bare ESC followed
-  by a key into one Meta event (Emacs's ESC-as-Meta, the coalescer itself with no
+  by a character key, Enter or Backspace into one Meta event (an arrow or function key after an ESC is itself; Emacs's ESC-as-Meta, the coalescer itself with no
   timing window) and know when the "ESC-" indicator is due. `KeyReader` gives the
   wait a deadline (`setEscapeDeadline()`, 1 s by default, 0 waits for ever): an ESC
   nothing followed in time is a lone ESC and the next key an ordinary one. A widget
   that `wantsBareEscape()` gets the ESC at once and `bareEscapeBecameMeta()` if a key
-  folds into it after all, to undo what it did. Where the display reports releases (kitty) the ESC may be held while
+  folds into it after all, to undo what it did, or `bareEscapeStood()` when it stood alone (the deadline, or a key that is no Meta key), which is
+  when to say what the "ESC-" echo would have covered (`Application::clearEscapeEcho()` first). Where the display reports releases (kitty) the ESC may be held while
   the key is pressed: that key is Meta, the deadline counts from the ESC's release, and
   `takeEscapeOnRelease` lets a widget have the take wait for the release too.
 - Theme (`Theme`, `StyleProvider`), `Plane`, `Widget` (`Widget.h`: the plane,

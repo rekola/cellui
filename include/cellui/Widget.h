@@ -275,6 +275,9 @@ public:
   // The Escape this widget was given at once turned out to be the prefix of a Meta key,
   // which follows next: undo what the Escape did.
   virtual void bareEscapeBecameMeta() { }
+  // The Escape this widget was given at once stood alone: nothing followed within the deadline, or the next key was
+  // no Meta key. What waited for that (a message the "ESC-" echo would have covered) can be said now.
+  virtual void bareEscapeStood() { }
 
 protected:
 
