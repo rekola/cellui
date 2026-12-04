@@ -48,7 +48,7 @@ HdrLayers splitHdr(const std::vector<float> & rgba, int width, int height, float
     // Rounded to 8 bits with the dither of the terminal's stage B: noise from the pixel's place alone.
     const int x = static_cast<int>(i % static_cast<size_t>(width)), y = static_cast<int>(i / static_cast<size_t>(width));
     uint8_t level[3];
-    for (int c = 0; c < 3; c++) level[c] = static_cast<uint8_t>(std::lround(std::clamp(encoded[c] * 255.0f + ditherNoise(x, y, c), 0.0f, 255.0f)));
+    for (int c = 0; c < 3; c++) level[c] = static_cast<uint8_t>(static_cast<int>(std::clamp(encoded[c] * 255.0f + ditherNoise(x, y, c), 0.0f, 255.0f) + 0.5f));
     out.base[i] = Image::pack(level[0], level[1], level[2], static_cast<uint8_t>(std::lround(std::clamp(p[3], 0.0f, 1.0f) * 255.0f)));
     if (Image::alpha(last_glow) != 0) {
       if (out.glow.empty()) out.glow.assign(count, no_glow);

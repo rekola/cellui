@@ -339,13 +339,39 @@ std::array<uint8_t, 3> Color::toSrgb8() const {
   return {level(mapped.red), level(mapped.green), level(mapped.blue)};
 }
 
+namespace {
+
+// sRGB encode of a linear value for the float path, from a table of 4096 steps with linear interpolation
+// instead of pow(): the table is built from srgbEncode() once, and the worst error against it is under
+// 0.005 of a level (the bend at 0.0031 is the steepest part). Only floats and arithmetic, so the same
+// input always gives the same output.
+constexpr int kEncodeSteps = 4096;
+const std::array<float, kEncodeSteps + 2> & encodeTable() {
+  static const std::array<float, kEncodeSteps + 2> table = [] {
+    std::array<float, kEncodeSteps + 2> t{};
+    for (int i = 0; i <= kEncodeSteps + 1; i++) t[static_cast<size_t>(i)] = srgbEncode(std::min(static_cast<float>(i) / kEncodeSteps, 1.0f));
+    return t;
+  }();
+  return table;
+}
+
+float encodeFast(float x) {
+  x = std::clamp(x, 0.0f, 1.0f);
+  const auto & t = encodeTable();
+  const float pos = x * kEncodeSteps;
+  const int i = static_cast<int>(pos);
+  const float f = pos - static_cast<float>(i);
+  return t[static_cast<size_t>(i)] + (t[static_cast<size_t>(i) + 1] - t[static_cast<size_t>(i)]) * f;
+}
+
+}  // namespace
+
 std::array<float, 3> Color::toSrgbFloat() const {
   const Tables & t = tables();
   float c[3] = {r_, g_, b_}, v[3];
   apply(t.m2020to709, c, v);
   if (std::fmin(v[0], std::fmin(v[1], v[2])) >= -kGamutSlack * 0.1f && std::fmax(v[0], std::fmax(v[1], v[2])) <= 1.0f + kGamutSlack * 0.1f) {
-    auto encode = [](float x) { return srgbEncode(std::clamp(x, 0.0f, 1.0f)); };
-    return {encode(v[0]), encode(v[1]), encode(v[2])};
+    return {encodeFast(v[0]), encodeFast(v[1]), encodeFast(v[2])};
   }
   canvas::Color mapped = canvas::linearRec2020ToSrgb(canvas::Color(finite(r_), finite(g_), finite(b_), 1.0f));
   return {std::clamp(mapped.red, 0.0f, 1.0f), std::clamp(mapped.green, 0.0f, 1.0f), std::clamp(mapped.blue, 0.0f, 1.0f)};

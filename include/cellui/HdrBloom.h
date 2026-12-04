@@ -4,21 +4,35 @@
 
 namespace cellui {
 
-// The strengths of the light past white in a picture. The glow is added in linear light:
-//   result = picture + kPictureCoreGain * tightBlur(excess) + kPictureHaloGain * wideBlur(excess)
-// before the picture is gamut and tone mapped. `excess` is each Rec.2020 channel's light above white (1.0),
-// in units of kHdrGlowRange (HdrSplit.h: an excess of that much is 1), so doubling the excess doubles the
-// glow. The blurs' radii are in cell heights; each gain includes its Strength. The window (GTK) still
-// blooms in encoded space with the same constants: its glow alpha is multiplied by the gain after the
-// blur and the core has kPictureCoreThreshold taken off (the CPU path has no threshold: it is linear).
+// The GTK window's strengths of the light past white, in encoded space: the glow layer's alpha is multiplied
+// by the gain after the blur, the core has the threshold taken off it, and each is scaled by its strength.
+// Only the window (src/gtk/Window.cpp) reads these; the CPU path has its own, below, so changing one leaves
+// the other alone. The radii are in cell heights.
 constexpr double kPictureHaloRadius = 0.5, kPictureHaloGain = 12.0, kPictureHaloStrength = 0.8;
 constexpr double kPictureCoreRadius = 0.1, kPictureCoreGain = 10.0, kPictureCoreThreshold = 0.5, kPictureCoreStrength = 1.0;
+
+// How the CPU path blooms the light past white, in linear light:
+//   result = picture + core_gain * tightBlur(excess) + halo_gain * wideBlur(excess)
+// before the picture is gamut and tone mapped. `excess` is in units of kHdrGlowRange (an excess of that much
+// is 1), so doubling the excess doubles the glow. Radii are in cell heights. The core has no threshold: in
+// the window's old encoded-space blend it changed 24 pixels of a 96000 pixel test scene (the end caps of
+// thin lines), so it is not carried over.
+struct BloomLook {
+  float core_radius, core_gain;
+  float halo_radius, halo_gain;
+  // How the excess is split into colour. false: each Rec.2020 channel's own excess over white, so a saturated
+  // source's glow is more saturated than the source (the dominant channel is the one over white). true: the
+  // source's hue (its channels scaled so the strongest is 1) times the strongest channel's excess, which is
+  // what the window's glow layer does (glowOf()): the glow is the colour of the source.
+  bool keep_hue;
+};
+constexpr BloomLook kCpuBloom{0.1f, 6.0f, 0.5f, 4.0f, false};
 
 // What a display with no GPU shows of a float picture (Image::hdr), in two stages.
 //
 // Stage A, flattenEncoded(): linear float in, sRGB-encoded float out, nothing rounded. The picture's
 // excess over white is blurred in linear light (a tight core and a wide halo, the halo at reduced
-// resolution) and added back, times the gains, onto the picture; then each pixel is scaled (Image::hdr_scale,
+// resolution) and added back, times the gains (kCpuBloom), onto the picture; then each pixel is scaled (Image::hdr_scale,
 // inside the same loop), gamut and tone mapped (canvas' linearRec2020ToSrgb(), Color::toSrgbFloat()) and
 // encoded. A picture whose hdr_peak is 1 or less has no excess and skips the bloom; one with no pixel past
 // white skips the blur. The glow stays inside the picture, since a terminal's pixels cannot spill past its
@@ -33,7 +47,7 @@ constexpr double kPictureCoreRadius = 0.1, kPictureCoreGain = 10.0, kPictureCore
 // Kitty and iTerm2. With `quantise` false it is A alone, for a display that takes the floats (Sixel, which
 // snaps them to its own 101 levels with its own dither): the result is an Image with `encoded` set and no
 // `pixels`. An 8-bit picture is returned as it is.
-std::vector<float> flattenEncoded(const Image & image, int cell_h);
+std::vector<float> flattenEncoded(const Image & image, int cell_h, const BloomLook & look = kCpuBloom);
 
 // `rgba` is width*height*4 encoded floats (0..1, straight alpha), the pixel (0, 0) being at
 // (origin_x, origin_y) of its picture, which is what the noise follows. With `premultiplied` a colour is

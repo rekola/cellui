@@ -50,14 +50,15 @@ void blurPlane(std::vector<float> & plane, std::vector<float> & tmp, int width, 
   blurAxis(plane, tmp, height, width, static_cast<size_t>(width), 1, sigma);
 }
 
-float coreSigma(int cell_h) { return static_cast<float>(kPictureCoreRadius) * static_cast<float>(std::max(cell_h, 1)) / 2.0f; }
-float haloSigma(int cell_h) { return static_cast<float>(kPictureHaloRadius) * static_cast<float>(std::max(cell_h, 1)) / 2.0f; }
+// The window's blur radius is twice its deviation.
+float coreSigma(int cell_h, const BloomLook & look) { return look.core_radius * static_cast<float>(std::max(cell_h, 1)) / 2.0f; }
+float haloSigma(int cell_h, const BloomLook & look) { return look.halo_radius * static_cast<float>(std::max(cell_h, 1)) / 2.0f; }
 
 // The halo is smooth, so it is blurred on a grid `factor` times coarser (a power of two, which keeps
 // its blocks on the same pixels whatever part of a picture is cut out, so long as the part starts on one).
-int haloFactor(int cell_h) {
+int haloFactor(int cell_h, const BloomLook & look) {
   int factor = 1;
-  while (factor < 8 && haloSigma(cell_h) / static_cast<float>(factor * 2) >= 2.0f) factor *= 2;
+  while (factor < 8 && haloSigma(cell_h, look) / static_cast<float>(factor * 2) >= 2.0f) factor *= 2;
   return factor;
 }
 
@@ -105,15 +106,16 @@ void addUpsampled(std::vector<float> & out, const std::vector<float> & low, int 
 float ditherNoise(int x, int y, int channel) {
   // Interleaved gradient noise (Jimenez): a fixed function of the position, with each channel's pattern
   // shifted so the three do not line up. The amplitude is 0.49 of a level either way, never 0.5.
+  // Positions are never negative, so truncation is the fraction (no floor() call, which is the cost here).
   const double px = static_cast<double>(x) + 37.0 * channel, py = static_cast<double>(y) + 17.0 * channel;
   double inner = 0.06711056 * px + 0.00583715 * py;
-  inner -= std::floor(inner);
+  inner -= static_cast<double>(static_cast<int64_t>(inner));
   double n = 52.9829189 * inner;
-  n -= std::floor(n);
+  n -= static_cast<double>(static_cast<int64_t>(n));
   return static_cast<float>((n - 0.5) * 0.98);
 }
 
-std::vector<float> flattenEncoded(const Image & image, int cell_h) {
+std::vector<float> flattenEncoded(const Image & image, int cell_h, const BloomLook & look) {
   const int w = image.width, h = image.height;
   if (!image.isHdr() || w <= 0 || h <= 0 || image.hdr.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4) return {};
   const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
@@ -136,19 +138,28 @@ std::vector<float> flattenEncoded(const Image & image, int cell_h) {
     for (auto & plane : excess) plane.resize(count);
     for (size_t i = 0; i < count; i++) {
       const float * p = src + i * 4;
-      for (int c = 0; c < 3; c++) excess[c][i] = std::max(p[c] * scale - 1.0f, 0.0f) * inv_range;
+      if (look.keep_hue) {
+        // The source's hue (its strongest channel scaled to 1) times how far that channel is over white.
+        const float peak = std::max({p[0], p[1], p[2]}) * scale;
+        if (peak > 1.0f) {
+          const float amount = (peak - 1.0f) * inv_range / peak * scale;
+          for (int c = 0; c < 3; c++) excess[c][i] = std::max(p[c], 0.0f) * amount;
+        }
+      } else {
+        for (int c = 0; c < 3; c++) excess[c][i] = std::max(p[c] * scale - 1.0f, 0.0f) * inv_range;
+      }
     }
-    const float core_gain = static_cast<float>(kPictureCoreGain * kPictureCoreStrength);
-    const float halo_gain = static_cast<float>(kPictureHaloGain * kPictureHaloStrength);
-    const int factor = haloFactor(cell_h);
+    const float core_gain = look.core_gain;
+    const float halo_gain = look.halo_gain;
+    const int factor = haloFactor(cell_h, look);
     std::vector<float> tmp;
     for (int c = 0; c < 3; c++) {
       glow[c].assign(count, 0.0f);
       int low_w = 0, low_h = 0;
       std::vector<float> low = downsample(excess[c], w, h, factor, low_w, low_h);
-      blurPlane(low, tmp, low_w, low_h, haloSigma(cell_h) / static_cast<float>(factor));
+      blurPlane(low, tmp, low_w, low_h, haloSigma(cell_h, look) / static_cast<float>(factor));
       addUpsampled(glow[c], low, low_w, low_h, w, h, factor, halo_gain);
-      blurPlane(excess[c], tmp, w, h, coreSigma(cell_h));
+      blurPlane(excess[c], tmp, w, h, coreSigma(cell_h, look));
       for (size_t i = 0; i < count; i++) glow[c][i] += core_gain * excess[c][i];
     }
   }
@@ -191,7 +202,7 @@ std::vector<uint32_t> quantiseEncoded(const std::vector<float> & rgba, int width
       long level[3];
       for (int c = 0; c < 3; c++) {
         float v = std::clamp(p[c], 0.0f, 1.0f) * 255.0f + ditherNoise(origin_x + x, origin_y + y, c);
-        level[c] = std::lround(std::clamp(v, 0.0f, 255.0f));
+        level[c] = static_cast<long>(std::clamp(v, 0.0f, 255.0f) + 0.5f);  // v is not negative: this is lround without the call
         if (premultiplied) level[c] = std::min(level[c], alpha);
       }
       out[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] =
@@ -224,8 +235,8 @@ Image flattenFull(const Image & image, int cell_h, std::vector<float> * encoded_
 }  // namespace
 
 int hdrBloomReach(int cell_h) {
-  double sigma = kPictureHaloRadius * std::max(cell_h, 1) / 2.0;
-  return static_cast<int>(std::ceil(3.5 * sigma)) + 4 + haloFactor(cell_h);
+  double sigma = haloSigma(cell_h, kCpuBloom);
+  return static_cast<int>(std::ceil(3.5 * sigma)) + 4 + haloFactor(cell_h, kCpuBloom);
 }
 
 Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state, bool quantise) {
@@ -265,7 +276,7 @@ Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state, bool 
   s.result.pad = image.pad;
   if (x1 < 0) return s.result;  // nothing changed
   const int reach = hdrBloomReach(cell_h);
-  const int grid = haloFactor(cell_h);
+  const int grid = haloFactor(cell_h, kCpuBloom);
   // What changes is the damage grown by the reach; it is computed from a crop twice the reach around the
   // damage, so the crop's own edge (where the blur sees transparency) never touches a pixel kept. The crop
   // starts and ends on the halo's grid, so its blocks are the picture's own.
