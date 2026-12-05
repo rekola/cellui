@@ -1353,6 +1353,24 @@ TEST(bufferplane_a_backdrop_takes_the_borders_under_it_and_leaves_the_rest) {
   CHECK(edgesAt(borders, 0, 5) == EDGE_TOP && edgesAt(borders, 0, 9) == (EDGE_TOP | EDGE_RIGHT));
 }
 
+TEST(bufferplane_a_backdrop_takes_the_borders_of_a_lifted_band_under_an_elevated_scrim) {
+  StyleProvider styles;
+  CellBuffer b(4, 10);
+  BufferPlane root(b, styles);
+  auto list = root.createChild();
+  list->resize(4, 10);
+  auto strip = list->createChild();
+  strip->resize(4, 10);
+  Band band{ 1.0, 1.0, 2, 4, Color(255, 0, 0), 0.0f, BlendMode::NORMAL, 3.0f, Color(0, 255, 0), 1.0f, 1.0 };
+  strip->setBand(band);
+  auto scrim = root.createChild();
+  scrim->setElevation(5.0f);
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < 4; r++) scrim->putstr(r, 0, "          ");
+  root.refresh();
+  CHECK(root.takeBorders().empty());
+}
+
 TEST(bufferplane_hdr_picture_is_the_planes_float_image) {
   StyleProvider styles;
   CellBuffer b(3, 6);
