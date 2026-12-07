@@ -894,8 +894,15 @@ void BufferPlane::showReader(const std::string & prompt, int y, int x, int rows,
   // field's column on.
   int erase_x = x == -1 ? 0 : x;
   local_.clear(y, erase_x, 1, std::max(getDim().second - erase_x, 1));
-  if (!prompt.empty()) putstr(y, 0, prompt);
-  reader_x_ = x == -1 ? utf8::displayWidth(prompt) : x;
+  // The prompt is set in the display's proportional face (cells where the display has none); the field starts after it.
+  int prompt_cols = 0;
+  if (!prompt.empty()) {
+    const TextStyle style{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::LEFT};
+    prompt_cols = std::max(1, static_cast<int>(std::ceil(textWidth(prompt, style.face))));
+    prompt_cols = std::min(prompt_cols, std::max(getDim().second - 1, 1));
+    putText(y, 0, prompt_cols, prompt, style);
+  }
+  reader_x_ = x == -1 ? prompt_cols : x;
   auto [plane_rows, plane_cols] = getDim();
   int reader_rows = rows == -1 ? plane_rows : rows;
   int reader_cols = cols == -1 ? std::max(1, plane_cols - reader_x_) : std::max(1, cols);
