@@ -548,7 +548,10 @@ void Table::render() {
 
   // The rows are on a plane of their own under the heading, beside the scrollbar's column. The tree being flat or
   // not decides whether where it goes is in the table's columns or the root's.
-  if (!body_) body_ = getPlane().createChild();
+  if (!body_) {
+    body_ = getPlane().createChild();
+    body_->setVisible(shown_);
+  }
   auto [origin_row, origin_col] = getPlane().childOrigin();
   body_->move(origin_row + 1, origin_col);
   body_->resize(view * row_height_, l.scrollbar_x < 0 ? cols : std::max(0, cols - 1));
@@ -562,6 +565,13 @@ void Table::render() {
   swapPlane(body_);
   setFgColor(styles.window_fg_color);
   setBgColor(styles.window_bg_color);
+}
+
+Table & Table::setVisible(bool visible) {
+  shown_ = visible;
+  Widget::setVisible(visible);
+  if (body_) body_->setVisible(visible);
+  return *this;
 }
 
 void Table::drawHeading(const Layout & l, const StyleProvider & styles) {

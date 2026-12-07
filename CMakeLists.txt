@@ -117,6 +117,8 @@ add_library(cellui STATIC
   src/ChoiceModal.cpp
   src/ScrollBody.cpp
   src/TreeView.cpp
+  src/Card.cpp
+  src/CardView.cpp
   src/ModalDialog.cpp
   src/PopupMenu.cpp
   src/CommandPalette.cpp
@@ -346,6 +348,7 @@ add_executable(cellui_tests
   tests/ChoiceListTests.cpp
   tests/ScrollBodyTests.cpp
   tests/TreeViewTests.cpp
+  tests/CardTests.cpp
   tests/CommandPaletteTests.cpp
   tests/ColorTests.cpp
   tests/DiscoveryTests.cpp

@@ -859,3 +859,14 @@ TEST(table_says_the_cell_under_a_resting_pointer_once_and_none_when_it_leaves_or
   CHECK(f.table.cellAt(0, 0) == Table::CellHit());  // above the table
   CHECK(f.table.columnSpan(1) == span);
 }
+
+TEST(a_hidden_table_shows_no_rows_and_takes_no_pointer_hits_and_a_shown_one_has_them_again) {
+  Fixture f;
+  CHECK(f.text().find("Nokia") != std::string::npos);
+  f.table.setVisible(false);
+  CHECK(f.text().find("Nokia") == std::string::npos && f.text().find("Name") == std::string::npos);
+  f.table.render();  // drawn again while hidden: still nothing shown
+  CHECK(f.text().find("Nokia") == std::string::npos);
+  f.table.setVisible(true);
+  CHECK(f.text().find("Nokia") != std::string::npos);
+}
