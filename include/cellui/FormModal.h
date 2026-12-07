@@ -16,6 +16,7 @@ enum class FieldKind {
   TEXT,    // any text
   NUMBER,  // a number: a point or a comma for the decimals, a sign; what parseFormNumber() reads
   DATE,    // a calendar date as YYYY-MM-DD; what parseFormDate() reads
+  CHOICE,  // one of FormField::options, shown as "< value >"; Left/Right, Space, Home/End or a first letter change it, a click steps on
 };
 
 // One labelled field of a FormModal.
@@ -30,6 +31,8 @@ struct FormField {
   // A check of the text beyond the kind's own, which is run only when the kind's own passes and the field is not empty: the error
   // to show, or an empty string. ("Quantity must be above zero".)
   std::function<std::string(const std::string &)> check;
+  // The choices of a CHOICE field; `initial` names the one chosen (the first when it names none).
+  std::vector<std::string> options;
 };
 
 // A number as the form reads it: whole text only (a space around it is allowed), a point or a comma for the decimals (one of them), an
@@ -107,6 +110,9 @@ class FormModal : public ModalDialog {
   std::string title_;
   std::vector<FormField> fields_;
   std::vector<TextField> editors_;
+  std::vector<size_t> chosen_;  // the option each CHOICE field holds
+  void step(size_t field, int delta);
+  void pick(size_t field, size_t option);
   std::function<std::string(const std::vector<std::string> &)> summary_fn_, check_fn_;
   std::string summary_, error_;
   size_t focus_ = 0;

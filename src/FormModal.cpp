@@ -6,6 +6,7 @@
 #include <cellui/Utf8.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace cellui {
@@ -73,7 +74,16 @@ std::optional<FormDate> parseFormDate(const std::string & text) {
 FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::string title, std::vector<FormField> fields)
     : ModalDialog(root, screen, loop), title_(std::move(title)), fields_(std::move(fields)) {
   editors_.resize(fields_.size());
-  for (size_t i = 0; i < fields_.size(); i++) editors_[i].setText(fields_[i].initial);
+  chosen_.assign(fields_.size(), 0);
+  for (size_t i = 0; i < fields_.size(); i++) {
+    if (fields_[i].kind != FieldKind::CHOICE) {
+      editors_[i].setText(fields_[i].initial);
+      continue;
+    }
+    const auto & options = fields_[i].options;
+    const auto found = std::find(options.begin(), options.end(), fields_[i].initial);
+    if (found != options.end()) chosen_[i] = static_cast<size_t>(found - options.begin());
+  }
   field_spots_.resize(fields_.size());
 }
 
@@ -87,17 +97,39 @@ void FormModal::setCheck(std::function<std::string(const std::vector<std::string
   changed();
 }
 
-std::string FormModal::text(size_t field) const { return field < editors_.size() ? editors_[field].text() : std::string(); }
+std::string FormModal::text(size_t field) const {
+  if (field >= editors_.size()) return {};
+  if (fields_[field].kind == FieldKind::CHOICE) return chosen_[field] < fields_[field].options.size() ? fields_[field].options[chosen_[field]] : std::string();
+  return editors_[field].text();
+}
+
+void FormModal::pick(size_t field, size_t option) {
+  if (option >= fields_[field].options.size() || option == chosen_[field]) return;
+  chosen_[field] = option;
+  changed();
+}
+
+void FormModal::step(size_t field, int delta) {
+  const size_t n = fields_[field].options.size();
+  if (n == 0) return;
+  pick(field, (chosen_[field] + (delta < 0 ? n - 1 : 1)) % n);
+}
 
 void FormModal::setText(size_t field, const std::string & text) {
   if (field >= editors_.size()) return;
+  if (fields_[field].kind == FieldKind::CHOICE) {
+    const auto & options = fields_[field].options;
+    const auto found = std::find(options.begin(), options.end(), text);
+    if (found != options.end()) pick(field, static_cast<size_t>(found - options.begin()));
+    return;
+  }
   editors_[field].setText(text);
   changed();
 }
 
 std::vector<std::string> FormModal::texts() const {
   std::vector<std::string> out;
-  for (const TextField & e : editors_) out.push_back(e.text());
+  for (size_t i = 0; i < editors_.size(); i++) out.push_back(text(i));
   return out;
 }
 
@@ -206,6 +238,10 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
     field_spots_[static_cast<size_t>(i)] = {y, x, field_width};
     paint(bad ? wrong : strong, here ? styles.theme.surface_raised : styles.window_bg_color);
     plane_->putstr(y, x, std::string(static_cast<size_t>(field_width), ' '));
+    if (fields_[static_cast<size_t>(i)].kind == FieldKind::CHOICE) {
+      plane_->putText(y, x, field_width, "\u25C2 " + text(static_cast<size_t>(i)) + " \u25B8", TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+      continue;
+    }
     TextField & field = editors_[static_cast<size_t>(i)];
     const TextField::Drawn view = field.draw(*plane_, y, x, field_width - 1);
     if (view.text.empty() && !here && !fields_[static_cast<size_t>(i)].hint.empty()) {
@@ -286,11 +322,31 @@ void FormModal::keyDown(const KeyDown & e) {
     }
     return;
   }
+  if (fields_[focus_].kind == FieldKind::CHOICE) {
+    const auto & options = fields_[focus_].options;
+    if (!plain && !e.mods.shift) return;
+    if (e.key == Key::Left) step(focus_, -1);
+    else if (e.key == Key::Right || e.key == ' ') step(focus_, 1);
+    else if (e.key == Key::Home && !options.empty()) pick(focus_, 0);
+    else if (e.key == Key::End && !options.empty()) pick(focus_, options.size() - 1);
+    else if (e.key > ' ' && e.key < 127 && plain) {
+      // The next option that begins with the letter, round from the one held.
+      const int typed = std::tolower(e.key);
+      for (size_t k = 1; k <= options.size(); k++) {
+        const size_t at = (chosen_[focus_] + k) % options.size();
+        if (!options[at].empty() && std::tolower(static_cast<unsigned char>(options[at][0])) == typed) {
+          pick(focus_, at);
+          break;
+        }
+      }
+    }
+    return;
+  }
   if (editors_[focus_].key(e)) changed();
 }
 
 void FormModal::paste(const Paste & e) {
-  if (focus_ >= fields_.size()) return;
+  if (focus_ >= fields_.size() || fields_[focus_].kind == FieldKind::CHOICE) return;
   editors_[focus_].paste(e.text);
   changed();
 }
@@ -300,7 +356,9 @@ void FormModal::mouseDown(const MouseDown & e) {
   const int target = targetAt(e.row, e.col);
   const int n = static_cast<int>(fields_.size());
   if (target >= 0 && target < n) {
+    const bool again = focus_ == static_cast<size_t>(target);
     focus_ = static_cast<size_t>(target);
+    if (again && fields_[focus_].kind == FieldKind::CHOICE) step(focus_, 1);
     pressed_ = -1;
     changed();
   } else if (target >= n) {
