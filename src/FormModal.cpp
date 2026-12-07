@@ -1,6 +1,6 @@
 #include <cellui/FormModal.h>
 
-#include <cellui/ChoiceModal.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/DialogPanel.h>
 #include <cellui/Input.h>
 #include <cellui/NumberParse.h>
@@ -121,8 +121,12 @@ void FormModal::dropDown(size_t field) {
   if (options.empty()) return;
   int chosen;
   {
-    ChoiceModal list(owner_root_, owner_screen_, owner_loop_, fields_[field].label, options, static_cast<int>(chosen_[field]));
-    chosen = list.showModal();
+    // A menu under the field, with the option held highlighted: it opens in place and leaves the form as it is.
+    PopupMenu menu(owner_root_, owner_screen_, owner_loop_, options);
+    menu.setSelected(static_cast<int>(chosen_[field]));
+    const Spot & at = field_spots_[field];
+    menu.setAnchor(top_ + at.row, left_ + at.col + at.width - 1);
+    chosen = menu.showModal();
   }
   if (chosen >= 0) pick(field, static_cast<size_t>(chosen));
   else relayout();
