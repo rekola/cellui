@@ -159,6 +159,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
     // Over the panel, at its height.
     list_plane_->setElevation(plane_->elevation());
     list_plane_->setCastsShadow(false);
+    list_plane_->setCoversBorders(false);
   }
   list_plane_->move(y_, x_);
   list_plane_->resize(visibleRows(), width_ - 1);
