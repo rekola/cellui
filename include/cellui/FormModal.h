@@ -17,6 +17,8 @@ enum class FieldKind {
   NUMBER,  // a number: a point or a comma for the decimals, a sign; what parseFormNumber() reads
   DATE,    // a calendar date as YYYY-MM-DD; what parseFormDate() reads
   CHOICE,  // one of FormField::options, a drop-down: Space or a click opens the list, Left/Right, Home/End or a first letter change it
+  SPINNER, // one of FormField::options, as a wheel five rows high that shows the neighbours dimmed: Up/Down, Left/Right, the wheel or a click on a
+           // neighbour turn it, Home/End or a first letter jump
 };
 
 // One labelled field of a FormModal.
@@ -31,7 +33,7 @@ struct FormField {
   // A check of the text beyond the kind's own, which is run only when the kind's own passes and the field is not empty: the error
   // to show, or an empty string. ("Quantity must be above zero".)
   std::function<std::string(const std::string &)> check;
-  // The choices of a CHOICE field; `initial` names the one chosen (the first when it names none).
+  // The choices of a CHOICE or SPINNER field; `initial` names the one chosen (the first when it names none).
   std::vector<std::string> options;
 };
 
@@ -73,6 +75,10 @@ class FormModal : public ModalDialog {
   std::string text(size_t field) const;
   void setText(size_t field, const std::string & text);
   std::vector<std::string> texts() const;
+  // Replaces the options of a CHOICE or SPINNER field, keeping the one chosen where the new list has it, else the first. It says
+  // nothing and redraws nothing: it is for a summary callback, which runs before the form is drawn again (a key's names follow the
+  // tuning chosen in another field).
+  void setOptions(size_t field, std::vector<std::string> options);
   // The value of a NUMBER field, none where it is empty or wrong.
   std::optional<double> number(size_t field) const;
   std::optional<FormDate> date(size_t field) const;
@@ -95,12 +101,15 @@ class FormModal : public ModalDialog {
   void mouseDown(const MouseDown & e) override;
   void mouseMove(const MouseMove & e) override;
   void mouseUp(const MouseUp & e) override;
+  void wheel(const Wheel & e) override;
   void close() override { plane_.reset(); }
 
  private:
   struct Spot {  // a place on the dialog's plane
-    int row = 0, col = 0, width = 0;
+    int row = 0, col = 0, width = 0, rows = 1;
   };
+  bool listed(size_t field) const { return fields_[field].kind == FieldKind::CHOICE || fields_[field].kind == FieldKind::SPINNER; }
+  static int rowsOf(const FormField & f) { return f.kind == FieldKind::SPINNER ? 5 : 1; }
   void changed();
   void accept();
   std::string formError() const;
@@ -115,6 +124,8 @@ class FormModal : public ModalDialog {
   std::vector<TextField> editors_;
   std::vector<size_t> chosen_;  // the option each CHOICE field holds
   void step(size_t field, int delta);
+  size_t spinnerIndex(size_t field, int offset) const;
+  void drawSpinner(size_t field, int y, int x, int width, bool here, bool bad);
   // Opens the list of a CHOICE field over the form and takes the entry chosen.
   void dropDown(size_t field);
   void pick(size_t field, size_t option);
