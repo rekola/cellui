@@ -209,6 +209,9 @@ class Table : public Widget {
 
   // Draws the table; every change above does it already.
   void render();
+  // Shows or hides the table, its rows with it: the rows are on a plane made from the table's, which in a flat tree is not under it, so hiding
+  // the table's own plane alone would leave them (and the pointer's hits) where they are.
+  Table & setVisible(bool visible);
 
  protected:
   void onResize() override;
@@ -268,6 +271,7 @@ class Table : public Widget {
   // The rows' own plane over the table's, under the heading: the display shifts it by the part of a row the rows
   // are scrolled into while they ease.
   std::unique_ptr<Plane> body_;
+  bool shown_ = true;
   bool focused_ = false;
   // While the left button is held: the heading or the row it is over (-1 for none) is drawn pressed, and moves with the
   // pointer, among the headings if the button went down on one, among the rows if on a row. A release acts on it.

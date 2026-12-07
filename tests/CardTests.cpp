@@ -175,3 +175,12 @@ TEST(card_view_a_press_on_the_scrollbar_drags_the_page) {
   CHECK(!contains(lines, 0, "1 day"));  // dragged to the end: the first section has gone off the top
   CHECK(!f.view.press(0, 10));
 }
+
+TEST(card_view_columns_for_a_width_is_what_the_page_has_at_that_width) {
+  for (int cols : {10, 30, 50, 80, 120, 200}) {
+    Fixture f(40, cols);
+    CHECK(f.view.columns() == CardView::columnsFor(cols));
+  }
+  CHECK(CardView::columnsFor(80) == 3);
+  CHECK(CardView::columnsFor(0) == 1);
+}

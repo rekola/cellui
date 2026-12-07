@@ -22,7 +22,7 @@ int CardView::rowsOfCards(int section) const {
 
 // The places of the sections down the page, from the width the cards have to be in rows of.
 void CardView::layout() {
-  columns_ = std::max(1, (usableCols() + kGapCols) / (kCardMinCols + kGapCols));
+  columns_ = columnsFor(area_cols_);
   section_top_.assign(sections_.size(), 0);
   int row = 0;
   for (size_t s = 0; s < sections_.size(); s++) {
@@ -117,6 +117,13 @@ void CardView::ensureCursor() {
     }
   }
   cursor_ = first;
+  dirty_ = true;
+}
+
+void CardView::reset() {
+  cursor_ = {};
+  pressed_.reset();
+  viewport_.rows.jumpTo(0);
   dirty_ = true;
 }
 

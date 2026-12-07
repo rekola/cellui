@@ -9,6 +9,7 @@
 #include <cellui/Viewport.h>
 #include <cellui/WheelAcceleration.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -55,6 +56,8 @@ class CardView {
   int cardCount() const;
   // How many cards are in a row at the width given by setArea().
   int columns() const { return columns_; }
+  // How many there would be in a row on an area `area_cols` wide: what an owner that shows as many cards as fill two rows asks before it has laid the page out.
+  static int columnsFor(int area_cols) { return std::max(1, (std::max(0, area_cols - 1) + kGapCols) / (kCardMinCols + kGapCols)); }
 
   // --- The cursor.
   CardPos cursor() const { return cursor_; }
@@ -62,6 +65,8 @@ class CardView {
   void setCursor(CardPos pos);
   // The cursor on the first card in view, if it is not on any yet.
   void ensureCursor();
+  // The cursor off every card and the view at the top: what a page that is made of something else (another preset) starts as.
+  void reset();
 
   // --- Where and how it is drawn.
   // The page's place on the screen. Call it before render() whenever the owner has been laid out.
