@@ -1618,6 +1618,20 @@ TEST(areacovered_only_where_a_backdrop_at_or_above_its_layer_overlaps_its_cells)
   CHECK(!areaCovered(layers, chip));  // a layer with no backdrop (a scrolled plane) covers nothing
 }
 
+TEST(areaedgecovered_a_backdrop_inside_the_area_leaves_its_rim_alone) {
+  ElevatedArea dialog;
+  dialog.row = 2, dialog.col = 10, dialog.rows = 12, dialog.cols = 40;
+  dialog.layer = 0;
+  std::vector<BackdropLayer> layers;
+  layers.push_back(BackdropLayer{ CellBuffer(1, 1), Backdrop{ 2, 0.5f }, 5, 20, 4, 10, std::nullopt });  // a menu in the dialog's fields
+  CHECK(areaCovered(layers, dialog));
+  CHECK(!areaEdgeCovered(layers, dialog));
+  layers[0].row = 10, layers[0].rows = 6;  // it reaches past the bottom edge
+  CHECK(areaEdgeCovered(layers, dialog));
+  layers[0].row = 0, layers[0].rows = 30, layers[0].col = 0, layers[0].cols = 80;  // a scrim over all of it
+  CHECK(areaEdgeCovered(layers, dialog));
+}
+
 TEST(bufferplane_a_raised_plane_hides_the_border_under_it_unless_it_says_it_does_not) {
   for (bool covers : {true, false}) {
     StyleProvider styles;

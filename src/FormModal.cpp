@@ -135,7 +135,6 @@ void FormModal::dropDown(size_t field) {
   {
     // A menu under the field, with the option held highlighted: it opens in place and leaves the form as it is.
     PopupMenu menu(owner_root_, owner_screen_, owner_loop_, options);
-    menu.setOpaque(true);
     menu.setElevation(plane_->getStyles().theme.elevation.modal + plane_->getStyles().theme.elevation.overlay);
     menu.setSelected(static_cast<int>(chosen_[field]));
     const Spot & at = field_spots_[field];

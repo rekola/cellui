@@ -40,9 +40,6 @@ class PopupMenu : public ModalDialog {
   // The height the menu floats at, where the theme's overlay height is too low: a menu opened from a modal dialog has to float
   // above it (Theme::elevation.modal and then the overlay's step more).
   void setElevation(float elevation) { elevation_ = elevation; }
-  // Without glass: the menu is opaque even where the display frosts popups. A frosted menu over a dialog takes the dialog's border
-  // from the window (a backdrop over some of an area's cells covers its border), which an opaque one does not.
-  void setOpaque(bool opaque) { opaque_ = opaque; }
   // The highlighted item, -1 for none.
   int selected() const { return selected_; }
 
@@ -69,7 +66,6 @@ class PopupMenu : public ModalDialog {
   std::vector<Item> items_;
   int anchor_row_ = -1, anchor_col_ = 0;
   int selected_ = -1;
-  bool opaque_ = false;
   float elevation_ = -1;  // negative: the theme's overlay height
   int x_ = 0, y_ = 0, rows_ = 0, width_ = 0;
   bool pressed_inside_ = false;
