@@ -16,7 +16,7 @@ enum class FieldKind {
   TEXT,    // any text
   NUMBER,  // a number: a point or a comma for the decimals, a sign; what parseFormNumber() reads
   DATE,    // a calendar date as YYYY-MM-DD; what parseFormDate() reads
-  CHOICE,  // one of FormField::options, shown as "< value >"; Left/Right, Space, Home/End or a first letter change it, a click steps on
+  CHOICE,  // one of FormField::options, a drop-down: Space or a click opens the list, Left/Right, Home/End or a first letter change it
 };
 
 // One labelled field of a FormModal.
@@ -107,11 +107,16 @@ class FormModal : public ModalDialog {
   // Where the screen cell is: a field (its index), a button (fieldCount() or +1), or none (-1).
   int targetAt(int screen_row, int screen_col) const;
 
+  Widget & owner_root_;
+  Plane & owner_screen_;
+  EventLoop & owner_loop_;
   std::string title_;
   std::vector<FormField> fields_;
   std::vector<TextField> editors_;
   std::vector<size_t> chosen_;  // the option each CHOICE field holds
   void step(size_t field, int delta);
+  // Opens the list of a CHOICE field over the form and takes the entry chosen.
+  void dropDown(size_t field);
   void pick(size_t field, size_t option);
   std::function<std::string(const std::vector<std::string> &)> summary_fn_, check_fn_;
   std::string summary_, error_;
