@@ -419,3 +419,14 @@ TEST(form_a_spinner_turns_with_up_down_a_letter_and_a_click_on_a_neighbour) {
   CHECK(seen.find("B") != std::string::npos && seen.find("F") != std::string::npos);
   CHECK(form.text(0) == "A");
 }
+
+TEST(form_set_options_keeps_the_choice_that_the_new_list_has) {
+  Fixture f;
+  FormField key{"Key", FieldKind::SPINNER, "D"};
+  key.options = {"C", "D", "E"};
+  FormModal form(f.root, f.screen, f.loop, "Song", {key});
+  form.setOptions(0, {"C", "C#", "D", "E"});
+  CHECK(form.text(0) == "D");
+  form.setOptions(0, {"X", "Y"});
+  CHECK(form.text(0) == "X");
+}

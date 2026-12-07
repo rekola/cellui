@@ -75,6 +75,10 @@ class FormModal : public ModalDialog {
   std::string text(size_t field) const;
   void setText(size_t field, const std::string & text);
   std::vector<std::string> texts() const;
+  // Replaces the options of a CHOICE or SPINNER field, keeping the one chosen where the new list has it, else the first. It says
+  // nothing and redraws nothing: it is for a summary callback, which runs before the form is drawn again (a key's names follow the
+  // tuning chosen in another field).
+  void setOptions(size_t field, std::vector<std::string> options);
   // The value of a NUMBER field, none where it is empty or wrong.
   std::optional<double> number(size_t field) const;
   std::optional<FormDate> date(size_t field) const;

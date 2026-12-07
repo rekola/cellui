@@ -133,6 +133,15 @@ void FormModal::dropDown(size_t field) {
   else relayout();
 }
 
+void FormModal::setOptions(size_t field, std::vector<std::string> options) {
+  if (field >= fields_.size() || !listed(field)) return;
+  const std::string held = text(field);
+  fields_[field].options = std::move(options);
+  const auto & now = fields_[field].options;
+  const auto found = std::find(now.begin(), now.end(), held);
+  chosen_[field] = found == now.end() ? 0 : static_cast<size_t>(found - now.begin());
+}
+
 void FormModal::setText(size_t field, const std::string & text) {
   if (field >= editors_.size()) return;
   if (listed(field)) {
