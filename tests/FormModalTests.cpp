@@ -349,3 +349,21 @@ TEST(form_a_click_focuses_a_field_and_ok_and_cancel_are_pressed_by_the_mouse) {
     CHECK(f.turn == 1);
   }
 }
+
+TEST(form_a_choice_field_steps_with_arrows_space_and_a_letter) {
+  Fixture f;
+  FormField mode{"Mode", FieldKind::CHOICE, "minor"};
+  mode.options = {"major", "minor", "dorian"};
+  FormField other{"Name", FieldKind::TEXT, "x"};
+  FormModal form(f.root, f.screen, f.loop, "Song", {mode, other});
+  CHECK(form.text(0) == "minor");
+  f.key(Key::Right);
+  f.key(Key::Right);  // round to the first
+  f.key(Key::Left);   // and back to the last
+  f.key(' ');         // round again
+  f.type("d");        // the next that begins with d
+  f.key(Key::Tab);
+  f.key(Key::Enter);
+  CHECK(form.showModal() == 0);
+  CHECK(form.texts() == (std::vector<std::string>{"dorian", "x"}));
+}
