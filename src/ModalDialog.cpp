@@ -12,20 +12,20 @@ ModalDialog::~ModalDialog() {
 
 void ModalDialog::connect() {
   // Every event is the dialog's: the handlers sit on the root, ahead of the
-  // widget an event is aimed at.
-  connections_.push_back(root_.on<Paste>([this](const Paste & e, EventContext &) { paste(e); return Handled::yes; }, Phase::capture));
-  connections_.push_back(root_.on<KeyDown>([this](const KeyDown & e, EventContext &) { keyDown(e); return Handled::yes; }, Phase::capture));
-  connections_.push_back(root_.on<KeyUp>([this](const KeyUp & e, EventContext &) { keyUp(e); return Handled::yes; }, Phase::capture));
-  connections_.push_back(root_.on<MouseDown>([this](const MouseDown & e, EventContext &) { mouseDown(e); return Handled::yes; }, Phase::capture));
-  connections_.push_back(root_.on<MouseUp>([this](const MouseUp & e, EventContext &) { mouseUp(e); return Handled::yes; }, Phase::capture));
-  connections_.push_back(root_.on<MouseMove>([this](const MouseMove & e, EventContext &) { mouseMove(e); return Handled::yes; }, Phase::capture));
+  // widget an event is aimed at. With one dialog over another only the upper one (the active one) takes them.
+  connections_.push_back(root_.on<Paste>([this](const Paste & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; paste(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<KeyDown>([this](const KeyDown & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; keyDown(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<KeyUp>([this](const KeyUp & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; keyUp(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<MouseDown>([this](const MouseDown & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; mouseDown(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<MouseUp>([this](const MouseUp & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; mouseUp(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<MouseMove>([this](const MouseMove & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; mouseMove(e); return Handled::yes; }, Phase::capture));
   // The screen changed size: a dialog is laid out for the size it was opened at, so it lays itself out again (and a
   // dialog that wraps its text wraps it for the new width). Not taken, so every handler of the tree hears it.
   connections_.push_back(root_.on<Resize>([this](const Resize &, EventContext &) {
     relayout();
     return Handled::no;
   }));
-  connections_.push_back(root_.on<Wheel>([this](const Wheel & e, EventContext &) { wheel(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<Wheel>([this](const Wheel & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; wheel(e); return Handled::yes; }, Phase::capture));
 }
 
 int ModalDialog::showModal() {

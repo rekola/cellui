@@ -1,5 +1,6 @@
 #include <cellui/FormModal.h>
 
+#include <cellui/ChoiceModal.h>
 #include <cellui/DialogPanel.h>
 #include <cellui/Input.h>
 #include <cellui/NumberParse.h>
@@ -72,7 +73,7 @@ std::optional<FormDate> parseFormDate(const std::string & text) {
 }
 
 FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::string title, std::vector<FormField> fields)
-    : ModalDialog(root, screen, loop), title_(std::move(title)), fields_(std::move(fields)) {
+    : ModalDialog(root, screen, loop), owner_root_(root), owner_screen_(screen), owner_loop_(loop), title_(std::move(title)), fields_(std::move(fields)) {
   editors_.resize(fields_.size());
   chosen_.assign(fields_.size(), 0);
   for (size_t i = 0; i < fields_.size(); i++) {
@@ -113,6 +114,18 @@ void FormModal::step(size_t field, int delta) {
   const size_t n = fields_[field].options.size();
   if (n == 0) return;
   pick(field, (chosen_[field] + (delta < 0 ? n - 1 : 1)) % n);
+}
+
+void FormModal::dropDown(size_t field) {
+  const auto & options = fields_[field].options;
+  if (options.empty()) return;
+  int chosen;
+  {
+    ChoiceModal list(owner_root_, owner_screen_, owner_loop_, fields_[field].label, options, static_cast<int>(chosen_[field]));
+    chosen = list.showModal();
+  }
+  if (chosen >= 0) pick(field, static_cast<size_t>(chosen));
+  else relayout();
 }
 
 void FormModal::setText(size_t field, const std::string & text) {
@@ -239,7 +252,7 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
     paint(bad ? wrong : strong, here ? styles.theme.surface_raised : styles.window_bg_color);
     plane_->putstr(y, x, std::string(static_cast<size_t>(field_width), ' '));
     if (fields_[static_cast<size_t>(i)].kind == FieldKind::CHOICE) {
-      plane_->putText(y, x, field_width, "\u25C2 " + text(static_cast<size_t>(i)) + " \u25B8", TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+      plane_->putText(y, x, field_width, text(static_cast<size_t>(i)) + " \u25BE", TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
       continue;
     }
     TextField & field = editors_[static_cast<size_t>(i)];
@@ -326,7 +339,8 @@ void FormModal::keyDown(const KeyDown & e) {
     const auto & options = fields_[focus_].options;
     if (!plain && !e.mods.shift) return;
     if (e.key == Key::Left) step(focus_, -1);
-    else if (e.key == Key::Right || e.key == ' ') step(focus_, 1);
+    else if (e.key == Key::Right) step(focus_, 1);
+    else if (e.key == ' ') dropDown(focus_);
     else if (e.key == Key::Home && !options.empty()) pick(focus_, 0);
     else if (e.key == Key::End && !options.empty()) pick(focus_, options.size() - 1);
     else if (e.key > ' ' && e.key < 127 && plain) {
@@ -356,11 +370,10 @@ void FormModal::mouseDown(const MouseDown & e) {
   const int target = targetAt(e.row, e.col);
   const int n = static_cast<int>(fields_.size());
   if (target >= 0 && target < n) {
-    const bool again = focus_ == static_cast<size_t>(target);
     focus_ = static_cast<size_t>(target);
-    if (again && fields_[focus_].kind == FieldKind::CHOICE) step(focus_, 1);
     pressed_ = -1;
     changed();
+    if (fields_[focus_].kind == FieldKind::CHOICE) dropDown(focus_);
   } else if (target >= n) {
     pressed_ = target;
     over_ = true;
