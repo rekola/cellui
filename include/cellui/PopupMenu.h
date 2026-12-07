@@ -33,6 +33,10 @@ class PopupMenu : public ModalDialog {
     anchor_col_ = col;
   }
 
+  // Starts with this item highlighted (the one in use), where it can be chosen.
+  void setSelected(int i) {
+    if (choosable(i)) selected_ = i;
+  }
   // The highlighted item, -1 for none.
   int selected() const { return selected_; }
 
