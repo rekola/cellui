@@ -231,30 +231,44 @@ size_t FormModal::spinnerIndex(size_t field, int offset) const {
   return static_cast<size_t>((((static_cast<int>(chosen_[field]) + offset) % n) + n) % n);
 }
 
-// A wheel: the chosen option in the middle on a raised band, two neighbours each way fading into the dialog and into shade at the
-// ends, as a drum turning away. Where the display scales text (the window) the middle one is drawn larger, so it stands out of the drum.
+// Where the slots of a horizontal wheel lie in a field of `width` cells: one slot's width, how many each side of the middle, and
+// the first slot's column (the arrows take the first and last cell).
+FormModal::WheelSlots FormModal::wheelSlots(size_t field, int width) const {
+  int widest = 1;
+  for (const std::string & o : fields_[field].options) widest = std::max(widest, utf8::displayWidth(o));
+  const int inner = std::max(1, width - 2);
+  const int slot = std::clamp(widest + 2, 3, std::max(3, inner));
+  int sides = std::min(2, std::max(0, (inner / slot - 1) / 2));
+  const int shown = 2 * sides + 1;
+  return {slot, sides, 1 + (inner - shown * slot) / 2};
+}
+
+// A wheel of ivory seen from its rim, turning left and right: the chosen option in the middle, the ones either side fading and
+// darkening towards the ends as the surface turns away, an arrow at each end. Where the display scales text (the window) the
+// middle one is drawn larger.
 void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bool bad) {
-  const StyleProvider & styles = plane_->getStyles();
-  const Color surface = here ? styles.theme.surface_raised : styles.window_bg_color;
-  const Color ink = bad ? Color(0xf8, 0x51, 0x49) : styles.window_accent_fg_color;
-  const Color shade = styles.theme.surface_base;
-  for (int r = 0; r < 5; r++) {
-    const int offset = r - 2, distance = std::abs(offset);
-    // The drum darkens and its writing fades towards the ends.
-    const float dark = distance == 0 ? 0.0f : distance == 1 ? 0.35f : 0.7f;
-    const Color background = surface.blend(dark, shade);
-    const Color foreground = distance == 0 ? ink : ink.blend(distance == 1 ? 0.55f : 0.8f, background);
-    plane_->clearFrosted();
-    plane_->setFgColor(foreground);
+  const Color ivory("#f4eed8"), turned("#b8ad8c"), lit("#fffaf0"), ink("#3b3325");
+  const WheelSlots w = wheelSlots(field, width);
+  const auto & options = fields_[field].options;
+  const int shown = 2 * w.sides + 1;
+  auto shade = [&](int distance) { return (here && distance == 0 ? lit : ivory).blend(0.28f * static_cast<float>(distance), turned); };
+  plane_->clearFrosted();
+  // The ends, past the slots: the darkest of the rim.
+  plane_->setFgColor(ink.blend(0.4f, turned));
+  plane_->setBgColor(turned.blend(0.5f, ivory));
+  plane_->putstr(y, x, std::string(static_cast<size_t>(width), ' '));
+  plane_->putstr(y, x, "\u25C2");
+  plane_->putstr(y, x + width - 1, "\u25B8");
+  for (int i = 0; i < shown; i++) {
+    const int offset = i - w.sides, distance = std::abs(offset);
+    const Color background = shade(distance);
     plane_->setBgColor(background);
-    plane_->putstr(y + r, x, std::string(static_cast<size_t>(width), ' '));
-    const auto & options = fields_[field].options;
-    if (options.empty()) continue;
-    // A neighbour is shown only once: with fewer options than rows the wheel would repeat them, so it leaves the rest bare.
-    if (static_cast<int>(options.size()) <= distance * 2) continue;
+    plane_->setFgColor(bad && distance == 0 ? Color(0xb0, 0x20, 0x20) : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background));
+    plane_->putstr(y, x + w.first + i * w.slot, std::string(static_cast<size_t>(w.slot), ' '));
+    if (options.empty() || static_cast<int>(options.size()) <= distance * 2) continue;  // fewer options than slots: the rest stays bare
     TextFace face = distance == 0 ? kBoldFace : kPlainFace;
-    if (distance == 0) face.zoom = 40;
-    plane_->putText(y + r, x, width, options[spinnerIndex(field, offset)], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, face, TextAlign::CENTER});
+    if (distance == 0) face.zoom = 30;
+    plane_->putText(y, x + w.first + i * w.slot, w.slot, options[spinnerIndex(field, offset)], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, face, TextAlign::CENTER});
   }
 }
 
@@ -373,10 +387,6 @@ void FormModal::keyDown(const KeyDown & e) {
     done(kClosed);
     return;
   }
-  if (focus_ < n && fields_[focus_].kind == FieldKind::SPINNER && plain && (e.key == Key::Down || e.key == Key::Up)) {
-    step(focus_, e.key == Key::Up ? -1 : 1);  // the wheel turns; Tab leaves it
-    return;
-  }
   if (e.key == Key::Tab || (plain && (e.key == Key::Down || e.key == Key::Up))) {
     const bool back = (e.key == Key::Tab && e.mods.shift) || e.key == Key::Up;
     focus_ = (focus_ + (back ? n + 1 : 1)) % (n + 2);
@@ -434,10 +444,14 @@ void FormModal::mouseDown(const MouseDown & e) {
     pressed_ = -1;
     changed();
     if (fields_[focus_].kind == FieldKind::CHOICE) dropDown(focus_);
-    // A click on a neighbour on the wheel brings it to the middle.
+    // A click on an arrow or on a neighbour on the wheel turns it to there.
     if (fields_[focus_].kind == FieldKind::SPINNER) {
       const Spot & at = field_spots_[focus_];
-      pick(focus_, spinnerIndex(focus_, (e.row - top_) - (at.row + at.rows / 2)));
+      const int col = (e.col - left_) - at.col;
+      const WheelSlots w = wheelSlots(focus_, at.width);
+      if (col == 0) step(focus_, -1);
+      else if (col == at.width - 1) step(focus_, 1);
+      else if (col >= w.first && col < w.first + (2 * w.sides + 1) * w.slot) pick(focus_, spinnerIndex(focus_, (col - w.first) / w.slot - w.sides));
     }
   } else if (target >= n) {
     pressed_ = target;

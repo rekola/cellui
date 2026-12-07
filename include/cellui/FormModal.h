@@ -17,8 +17,8 @@ enum class FieldKind {
   NUMBER,  // a number: a point or a comma for the decimals, a sign; what parseFormNumber() reads
   DATE,    // a calendar date as YYYY-MM-DD; what parseFormDate() reads
   CHOICE,  // one of FormField::options, a drop-down: Space or a click opens the list, Left/Right, Home/End or a first letter change it
-  SPINNER, // one of FormField::options, as a wheel five rows high that shows the neighbours dimmed: Up/Down, Left/Right, the wheel or a click on a
-           // neighbour turn it, Home/End or a first letter jump
+  SPINNER, // one of FormField::options, as an ivory wheel on one row that shows the neighbours dimmed, with an arrow at each end: Left/Right, the
+           // wheel or a click on an arrow or a neighbour turn it, Home/End or a first letter jump
 };
 
 // One labelled field of a FormModal.
@@ -109,7 +109,11 @@ class FormModal : public ModalDialog {
     int row = 0, col = 0, width = 0, rows = 1;
   };
   bool listed(size_t field) const { return fields_[field].kind == FieldKind::CHOICE || fields_[field].kind == FieldKind::SPINNER; }
-  static int rowsOf(const FormField & f) { return f.kind == FieldKind::SPINNER ? 5 : 1; }
+  static int rowsOf(const FormField &) { return 1; }
+  struct WheelSlots {
+    int slot = 3, sides = 0, first = 1;
+  };
+  WheelSlots wheelSlots(size_t field, int width) const;
   void changed();
   void accept();
   std::string formError() const;
