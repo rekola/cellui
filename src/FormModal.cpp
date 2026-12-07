@@ -77,7 +77,7 @@ FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::strin
   editors_.resize(fields_.size());
   chosen_.assign(fields_.size(), 0);
   for (size_t i = 0; i < fields_.size(); i++) {
-    if (fields_[i].kind != FieldKind::CHOICE) {
+    if (!listed(i)) {
       editors_[i].setText(fields_[i].initial);
       continue;
     }
@@ -100,7 +100,7 @@ void FormModal::setCheck(std::function<std::string(const std::vector<std::string
 
 std::string FormModal::text(size_t field) const {
   if (field >= editors_.size()) return {};
-  if (fields_[field].kind == FieldKind::CHOICE) return chosen_[field] < fields_[field].options.size() ? fields_[field].options[chosen_[field]] : std::string();
+  if (listed(field)) return chosen_[field] < fields_[field].options.size() ? fields_[field].options[chosen_[field]] : std::string();
   return editors_[field].text();
 }
 
@@ -123,6 +123,7 @@ void FormModal::dropDown(size_t field) {
   {
     // A menu under the field, with the option held highlighted: it opens in place and leaves the form as it is.
     PopupMenu menu(owner_root_, owner_screen_, owner_loop_, options);
+    menu.setElevation(plane_->getStyles().theme.elevation.modal + plane_->getStyles().theme.elevation.overlay);
     menu.setSelected(static_cast<int>(chosen_[field]));
     const Spot & at = field_spots_[field];
     menu.setAnchor(top_ + at.row, left_ + at.col + at.width - 1);
@@ -134,7 +135,7 @@ void FormModal::dropDown(size_t field) {
 
 void FormModal::setText(size_t field, const std::string & text) {
   if (field >= editors_.size()) return;
-  if (fields_[field].kind == FieldKind::CHOICE) {
+  if (listed(field)) {
     const auto & options = fields_[field].options;
     const auto found = std::find(options.begin(), options.end(), text);
     if (found != options.end()) pick(field, static_cast<size_t>(found - options.begin()));
@@ -214,12 +215,48 @@ void FormModal::accept() {
   done(0);
 }
 
+// The option `offset` places from the one the wheel shows, round the ends.
+size_t FormModal::spinnerIndex(size_t field, int offset) const {
+  const int n = static_cast<int>(fields_[field].options.size());
+  if (n == 0) return 0;
+  return static_cast<size_t>((((static_cast<int>(chosen_[field]) + offset) % n) + n) % n);
+}
+
+// A wheel: the chosen option in the middle on a raised band, two neighbours each way fading into the dialog and into shade at the
+// ends, as a drum turning away. Where the display scales text (the window) the middle one is drawn larger, so it stands out of the drum.
+void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bool bad) {
+  const StyleProvider & styles = plane_->getStyles();
+  const Color surface = here ? styles.theme.surface_raised : styles.window_bg_color;
+  const Color ink = bad ? Color(0xf8, 0x51, 0x49) : styles.window_accent_fg_color;
+  const Color shade = styles.theme.surface_base;
+  for (int r = 0; r < 5; r++) {
+    const int offset = r - 2, distance = std::abs(offset);
+    // The drum darkens and its writing fades towards the ends.
+    const float dark = distance == 0 ? 0.0f : distance == 1 ? 0.35f : 0.7f;
+    const Color background = surface.blend(dark, shade);
+    const Color foreground = distance == 0 ? ink : ink.blend(distance == 1 ? 0.55f : 0.8f, background);
+    plane_->clearFrosted();
+    plane_->setFgColor(foreground);
+    plane_->setBgColor(background);
+    plane_->putstr(y + r, x, std::string(static_cast<size_t>(width), ' '));
+    const auto & options = fields_[field].options;
+    if (options.empty()) continue;
+    // A neighbour is shown only once: with fewer options than rows the wheel would repeat them, so it leaves the rest bare.
+    if (static_cast<int>(options.size()) <= distance * 2) continue;
+    TextFace face = distance == 0 ? kBoldFace : kPlainFace;
+    if (distance == 0) face.zoom = 40;
+    plane_->putText(y + r, x, width, options[spinnerIndex(field, offset)], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, face, TextAlign::CENTER});
+  }
+}
+
 void FormModal::layout(Plane & screen, int rows, int cols) {
   int label_width = 0;
   for (const FormField & f : fields_) label_width = std::max(label_width, utf8::displayWidth(f.label));
   const int n = static_cast<int>(fields_.size());
+  int field_rows = 0;
+  for (const FormField & f : fields_) field_rows += rowsOf(f);
   // Padding, title, a gap, the fields, a gap, the error, the summary, a gap, the buttons, the hint, padding.
-  const int height = std::min(rows, n + 10);
+  const int height = std::min(rows, field_rows + 10);
   const int width = std::min(std::max(20, cols - 2), std::min(kMaxWidth, std::max(kMinWidth, label_width + kFieldWidth + 6)));
   const int field_width = std::max(8, width - label_width - 6);
 
@@ -246,13 +283,19 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
   panel(strong);
   plane_->putText(1, 1, inner, title_, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kBoldFace, TextAlign::LEFT});
 
+  int next_row = 3;
   for (int i = 0; i < n; i++) {
-    const int y = 3 + i, x = 1 + label_width + 2;
+    const int y = next_row, x = 1 + label_width + 2;
+    next_row += rowsOf(fields_[static_cast<size_t>(i)]);
     const bool here = focus_ == static_cast<size_t>(i);
     const bool bad = !fieldError(static_cast<size_t>(i)).empty() && (attempted_ || !trimmed(text(static_cast<size_t>(i))).empty());
     panel(here ? strong : quiet);
     plane_->putText(y, 1, label_width, fields_[static_cast<size_t>(i)].label, plain);
-    field_spots_[static_cast<size_t>(i)] = {y, x, field_width};
+    field_spots_[static_cast<size_t>(i)] = {y, x, field_width, rowsOf(fields_[static_cast<size_t>(i)])};
+    if (fields_[static_cast<size_t>(i)].kind == FieldKind::SPINNER) {
+      drawSpinner(static_cast<size_t>(i), y, x, field_width, here, bad);
+      continue;
+    }
     paint(bad ? wrong : strong, here ? styles.theme.surface_raised : styles.window_bg_color);
     plane_->putstr(y, x, std::string(static_cast<size_t>(field_width), ' '));
     if (fields_[static_cast<size_t>(i)].kind == FieldKind::CHOICE) {
@@ -274,7 +317,7 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
     }
   }
 
-  const int error_row = 3 + n + 1, summary_row = error_row + 1, button_row = summary_row + 2, hint_row = button_row + 1;
+  const int error_row = next_row + 1, summary_row = error_row + 1, button_row = summary_row + 2, hint_row = button_row + 1;
   panel(wrong);
   plane_->putText(error_row, 1, inner, error_, plain);
   panel(strong);
@@ -306,7 +349,7 @@ int FormModal::targetAt(int screen_row, int screen_col) const {
   const int row = screen_row - top_, col = screen_col - left_;
   for (size_t i = 0; i < field_spots_.size(); i++) {
     const Spot & s = field_spots_[i];
-    if (row == s.row && col >= s.col && col < s.col + s.width) return static_cast<int>(i);
+    if (row >= s.row && row < s.row + s.rows && col >= s.col && col < s.col + s.width) return static_cast<int>(i);
   }
   const int n = static_cast<int>(fields_.size());
   if (row == ok_.row && col >= ok_.col && col < ok_.col + ok_.width) return n;
@@ -319,6 +362,10 @@ void FormModal::keyDown(const KeyDown & e) {
   const bool plain = !e.mods.ctrl && !e.mods.alt && !e.mods.meta;
   if (e.key == Key::Escape || (e.mods.ctrl && e.key == 'g')) {
     done(kClosed);
+    return;
+  }
+  if (focus_ < n && fields_[focus_].kind == FieldKind::SPINNER && plain && (e.key == Key::Down || e.key == Key::Up)) {
+    step(focus_, e.key == Key::Up ? -1 : 1);  // the wheel turns; Tab leaves it
     return;
   }
   if (e.key == Key::Tab || (plain && (e.key == Key::Down || e.key == Key::Up))) {
@@ -339,12 +386,12 @@ void FormModal::keyDown(const KeyDown & e) {
     }
     return;
   }
-  if (fields_[focus_].kind == FieldKind::CHOICE) {
+  if (listed(focus_)) {
     const auto & options = fields_[focus_].options;
     if (!plain && !e.mods.shift) return;
     if (e.key == Key::Left) step(focus_, -1);
     else if (e.key == Key::Right) step(focus_, 1);
-    else if (e.key == ' ') dropDown(focus_);
+    else if (e.key == ' ' && fields_[focus_].kind == FieldKind::CHOICE) dropDown(focus_);
     else if (e.key == Key::Home && !options.empty()) pick(focus_, 0);
     else if (e.key == Key::End && !options.empty()) pick(focus_, options.size() - 1);
     else if (e.key > ' ' && e.key < 127 && plain) {
@@ -364,7 +411,7 @@ void FormModal::keyDown(const KeyDown & e) {
 }
 
 void FormModal::paste(const Paste & e) {
-  if (focus_ >= fields_.size() || fields_[focus_].kind == FieldKind::CHOICE) return;
+  if (focus_ >= fields_.size() || listed(focus_)) return;
   editors_[focus_].paste(e.text);
   changed();
 }
@@ -378,11 +425,25 @@ void FormModal::mouseDown(const MouseDown & e) {
     pressed_ = -1;
     changed();
     if (fields_[focus_].kind == FieldKind::CHOICE) dropDown(focus_);
+    // A click on a neighbour on the wheel brings it to the middle.
+    if (fields_[focus_].kind == FieldKind::SPINNER) {
+      const Spot & at = field_spots_[focus_];
+      pick(focus_, spinnerIndex(focus_, (e.row - top_) - (at.row + at.rows / 2)));
+    }
   } else if (target >= n) {
     pressed_ = target;
     over_ = true;
     relayout();
   }
+}
+
+void FormModal::wheel(const Wheel & e) {
+  const int target = targetAt(e.row, e.col);
+  if (target < 0 || target >= static_cast<int>(fields_.size()) || fields_[static_cast<size_t>(target)].kind != FieldKind::SPINNER) return;
+  focus_ = static_cast<size_t>(target);
+  if (e.dy > 0) step(focus_, -1);
+  else if (e.dy < 0) step(focus_, 1);
+  else changed();
 }
 
 void FormModal::mouseMove(const MouseMove & e) {

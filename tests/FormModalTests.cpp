@@ -383,3 +383,39 @@ TEST(form_escape_in_a_drop_down_keeps_the_choice_and_the_form) {
   CHECK(form.showModal() == 0);
   CHECK(form.text(0) == "minor");
 }
+
+TEST(form_a_drop_down_list_floats_above_the_dialog) {
+  Fixture f;
+  FormField mode{"Mode", FieldKind::CHOICE, "alpha"};
+  mode.options = {"alpha", "beta", "gamma"};
+  FormModal form(f.root, f.screen, f.loop, "Song", {mode});
+  f.key(' ');
+  bool listed = false;
+  f.steps.push_back([&] { listed = f.find("gamma").first >= 0; });  // only the open list has it
+  f.key(Key::Escape);
+  f.key(Key::Enter);
+  CHECK(form.showModal() == 0);
+  CHECK(listed);
+}
+
+TEST(form_a_spinner_turns_with_up_down_a_letter_and_a_click_on_a_neighbour) {
+  Fixture f;
+  FormField key{"Key", FieldKind::SPINNER, "C"};
+  key.options = {"C", "D", "E", "F", "G", "A", "B"};
+  FormModal form(f.root, f.screen, f.loop, "Song", {key});
+  f.key(Key::Down);
+  std::string seen;
+  f.steps.push_back([&] { seen = f.screenText(); });  // D is in the middle, its neighbours C and E, B and F shown dimmed
+  f.key(Key::Up);
+  f.key(Key::Up);  // round to B
+  f.type("g");     // a letter jumps
+  f.steps.push_back([&] {
+    const auto at = f.find("G");
+    f.dispatcher.offer(mouse(at.first + 1, at.second, Input::Kind::PRESS));  // the neighbour under G is A
+    f.dispatcher.offer(mouse(at.first + 1, at.second, Input::Kind::RELEASE));
+  });
+  f.key(Key::Enter);
+  CHECK(form.showModal() == 0);
+  CHECK(seen.find("B") != std::string::npos && seen.find("F") != std::string::npos);
+  CHECK(form.text(0) == "A");
+}

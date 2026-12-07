@@ -37,6 +37,9 @@ class PopupMenu : public ModalDialog {
   void setSelected(int i) {
     if (choosable(i)) selected_ = i;
   }
+  // The height the menu floats at, where the theme's overlay height is too low: a menu opened from a modal dialog has to float
+  // above it (Theme::elevation.modal and then the overlay's step more).
+  void setElevation(float elevation) { elevation_ = elevation; }
   // The highlighted item, -1 for none.
   int selected() const { return selected_; }
 
@@ -63,6 +66,7 @@ class PopupMenu : public ModalDialog {
   std::vector<Item> items_;
   int anchor_row_ = -1, anchor_col_ = 0;
   int selected_ = -1;
+  float elevation_ = -1;  // negative: the theme's overlay height
   int x_ = 0, y_ = 0, rows_ = 0, width_ = 0;
   bool pressed_inside_ = false;
   std::unique_ptr<Plane> plane_;
