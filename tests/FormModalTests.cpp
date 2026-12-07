@@ -398,25 +398,26 @@ TEST(form_a_drop_down_list_floats_above_the_dialog) {
   CHECK(listed);
 }
 
-TEST(form_a_spinner_turns_with_up_down_a_letter_and_a_click_on_a_neighbour) {
+TEST(form_a_spinner_turns_with_left_right_a_letter_and_a_click_on_an_arrow) {
   Fixture f;
   FormField key{"Key", FieldKind::SPINNER, "C"};
   key.options = {"C", "D", "E", "F", "G", "A", "B"};
   FormModal form(f.root, f.screen, f.loop, "Song", {key});
-  f.key(Key::Down);
+  f.key(Key::Right);
   std::string seen;
-  f.steps.push_back([&] { seen = f.screenText(); });  // D is in the middle, its neighbours C and E, B and F shown dimmed
-  f.key(Key::Up);
-  f.key(Key::Up);  // round to B
-  f.type("g");     // a letter jumps
+  f.steps.push_back([&] { seen = f.screenText(); });  // D is in the middle with C and E beside it, on one row
+  f.key(Key::Left);
+  f.key(Key::Left);  // round to B
+  f.type("g");       // a letter jumps
   f.steps.push_back([&] {
-    const auto at = f.find("G");
-    f.dispatcher.offer(mouse(at.first + 1, at.second, Input::Kind::PRESS));  // the neighbour under G is A
-    f.dispatcher.offer(mouse(at.first + 1, at.second, Input::Kind::RELEASE));
+    const auto at = f.find("\xE2\x96\xB8");  // the right arrow: G becomes A
+    f.dispatcher.offer(mouse(at.first, at.second, Input::Kind::PRESS));
+    f.dispatcher.offer(mouse(at.first, at.second, Input::Kind::RELEASE));
   });
   f.key(Key::Enter);
   CHECK(form.showModal() == 0);
-  CHECK(seen.find("B") != std::string::npos && seen.find("F") != std::string::npos);
+  const auto row = seen.find("C");
+  CHECK(row != std::string::npos && seen.find("E") != std::string::npos);
   CHECK(form.text(0) == "A");
 }
 
