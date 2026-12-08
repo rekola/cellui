@@ -1578,7 +1578,12 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
         // A backdrop over the area (a menu crossing its rim): the shadow goes only where no glass lies over it.
         const ElevatedArea & ar = elevations[k];
         const int mr = static_cast<int>(std::ceil((2 * blur + dy) / cell_h)) + 1, mc = static_cast<int>(std::ceil((2 * blur + dx) / cell_w)) + 1;
-        for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, ar, { ar.row - mr, ar.col - mc, ar.rows + 2 * mr, ar.cols + 2 * mc })) {
+        // Only the screen's own cells count: a shadow beyond the window shows nothing.
+        const int r0 = std::max(0, ar.row - mr), c0 = std::max(0, ar.col - mc);
+        const int r1 = std::min(frame.rows(), ar.row + ar.rows + mr), c1 = std::min(frame.cols(), ar.col + ar.cols + mc);
+        const auto pieces = areaUncoveredPieces(layers, ar, { r0, c0, std::max(0, r1 - r0), std::max(0, c1 - c0) });
+        if (pieces.empty()) continue;
+        for (const std::array<int, 4> & piece : pieces) {
           graphene_rect_t part = GRAPHENE_RECT_INIT(static_cast<float>(piece[1] * cell_w), static_cast<float>(piece[0] * cell_h),
                                                     static_cast<float>(piece[3] * cell_w), static_cast<float>(piece[2] * cell_h));
           gtk_snapshot_push_clip(snap, &part);
