@@ -312,3 +312,150 @@ TEST(chart_modal_a_precise_pointer_reaches_every_point_not_one_per_cell) {
   f.then([&] { CHECK(seen.size() >= 4); });
   chart.showModal();
 }
+
+namespace {
+
+// Six bars an hour apart, then a quote: `at` in seconds.
+ChartData timed() {
+  ChartData d = prices();
+  d.at = {0, 3600, 7200, 10800, 14400, 18000};
+  return d;
+}
+
+}  // namespace
+
+TEST(trace_sample_places_values_by_their_time_and_the_gap_is_as_wide_as_it_is) {
+  // Three values: two an hour apart, the third nine hours after. Eleven columns across ten hours: the last value is far to the right.
+  const std::vector<float> values = {0, 10, 20};
+  const std::vector<double> at = {0, 3600, 36000};
+  TraceLook look{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  look.at = at;
+  const auto s = trace_image::sampleTrace(values, look, 11);
+  CHECK(s.level.size() == 11u && s.present[0] && s.present[10]);
+  CHECK(s.level[0] == 0.0f && s.level[10] == 1.0f);
+  CHECK(s.level[1] == 0.5f);  // the second value (10 of 20) is at the second column's hour: 3600 s of 36000 s is one column
+  CHECK(s.level[2] > 0.5f && s.level[2] < 0.6f);  // then a slow slope across the gap, not a step
+  // Evenly by index the middle value would be halfway.
+  TraceLook even{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  CHECK(trace_image::sampleTrace(values, even, 11).level[5] == 0.5f);
+  CHECK(s.level[5] > 0.7f && s.level[5] < 0.75f);  // evenly by index it would be 0.5
+}
+
+TEST(trace_sample_a_line_that_starts_late_leaves_the_left_of_the_box_blank_and_a_broken_stretch_is_dashed) {
+  const std::vector<float> values = {1, 2, 3};
+  const std::vector<double> at = {50, 60, 100};
+  const std::vector<uint8_t> broken = {0, 0, 1};
+  TraceLook look{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  look.at = at;
+  look.domain = std::make_pair(0.0, 100.0);
+  look.broken = broken;
+  const auto s = trace_image::sampleTrace(values, look, 101);
+  CHECK(!s.present[0] && !s.present[49] && s.present[50] && s.present[100]);
+  CHECK(!s.dashed[60] && s.dashed[61] && s.dashed[100]);  // the stretch from the second to the last value
+  CHECK(s.lone);
+  CHECK(trace_image::placeOf(values, look, 0) == 0.5f && trace_image::placeOf(values, look, 2) == 1.0f);
+  // No time axis and nothing broken: as before, every column there.
+  TraceLook plain{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  const auto p = trace_image::sampleTrace(values, plain, 5);
+  CHECK(p.present == std::vector<uint8_t>(5, 1) && !p.lone && p.level == trace_image::resample(values, 5));
+  // An `at` that is out of order is ignored.
+  const std::vector<double> bad = {5, 3, 9};
+  TraceLook wrong{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  wrong.at = bad;
+  CHECK(trace_image::sampleTrace(values, wrong, 5).level == trace_image::sampleTrace(values, plain, 5).level);
+}
+
+TEST(trace_cells_leave_the_blank_part_blank_and_dash_a_broken_stretch) {
+  StyleProvider styles;
+  CellBuffer buffer{4, 40};
+  BufferPlane plane{buffer, styles};
+  auto charts = cellCharts();
+  const std::vector<float> values = {1, 2, 3, 3.5f};
+  const std::vector<double> at = {20, 30, 40, 100};
+  const std::vector<uint8_t> broken = {0, 0, 0, 1};
+  TraceLook look{Color(0, 0, 0), Color(255, 255, 255), std::nullopt};
+  look.at = at;
+  look.domain = std::make_pair(0.0, 100.0);
+  look.broken = broken;
+  charts->drawTrace(plane, 0, 0, 4, 40, values, look, 0, 4);
+  plane.refresh();
+  auto inked = [&](int x) {
+    for (int y = 0; y < 4; y++) {
+      const std::string & g = buffer.at(y, x).text;
+      if (g != " " && g != "\xE2\xA0\x80") return true;
+    }
+    return false;
+  };
+  // Nothing before the first value (20 s of 100 s: the first 8 of 40 cells), a dashed stretch after the third (every other cell or so) and the dot at the end.
+  for (int x = 0; x < 7; x++) CHECK(!inked(x));
+  CHECK(inked(9) && inked(14));  // the solid part
+  int lit = 0, gaps = 0;
+  for (int x = 18; x < 38; x++) (inked(x) ? lit : gaps)++;
+  CHECK(lit > 3 && gaps > 3);
+  CHECK(inked(39));
+}
+
+TEST(chart_modal_with_places_draws_the_cursor_and_the_pointer_by_time_and_labels_stand_under_their_values) {
+  Fixture f;
+  ChartData d = timed();
+  // The last value is a day later: far to the right of the others.
+  d.at = {0, 3600, 7200, 10800, 14400, 86400};
+  d.broken = {0, 0, 0, 0, 0, 1};
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, std::move(d));
+  f.then([&] {
+    CHECK(chart.cursor() == 5);
+    chart.setCursor(4);
+    CHECK(chart.reading() == "2026-08-05  300");
+    // The pointer on the left part of the chart is on the earlier bars, whatever their number: the last quarter of the chart holds only the stretch.
+    CHECK(f.screenText().find("2026-08-06") != std::string::npos);
+  });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}
+
+TEST(chart_modal_nearest_value_goes_by_place_and_update_keeps_the_moment) {
+  Fixture f;
+  ChartData d = timed();
+  d.at = {0, 3600, 7200, 10800, 14400, 86400};
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, d);
+  chart.setCursor(1);
+  // The same series with a bar more in the middle: the cursor stays on the bar of the same time.
+  ChartData more = d;
+  more.values.insert(more.values.begin() + 1, 4.1f);
+  more.labels.insert(more.labels.begin() + 1, "new");
+  more.at.insert(more.at.begin() + 1, 1800);
+  chart.update(more);
+  CHECK(chart.size() == 7u && chart.cursor() == 2);
+  chart.setCursor(6);
+  more.values.push_back(9.0f);
+  more.labels.push_back("later");
+  more.at.push_back(90000);
+  chart.update(more);
+  CHECK(chart.cursor() == 7);  // it was on the latest, and stays there
+  // Not in order: the values are spaced evenly instead, and nothing breaks.
+  ChartData bad = d;
+  bad.at = {5, 4, 3, 2, 1, 0};
+  chart.setData(std::move(bad));
+  CHECK(chart.size() == 6u);
+}
+
+TEST(chart_modal_says_what_it_has_to_say_of_a_series_with_no_values) {
+  Fixture f;
+  ChartData d;
+  d.title = "Nokia";
+  d.status = "Loading history...";
+  ChartModal chart(f.root, f.screen, f.loop, *f.charts, std::move(d));
+  f.then([&] {
+    const std::string t = f.screenText();
+    CHECK(t.find("Nokia") != std::string::npos && t.find("Loading history...") != std::string::npos);
+  });
+  f.then([&] {
+    ChartData now = prices();
+    now.status = "Loading more...";
+    chart.update(std::move(now));
+    const std::string t = f.screenText();
+    CHECK(t.find("Loading more...") != std::string::npos && chart.size() == 6u && chart.cursor() == 5);
+  });
+  f.key(Key::Enter);
+  CHECK(chart.showModal() == 0);
+}

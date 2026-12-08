@@ -122,6 +122,13 @@ class PixelCharts : public Charts {
     auto mix = [&](float v) { print = print * 1099511628211ull + std::hash<float>()(v); };
     for (float v : values) mix(v);
     for (float v : look.light) mix(v);
+    // The time axis and the dashed stretches are part of what the picture is (a gap that closes is another picture).
+    auto mixWide = [&](double v) { print = print * 1099511628211ull + std::hash<double>()(v); };  // seconds do not fit a float
+    for (double a : look.at) mixWide(a);
+    mixWide(look.domain ? look.domain->first : -3.0);
+    mixWide(look.domain ? look.domain->second : -4.0);
+    for (uint8_t b : look.broken) mix(b ? 1.0f : 0.0f);
+    mix(static_cast<float>(look.at.size()) + 0.25f * static_cast<float>(look.broken.size()));
     mix(look.line_width);
     mix(look.light_from == LightFrom::HEIGHT ? 1.0f : 0.0f);
     for (const Color * c : {&look.background, &look.line}) {
