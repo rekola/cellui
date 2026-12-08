@@ -1567,12 +1567,26 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     graphene_rect_t reach = GRAPHENE_RECT_INIT(0, 0, 0, 0);
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
-      if (!edgeShown(elevations[k]) || !elevations[k].shadow) continue;
+      if (!elevations[k].shadow) continue;
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
-      gtk_snapshot_append_outset_shadow(snap, &outline, &ambient, 0, 0, 0, ambient_blur);
-      gtk_snapshot_append_outset_shadow(snap, &outline, &key, dx, dy, 0, blur);
+      if (edgeShown(elevations[k])) {
+        gtk_snapshot_append_outset_shadow(snap, &outline, &ambient, 0, 0, 0, ambient_blur);
+        gtk_snapshot_append_outset_shadow(snap, &outline, &key, dx, dy, 0, blur);
+      } else {
+        // A backdrop over the area (a menu crossing its rim): the shadow goes only where no glass lies over it.
+        const ElevatedArea & ar = elevations[k];
+        const int mr = static_cast<int>(std::ceil((2 * blur + dy) / cell_h)) + 1, mc = static_cast<int>(std::ceil((2 * blur + dx) / cell_w)) + 1;
+        for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, ar, { ar.row - mr, ar.col - mc, ar.rows + 2 * mr, ar.cols + 2 * mc })) {
+          graphene_rect_t part = GRAPHENE_RECT_INIT(static_cast<float>(piece[1] * cell_w), static_cast<float>(piece[0] * cell_h),
+                                                    static_cast<float>(piece[3] * cell_w), static_cast<float>(piece[2] * cell_h));
+          gtk_snapshot_push_clip(snap, &part);
+          gtk_snapshot_append_outset_shadow(snap, &outline, &ambient, 0, 0, 0, ambient_blur);
+          gtk_snapshot_append_outset_shadow(snap, &outline, &key, dx, dy, 0, blur);
+          gtk_snapshot_pop(snap);
+        }
+      }
       stats.shadows++;
       graphene_rect_t r = GRAPHENE_RECT_INIT(rect.origin.x - 2 * blur, rect.origin.y - 2 * ambient_blur, rect.size.width + 4 * blur + dx,
                                              rect.size.height + 2 * ambient_blur + dy + 2 * blur);
