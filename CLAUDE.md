@@ -303,7 +303,7 @@ end of stdin too.
   over the composed frame (borders, edges) only for the areas whose cells it overlaps (`areaCovered()`), so a
   popup's small glass leaves the borders of the planes elsewhere (tag chips) alone. An area's border is drawn over the composed frame, so the
   GTK window clips it to the pieces of the rectangle no later backdrop lies over (`areaUncoveredPieces()`): a menu crossing a dialog's rim leaves the rest
-  of the dialog's border showing. Its shadow and edges are left out whole for a backdrop that reaches the rim (`areaEdgeCovered()`).
+  of the dialog's border showing. Its shadow is clipped the same way (to the screen cells no backdrop covers); its edges are left out whole for a backdrop that reaches the rim (`areaEdgeCovered()`).
 - A raised plane hides the border of a bordered plane under it where it lies, unless it says
   `setCoversBorders(false)` (`ScrollBody`'s plane, which starts at its dialog's edge column).
   The window draws the stack under an elevated area again before the frame's cells over it

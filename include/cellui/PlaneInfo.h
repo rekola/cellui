@@ -110,8 +110,9 @@ inline bool areaEdgeCovered(const std::vector<BackdropLayer> & layers, const Ele
 // The cells {row, col, rows, cols} of the area's rectangle that no backdrop at or above its layer lies over: the pieces
 // where its border and edges can be drawn over the composed frame without lying on a blur. A menu that crosses the
 // rim leaves the rest of the rim showing, and a rectangle with nothing over it comes back whole.
-inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<BackdropLayer> & layers, const ElevatedArea & a) {
-  std::vector<std::array<int, 4>> pieces{ { a.row, a.col, a.rows, a.cols } };
+inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<BackdropLayer> & layers, const ElevatedArea & a,
+                                                           std::array<int, 4> within) {
+  std::vector<std::array<int, 4>> pieces{ within };
   for (size_t j = std::min(a.layer, layers.size()); j < layers.size(); j++) {
     const BackdropLayer & l = layers[j];
     if (!l.backdrop.active()) continue;
@@ -132,6 +133,10 @@ inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<Bac
     pieces = std::move(next);
   }
   return pieces;
+}
+
+inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<BackdropLayer> & layers, const ElevatedArea & a) {
+  return areaUncoveredPieces(layers, a, { a.row, a.col, a.rows, a.cols });
 }
 
 // The part of the screen a plane asked a pointer shape for.
