@@ -3,6 +3,7 @@
 #include <cellui/TextField.h>
 #include <cellui/ModalDialog.h>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -79,6 +80,10 @@ class FormModal : public ModalDialog {
   // nothing and redraws nothing: it is for a summary callback, which runs before the form is drawn again (a key's names follow the
   // tuning chosen in another field).
   void setOptions(size_t field, std::vector<std::string> options);
+  // Whether a spinner is still sliding to its new value, so another frame is due.
+  bool animating() const override { return spin_active_; }
+  // Turns the spinner's slide off (a test reads the screen at once).
+  void setAnimated(bool animated) { animated_ = animated; }
   // The value of a NUMBER field, none where it is empty or wrong.
   std::optional<double> number(size_t field) const;
   std::optional<FormDate> date(size_t field) const;
@@ -126,6 +131,10 @@ class FormModal : public ModalDialog {
   std::string title_;
   std::vector<FormField> fields_;
   std::vector<TextField> editors_;
+  bool animated_ = true, spin_active_ = false;
+  size_t spin_field_ = 0;
+  float spin_from_ = 0;  // the slide's start, in slots: the wheel is drawn this far to the right of where it rests
+  std::chrono::steady_clock::time_point spin_start_;
   std::vector<size_t> chosen_;  // the option each CHOICE field holds
   void step(size_t field, int delta);
   size_t spinnerIndex(size_t field, int offset) const;

@@ -651,6 +651,7 @@ void Window::Impl::drawShadows() {
   // Only a backdrop at or above an area's layer, over some of its cells, covers it (areaCovered()): with a
   // blur the stack cannot be drawn again as it is there, so such an area stays as it was drawn.
   auto shown = [&](const ElevatedArea & a) { return !areaCovered(layers, a); };
+  auto edgeShown = [&](const ElevatedArea & a) { return !areaEdgeCovered(layers, a); };
   // An area's cells again: from the frame, or, when they were composed into a
   // layer below it, from the stack so far with the frame over it.
   auto redraw = [&](const ElevatedArea & a) {
@@ -688,7 +689,7 @@ void Window::Impl::drawShadows() {
     float dx = 0.3f * px, dy = 0.5f * px;
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
-      if (!shown(elevations[k])) continue;                  // a later backdrop covers it
+      if (!edgeShown(elevations[k])) continue;              // a later backdrop covers its rim
       if (!elevations[k].shadow) continue;                  // stands above lower shadows, casts none
       D2D1_RECT_F r = rectOf(elevations[k]);
       float radius = radiusOf(elevations[k]);
@@ -724,7 +725,7 @@ void Window::Impl::drawShadows() {
       }
       // A light top edge and a darker bottom one.
       for (size_t k = i; k < level_end; k++) {
-        if (!shown(elevations[k]) || !elevations[k].shadow) continue;
+        if (!edgeShown(elevations[k]) || !elevations[k].shadow) continue;
         D2D1_RECT_F r = rectOf(elevations[k]);
         brush->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.14f : 0.55f));
         float inset = radiusOf(elevations[k]);

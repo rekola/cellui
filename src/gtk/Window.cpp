@@ -1498,6 +1498,8 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
   };
   // Only a backdrop at or above an area's layer, over some of its cells, covers it (areaCovered()).
   auto shown = [&](const ElevatedArea & a) { return !areaCovered(layers, a); };
+  // Its shadow, border and edges lie at its rim: only a backdrop that reaches the rim covers them.
+  auto edgeShown = [&](const ElevatedArea & a) { return !areaEdgeCovered(layers, a); };
   // An area's cells again: from the frame, or, when they were composed into a
   // layer below it, from the stack so far with the frame over it.
   auto redraw = [&](const ElevatedArea & a) {
@@ -1565,7 +1567,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     graphene_rect_t reach = GRAPHENE_RECT_INIT(0, 0, 0, 0);
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
-      if (!shown(elevations[k]) || !elevations[k].shadow) continue;
+      if (!edgeShown(elevations[k]) || !elevations[k].shadow) continue;
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1599,7 +1601,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
         gtk_snapshot_pop(snap);
       }
       for (size_t k = i; k < level_end; k++) {
-        if (!shown(elevations[k]) || !elevations[k].shadow || radiusOf(elevations[k]) <= 0.0f) continue;
+        if (!edgeShown(elevations[k]) || !elevations[k].shadow || radiusOf(elevations[k]) <= 0.0f) continue;
         graphene_rect_t rect = rectOf(elevations[k]);
         GskRoundedRect outline;
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1614,7 +1616,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       // follows a rounded corner. Neither a scrim (a backdrop over the screen)
       // nor an area with a border of its own has one: the border is its edge.
       for (size_t k = i; k < level_end; k++) {
-        if (!shown(elevations[k]) || !elevations[k].shadow || elevations[k].scrim || elevations[k].border_px > 0) continue;
+        if (!edgeShown(elevations[k]) || !elevations[k].shadow || elevations[k].scrim || elevations[k].border_px > 0) continue;
         graphene_rect_t rect = rectOf(elevations[k]);
         GskRoundedRect outline;
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1625,7 +1627,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     }
     // A rounded area that casts no shadow (a bordered chart box) still has its corners cut: what lay under them shows, the body is clipped.
     for (size_t k = i; k < level_end; k++) {
-      if (!shown(elevations[k]) || elevations[k].shadow || elevations[k].scrim || radiusOf(elevations[k]) <= 0.0f) continue;
+      if (!edgeShown(elevations[k]) || elevations[k].shadow || elevations[k].scrim || radiusOf(elevations[k]) <= 0.0f) continue;
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1639,7 +1641,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
   // The planes' borders, inside each area's rectangle and rounded like it. They are drawn over what is
   // composed, so one a covered area has (under a backdrop) is left out with it.
   for (const ElevatedArea & a : elevations) {
-    if (a.border_px <= 0 || a.border_alpha <= 0.0f || !shown(a)) continue;
+    if (a.border_px <= 0 || a.border_alpha <= 0.0f || !edgeShown(a)) continue;
     graphene_rect_t rect = rectOf(a);
     GskRoundedRect outline;
     gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(a));

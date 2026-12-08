@@ -403,6 +403,7 @@ TEST(form_a_spinner_turns_with_left_right_a_letter_and_a_click_on_an_arrow) {
   FormField key{"Key", FieldKind::SPINNER, "C"};
   key.options = {"C", "D", "E", "F", "G", "A", "B"};
   FormModal form(f.root, f.screen, f.loop, "Song", {key});
+  form.setAnimated(false);
   f.key(Key::Right);
   std::string seen;
   f.steps.push_back([&] { seen = f.screenText(); });  // D is in the middle with C and E beside it, on one row
@@ -410,7 +411,7 @@ TEST(form_a_spinner_turns_with_left_right_a_letter_and_a_click_on_an_arrow) {
   f.key(Key::Left);  // round to B
   f.type("g");       // a letter jumps
   f.steps.push_back([&] {
-    const auto at = f.find("\xE2\x96\xB8");  // the right arrow: G becomes A
+    const auto at = f.find("\xE2\x96\xB7");  // the right arrow: G becomes A
     f.dispatcher.offer(mouse(at.first, at.second, Input::Kind::PRESS));
     f.dispatcher.offer(mouse(at.first, at.second, Input::Kind::RELEASE));
   });
@@ -430,4 +431,19 @@ TEST(form_set_options_keeps_the_choice_that_the_new_list_has) {
   CHECK(form.text(0) == "D");
   form.setOptions(0, {"X", "Y"});
   CHECK(form.text(0) == "X");
+}
+
+TEST(form_a_spinner_slides_to_its_new_value_and_then_rests) {
+  Fixture f;
+  FormField key{"Key", FieldKind::SPINNER, "C"};
+  key.options = {"C", "D", "E"};
+  FormModal form(f.root, f.screen, f.loop, "Song", {key});
+  CHECK(!form.animating());
+  bool sliding = false;
+  f.key(Key::Right);
+  f.steps.push_back([&] { sliding = form.animating(); });
+  f.key(Key::Enter);
+  CHECK(form.showModal() == 0);
+  CHECK(sliding);
+  CHECK(form.text(0) == "D");
 }

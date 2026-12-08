@@ -93,6 +93,20 @@ inline bool areaCovered(const std::vector<BackdropLayer> & layers, const Elevate
   return false;
 }
 
+// Whether a backdrop at or above the area's layer lies over what the area draws outside its cells: its shadow, its border and
+// its edges, which are at and beyond its rectangle's rim. A backdrop wholly inside the rectangle's interior (a menu opened over a
+// dialog's fields) leaves them showing; areaCovered() still says the cells under it are covered.
+inline bool areaEdgeCovered(const std::vector<BackdropLayer> & layers, const ElevatedArea & a) {
+  for (size_t j = std::min(a.layer, layers.size()); j < layers.size(); j++) {
+    const BackdropLayer & l = layers[j];
+    if (!l.backdrop.active()) continue;
+    if (!(l.row < a.row + a.rows && a.row < l.row + l.rows && l.col < a.col + a.cols && a.col < l.col + l.cols)) continue;
+    const bool inside = l.row > a.row && l.col > a.col && l.row + l.rows < a.row + a.rows && l.col + l.cols < a.col + a.cols;
+    if (!inside) return true;
+  }
+  return false;
+}
+
 // The part of the screen a plane asked a pointer shape for.
 struct CursorArea {
   int row = 0, col = 0, rows = 0, cols = 0;
