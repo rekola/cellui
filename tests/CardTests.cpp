@@ -60,30 +60,30 @@ bool contains(const std::vector<std::string> & lines, int row, const std::string
 
 TEST(card_view_puts_as_many_cards_in_a_row_as_the_width_holds) {
   Fixture f;
-  CHECK(f.view.columns() == 3);  // 79 usable columns of 24 and a gap of 2
+  CHECK(f.view.columns() == 3);  // 79 usable columns of 24 and a gap of 1
   auto lines = f.lines();
   CHECK(contains(lines, 0, "1 day"));
-  CHECK(contains(lines, 1, "Alpha"));
-  CHECK(contains(lines, 1, "Beta"));
-  CHECK(contains(lines, 1, "Gamma"));
-  CHECK(!contains(lines, 1, "Delta"));
-  CHECK(contains(lines, 2, "SYM · XHEL"));
+  CHECK(contains(lines, 2, "Alpha"));
+  CHECK(contains(lines, 2, "Beta"));
+  CHECK(contains(lines, 2, "Gamma"));
+  CHECK(!contains(lines, 2, "Delta"));
+  CHECK(contains(lines, 3, "SYM · XHEL"));
   // The price and the change are on the card's last row, the second row of cards below the first (a gap row between them).
-  CHECK(contains(lines, 5, "4.23 €"));
-  CHECK(contains(lines, 5, "+1.00 %"));
-  CHECK(contains(lines, 7, "Delta"));
+  CHECK(contains(lines, 6, "4.23 €"));
+  CHECK(contains(lines, 6, "+1.00 %"));
+  CHECK(contains(lines, 8, "Delta"));
   // The next section follows the first one's last row of cards and a blank row.
-  CHECK(contains(lines, 13, "1 month"));
-  CHECK(contains(lines, 13, "median of 3"));
-  CHECK(contains(lines, 14, "Epsilon"));
+  CHECK(contains(lines, 14, "1 month"));
+  CHECK(contains(lines, 14, "median of 3"));
+  CHECK(contains(lines, 16, "Epsilon"));
 }
 
 TEST(card_view_a_narrow_page_has_one_column) {
   Fixture f(40, 30);
   CHECK(f.view.columns() == 1);
   auto lines = f.lines();
-  CHECK(contains(lines, 1, "Alpha"));
-  CHECK(contains(lines, 7, "Beta"));
+  CHECK(contains(lines, 2, "Alpha"));
+  CHECK(contains(lines, 8, "Beta"));
 }
 
 TEST(card_view_arrows_move_the_cursor_across_rows_and_sections) {
@@ -124,7 +124,7 @@ TEST(card_view_enter_and_a_click_say_activated) {
   CHECK(said[0] == (std::pair<int, int>{0, 1}));
   f.lines();
   // The Gamma card: first row of cards, third column.
-  auto at = f.view.cardAt(2, 60);
+  auto at = f.view.cardAt(3, 60);
   CHECK(at.has_value());
   CHECK(*at == (CardPos{0, 2}));
   f.view.click(*at);
@@ -132,7 +132,7 @@ TEST(card_view_enter_and_a_click_say_activated) {
   CHECK(said[1] == (std::pair<int, int>{0, 2}));
   CHECK(f.view.cursor() == (CardPos{0, 2}));
   CHECK(!f.view.cardAt(0, 5).has_value());   // the heading
-  CHECK(!f.view.cardAt(6, 5).has_value());   // the gap between two rows of cards
+  CHECK(!f.view.cardAt(7, 5).has_value());   // the gap between two rows of cards
   CHECK(!f.view.cardAt(2, 79).has_value());  // the scrollbar's column
 }
 
@@ -142,10 +142,10 @@ TEST(card_view_scrolls_to_a_card_below_the_view_and_the_wheel_does_not_move_the_
   CHECK(f.view.cursor() == (CardPos{1, 1}));
   auto lines = f.lines();
   // The view is slid just far enough that the card's last row is the view's last (row 11): its heading is at row 6.
-  CHECK(contains(lines, 6, "1 month"));
+  CHECK(contains(lines, 5, "1 month"));
   CHECK(contains(lines, 7, "Zeta"));
   CHECK(!contains(lines, 0, "1 day"));
-  CHECK(!contains(lines, 1, "Alpha"));
+  CHECK(!contains(lines, 2, "Alpha"));
   Wheel w;
   w.dy = 1;
   f.view.wheel(w);
@@ -183,4 +183,38 @@ TEST(card_view_columns_for_a_width_is_what_the_page_has_at_that_width) {
   }
   CHECK(CardView::columnsFor(80) == 3);
   CHECK(CardView::columnsFor(0) == 1);
+}
+
+TEST(card_view_a_section_with_a_break_starts_its_second_block_on_a_row_of_its_own) {
+  Fixture f;
+  auto sections = sample();
+  sections[0].cards = {card("Alpha"), card("Beta"), card("Loss1"), card("Loss2")};
+  sections[0].break_at = 2;  // two winners, then two losers, though three fit in a row
+  f.view.setSections(sections);
+  auto lines = f.lines();
+  CHECK(contains(lines, 2, "Alpha"));
+  CHECK(contains(lines, 2, "Beta"));
+  CHECK(!contains(lines, 2, "Loss1"));
+  CHECK(contains(lines, 8, "Loss1"));
+  CHECK(contains(lines, 8, "Loss2"));
+  f.key(Key::Right);  // the cursor appears on Alpha
+  f.key(Key::Down);
+  CHECK(f.view.cursor() == (CardPos{0, 2}));
+  f.key(Key::Right);
+  f.key(Key::Down);  // the last row of the section: on to the next one's first card
+  CHECK(f.view.cursor() == (CardPos{1, 1}));
+  f.key(Key::Up);
+  CHECK(f.view.cursor() == (CardPos{0, 3}));
+  f.key(Key::Up);
+  CHECK(f.view.cursor() == (CardPos{0, 1}));
+  auto at = f.view.cardAt(8, 30);
+  CHECK(at.has_value() && *at == (CardPos{0, 3}));
+}
+
+TEST(card_view_a_heading_is_dark_on_a_bright_row_with_an_empty_row_under_it) {
+  Fixture f;
+  f.lines();
+  const CellBuffer::Cell heading = f.buffer.at(0, 70);  // far from the text: the whole row is the bar
+  CHECK(heading.bg == f.styles.window_fg_color);
+  CHECK(!contains(f.lines(), 1, "Alpha"));
 }

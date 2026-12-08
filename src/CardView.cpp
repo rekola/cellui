@@ -15,9 +15,44 @@ int CardView::cardCount() const {
   return count;
 }
 
+namespace {
+// The cards of the first block and of the second (the section's `break_at`).
+std::pair<int, int> blocks(const CardSection & section) {
+  const int n = static_cast<int>(section.cards.size());
+  const int first = section.break_at > 0 ? std::min(section.break_at, n) : n;
+  return {first, n - first};
+}
+}  // namespace
+
 int CardView::rowsOfCards(int section) const {
-  const int n = static_cast<int>(sections_[static_cast<size_t>(section)].cards.size());
-  return (n + columns_ - 1) / columns_;
+  const auto [a, b] = blocks(sections_[static_cast<size_t>(section)]);
+  return (a + columns_ - 1) / columns_ + (b + columns_ - 1) / columns_;
+}
+
+CardView::RowCol CardView::rowColOf(CardPos pos) const {
+  const auto [a, b] = blocks(sections_[static_cast<size_t>(pos.section)]);
+  (void)b;
+  if (pos.index < a) return {pos.index / columns_, pos.index % columns_};
+  const int j = pos.index - a;
+  return {(a + columns_ - 1) / columns_ + j / columns_, j % columns_};
+}
+
+int CardView::indexAt(int section, int row, int col, bool clamp) const {
+  const CardSection & s = sections_[static_cast<size_t>(section)];
+  const auto [a, b] = blocks(s);
+  const int rows_a = (a + columns_ - 1) / columns_;
+  int index, last;  // the card asked for, and the last of its row
+  if (row < rows_a) {
+    index = row * columns_ + col;
+    last = std::min(a, (row + 1) * columns_) - 1;
+  } else {
+    const int j = (row - rows_a) * columns_ + col;
+    index = a + j;
+    last = a + std::min(b, (row - rows_a + 1) * columns_) - 1;
+  }
+  if (row < 0 || col < 0 || last < 0) return -1;
+  if (index > last) return clamp ? last : -1;
+  return index;
 }
 
 // The places of the sections down the page, from the width the cards have to be in rows of.
@@ -28,7 +63,7 @@ void CardView::layout() {
   for (size_t s = 0; s < sections_.size(); s++) {
     section_top_[s] = row;
     const int rows = rowsOfCards(static_cast<int>(s));
-    row += 1 + (rows > 0 ? rows * kCardRows + (rows - 1) * kGapRows : 0);
+    row += 1 + (rows > 0 ? kHeadingGap + rows * kCardRows + (rows - 1) * kGapRows : 0);
     content_rows_ = row;
     row += kSectionGap;
   }
@@ -37,10 +72,10 @@ void CardView::layout() {
 }
 
 CardView::Place CardView::placeOf(CardPos pos) const {
-  const int row = pos.index / columns_, column = pos.index % columns_;
+  const auto [row, column] = rowColOf(pos);
   const int usable = usableCols();
   Place place;
-  place.top = section_top_[static_cast<size_t>(pos.section)] + 1 + row * (kCardRows + kGapRows);
+  place.top = section_top_[static_cast<size_t>(pos.section)] + 1 + kHeadingGap + row * (kCardRows + kGapRows);
   place.x = column * (usable + kGapCols) / columns_;
   place.cols = (column + 1) * (usable + kGapCols) / columns_ - kGapCols - place.x;
   return place;
@@ -88,7 +123,7 @@ void CardView::reveal(CardPos pos) {
   if (!pos.valid()) return;
   const Place place = placeOf(pos);
   // A card of the first row brings its heading with it.
-  const int top = pos.index < columns_ ? headingRow(pos.section) : place.top;
+  const int top = rowColOf(pos).row == 0 ? headingRow(pos.section) : place.top;
   viewport_.rows.reveal(place.top + kCardRows - 1, 0, 0);
   viewport_.rows.reveal(top, 0, 0);
   viewport_.attach();
@@ -144,22 +179,16 @@ CardPos CardView::step(CardPos from, int delta) const {
 
 // One row down (+1) or up (-1) in the same column; from the last row of a section on to the next one's first row, and the other way.
 CardPos CardView::vertical(CardPos from, int rows) const {
-  const int n = static_cast<int>(sections_[static_cast<size_t>(from.section)].cards.size());
-  const int column = from.index % columns_, row = from.index / columns_;
+  const auto [row, column] = rowColOf(from);
   if (rows > 0) {
-    if (from.index + columns_ < n) return {from.section, from.index + columns_};
-    if (row < (n - 1) / columns_) return {from.section, n - 1};  // the last row is short: its last card
-    for (int s = from.section + 1; s < static_cast<int>(sections_.size()); s++) {
-      const int m = static_cast<int>(sections_[static_cast<size_t>(s)].cards.size());
-      if (m > 0) return {s, std::min(column, m - 1)};
-    }
+    if (row + 1 < rowsOfCards(from.section)) return {from.section, indexAt(from.section, row + 1, column, true)};
+    for (int s = from.section + 1; s < static_cast<int>(sections_.size()); s++)
+      if (!sections_[static_cast<size_t>(s)].cards.empty()) return {s, indexAt(s, 0, column, true)};
     return from;
   }
-  if (row > 0) return {from.section, from.index - columns_};
-  for (int s = from.section - 1; s >= 0; s--) {
-    const int m = static_cast<int>(sections_[static_cast<size_t>(s)].cards.size());
-    if (m > 0) return {s, std::min(((m - 1) / columns_) * columns_ + column, m - 1)};
-  }
+  if (row > 0) return {from.section, indexAt(from.section, row - 1, column, true)};
+  for (int s = from.section - 1; s >= 0; s--)
+    if (!sections_[static_cast<size_t>(s)].cards.empty()) return {s, indexAt(s, rowsOfCards(s) - 1, column, true)};
   return from;
 }
 
@@ -216,14 +245,13 @@ std::optional<CardPos> CardView::cardAt(int screen_y, int screen_x) const {
   const int row = viewport_.rows.indexAt(y);
   for (int s = 0; s < static_cast<int>(sections_.size()); s++) {
     const int rows = rowsOfCards(s);
-    const int first = headingRow(s) + 1;
+    const int first = headingRow(s) + 1 + kHeadingGap;
     if (row < first || row >= first + (rows > 0 ? rows * kCardRows + (rows - 1) * kGapRows : 0)) continue;
     const int into = row - first;
     if (into % (kCardRows + kGapRows) >= kCardRows) return std::nullopt;  // the gap between two rows of cards
-    const int n = static_cast<int>(sections_[static_cast<size_t>(s)].cards.size());
     for (int column = 0; column < columns_; column++) {
-      const int index = into / (kCardRows + kGapRows) * columns_ + column;
-      if (index >= n) break;
+      const int index = indexAt(s, into / (kCardRows + kGapRows), column, false);
+      if (index < 0) break;
       const Place place = placeOf({s, index});
       if (x >= place.x && x < place.x + place.cols) return CardPos{s, index};
     }
@@ -308,15 +336,17 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
     const int heading = headingRow(s) - first;
     if (heading >= 0 && heading < drawn) {
       const int note_cols = section.note.empty() ? 0 : std::min(usable / 2, static_cast<int>(std::ceil(plane_->textWidth(section.note, kPlainFace))));
-      plane_->setBgColor(styles.window_bg_color);
-      plane_->setFgColor(styles.window_accent_fg_color);
+      // Inverted: dark text on a bright row across the whole width.
+      plane_->setBgColor(styles.window_fg_color);
+      plane_->setFgColor(styles.window_bg_color);
+      plane_->putstr(heading, 0, blank);
       plane_->putText(heading, 0, std::max(0, usable - note_cols - (note_cols ? 1 : 0)), section.heading,
                       TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, TextFace{600}});
-      if (note_cols > 0) {
-        plane_->setFgColor(styles.window_fg_color);
+      if (note_cols > 0)
         plane_->putText(heading, usable - note_cols, note_cols, section.note,
                         TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::RIGHT});
-      }
+      plane_->setBgColor(styles.window_bg_color);
+      plane_->setFgColor(styles.window_fg_color);
     }
     for (int i = 0; i < static_cast<int>(section.cards.size()); i++) {
       const Place place = placeOf({s, i});

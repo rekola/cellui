@@ -32,6 +32,9 @@ struct CardSection {
   // Quiet text at the right end of the heading's row (what the section is of, or why it has no cards).
   std::string note;
   std::vector<CardContent> cards;
+  // Where a second block of cards starts (0: there is none): it begins on a row of its own, so a section can say "these, and then those"
+  // (the winners, and under them the losers) whatever the width.
+  int break_at = 0;
   bool operator==(const CardSection &) const = default;
 };
 
@@ -95,8 +98,9 @@ class CardView {
 
   Signal<int, int> activated;  // section, index
 
-  static constexpr int kGapCols = 2;      // between the cards of a row
+  static constexpr int kGapCols = 1;      // between the cards of a row
   static constexpr int kGapRows = 1;      // between rows of cards
+  static constexpr int kHeadingGap = 1;   // empty rows between a heading and its cards
   static constexpr int kSectionGap = 1;   // after the last row of a section
   static constexpr int kWheelRows = 2;    // rows one wheel notch scrolls, before acceleration
 
@@ -115,6 +119,12 @@ class CardView {
   CardPos step(CardPos from, int delta) const;
   CardPos vertical(CardPos from, int rows) const;
   int rowsOfCards(int section) const;
+  struct RowCol {
+    int row = 0, col = 0;
+  };
+  RowCol rowColOf(CardPos pos) const;
+  // The card at a row and column of a section; -1 where there is none. `clamp` gives the last card of a row that is short.
+  int indexAt(int section, int row, int col, bool clamp) const;
   bool onBar(int screen_y, int screen_x) const;
 
   const Charts & charts_;
