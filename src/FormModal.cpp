@@ -83,6 +83,7 @@ FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::strin
       editors_[i].setText(fields_[i].initial);
       continue;
     }
+    if (fields_[i].kind == FieldKind::CHECKBOX) fields_[i].options = {"0", "1"};
     const auto & options = fields_[i].options;
     const auto found = std::find(options.begin(), options.end(), fields_[i].initial);
     if (found != options.end()) chosen_[i] = static_cast<size_t>(found - options.begin());
@@ -343,6 +344,12 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
     panel(here ? strong : quiet);
     plane_->putText(y, 1, label_width, fields_[static_cast<size_t>(i)].label, plain);
     field_spots_[static_cast<size_t>(i)] = {y, x, field_width, rowsOf(fields_[static_cast<size_t>(i)])};
+    if (fields_[static_cast<size_t>(i)].kind == FieldKind::CHECKBOX) {
+      paint(bad ? wrong : strong, here ? styles.window_bg_color.blend(0.3f, styles.highlight_bg_color) : styles.window_bg_color);
+      plane_->putstr(y, x, std::string(static_cast<size_t>(field_width), ' '));
+      plane_->putText(y, x, 2, chosen_[static_cast<size_t>(i)] == 1 ? "\u2611" : "\u2610", TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::CENTER});
+      continue;
+    }
     if (fields_[static_cast<size_t>(i)].kind == FieldKind::SPINNER) {
       drawSpinner(static_cast<size_t>(i), y, x, field_width, here, bad);
       continue;
@@ -434,6 +441,10 @@ void FormModal::keyDown(const KeyDown & e) {
     }
     return;
   }
+  if (fields_[focus_].kind == FieldKind::CHECKBOX) {
+    if (e.key == ' ' && plain) step(focus_, 1);
+    return;
+  }
   if (listed(focus_)) {
     const auto & options = fields_[focus_].options;
     if (!plain && !e.mods.shift) return;
@@ -473,6 +484,7 @@ void FormModal::mouseDown(const MouseDown & e) {
     pressed_ = -1;
     changed();
     if (fields_[focus_].kind == FieldKind::CHOICE) dropDown(focus_);
+    if (fields_[focus_].kind == FieldKind::CHECKBOX) step(focus_, 1);
     // A click on an arrow or on a neighbour on the wheel turns it to there.
     if (fields_[focus_].kind == FieldKind::SPINNER) {
       const Spot & at = field_spots_[focus_];

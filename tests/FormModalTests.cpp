@@ -447,3 +447,13 @@ TEST(form_a_spinner_slides_to_its_new_value_and_then_rests) {
   CHECK(sliding);
   CHECK(form.text(0) == "D");
 }
+
+TEST(form_a_checkbox_toggles_with_space_and_a_click_and_reads_as_one_or_zero) {
+  Fixture f;
+  FormModal form(f.root, f.screen, f.loop, "Song", {FormField{"Limiter", FieldKind::CHECKBOX, "1"}});
+  CHECK(form.text(0) == "1");
+  f.key(' ');
+  f.key(Key::Enter);
+  CHECK(form.showModal() == 0);
+  CHECK(form.text(0) == "0");
+}

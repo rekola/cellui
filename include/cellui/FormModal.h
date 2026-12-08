@@ -20,6 +20,7 @@ enum class FieldKind {
   CHOICE,  // one of FormField::options, a drop-down: Space or a click opens the list, Left/Right, Home/End or a first letter change it
   SPINNER, // one of FormField::options, as an ivory wheel on one row that shows the neighbours dimmed, with an arrow at each end: Left/Right, the
            // wheel or a click on an arrow or a neighbour turn it, Home/End or a first letter jump
+  CHECKBOX, // on or off, drawn ☑ or ☐ with the label's text after it: Space or a click toggles it; `initial` "1" is on, and `text()` is "1" or "0"
 };
 
 // One labelled field of a FormModal.
@@ -113,7 +114,9 @@ class FormModal : public ModalDialog {
   struct Spot {  // a place on the dialog's plane
     int row = 0, col = 0, width = 0, rows = 1;
   };
-  bool listed(size_t field) const { return fields_[field].kind == FieldKind::CHOICE || fields_[field].kind == FieldKind::SPINNER; }
+  bool listed(size_t field) const {
+    return fields_[field].kind == FieldKind::CHOICE || fields_[field].kind == FieldKind::SPINNER || fields_[field].kind == FieldKind::CHECKBOX;
+  }
   static int rowsOf(const FormField &) { return 1; }
   struct WheelSlots {
     int slot = 3, sides = 0, first = 1;
