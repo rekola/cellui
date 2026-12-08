@@ -54,6 +54,20 @@ struct TraceLook {
   float line_width = 1.5f;
   // Whether the line's brightness is the `light` series or how high the line is in its box.
   LightFrom light_from = LightFrom::SERIES;
+  // A time axis. By default the values are evenly spaced, the first at the left edge and the last at the right. `at` says where each
+  // value is along x (one number for each value, in any unit, never decreasing: seconds, say), and the line is drawn at those places, so a
+  // gap in the data is as wide as the time it spans. `domain` is the x at the left edge and the right edge of the box (default: the first and
+  // the last of `at`); a line that starts later than the left edge, or ends before the right, leaves that part of the box blank. `at` that is
+  // not one for each value, or not in order, is ignored. Where the values are not evenly spaced the line between two of them is straight in
+  // x, so a point is where its time is and nothing else is read into it.
+  std::span<const double> at = {};
+  std::optional<std::pair<double, double>> domain = std::nullopt;
+  // For each value, from the second on: not 0 where the stretch of line from the value before it is not known, so it is drawn dashed and dim
+  // and without the fill under it: a gap in the data that the line only crosses to join its two sides, never a trend. Not one for each value:
+  // none is. A dashed stretch that ends at the last value leaves a dot there, the lone point it is.
+  std::span<const uint8_t> broken = {};
+  // Whether the trace is laid out on a time axis or has stretches marked: the renderers then use sampleTrace() and not resample().
+  bool timed() const { return !at.empty() || domain || !broken.empty(); }
 };
 
 namespace trace_image {
@@ -61,6 +75,8 @@ namespace trace_image {
 // How much of `line` a stroke of brightness 0 has blended in from the background. The fill under the line is kept
 // to the same share, so it is never brighter than the neutral line it lies under.
 inline constexpr float kNeutralLine = 0.55f;
+// The share of `line` a dashed (broken) stretch has blended in from the background: dimmer than the neutral line, so it reads as not known.
+inline constexpr float kDashedLine = 0.4f;
 
 // The line's colour at brightness `t` (0 medium, 1 the brightest). With `hdr`
 // the high end is lit past white by look.hdr_gain.
@@ -76,6 +92,21 @@ inline Color lineColorAt(const TraceLook & look, float t, bool hdr) {
 // points are where the values lie between its two ends (0 at the first, 1
 // at the second), clamped to 0..1, and a series of one value is not flat in the middle.
 std::vector<float> resample(std::span<const float> values, size_t count, std::optional<std::pair<float, float>> range = std::nullopt);
+
+// A trace sampled at `count` evenly spaced columns of its box: what both versions (cells and pictures) draw, so they agree. For a trace with no
+// time axis and no broken stretch it is resample() and resampleLight() with every column present; with one, each column is where look.at
+// and look.domain put it, and the value there is the line's between the two values around it. Values that are not finite are left out with
+// their place. A column is `present` only where the line is (not before the first value or after the last), and `dashed` where the stretch
+// of line there is marked broken. `lone` is whether the last value is the end of a dashed stretch.
+struct Samples {
+  std::vector<float> level;   // 0 to 1, as resample() gives
+  std::vector<float> light;   // as resampleLight() gives
+  std::vector<uint8_t> present, dashed;
+  bool lone = false;
+};
+Samples sampleTrace(std::span<const float> values, const TraceLook & look, size_t count);
+// Where along the box, 0 (left edge) to 1 (right), the value at `index` is: even by index with no time axis. The cursor's place.
+float placeOf(std::span<const float> values, const TraceLook & look, size_t index);
 
 // The brightness of each of `count` evenly spaced points along a trace of
 // `values_size` values: look.light interpolated between neighbours and kept to

@@ -41,6 +41,112 @@ std::vector<float> resample(std::span<const float> values, size_t count, std::op
   return out;
 }
 
+namespace {
+
+// The finite values of a trace with where each is (along x, in the series' own unit), its light and whether its stretch is broken.
+struct Points {
+  std::vector<double> x;
+  std::vector<float> v, light;
+  std::vector<uint8_t> broken;
+};
+
+bool atIsUsable(std::span<const float> values, const TraceLook & look) {
+  if (look.at.size() != values.size() || values.empty()) return false;
+  double before = look.at[0];
+  for (double a : look.at) {
+    if (!std::isfinite(a) || a < before) return false;
+    before = a;
+  }
+  return true;
+}
+
+Points pointsOf(std::span<const float> values, const TraceLook & look) {
+  Points p;
+  const bool at = atIsUsable(values, look), lit = look.light.size() == values.size(), marked = look.broken.size() == values.size();
+  uint8_t carried = 0;  // a broken stretch whose end value is left out is the stretch to the next value that is kept
+  for (size_t i = 0; i < values.size(); i++) {
+    if (marked && i > 0 && look.broken[i]) carried = 1;
+    if (!std::isfinite(values[i])) continue;
+    p.x.push_back(at ? look.at[i] : static_cast<double>(i));
+    p.v.push_back(values[i]);
+    p.light.push_back(lit && std::isfinite(look.light[i]) ? std::clamp(look.light[i], 0.0f, 1.0f) : 0.0f);
+    p.broken.push_back(p.x.size() > 1 ? carried : 0);
+    carried = 0;
+  }
+  return p;
+}
+
+}  // namespace
+
+Samples sampleTrace(std::span<const float> values, const TraceLook & look, size_t count) {
+  Samples out;
+  // Every column has an entry, whether the line is there or not.
+  out.level.assign(count, 0.5f);
+  out.light.assign(count, 0.0f);
+  out.present.assign(count, 0);
+  out.dashed.assign(count, 0);
+  if (!look.timed()) {
+    const std::vector<float> levels = resample(values, count, look.range);
+    if (levels.empty()) return out;
+    out.level = levels;
+    out.light = resampleLight(look, values.size(), count);
+    out.present.assign(count, 1);
+    return out;
+  }
+  const Points p = pointsOf(values, look);
+  if (p.v.empty() || count == 0) return out;
+  const auto [lo_it, hi_it] = std::minmax_element(p.v.begin(), p.v.end());
+  const float low = look.range ? look.range->first : *lo_it, span = look.range ? look.range->second - look.range->first : *hi_it - *lo_it;
+  double left = p.x.front(), right = p.x.back();
+  if (look.domain && std::isfinite(look.domain->first) && std::isfinite(look.domain->second) && look.domain->second > look.domain->first) {
+    left = look.domain->first;
+    right = look.domain->second;
+  }
+  // A box whose x is no wider than a point (one value, or all at one time) is the points as they come, evenly.
+  const bool flat = !(right > left);
+  size_t k = 0;  // the value at or before the column
+  for (size_t c = 0; c < count; c++) {
+    double x = flat ? p.x.front() : count == 1 ? left : left + (right - left) * static_cast<double>(c) / static_cast<double>(count - 1);
+    // The line is where there are values; half a column of slack, so the ends of the domain are on the line.
+    const double slack = flat || count == 1 ? 0.0 : (right - left) / static_cast<double>(count - 1) * 1e-6;
+    if (x < p.x.front() - slack || x > p.x.back() + slack) continue;
+    while (k + 1 < p.x.size() && p.x[k + 1] < x) k++;
+    // x is in (p.x[k], p.x[k + 1]], or at the first value.
+    float v, l;
+    uint8_t dash = 0;
+    if (k + 1 >= p.x.size() || x <= p.x[k] || p.x[k + 1] <= p.x[k]) {
+      const size_t at = k + 1 < p.x.size() && x > p.x[k] ? k + 1 : k;
+      v = p.v[at];
+      l = p.light[at];
+      dash = at > 0 && x > p.x[at - 1] ? p.broken[at] : 0;
+    } else {
+      const double t = (x - p.x[k]) / (p.x[k + 1] - p.x[k]);
+      v = static_cast<float>(p.v[k] * (1.0 - t) + p.v[k + 1] * t);
+      l = static_cast<float>(p.light[k] * (1.0 - t) + p.light[k + 1] * t);
+      dash = p.broken[k + 1];
+    }
+    out.level[c] = span > 0.0f ? std::clamp((v - low) / span, 0.0f, 1.0f) : 0.5f;
+    out.light[c] = l;
+    out.present[c] = 1;
+    out.dashed[c] = dash;
+  }
+  out.lone = p.v.size() > 1 && p.broken.back() != 0;
+  return out;
+}
+
+float placeOf(std::span<const float> values, const TraceLook & look, size_t index) {
+  if (values.size() < 2) return 0.5f;
+  index = std::min(index, values.size() - 1);
+  if (!atIsUsable(values, look)) return static_cast<float>(index) / static_cast<float>(values.size() - 1);
+  double left = look.at.front(), right = look.at.back();
+  if (look.domain && std::isfinite(look.domain->first) && std::isfinite(look.domain->second) && look.domain->second > look.domain->first) {
+    left = look.domain->first;
+    right = look.domain->second;
+  }
+  if (!(right > left)) return static_cast<float>(index) / static_cast<float>(values.size() - 1);
+  return static_cast<float>(std::clamp((look.at[index] - left) / (right - left), 0.0, 1.0));
+}
+
 std::vector<float> resampleLight(const TraceLook & look, size_t values_size, size_t count) {
   std::vector<float> out(count, 0.0f);
   const std::span<const float> light = look.light;
@@ -72,26 +178,51 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
   ctx.fillRect(0, 0, std::ceil(w), std::ceil(h));
 
   // One point per pixel column, a little in from the top and bottom edges so
-  // the stroke is not cut off.
-  std::vector<float> levels = resample(values, width, look.range);
-  if (!levels.empty()) {
+  // the stroke is not cut off. A trace with a time axis has columns with no line (before its first value, after its last) and
+  // stretches that are dashed: it is the same sampling the cells use (sampleTrace()), so the two versions agree.
+  const Samples samples = sampleTrace(values, look, width);
+  const std::vector<float> & levels = samples.level;
+  size_t first = levels.size(), last = 0;
+  for (size_t x = 0; x < levels.size(); x++) {
+    if (!samples.present[x]) continue;
+    first = std::min(first, x);
+    last = x;
+  }
+  if (first < levels.size()) {
     const float inset = std::min(2.0f, h / 4.0f);
     auto x_at = [&](size_t x) { return (static_cast<double>(x) + 0.5) / scale; };
     auto y_at = [&](size_t x) { return h - (levels[x] * (h - 2.0f * inset) + inset); };
+    auto solid = [&](size_t x) { return samples.present[x] && !samples.dashed[x]; };
+    // The stretches of columns that satisfy `pick`, as [begin, end).
+    auto runs = [&](auto pick) {
+      std::vector<std::pair<size_t, size_t>> out;
+      for (size_t x = 0; x < levels.size();) {
+        if (!pick(x)) {
+          x++;
+          continue;
+        }
+        size_t end = x;
+        while (end < levels.size() && pick(end)) end++;
+        out.emplace_back(x, end);
+        x = end;
+      }
+      return out;
+    };
     if (look.fill) {
-      ctx.beginPath().moveTo(x_at(0), h);
-      for (size_t x = 0; x < levels.size(); x++) ctx.lineTo(x_at(x), y_at(x));
-      ctx.lineTo(x_at(levels.size() - 1), h).closePath();
       // Fades in from nothing at the bottom, so the line's body is the brightest part of the fill, and at its
-      // strongest it is only as bright as a neutral line is (kNeutralLine of the colour at 0.30).
+      // strongest it is only as bright as a neutral line is (kNeutralLine of the colour at 0.30). None under a dashed stretch.
       auto fill = ctx.createLinearGradient(0, h, 0, 0);
       fill.addColorStop(0.0f, toCanvas(*look.fill, 0.03f * kNeutralLine));
       fill.addColorStop(1.0f, toCanvas(*look.fill, 0.30f * kNeutralLine));
-      ctx.fillStyle = fill;
-      ctx.fill();
+      for (const auto & [begin, end] : runs(solid)) {
+        ctx.beginPath().moveTo(x_at(begin), h);
+        for (size_t x = begin; x < end; x++) ctx.lineTo(x_at(x), y_at(x));
+        ctx.lineTo(x_at(end - 1), h).closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
     }
-    ctx.beginPath().moveTo(x_at(0), y_at(0));
-    for (size_t x = 1; x < levels.size(); x++) ctx.lineTo(x_at(x), y_at(x));
+    // The line is one path where it is solid and present; the dashed stretches are drawn after it.
     if (look.light_from == LightFrom::HEIGHT) {
       // Brighter up the box; the light past white rises on a curve, so the gradient is more than its two ends.
       auto stroke = ctx.createLinearGradient(0, h, 0, 0);
@@ -102,17 +233,44 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
       ctx.strokeStyle = stroke;
     } else {
       // The brightness changes along the line, so the gradient runs across the box with a stop for each pixel column.
-      const std::vector<float> light = resampleLight(look, values.size(), levels.size());
       auto stroke = ctx.createLinearGradient(0, 0, w, 0);
-      for (size_t x = 0; x < light.size(); x++) stroke.addColorStop(static_cast<float>(x_at(x) * scale / static_cast<double>(width)), toCanvas(lineColorAt(look, light[x], true)));
+      for (size_t x = 0; x < samples.light.size(); x++) stroke.addColorStop(static_cast<float>(x_at(x) * scale / static_cast<double>(width)), toCanvas(lineColorAt(look, samples.light[x], true)));
       ctx.strokeStyle = stroke;
     }
     ctx.lineWidth = look.line_width;
-    ctx.stroke();
+    // A solid stretch runs from its first column to the first column after it, where a dashed one begins (the join is part of the dash's
+    // line, so the two meet): a run of solid columns [begin, end) is stroked through x = end as well when that column is present.
+    for (const auto & [begin, end] : runs(solid)) {
+      ctx.beginPath().moveTo(x_at(begin), y_at(begin));
+      for (size_t x = begin + 1; x < end; x++) ctx.lineTo(x_at(x), y_at(x));
+      if (end - begin == 1) ctx.lineTo(x_at(begin) + 0.01, y_at(begin));  // a single column: a point
+      ctx.stroke();
+    }
+    // Dashed and dim: the colour a neutral stroke has faded halfway to the background, thinner, in dashes of about 4 logical pixels
+    // (counted from the start of the stretch, so a stretch is the same whatever else is in the box). Each dash reaches the next column so
+    // that a dashed stretch joins the solid line at both ends.
+    const size_t dash = std::max<size_t>(2, static_cast<size_t>(std::lround(4.0f * scale)));
+    ctx.strokeStyle = toCanvas(look.background.blend(kDashedLine, look.line));
+    ctx.lineWidth = std::max(1.0f, look.line_width * 0.75f);
+    for (const auto & [begin, end] : runs([&](size_t x) { return samples.present[x] && samples.dashed[x]; })) {
+      const size_t from = begin > 0 && samples.present[begin - 1] ? begin - 1 : begin;
+      for (size_t x = from; x < end; x += 2 * dash) {
+        ctx.beginPath().moveTo(x_at(x), y_at(x));
+        for (size_t q = x + 1; q <= std::min(end - 1, x + dash); q++) ctx.lineTo(x_at(q), y_at(q));
+        ctx.stroke();
+      }
+    }
+    // The lone point at the end of a dashed stretch: a dot, in the colour of the dashes but full.
+    if (samples.lone && samples.present[last] && samples.dashed[last]) {
+      ctx.beginPath().arc(x_at(last), y_at(last), 3.0, 0.0, 6.2831853);
+      ctx.fillStyle = toCanvas(lineColorAt(look, 1.0f, false));
+      ctx.fill();
+    }
 
     if (look.cursor) {
       // A hairline through the whole height, softer than the line, and a dot where it crosses.
-      const size_t x = static_cast<size_t>(std::lround(std::clamp(*look.cursor, 0.0f, 1.0f) * static_cast<float>(levels.size() - 1)));
+      size_t x = static_cast<size_t>(std::lround(std::clamp(*look.cursor, 0.0f, 1.0f) * static_cast<float>(levels.size() - 1)));
+      x = std::clamp(x, first, last);
       ctx.beginPath().moveTo(x_at(x), 0).lineTo(x_at(x), h);
       ctx.strokeStyle = toCanvas(look.background.blend(0.6f, look.line));
       ctx.lineWidth = 1.0f;

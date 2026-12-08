@@ -47,15 +47,65 @@ void ChartModal::assign(ChartData data) {
   labels_.clear();
   notes_.clear();
   light_.clear();
+  at_.clear();
+  broken_.clear();
+  status_ = std::move(data.status);
+  domain_.reset();
+  // A place for each value, in order: else the values are spaced evenly.
+  bool timed = data.at.size() == data.values.size() && !data.at.empty();
+  for (size_t i = 0; timed && i < data.at.size(); i++) timed = std::isfinite(data.at[i]) && (i == 0 || data.at[i] >= data.at[i - 1]);
+  const bool marked = data.broken.size() == data.values.size();
+  if (timed && data.domain && std::isfinite(data.domain->first) && std::isfinite(data.domain->second) && data.domain->second > data.domain->first) domain_ = data.domain;
   const bool labelled = data.labels.size() == data.values.size(), lit = data.light.size() == data.values.size(), noted = data.notes.size() == data.values.size();
+  bool carried = false;
   for (size_t i = 0; i < data.values.size(); i++) {
-    if (!std::isfinite(data.values[i])) continue;
+    if (!std::isfinite(data.values[i])) {
+      carried = carried || (marked && i > 0 && data.broken[i]);
+      continue;
+    }
     values_.push_back(data.values[i]);
     if (labelled) labels_.push_back(std::move(data.labels[i]));
     if (noted) notes_.push_back(std::move(data.notes[i]));
     if (lit) light_.push_back(data.light[i]);
+    if (timed) at_.push_back(data.at[i]);
+    // A stretch to a value that is left out is the stretch to the next one that stays: it is not solid either.
+    if (marked) {
+      broken_.push_back(static_cast<uint8_t>(data.broken[i] || carried));
+      carried = false;
+    }
   }
   cursor_ = values_.empty() ? 0 : values_.size() - 1;
+}
+
+bool ChartModal::placed(double & left, double & right) const {
+  if (at_.size() < 2 || at_.size() != values_.size()) return false;
+  left = domain_ ? domain_->first : at_.front();
+  right = domain_ ? domain_->second : at_.back();
+  return right > left;
+}
+
+size_t ChartModal::nearest(double x) const {
+  if (values_.empty()) return 0;
+  double left, right;
+  if (!placed(left, right)) return static_cast<size_t>(std::clamp<long>(std::lround(std::clamp(x, 0.0, 1.0) * static_cast<double>(values_.size() - 1)), 0, static_cast<long>(values_.size()) - 1));
+  const auto after = std::lower_bound(at_.begin(), at_.end(), x);
+  if (after == at_.begin()) return 0;
+  if (after == at_.end()) return at_.size() - 1;
+  const size_t i = static_cast<size_t>(after - at_.begin());
+  return x - at_[i - 1] <= at_[i] - x ? i - 1 : i;  // the earlier of two equally near
+}
+
+void ChartModal::update(ChartData data) {
+  const bool latest = values_.empty() || cursor_ + 1 >= values_.size();
+  double left, right, was = 0;
+  const bool timed = placed(left, right);
+  if (timed) was = at_[cursor_];
+  const double along = values_.size() > 1 ? static_cast<double>(cursor_) / static_cast<double>(values_.size() - 1) : 1.0;
+  assign(std::move(data));
+  if (values_.empty()) cursor_ = 0;
+  else if (latest) cursor_ = values_.size() - 1;
+  else cursor_ = placed(left, right) && timed ? nearest(was) : nearest(along);
+  relayout();
 }
 
 void ChartModal::setData(ChartData data) {
@@ -100,7 +150,9 @@ int ChartModal::indexAt(int screen_row, int screen_col, float screen_x) const {
   double x = static_cast<double>(screen_x) - left_;
   if (x == std::floor(x)) x += 0.5;
   const double f = std::clamp((x - chart_col_) / static_cast<double>(chart_cols_), 0.0, 1.0);
-  return static_cast<int>(std::clamp<long>(std::lround(f * static_cast<double>(values_.size() - 1)), 0, static_cast<long>(values_.size()) - 1));
+  // Where the values have places the pointer is at a place: the value nearest to it, whatever the gaps between values.
+  if (double left, right; placed(left, right)) return static_cast<int>(nearest(left + f * (right - left)));
+  return static_cast<int>(nearest(f));
 }
 
 void ChartModal::layout(Plane & screen, int rows, int cols) {
@@ -141,6 +193,11 @@ void ChartModal::layout(Plane & screen, int rows, int cols) {
   const int axis_row = chart_row_ + chart_rows_;  // the x labels, under the chart
   if (values_.empty()) {
     chart_cols_ = 0;
+    // No values: what the owner says of it ("Loading history...") in the middle, quietly.
+    if (!status_.empty()) {
+      plane_->setFgColor(quiet);
+      plane_->putText(chart_row_ + chart_rows_ / 2, kMarginCols, std::max(1, inner), status_, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::CENTER});
+    }
   } else {
     float low = values_[0], high = values_[0];
     for (float v : values_) {
@@ -163,17 +220,33 @@ void ChartModal::layout(Plane & screen, int rows, int cols) {
       if (chart_rows_ >= 7) plane_->putText(chart_row_ + chart_rows_ / 2, kMarginCols, gutter, middle, kRight);
       plane_->putText(chart_row_ + chart_rows_ - 1, kMarginCols, gutter, bottom, kRight);
     }
-    if (!labels_.empty()) {
-      const int half = chart_cols_ / 2;
-      plane_->putText(axis_row, chart_col_, std::max(1, half), labels_.front(), kLeft);
-      if (values_.size() > 1) plane_->putText(axis_row, chart_col_ + chart_cols_ - std::max(1, half), std::max(1, half), labels_.back(), kRight);
-    }
-
     TraceLook look{bg, color_.value_or(styles.line_high_color), color_.value_or(styles.line_high_color)};
     look.light = light_;
     look.line_width = kLineWidth;
+    look.at = at_;
+    look.domain = domain_;
+    look.broken = broken_;
     if (pointer_away_) look.cursor.reset();
-    else look.cursor = values_.size() > 1 ? static_cast<float>(cursor_) / static_cast<float>(values_.size() - 1) : 0.5f;
+    else look.cursor = trace_image::placeOf(values_, look, cursor_);
+
+    // The x labels stand under the places of their values: the first where the line starts and the last where it ends (the
+    // edges, where the line fills the width). The status, if there is one, between them.
+    if (!labels_.empty()) {
+      const auto column = [&](size_t index) { return static_cast<int>(std::lround(trace_image::placeOf(values_, look, index) * static_cast<float>(std::max(1, chart_cols_ - 1)))); };
+      const int start = values_.size() > 1 ? column(0) : 0, end = values_.size() > 1 ? column(values_.size() - 1) : chart_cols_ - 1;
+      const int half = std::max(1, chart_cols_ / 2);
+      const int first_cols = std::max(1, std::min(half, chart_cols_ - start));
+      plane_->putText(axis_row, chart_col_ + start, first_cols, labels_.front(), kLeft);
+      if (values_.size() > 1) {
+        const int last_cols = std::max(1, std::min(half, end + 1));
+        plane_->putText(axis_row, chart_col_ + end + 1 - last_cols, last_cols, labels_.back(), kRight);
+      }
+    }
+    if (!status_.empty()) {
+      const int taken = labels_.empty() ? 0 : std::min(chart_cols_ / 3, std::max(utf8::displayWidth(labels_.front()), utf8::displayWidth(labels_.back())) + 1);
+      const int room = chart_cols_ - 2 * taken;
+      if (room >= 8) plane_->putText(axis_row, chart_col_ + taken, room, status_, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::CENTER});
+    }
     charts_.drawTrace(*plane_, chart_row_, chart_col_, chart_rows_, chart_cols_, values_, look, 0, rows_, 1);
   }
 

@@ -217,29 +217,48 @@ void drawCellTrace(Plane & plane, int row, int col, int rows, int cols, std::spa
   if (rows <= 0 || cols <= 0) return;
   // A dot column for each half cell, a level for each quarter of a row; level 0 is the bottom one.
   const int dot_cols = 2 * cols, levels = 4 * rows;
-  std::vector<float> points = trace_image::resample(values, static_cast<size_t>(dot_cols), look.range);
+  // The same sampling as the picture's (a time axis, a dashed stretch), so the two versions agree.
+  const trace_image::Samples samples = trace_image::sampleTrace(values, look, static_cast<size_t>(dot_cols));
+  const std::vector<float> & points = samples.level;
   // No cursor in cells: a terminal shows the reading beside the title, and a mark in the line would only read as part of the series.
   // Each column's dots run from its point toward the middle of the way to
-  // each neighbour, so a steep stretch is a connected line, not scattered dots.
+  // each neighbour, so a steep stretch is a connected line, not scattered dots. A column with no line (before the first value or after the last) has
+  // no dots; a dashed stretch has dots in two columns of every four, counted from where it starts, and the cell is drawn dim.
   std::vector<int> low(static_cast<size_t>(dot_cols), 1), high(static_cast<size_t>(dot_cols), 0);  // empty: low > high
   if (!points.empty()) {
     std::vector<int> y(points.size());
     for (size_t i = 0; i < points.size(); i++) y[i] = std::clamp(static_cast<int>(std::lround(points[i] * static_cast<float>(levels - 1))), 0, levels - 1);
+    size_t run = 0;  // columns into the dashed stretch
     for (size_t i = 0; i < y.size(); i++) {
+      if (!samples.present[i]) continue;
+      run = samples.dashed[i] ? run + 1 : 0;
+      if (samples.dashed[i] && ((run - 1) / 2) % 2 == 1) continue;  // the gap between two dashes
       low[i] = high[i] = y[i];
-      if (i > 0) {
+      if (i > 0 && samples.present[i - 1]) {
         int mid = (y[i] + y[i - 1]) / 2;
         low[i] = std::min(low[i], mid);
         high[i] = std::max(high[i], mid);
       }
-      if (i + 1 < y.size()) {
+      if (i + 1 < y.size() && samples.present[i + 1]) {
         int mid = (y[i] + y[i + 1]) / 2;
         low[i] = std::min(low[i], mid);
         high[i] = std::max(high[i], mid);
       }
     }
+    // A lone point, the end of a dashed stretch: a mark three dots tall and two wide, so it is seen between the dashes.
+    if (samples.lone) {
+      for (size_t i = y.size(); i-- > 0;) {
+        if (!samples.present[i]) continue;
+        for (size_t k = i >= 1 ? i - 1 : i; k <= i; k++) {
+          if (low[k] > high[k]) low[k] = high[k] = y[i];
+          low[k] = std::min(low[k], std::max(0, y[i] - 1));
+          high[k] = std::max(high[k], std::min(levels - 1, y[i] + 1));
+        }
+        break;
+      }
+    }
   }
-  const std::vector<float> light = trace_image::resampleLight(look, values.size(), static_cast<size_t>(dot_cols));
+  const std::vector<float> & light = samples.light;
   plane.setBgColor(look.background);
   for (int i = 0; i < rows; i++) {
     int y = row + i;
@@ -258,7 +277,9 @@ void drawCellTrace(Plane & plane, int row, int col, int rows, int cols, std::spa
       const size_t x = static_cast<size_t>(2 * c);
       const float bright = look.light_from == LightFrom::HEIGHT ? (static_cast<float>(rows - i) - 0.5f) / static_cast<float>(rows)
                                                                 : std::max(light[x], light[x + 1]);
-      plane.setFgColor(trace_image::lineColorAt(look, bright, true));
+      // A cell that holds only a dashed stretch is dim, as the picture's dashes are.
+      const bool dim = (samples.dashed[x] || samples.dashed[x + 1]) && !(samples.present[x] && !samples.dashed[x]) && !(samples.present[x + 1] && !samples.dashed[x + 1]);
+      plane.setFgColor(dim ? look.background.blend(trace_image::kDashedLine, look.line) : trace_image::lineColorAt(look, bright, true));
       plane.putstr(y, col + c, utf8::encodeCodepoint(brailleCodepoint(mask)));
     }
   }
