@@ -1632,6 +1632,21 @@ TEST(areaedgecovered_a_backdrop_inside_the_area_leaves_its_rim_alone) {
   CHECK(areaEdgeCovered(layers, dialog));
 }
 
+TEST(areauncoveredpieces_leaves_the_rest_of_the_rim_where_a_menu_crosses_it) {
+  ElevatedArea dialog;
+  dialog.row = 2, dialog.col = 10, dialog.rows = 12, dialog.cols = 40;
+  std::vector<BackdropLayer> layers;
+  CHECK(areaUncoveredPieces(layers, dialog).size() == 1);
+  layers.push_back(BackdropLayer{ CellBuffer(1, 1), Backdrop{ 2, 0.5f }, 10, 20, 6, 10, std::nullopt });  // crosses the bottom edge
+  long cells = 0;
+  for (const auto & p : areaUncoveredPieces(layers, dialog)) {
+    cells += static_cast<long>(p[2]) * p[3];
+    CHECK(p[0] >= 2 && p[0] + p[2] <= 14);
+    CHECK(!(p[0] + p[2] > 10 && p[1] < 30 && p[1] + p[3] > 20));
+  }
+  CHECK(cells == 12L * 40 - 4 * 10);
+}
+
 TEST(bufferplane_a_raised_plane_hides_the_border_under_it_unless_it_says_it_does_not) {
   for (bool covers : {true, false}) {
     StyleProvider styles;

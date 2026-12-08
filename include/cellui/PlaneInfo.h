@@ -107,6 +107,33 @@ inline bool areaEdgeCovered(const std::vector<BackdropLayer> & layers, const Ele
   return false;
 }
 
+// The cells {row, col, rows, cols} of the area's rectangle that no backdrop at or above its layer lies over: the pieces
+// where its border and edges can be drawn over the composed frame without lying on a blur. A menu that crosses the
+// rim leaves the rest of the rim showing, and a rectangle with nothing over it comes back whole.
+inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<BackdropLayer> & layers, const ElevatedArea & a) {
+  std::vector<std::array<int, 4>> pieces{ { a.row, a.col, a.rows, a.cols } };
+  for (size_t j = std::min(a.layer, layers.size()); j < layers.size(); j++) {
+    const BackdropLayer & l = layers[j];
+    if (!l.backdrop.active()) continue;
+    std::vector<std::array<int, 4>> next;
+    for (const auto & p : pieces) {
+      const int r0 = p[0], c0 = p[1], r1 = p[0] + p[2], c1 = p[1] + p[3];
+      const int lr0 = std::max(r0, l.row), lc0 = std::max(c0, l.col);
+      const int lr1 = std::min(r1, l.row + l.rows), lc1 = std::min(c1, l.col + l.cols);
+      if (lr0 >= lr1 || lc0 >= lc1) {
+        next.push_back(p);
+        continue;
+      }
+      if (lr0 > r0) next.push_back({ r0, c0, lr0 - r0, c1 - c0 });
+      if (lr1 < r1) next.push_back({ lr1, c0, r1 - lr1, c1 - c0 });
+      if (lc0 > c0) next.push_back({ lr0, c0, lr1 - lr0, lc0 - c0 });
+      if (lc1 < c1) next.push_back({ lr0, lc1, lr1 - lr0, c1 - lc1 });
+    }
+    pieces = std::move(next);
+  }
+  return pieces;
+}
+
 // The part of the screen a plane asked a pointer shape for.
 struct CursorArea {
   int row = 0, col = 0, rows = 0, cols = 0;

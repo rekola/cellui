@@ -301,8 +301,9 @@ end of stdin too.
   without a background. `clearFrosted()` before an opaque row (the selected or pressed one). All of it says no
   where the display does not, and the caller paints its opaque colour. A backdrop hides what the window draws
   over the composed frame (borders, edges) only for the areas whose cells it overlaps (`areaCovered()`), so a
-  popup's small glass leaves the borders of the planes elsewhere (tag chips) alone. An area's shadow, border and edges lie at its rim and are
-  left out only for a backdrop that reaches the rim (`areaEdgeCovered()`): a menu over a dialog's fields leaves the dialog's border showing.
+  popup's small glass leaves the borders of the planes elsewhere (tag chips) alone. An area's border is drawn over the composed frame, so the
+  GTK window clips it to the pieces of the rectangle no later backdrop lies over (`areaUncoveredPieces()`): a menu crossing a dialog's rim leaves the rest
+  of the dialog's border showing. Its shadow and edges are left out whole for a backdrop that reaches the rim (`areaEdgeCovered()`).
 - A raised plane hides the border of a bordered plane under it where it lies, unless it says
   `setCoversBorders(false)` (`ScrollBody`'s plane, which starts at its dialog's edge column).
   The window draws the stack under an elevated area again before the frame's cells over it
