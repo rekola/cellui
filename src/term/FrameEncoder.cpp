@@ -108,18 +108,10 @@ EncoderProfile EncoderProfile::from(const Capabilities & caps) {
 }
 
 FrameEncoder::FrameEncoder(EncoderProfile profile) : profile_(std::move(profile)), full_(true) {
-  clock_ = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
 }
 
-bool FrameEncoder::litBold(size_t index, const CellBuffer::Cell & cell, double now) {
-  bool lit = cell.fg && std::max({ cell.fg->r(), cell.fg->g(), cell.fg->b() }) > kLitBold;
-  double & since = lit_since_[index];
-  if (!lit) {
-    since = -1.0;
-    return false;
-  }
-  if (since < 0.0) since = now;
-  return now - since < kBoldHold;
+bool FrameEncoder::litBold(const CellBuffer::Cell & cell) {
+  return cell.fg && std::max({ cell.fg->r(), cell.fg->g(), cell.fg->b() }) > kLitBold;
 }
 
 FrameEncoder::Ink FrameEncoder::ink(const std::optional<Color> & c, bool background) const {
@@ -258,18 +250,14 @@ std::string FrameEncoder::encode(const CellBuffer & frame, const CursorRequest &
     full_ = false;
   }
   CellBuffer & last = *last_;
-  double now = clock_();
-  if (lit_since_.size() != static_cast<size_t>(rows) * static_cast<size_t>(cols)) lit_since_.assign(static_cast<size_t>(rows) * static_cast<size_t>(cols), -1.0);
   for (int r = 0; r < rows; r++) {
     for (int c = 0; c < cols; c++) {
       const CellBuffer::Cell & raw = frame.at(r, c);
-      size_t index = static_cast<size_t>(r) * static_cast<size_t>(cols) + static_cast<size_t>(c);
-      if (raw.image || raw.continuation) lit_since_[index] = -1.0;
-      // A lit cell is bold for its first kBoldHold; the cell the terminal is sent (and
+      // A lit cell is bold for as long as it is lit; the cell the terminal is sent (and
       // compared with the next frame) is that one.
       CellBuffer::Cell lit_cell;
       const CellBuffer::Cell * shown = &raw;
-      if (!raw.image && !raw.continuation && litBold(index, raw, now) && !raw.bold()) {
+      if (!raw.image && !raw.continuation && litBold(raw) && !raw.bold()) {
         lit_cell = raw;
         lit_cell.weight = 700;
         shown = &lit_cell;

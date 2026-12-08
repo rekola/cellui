@@ -1641,7 +1641,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
   // The planes' borders, inside each area's rectangle and rounded like it. They are drawn over what is
   // composed, so one a covered area has (under a backdrop) is left out with it.
   for (const ElevatedArea & a : elevations) {
-    if (a.border_px <= 0 || a.border_alpha <= 0.0f || !edgeShown(a)) continue;
+    if (a.border_px <= 0 || a.border_alpha <= 0.0f) continue;
     graphene_rect_t rect = rectOf(a);
     GskRoundedRect outline;
     gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(a));
@@ -1650,13 +1650,21 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     GdkRGBA color = { rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, a.border_alpha };
     float widths[4] = { width, width, width, width };
     GdkRGBA colors[4] = { color, color, color, color };
-    gtk_snapshot_append_border(snap, &outline, widths, colors);
-    // What a plane painted after this one shows over it goes back over the border.
-    for (const std::array<int, 4> & cover : a.covers) {
-      graphene_rect_t over = GRAPHENE_RECT_INIT(static_cast<float>(cover[1] * cell_w), static_cast<float>(cover[0] * cell_h),
-                                                static_cast<float>(cover[3] * cell_w), static_cast<float>(cover[2] * cell_h));
-      gtk_snapshot_push_clip(snap, &over);
-      redraw(a);
+    // Where a backdrop lies over the area (a menu opened over the dialog) the border is left out, under the
+    // glass, and kept on the rest of the rim.
+    for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, a)) {
+      graphene_rect_t part = GRAPHENE_RECT_INIT(static_cast<float>(piece[1] * cell_w), static_cast<float>(piece[0] * cell_h),
+                                                static_cast<float>(piece[3] * cell_w), static_cast<float>(piece[2] * cell_h));
+      gtk_snapshot_push_clip(snap, &part);
+      gtk_snapshot_append_border(snap, &outline, widths, colors);
+      // What a plane painted after this one shows over it goes back over the border.
+      for (const std::array<int, 4> & cover : a.covers) {
+        graphene_rect_t over = GRAPHENE_RECT_INIT(static_cast<float>(cover[1] * cell_w), static_cast<float>(cover[0] * cell_h),
+                                                  static_cast<float>(cover[3] * cell_w), static_cast<float>(cover[2] * cell_h));
+        gtk_snapshot_push_clip(snap, &over);
+        redraw(a);
+        gtk_snapshot_pop(snap);
+      }
       gtk_snapshot_pop(snap);
     }
   }
