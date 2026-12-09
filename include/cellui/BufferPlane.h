@@ -220,7 +220,7 @@ class BufferPlane : public Plane {
   // Where the terminal's cursor goes: in the open reader, if any (root only).
   std::optional<std::pair<int, int>> cursorPosition() const;
   // This plane's top-left corner on the screen.
-  std::pair<int, int> screenPosition() const;
+  std::pair<int, int> screenPosition() const override;
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 

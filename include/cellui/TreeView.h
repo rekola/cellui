@@ -74,7 +74,7 @@ class TreeView {
   void ensureCursor();
 
   // --- Where and how it is drawn.
-  // The tree's place on the screen. Call it before render() whenever the owner has been laid out.
+  // The tree's place in the parent's own cells. Call it before render() whenever the owner has been laid out.
   void setArea(int y, int x, int rows, int cols);
   // Rows at the bottom the owner draws over (a button bar): the last rows can scroll up out from under it, the cursor
   // is kept above it, and a page is what is left.
@@ -117,6 +117,7 @@ class TreeView {
   void drawRow(const StyleProvider & styles, int display_row, int index);
   void drawCursor(const StyleProvider & styles, bool focused);
 
+  Plane & parent_;
   std::unique_ptr<Plane> plane_;
   std::vector<TreeRow> rows_;             // as given
   std::vector<std::string> paths_;        // of rows_

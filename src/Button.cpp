@@ -53,7 +53,7 @@ void Button::setFace(ButtonFace face) {
 }
 
 bool Button::inside(int screen_row, int screen_col) const {
-  auto [py, px] = getPosition();
+  auto [py, px] = screenPosition();
   auto [rows, cols] = getDim();
   return screen_row >= py && screen_row < py + rows && screen_col >= px && screen_col < px + cols;
 }

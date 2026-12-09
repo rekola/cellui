@@ -8,7 +8,7 @@
 
 namespace cellui {
 
-TreeView::TreeView(Plane & parent) : plane_(parent.createChild()) { }
+TreeView::TreeView(Plane & parent) : parent_(parent), plane_(parent.createChild()) { }
 
 bool TreeView::setRows(std::vector<TreeRow> rows) {
   if (rows == rows_) return false;
@@ -183,7 +183,7 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   drawn_focused_ = focused;
   drawn_cursor_y_ = cursor_y_;
 
-  plane_->move(area_y_, area_x_);
+  parent_.placeChild(*plane_, area_y_, area_x_);
   // One column more than fits too, for the plane to shift into view.
   plane_->resize(area_rows_, area_cols_ + (viewport_.cols.smooth() ? 1 : 0));
   // One row more than fits, for the plane to shift into view.
@@ -300,7 +300,8 @@ bool TreeView::wheel(const Wheel & e) {
 }
 
 int TreeView::rowAt(int screen_y, int screen_x) const {
-  auto y = screen_y - area_y_, x = screen_x - area_x_;
+  const auto [top, left] = parent_.screenPosition();
+  auto y = screen_y - top - area_y_, x = screen_x - left - area_x_;
   if (y < 0 || y >= area_rows_ || x < 0 || x >= area_cols_) return -1;
   auto index = viewport_.rows.indexAt(y);
   return index >= 0 && index < count() ? index : -1;

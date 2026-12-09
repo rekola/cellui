@@ -80,8 +80,7 @@ void PopupMenu::layout(Plane & screen, int screen_rows, int screen_cols) {
       plane_->putText(i, 2, width_ - 4, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
     }
   }
-  auto [origin_row, origin_col] = screen.childOrigin();
-  plane_->move(origin_row + y_, origin_col + x_);
+  screen.placeChild(*plane_, y_, x_);
   plane_->moveToTop();
 }
 

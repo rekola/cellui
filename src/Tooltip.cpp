@@ -47,8 +47,7 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
     plane_->putstr(i, 0, std::string(static_cast<size_t>(width), ' '));
   }
   content_->paint(*plane_, 0, 2, height, std::max(0, width - 4));
-  const auto [origin_row, origin_col] = screen_.childOrigin();
-  plane_->move(origin_row + y, origin_col + x);
+  screen_.placeChild(*plane_, y, x);
   plane_->moveToTop();
   place_ = place;
 }

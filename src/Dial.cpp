@@ -119,7 +119,7 @@ void Dial::draw() {
 }
 
 bool Dial::contains(int screen_y, int screen_x) const {
-  int y = screen_y - plane_.getPosition().first, x = screen_x - plane_.getPosition().second;
+  int y = screen_y - plane_.screenPosition().first, x = screen_x - plane_.screenPosition().second;
   return y >= row_ && y < row_ + kRows && x >= col_ && x < col_ + kCols && y >= clip_top_ && y < clip_bottom_;
 }
 
@@ -244,7 +244,7 @@ bool Dial::release() {
 
 bool Dial::press(float fy, int row, int col, bool shift) {
   if (editing_) return false;
-  float y = fy - static_cast<float>(plane_.getPosition().first);
+  float y = fy - static_cast<float>(plane_.screenPosition().first);
   if (!down_) {
     // A fresh press, over the dial.
     if (!contains(row, col)) return false;

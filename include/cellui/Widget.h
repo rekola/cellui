@@ -236,9 +236,26 @@ class Widget {
     return *this;
   }
 
+  // Where the widget's plane is in its parent (the screen, in a flat tree).
   std::pair<int, int> getPosition() const {
     if (plane_) return plane_->getPosition();
     else return std::pair(0, 0);
+  }
+  // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
+  // with this, never with getPosition().
+  std::pair<int, int> screenPosition() const {
+    if (plane_) return plane_->screenPosition();
+    else return std::pair(0, 0);
+  }
+  // Puts `child`, a plane made from this widget's plane, at (row, col) in the widget's own cells.
+  void placeChild(Plane & child, int row, int col) const {
+    if (plane_) plane_->placeChild(child, row, col);
+  }
+  // Puts the widget at (row, col) in the cells of `parent`, the plane it was made on. move() is that only where
+  // `parent` is the screen's own size at the origin.
+  Widget & placeIn(const Plane & parent, int row, int col) {
+    if (plane_) parent.placeChild(*plane_, row, col);
+    return *this;
   }
   
   std::pair<int, int> getDim() const {
