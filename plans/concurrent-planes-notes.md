@@ -135,7 +135,7 @@ thread would need, but that is not a goal here.
 - A **pixel layer's content**: one writer thread at a time (the thread that
   owns the handle). The content is *retained*, like the text cells and like an
   HTML5 canvas: nothing clears it but `clear()`, and drawing adds to what is
-  there. The writer draws, then `publish(dirty)`es the rectangle it changed:
+  there. The writer draws (which publishes nothing), then `publish()`es the region it changed:
   the compositor sees the previous complete state or the new one, never a
   mixture, and the writer never waits for the UI thread nor the UI thread for
   the writer. See "Retained content" for how.
@@ -221,8 +221,15 @@ writer a buffer that lacks the last scanlines. Three ways, to be measured:
    written unless rows are written once and never again, which is true for a
    raytracer and false for a stroke, so it is a special case at best.
 
-Whatever is chosen, `clear()` is a published change like any other (it
-dirties the whole rectangle), `resize()` is UI-thread-only and says what
+Whatever is chosen, drawing never publishes. Every drawing call, `clear()`
+included, only changes the writer's own canvas and adds to its dirty region;
+`publish()` sends the accumulated region (or a rectangle the writer names) and
+empties it, so a `clear()` followed by the new content shows as one change and
+a half-drawn frame is never visible. `clear()` is not special: it dirties the
+whole rectangle, like a fill. Nothing is drawn between publishes that the
+compositor can see.
+
+ `resize()` is UI-thread-only and says what
 happens to the content (kept in the overlap, cleared, or scaled: HTML5 clears;
 a raytracer wants to be told and start again), and a layer that is hidden or
 scrolled away keeps its content, since the writer may be a render that takes a
@@ -263,7 +270,7 @@ void VisualizationThread::publishMeter(const std::vector<float> & loudness) {
   auto & target = out.canvas();               // the layer's own canvas: it keeps what was drawn, so a redraw clears first
   target.clear();
   drawLevelBars(target, loudness, size);      // lines, polygons and text through canvas, as the painters do
-  out.publish();                              // the whole rectangle changed; asks for a frame; never blocks
+  out.publish();                              // shows the cleared-and-redrawn picture as one change; asks for a frame; never blocks
 }
 ```
 
@@ -305,10 +312,10 @@ view.resize(30, 80);
 
 std::thread([w = view.writer(), scene]() mutable {
   auto size = w.pixelSize();
-  w.clear();                                     // once; nothing clears it after this
+  w.clear();                                     // the canvas only; shown with the first publish
   for (int y = 0; y < size.height && w.open(); y++) {
     renderScanline(w.canvas(), scene, y);        // draws into the layer's own canvas, adds to what is there
-    w.publish({0, y, size.width, 1});            // the scanline shows at the next frame; the rest is untouched
+    w.publish({0, y, size.width, 1});            // the scanline (and the first clear) shows at the next frame; the rest is untouched
   }
 }).detach();
 ```
