@@ -1,4 +1,4 @@
-#include <cellui/CpuCount.h>
+#include <cellui/SystemInfo.h>
 
 #include <algorithm>
 #include <thread>
@@ -9,7 +9,7 @@
 
 namespace cellui {
 
-int availableCpuCount() {
+int availableCoreCount() {
 #ifdef __linux__
   cpu_set_t set;
   CPU_ZERO(&set);
