@@ -278,32 +278,36 @@ post an event.
 
 ### Signals
 
-A `Signal` is a member of the object that changes. The holder of that object
-calls `connect` and keeps the returned `Connection` for as long as the handler
-should stay installed.
+A `Signal` is a member of the object that changes (`Button::clicked`, for one).
+The holder of that object calls `connect` and keeps the returned `Connection`
+for as long as the handler should stay installed. This is a complete program: a
+button that counts its clicks, and a key that quits.
 
 ```cpp
-class SpinBox {
- public:
-  cellui::Signal<int> value_changed;
+#include <cellui/Application.h>
+#include <cellui/Button.h>
 
-  void setValue(int v) {
-    if (v == value_) return;
-    value_ = v;
-    value_changed.emit(v);
-  }
-  // ...
-};
+#include <string>
 
-class TempoPanel {
-  SpinBox bpm_;
-  cellui::Connection bpm_connection_;
+int main(int argc, char ** argv) {
+  auto app = cellui::Application::open(argc, argv);
+  if (!app) return 1;
 
- public:
-  TempoPanel() {
-    bpm_connection_ = bpm_.value_changed.connect([this](int bpm) { setTempo(bpm); });
-  }
-};
+  cellui::Button button(app->root(), "Clicked 0 times");
+  button.attach(app->widgets());
+  button.setFocusable(true);
+  button.resize(1, 24);
+  button.move(2, 2);
+
+  int clicks = 0;
+  cellui::Connection on_click = button.clicked.connect([&] {
+    button.setFace("Clicked " + std::to_string(++clicks) + " times");
+  });
+
+  app->commands().define("quit", "Leave the program", [&] { app->quit(); });
+  app->keymap().bind("C-x C-c", "quit");
+  return app->run();
+}
 ```
 
 - `Connection` is move-only and disconnects when destroyed; `disconnect()` does
@@ -323,23 +327,12 @@ An event is any struct: no base class, no registration. Because it is plain
 data it can be copied, logged and replayed.
 
 ```cpp
-struct TransportToggled {
-  bool playing;
-};
+struct TransportToggled { bool playing; };
 
-class TransportBar : public cellui::Widget {
-  cellui::Connection on_toggle_;
-
- public:
-  TransportBar() {
-    on_toggle_ = on<TransportToggled>([this](const TransportToggled & e, cellui::EventContext &) {
-      setIcon(e.playing ? "▶" : "■");
-      return cellui::Handled::no;  // let other widgets see it too
-    });
-  }
-};
-
-any_widget.postToRoot(TransportToggled{ true });  // from any widget of the tree, on the UI thread
+widget.on<TransportToggled>([&](const TransportToggled & e, cellui::EventContext &) {
+  return cellui::Handled::no;  // let other widgets see it too
+});
+any_widget.postToRoot(TransportToggled{ true });
 ```
 
 A handler returns `Handled::yes` to stop the event and `Handled::no` to let it
