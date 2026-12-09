@@ -260,10 +260,10 @@ void VisualizationThread::publishMeter(const std::vector<float> & loudness) {
   auto & out = meter_writer_;
   if (!out.wanted()) return;                  // closed, hidden, or the link class has no scopes
   auto size = out.pixelSize();                // set by the UI thread from the layer's cells and the display scale
-  auto & target = out.backBuffer();           // an owned canvas target, never the one on screen
+  auto & target = out.canvas();               // the layer's own canvas: it keeps what was drawn, so a redraw clears first
   target.clear();
   drawLevelBars(target, loudness, size);      // lines, polygons and text through canvas, as the painters do
-  out.publish();                              // swaps; asks for a frame; never blocks
+  out.publish();                              // the whole rectangle changed; asks for a frame; never blocks
 }
 ```
 
@@ -285,7 +285,7 @@ scope.resize(8, 30);                        // cells; UI thread only, the writer
 std::thread([w = scope.writer()]() mutable {
   while (w.open()) {
     auto bins = waitForSpectrum();          // this thread's own work
-    if (w.wanted()) { drawSpectrum(w.backBuffer(), bins, w.pixelSize()); w.publish(); }
+    if (w.wanted()) { drawSpectrum(w.canvas(), bins, w.pixelSize()); w.publish(); }
   }
 }).detach();
 ```
