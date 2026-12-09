@@ -363,8 +363,9 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
   int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + plane_cols);
   // A plane shifted by a fraction of a cell is the display's to draw: what is
   // composed below it is set aside, with the plane's cells, as a layer.
-  if ((scroll_rows_ > 0 || scroll_cols_ > 0 || ((band_ || blended()) && top.smooth_scroll_)) && row_lo < row_hi && col_lo < col_hi && row_lo == row && col_lo == col && row_hi == row + plane_rows &&
-      col_hi == col + plane_cols) {
+  if ((scroll_rows_ > 0 || scroll_cols_ > 0 || ((band_ || blended()) && top.smooth_scroll_)) && row_lo < row_hi && col_lo < col_hi && row_lo == row && col_lo == col) {
+    // A parent's edge may cut off the row or column a smoothly scrolled plane keeps beyond its area: the layer is what shows.
+    const int shown_rows = row_hi - row, shown_cols = col_hi - col;
     ScrollContent content;
     content.cells = local_;
     {
@@ -422,11 +423,11 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
       }
     }
     // Its raised cells cast shadows, shifted with it.
-    top.collectLifts(content.cells, top.layers_.size(), row, col, height, scroll_rows_, scroll_cols_, plane_rows, plane_cols);
+    top.collectLifts(content.cells, top.layers_.size(), row, col, height, scroll_rows_, scroll_cols_, shown_rows, shown_cols);
     content.row = row;
     content.col = col;
-    content.rows = plane_rows;
-    content.cols = plane_cols;
+    content.rows = shown_rows;
+    content.cols = shown_cols;
     content.shift_rows = scroll_rows_;
     content.shift_cols = scroll_cols_;
     content.band = band_;
@@ -434,7 +435,7 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
     content.blend = blend_;
     content.blend_alpha = blend_alpha_;
     top.collectLifts(out, top.layers_.size());
-    top.layers_.push_back(BackdropLayer{ setAside(out), Backdrop{}, row, col, plane_rows, plane_cols, std::move(content) });
+    top.layers_.push_back(BackdropLayer{ setAside(out), Backdrop{}, row, col, shown_rows, shown_cols, std::move(content) });
     return;
   }
   // A backdrop is the display's to apply: what is composed below it is set
