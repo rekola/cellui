@@ -133,11 +133,12 @@ thread would need, but that is not a goal here.
   one atomic value each (row and column packed in a 64-bit word so a move is
   never half seen). The compositor loads them once per frame.
 - A **pixel layer's content**: one writer thread at a time (the thread that
-  owns the handle). It draws into a back buffer and `publish()`es: the
-  compositor sees the previous complete picture or the new one, never a
-  mixture. Triple buffering or an atomic `shared_ptr<const Image>` swap; the
-  writer never waits for the UI thread and the UI thread never waits for the
-  writer.
+  owns the handle). The content is *retained*, like the text cells and like an
+  HTML5 canvas: nothing clears it but `clear()`, and drawing adds to what is
+  there. The writer draws, then `publish(dirty)`es the rectangle it changed:
+  the compositor sees the previous complete state or the new one, never a
+  mixture, and the writer never waits for the UI thread nor the UI thread for
+  the writer. See "Retained content" for how.
 - A **cell layer's content**: UI thread only, as now. Concurrent writes to
   cells are not needed for meters (they are pictures, or one-row sparklines
   that can be pictures) and would force `Cell` to become trivially copyable
@@ -165,12 +166,13 @@ nothing; today that decision is `scopes_on_screen_` and `profile_.scopes` in
 The author expects canvas can have thread-safe pixel buffers.
 What is needed from canvas:
 
-- a drawing target a writer thread owns, whose pixels can be handed over
+- a drawing target a writer thread owns that keeps its content between calls (no automatic clear; `clear()`/`clearRect()` when wanted), whose pixels can be handed over
   without a copy where the backend allows (Cairo image surfaces share their
   data; Quartz and GDI+ may need a copy), and a way to make it a
   `cellui::Image` / `Picture` (8-bit, or float with scale and peak);
-- two or three of them cycled, so drawing the next frame never touches the
-  published one;
+- a published copy of the part that changed (`getImageData()`'s shape: a
+  rectangle of pixels out), so drawing the next stroke never touches what is
+  on screen;
 - the guarantee that independent contexts on different threads do not share
   state: fonts and glyph caches (Quartz has a per-thread cache already; Cairo's
   and Pango's font maps, and GDI+'s global state, need checking), colour-space
@@ -186,6 +188,49 @@ The painters in cellui (`TraceImage`, `SparklineImage`, `WaveformImage`,
 `HeatmapImage`, `DialImage`) take values and a look and return a picture;
 they would run on the writer's thread unchanged as long as they only use their
 own context.
+
+### Retained content
+
+The first sketch redraws the whole picture every time, which is the easy case:
+a fresh buffer each frame, cycled. A raytracer is the opposite: it renders
+more of the same picture each time a scanline is ready, and what was drawn
+stays. The text cells already work this way (a plane keeps what was written
+until `erase()`), so a pixel layer should too, not behave like a throw-away
+frame.
+
+That changes what is handed over, since a plain swap of two buffers shows the
+writer a buffer that lacks the last scanlines. Three ways, to be measured:
+
+1. **Tiles.** The writer keeps one canvas surface for good. `publish(rect)`
+   copies out only the rectangle (or the bands of rows) that changed into new
+   immutable tiles; the layer's published picture is a set of `shared_ptr`
+   tiles in which the unchanged ones are shared with the last version. The
+   copy is proportional to what changed (a scanline), the compositor sees a
+   consistent set of tiles, and the backends already think in damage: the
+   kitty encoder edits a rectangle in place (`editKitty()`), the CPU bloom
+   recomputes only the changed rectangle (`HdrFlattenState`), the GTK window
+   uploads per picture version. A `damage` rectangle on the published `Image`
+   would let them skip the rest.
+2. **Triple buffer with carry-over.** The writer's back buffer starts as the
+   last published one plus the rectangles published since it was last the back
+   buffer. Same damage tracking, but whole-picture buffers instead of tiles,
+   and a copy-forward of the changed rectangles each swap.
+3. **One shared buffer, scanline at a time.** The writer writes into the
+   buffer the compositor reads, and publishes with a release store of "rows
+   valid up to here". Cheapest, but the compositor can read a row while it is
+   written unless rows are written once and never again, which is true for a
+   raytracer and false for a stroke, so it is a special case at best.
+
+Whatever is chosen, `clear()` is a published change like any other (it
+dirties the whole rectangle), `resize()` is UI-thread-only and says what
+happens to the content (kept in the overlap, cleared, or scaled: HTML5 clears;
+a raytracer wants to be told and start again), and a layer that is hidden or
+scrolled away keeps its content, since the writer may be a render that takes a
+minute.
+
+A display with no pictures has no pixel layer to show; a writer that is
+expected to draw there too needs the cell fallback (see the open questions),
+and a raytracer does not.
 
 ### The document side
 
@@ -251,6 +296,28 @@ nothing, so the thread ends without being joined by the UI thread's teardown.
 Where the display has no pictures the layer shows nothing (or its cell
 fallback; see the open questions), so a writer asks `wanted()` first.
 
+### A raytracer filling an on-screen buffer scanline by scanline
+
+```cpp
+cellui::PixelLayer view = panel.createPixelLayer();
+view.placeIn(panel, 1, 1);
+view.resize(30, 80);
+
+std::thread([w = view.writer(), scene]() mutable {
+  auto size = w.pixelSize();
+  w.clear();                                     // once; nothing clears it after this
+  for (int y = 0; y < size.height && w.open(); y++) {
+    renderScanline(w.canvas(), scene, y);        // draws into the layer's own canvas, adds to what is there
+    w.publish({0, y, size.width, 1});            // the scanline shows at the next frame; the rest is untouched
+  }
+}).detach();
+```
+
+The compositor shows whatever has been published so far, so the picture fills
+in from the top while the thread works. A later `w.clear()` and a second pass
+start the next render; a pan or a changed camera is a UI-thread message that
+the thread reads between scanlines.
+
 ## What to check before writing the plan
 
 - Does anything in the compositor depend on a plane's cells being stable
@@ -293,8 +360,13 @@ Steps 1 and 2 change no behaviour and can be tested with what exists.
   region, like `drawImageAt()` does today.
 - One writer per layer, or may a layer be written from a pool? One writer per
   layer is much simpler and is all the use case needs.
-- Should `Image` pixel buffers be pooled, so a 60 Hz meter does not allocate
-  per frame? Probably yes (the cycled targets above are that pool).
+- Tiles, a triple buffer with carry-over, or a shared buffer with a valid
+  row count? Measure the copy cost against a 4K float picture for a scanline
+  and for a whole redraw at 60 Hz; the meter wants the second, the raytracer
+  the first. Tiles give both, and the pool of tiles takes the place of the
+  pooled buffers.
+- Does the published `Image` carry a damage rectangle, so backends redo only
+  what changed (the kitty edit and the CPU bloom already can)?
 - Does a pixel layer have its own pixel size (and so need to be told the
   display's), or is it always the layer's cells times the cell size? The
   first lets the writer draw at the display scale and be sharp.
