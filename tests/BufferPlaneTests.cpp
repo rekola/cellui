@@ -472,6 +472,28 @@ TEST(bufferplane_backdrop_sets_the_layer_below_aside) {
 
 
 
+// A scrolled plane keeps a column beyond the area it is given, which a parent's edge cuts off: it is still a layer, showing only the part inside.
+TEST(bufferplane_a_scrolled_plane_cut_by_its_parent_is_a_layer_of_the_part_inside) {
+  StyleProvider styles;
+  CellBuffer b(6, 12);
+  BufferPlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto parent = root.createChild();
+  parent->resize(4, 6);
+  parent->move(1, 2);
+  auto list = parent->createChild();
+  list->resize(4, 7);  // one column wider than its parent
+  list->move(0, 0);
+  list->setScrollOffset(0.5, 0);
+  list->putstr(0, 0, "aaaaaaa");
+  root.refresh();
+  auto layers = root.takeBackdropLayers();
+  CHECK(layers.size() == 1 && layers[0].scroll);
+  const auto & scroll = *layers[0].scroll;
+  CHECK(scroll.row == 1 && scroll.col == 2 && scroll.rows == 4 && scroll.cols == 6);
+  CHECK(layers[0].cols == 6);
+}
+
 TEST(bufferplane_a_plane_shifted_by_part_of_a_cell_is_a_scroll_layer) {
   StyleProvider styles;
   CellBuffer b(6, 10);
