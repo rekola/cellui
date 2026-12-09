@@ -102,6 +102,7 @@ endif()
 add_library(cellui STATIC
   src/Application.cpp
   src/BackendChoice.cpp
+  src/CpuCount.cpp
   src/Daemon.cpp
   src/LineShell.cpp
   src/NoScreenBackend.cpp
@@ -391,6 +392,7 @@ add_executable(cellui_tests
   tests/StatusLineTests.cpp
   tests/TestBackendTests.cpp
   tests/ApplicationTests.cpp
+  tests/CpuCountTests.cpp
   tests/MeterTests.cpp
   tests/NumberParseTests.cpp
   tests/Utf8Tests.cpp)
