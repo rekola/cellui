@@ -126,7 +126,7 @@ class SpinBox : public Widget {
   }
   bool release(int screen_y, int screen_x) {
     arrow_press_ = false;
-    auto [pos_y, pos_x] = getPosition();
+    auto [pos_y, pos_x] = screenPosition();
     auto [rows, cols] = getDim();
     auto y = screen_y - pos_y, x = screen_x - pos_x;
     if (y < 0 || y >= rows || x < 0 || x >= cols) return true; // shouldn't happen - only reached while this is the click's own target
@@ -187,7 +187,7 @@ class SpinBox : public Widget {
   // Whether a screen cell is on either arrow button; clicks there are
   // handled without taking focus.
   bool hitsArrow(int screen_y, int screen_x) const {
-    auto [pos_y, pos_x] = getPosition();
+    auto [pos_y, pos_x] = screenPosition();
     auto c = layoutColumns();
     auto y = screen_y - pos_y, x = screen_x - pos_x;
     auto w = buttonWidth();

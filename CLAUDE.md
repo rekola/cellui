@@ -239,9 +239,14 @@ end of stdin too.
   popups), modal (dialog + scrim). Cells can stand above their plane
   (`Plane::setLift()`, a cell attribute, so a partial redraw keeps it). Every
   frame reports the areas above the base (`FrameInfo::elevations`).
-- `Plane::childOrigin()` is what to add to a position in a plane for the `move()`
-  of a plane made from it: its own position in a flat tree (every plane's
-  position is the root's), nothing otherwise. `Application::frame_started` says
+- `Plane::placeChild(child, row, col)` puts a plane made from a plane at a place in the
+  parent's own cells, and `Widget::placeIn(parent, row, col)` a widget on the plane it
+  was made on: where the tree is flat (every plane's position is the root's) that adds
+  the parent's own position (`Plane::childOrigin()`), and nothing otherwise, so a
+  widget never says which. A pointer position is in screen cells: turn it into a
+  widget's own cells with `screenPosition()` (`Plane`, `Widget`), never with
+  `getPosition()`, which is a place in the parent. `TreeView` and `CardView` take their
+  area in the cells of the plane they were made on. `Application::frame_started` says
   how long since the last frame, for what eases (`Table::tick()`, which moves
   its rows on their own plane under the heading and asks for the next frame
   while it is still moving).

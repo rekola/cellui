@@ -11,7 +11,7 @@ TagBar::TagBar(Plane & parent) : Widget(parent) {
   setFocusable(true);
   connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
-    int tag = tagAt(e.row - getPosition().first, e.col - getPosition().second);
+    int tag = tagAt(e.row - screenPosition().first, e.col - screenPosition().second);
     if (tag >= 0) select(tag);
     return Handled::yes;
   }));
@@ -120,9 +120,7 @@ void TagBar::render() {
     chip.setVisible(shown);
     if (!shown) continue;
     chip.resize(1, c[i].width);
-    // Where the chip goes is given in the bar's own columns; a flat tree wants the root's.
-    auto [origin_row, origin_col] = getPlane().childOrigin();
-    chip.move(origin_row + c[i].row, origin_col + c[i].x);
+    getPlane().placeChild(chip, c[i].row, c[i].x);
     const bool on = static_cast<int>(i) == selected_;
     // The chosen tag is filled with the accent; the others are dark with a lighter border, so both read as tags.
     chip.setBgColor(on ? styles.highlight_bg_color : styles.heading_bg_color);

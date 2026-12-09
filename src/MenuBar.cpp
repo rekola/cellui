@@ -103,8 +103,7 @@ void MenuBar::draw() {
     panel_->setMouseCursor(MouseCursor::POINTER);
     panel_->setElevation(panel_->getStyles().theme.elevation.overlay);
   }
-  auto [bar_y, bar_x] = plane_.getPosition();
-  panel_->move(bar_y + 1, bar_x + x0);
+  plane_.placeChild(*panel_, 1, x0);
   panel_->resize(rows + 1, width);
   panel_->erase();
   Plane & panel = *panel_;
@@ -190,7 +189,7 @@ std::optional<std::pair<int, int>> MenuBar::takeActivated() {
 }
 
 bool MenuBar::mouseUp(int screen_y, int screen_x) {
-  auto [py, px] = plane_.getPosition();
+  auto [py, px] = plane_.screenPosition();
   int y = screen_y - py, x = screen_x - px;
   if (y == 0) {
     for (size_t i = 0; i < sections_.size(); i++) {

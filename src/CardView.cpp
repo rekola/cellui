@@ -7,7 +7,7 @@
 
 namespace cellui {
 
-CardView::CardView(Plane & parent, const Charts & charts) : charts_(charts), plane_(parent.createChild()), bar_plane_(parent.createChild()) {}
+CardView::CardView(Plane & parent, const Charts & charts) : parent_(parent), charts_(charts), plane_(parent.createChild()), bar_plane_(parent.createChild()) {}
 
 int CardView::cardCount() const {
   int count = 0;
@@ -240,7 +240,8 @@ bool CardView::wheel(const Wheel & e) {
 }
 
 std::optional<CardPos> CardView::cardAt(int screen_y, int screen_x) const {
-  const int y = screen_y - area_y_, x = screen_x - area_x_;
+  const auto [top, left] = parent_.screenPosition();
+  const int y = screen_y - top - area_y_, x = screen_x - left - area_x_;
   if (y < 0 || y >= area_rows_ || x < 0 || x >= usableCols()) return std::nullopt;
   const int row = viewport_.rows.indexAt(y);
   for (int s = 0; s < static_cast<int>(sections_.size()); s++) {
@@ -278,12 +279,13 @@ void CardView::click(CardPos pos) {
 }
 
 bool CardView::onBar(int screen_y, int screen_x) const {
-  return screen_x == area_x_ + usableCols() && screen_y >= area_y_ && screen_y < area_y_ + area_rows_ && content_rows_ > area_rows_;
+  const auto [top, left] = parent_.screenPosition();
+  return screen_x == left + area_x_ + usableCols() && screen_y >= top + area_y_ && screen_y < top + area_y_ + area_rows_ && content_rows_ > area_rows_;
 }
 
 bool CardView::press(int screen_y, int screen_x) {
   if (!onBar(screen_y, screen_x)) return false;
-  auto jump = drag_.begin(area_rows_, content_rows_, area_rows_, viewport_.rows.shown(), screen_y - area_y_);
+  auto jump = drag_.begin(area_rows_, content_rows_, area_rows_, viewport_.rows.shown(), screen_y - parent_.screenPosition().first - area_y_);
   if (jump) viewport_.rows.jumpTo(*jump);
   viewport_.wheel(0, false, 0);  // detached: the view follows the bar, not the cursor
   dirty_ = true;
@@ -292,7 +294,7 @@ bool CardView::press(int screen_y, int screen_x) {
 
 bool CardView::drag(int screen_y, int) {
   if (!drag_.active()) return false;
-  viewport_.rows.jumpTo(drag_.offset(area_rows_, content_rows_, area_rows_, screen_y - area_y_));
+  viewport_.rows.jumpTo(drag_.offset(area_rows_, content_rows_, area_rows_, screen_y - parent_.screenPosition().first - area_y_));
   dirty_ = true;
   return true;
 }
@@ -321,7 +323,7 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
   const int first = viewport_.rows.firstShown();
   // One row more than fits, for the plane to shift into view.
   const int drawn = area_rows_ + (viewport_.rows.smooth() ? 1 : 0);
-  plane_->move(area_y_, area_x_);
+  parent_.placeChild(*plane_, area_y_, area_x_);
   plane_->resize(area_rows_, usable);
   plane_->setScrollOffset(viewport_.rows.fraction(), 0);
   plane_->erase();
@@ -362,7 +364,7 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
   }
 
   // The scrollbar stays where it is while the page moves under it.
-  bar_plane_->move(area_y_, area_x_ + usable);
+  parent_.placeChild(*bar_plane_, area_y_, area_x_ + usable);
   bar_plane_->resize(area_rows_, area_cols_ > 0 ? 1 : 0);
   bar_plane_->erase();
   bar_plane_->setFgColor(styles.window_fg_color);

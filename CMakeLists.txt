@@ -348,6 +348,7 @@ add_executable(cellui_tests
   tests/ChoiceListTests.cpp
   tests/ScrollBodyTests.cpp
   tests/TreeViewTests.cpp
+  tests/PlanePositionTests.cpp
   tests/CardTests.cpp
   tests/CommandPaletteTests.cpp
   tests/ColorTests.cpp

@@ -65,7 +65,7 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
     pressing_ = true;
     press_on_heading_ = heading >= 0;
     press_position_ = position;
-    press_button_ = position >= 0 ? buttonAt(e.col - getPosition().second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
+    press_button_ = position >= 0 ? buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
     setPressed(heading, position);
     return Handled::yes;
   }));
@@ -111,11 +111,11 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
       // A press on a button acts only if it is released on the same button of the same row.
       int under = -1, over = -1;
       hitAt(e.row, e.col, under, over);
-      if (over >= 0 && over == pressed && buttonAt(e.col - getPosition().second, order_[static_cast<size_t>(over)]) == press_button_) {
+      if (over >= 0 && over == pressed && buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(over)]) == press_button_) {
         button_clicked.emit(order_[static_cast<size_t>(over)], press_button_.first, press_button_.second);
       }
     } else if (position >= 0) {
-      const int column = columnAt(e.col - getPosition().second);
+      const int column = columnAt(e.col - screenPosition().second);
       const bool plain_cell = column >= 0 && columns_[static_cast<size_t>(column)].buttons.empty();
       if (plain_cell) {
         cursor_column_ = column;
@@ -262,7 +262,7 @@ void Table::moveSelection(int delta) {
 
 void Table::hitAt(int screen_row, int screen_col, int & heading, int & position) const {
   heading = position = -1;
-  auto [py, px] = getPosition();
+  auto [py, px] = screenPosition();
   int y = screen_row - py, x = screen_col - px;
   if (y < 0 || y >= getDim().first || x < 0 || x >= getDim().second) return;
   if (y == 0) {
@@ -276,7 +276,7 @@ void Table::hitAt(int screen_row, int screen_col, int & heading, int & position)
 }
 
 Table::CellHit Table::cellAt(int screen_row, int screen_col) const {
-  auto [py, px] = getPosition();
+  auto [py, px] = screenPosition();
   const int y = screen_row - py, x = screen_col - px;
   if (y < 0 || y >= getDim().first || x < 0 || x >= getDim().second) return {};
   if (scrollable() && x == getDim().second - 1) return {};  // the scrollbar's column
@@ -295,7 +295,7 @@ Table::CellHit Table::cellAt(int screen_row, int screen_col) const {
 std::pair<int, int> Table::columnSpan(int column) const {
   if (column < 0 || column >= static_cast<int>(columns_.size()) || !shown(static_cast<size_t>(column))) return {0, 0};
   const Layout l = layout();
-  return {getPosition().second + l.x[static_cast<size_t>(column)], l.width[static_cast<size_t>(column)]};
+  return {screenPosition().second + l.x[static_cast<size_t>(column)], l.width[static_cast<size_t>(column)]};
 }
 
 void Table::hoverAt(int screen_row, int screen_col) {
@@ -307,7 +307,7 @@ void Table::hoverAt(int screen_row, int screen_col) {
 
 // A press on the scrollbar's column below the heading takes the thumb (or jumps it to the pointer).
 bool Table::beginThumbDrag(int screen_row, int screen_col) {
-  auto [py, px] = getPosition();
+  auto [py, px] = screenPosition();
   int y = screen_row - py, x = screen_col - px;
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   if (!scrollable() || x != getDim().second - 1 || y < 1 || y > track) return false;
@@ -324,7 +324,7 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
 void Table::dragThumb(int screen_row) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
-  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), screen_row - getPosition().first - 1));
+  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), screen_row - screenPosition().first - 1));
   render();
 }
 
@@ -332,7 +332,7 @@ int Table::dragPosition(int screen_row, bool scroll) {
   const int count = static_cast<int>(order_.size());
   if (count == 0) return -1;
   rows_.setExtent(count, visibleRows());
-  const int y = screen_row - getPosition().first;
+  const int y = screen_row - screenPosition().first;
   if (y < 1 || (y - 1) / row_height_ < 0) {
     if (scroll && rows_.offset() > 0) {
       rows_.scrollBy(-1);
@@ -546,14 +546,12 @@ void Table::render() {
   drawHeading(l, styles);
   drawScrollbar(l, styles);
 
-  // The rows are on a plane of their own under the heading, beside the scrollbar's column. The tree being flat or
-  // not decides whether where it goes is in the table's columns or the root's.
+  // The rows are on a plane of their own under the heading, beside the scrollbar's column.
   if (!body_) {
     body_ = getPlane().createChild();
     body_->setVisible(shown_);
   }
-  auto [origin_row, origin_col] = getPlane().childOrigin();
-  body_->move(origin_row + 1, origin_col);
+  getPlane().placeChild(*body_, 1, 0);
   body_->resize(view * row_height_, l.scrollbar_x < 0 ? cols : std::max(0, cols - 1));
   body_->setScrollOffset(smooth ? rows_.fraction() : 0.0, 0.0);
   body_->erase();

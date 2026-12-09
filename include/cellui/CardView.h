@@ -72,7 +72,7 @@ class CardView {
   void reset();
 
   // --- Where and how it is drawn.
-  // The page's place on the screen. Call it before render() whenever the owner has been laid out.
+  // The page's place in the parent's own cells. Call it before render() whenever the owner has been laid out.
   void setArea(int y, int x, int rows, int cols);
   void setVisible(bool visible);
   // Draws what changed since the last call; returns whether it did. `focused` shows the cursor as the focus's.
@@ -127,6 +127,7 @@ class CardView {
   int indexAt(int section, int row, int col, bool clamp) const;
   bool onBar(int screen_y, int screen_x) const;
 
+  Plane & parent_;
   const Charts & charts_;
   std::unique_ptr<Plane> plane_;
   std::unique_ptr<Plane> bar_plane_;  // the scrollbar, which does not scroll with the page
