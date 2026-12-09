@@ -269,27 +269,6 @@ TEST(bufferplane_display_scale_is_the_roots) {
   CHECK(child->displayScale() == 2.0);
 }
 
-TEST(bufferplane_flat_children_are_the_roots) {
-  StyleProvider styles;
-  CellBuffer b(4, 10);
-  BufferPlane root(b, styles);
-  root.setFlatChildren(true);
-  auto panel = root.createChild();
-  panel->resize(4, 3);
-  auto later = root.createChild();
-  later->resize(1, 10);
-  later->move(2, 0);
-  later->putstr(0, 0, "..........");
-  // A popup asked of the narrow panel is placed on the screen, unclipped,
-  // above the plane created after the panel.
-  auto popup = panel->createChild();
-  popup->resize(1, 6);
-  popup->move(2, 2);
-  popup->putstr(0, 0, "popup!");
-  root.refresh();
-  CHECK(b.toPlainText() == "\n\n..popup!..\n");
-}
-
 TEST(bufferplane_themed_base_colours_what_a_child_leaves_unwritten) {
   StyleProvider styles;
   CellBuffer b(1, 6);
@@ -1557,39 +1536,6 @@ TEST(plane_border_is_covered_over_all_of_a_raised_plane_that_overlaps_it) {
   }
   CHECK(border && border->covers.size() == 1u);
   if (border && !border->covers.empty()) CHECK((border->covers[0] == std::array<int, 4>{2, 8, 3, 3}));  // columns 8..10 of the dialog's 8..11
-}
-
-// In a flat tree a plane made from another still adds its height to that plane's: a widget on a raised panel is over
-// the panel's own cells with no height of its own, and a plane lifted above another is over what that one is over.
-TEST(flat_children_add_their_height_to_the_plane_they_were_made_from) {
-  StyleProvider styles;
-  CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
-  root.setFlatChildren(true);
-  auto panel = root.createChild();
-  panel->resize(1, 4);
-  panel->setElevation(2);
-  panel->putstr(0, 0, "aaaa");
-  Widget widget(*panel);
-  widget.resize(1, 2);
-  widget.move(0, 0);
-  widget.putstr(0, 0, "bb");
-  root.refresh();
-  CHECK(b.toPlainText() == "bbaa\n");
-  // The widget is at the panel's 2, under a plane at 2.5; lifted by 1 it is at 3.
-  auto other = root.createChild();
-  other->resize(1, 4);
-  other->setElevation(2.5f);
-  other->putstr(0, 0, "cccc");
-  root.refresh();
-  CHECK(b.toPlainText() == "cccc\n");
-  widget.setElevation(1);
-  root.refresh();
-  CHECK(b.toPlainText() == "bbcc\n");
-  // With the panel gone its height is no longer added: the widget is at 1.
-  panel.reset();
-  root.refresh();
-  CHECK(b.toPlainText() == "cccc\n");
 }
 
 TEST(a_fitted_picture_keeps_its_proportions_inside_its_cells_and_is_one_picture_for_every_place) {

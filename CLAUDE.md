@@ -232,18 +232,20 @@ end of stdin too.
   raising and hiding work on the plane, and `refresh()` composes the tree
   into a cell grid. A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
-  popup floats over everything below wherever it sits (in a flat tree too: a plane
-  made by `createChild()` on another adds its height to that plane's, so it is never
-  lower than the plane it was made from). `Theme::elevation`
+  child is over its parent and a raised plane floats over everything below
+  wherever it sits. The tree is nested: a plane's position is one value, in its
+  parent's cells, and a child is clipped to its parent, so a pop-up, a dialog
+  or a drag ghost is made from a plane that is as large as what it may reach
+  (the application's own plane, or `Application::root()`), never from the
+  widget it belongs to. What must lie over a widget's planes is a plane of its
+  own made after them, not the widget's own plane. `Theme::elevation`
   steps, in cell widths: panel, raised, card, overlay (menus, pickers,
   popups), modal (dialog + scrim). Cells can stand above their plane
   (`Plane::setLift()`, a cell attribute, so a partial redraw keeps it). Every
   frame reports the areas above the base (`FrameInfo::elevations`).
 - `Plane::placeChild(child, row, col)` puts a plane made from a plane at a place in the
-  parent's own cells, and `Widget::placeIn(parent, row, col)` a widget on the plane it
-  was made on: where the tree is flat (every plane's position is the root's) that adds
-  the parent's own position (`Plane::childOrigin()`), and nothing otherwise, so a
-  widget never says which. A pointer position is in screen cells: turn it into a
+  parent's own cells (it is `move()`), and `Widget::placeIn(parent, row, col)` a widget on
+  the plane it was made on. A pointer position is in screen cells: turn it into a
   widget's own cells with `screenPosition()` (`Plane`, `Widget`), never with
   `getPosition()`, which is a place in the parent. `TreeView` and `CardView` take their
   area in the cells of the plane they were made on. `Application::frame_started` says

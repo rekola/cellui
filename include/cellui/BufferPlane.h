@@ -108,7 +108,6 @@ class BufferPlane : public Plane {
   double textWidth(const std::string & text, const TextFace & face) const override {
     return root().text_measure_ && root().proportional_text_ ? root().text_measure_(text, face) : Plane::textWidth(text, face);
   }
-  std::pair<int, int> childOrigin() const override { return root().flat_ ? getPosition() : std::pair<int, int>{ 0, 0 }; }
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
   void erase() override {
@@ -180,13 +179,6 @@ class BufferPlane : public Plane {
   }
   // The images the last refresh() composed, bottom to top (root only).
   const std::vector<ImagePlacement> & images() const { return placements_; }
-  // With flat children, createChild() on any plane of the tree makes a plane
-  // of the root's, placed in screen coordinates and stacked by creation
-  // order, not one nested in (and clipped to) the plane it was asked of -
-  // the model the terminal application's widgets were written for, where a
-  // widget's popup can rise above any other widget (root only). A plane's
-  // height still adds to that of the plane it was made from.
-  void setFlatChildren(bool flat) { flat_ = flat; }
   // With themed bases, a plane made by createChild() shows the theme's
   // plane base background (under the glyph below) wherever it writes
   // nothing, until makeTransparent() (root only).
@@ -228,12 +220,6 @@ class BufferPlane : public Plane {
 
   explicit BufferPlane(BufferPlane & parent);
   std::unique_ptr<BufferPlane> makeChild() { return std::unique_ptr<BufferPlane>(new BufferPlane(*this)); }
-  // The reader's planes go where createChild() puts children, so they stack
-  // above the owner's own (flat) children; the origin is where the owner's
-  // coordinates start in that parent.
-  bool readerIsFlat() const { return root().flat_ && parent_; }
-  std::unique_ptr<BufferPlane> makeReaderChild() { return std::unique_ptr<BufferPlane>(new BufferPlane(readerIsFlat() ? root() : *this)); }
-  std::pair<int, int> readerOrigin() const { return readerIsFlat() ? screenPosition() : std::pair<int, int>{0, 0}; }
 
   BufferPlane & root() { return parent_ ? parent_->root() : *this; }
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
@@ -258,12 +244,6 @@ class BufferPlane : public Plane {
   CellBuffer * target_ = nullptr;  // the root's output
   BufferPlane * parent_ = nullptr;
   std::vector<BufferPlane *> children_;  // bottom to top
-  // With flat children, the plane createChild() was called on: the planes sit under the root, but a plane's height
-  // adds to this one's, so it is never lower than the plane it was made from. Null for any other plane.
-  BufferPlane * flat_parent_ = nullptr;
-  std::vector<BufferPlane *> flat_children_;
-  // What the flat parents add to this plane's height.
-  float flatLift() const { return flat_parent_ ? flat_parent_->elevation_ + flat_parent_->flatLift() : 0.0f; }
   CellBuffer::Style style_;
   // A plane that scrolls by fractions of a cell holds a row and a column
   // more than its size (overscan_), and composes as a scroll layer while
@@ -323,7 +303,6 @@ class BufferPlane : public Plane {
   void coverBorders(int row, int col) const;
   void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi) const;
   std::vector<HitArea> hit_areas_;
-  bool flat_ = false;
   bool themed_bases_ = false;
   int cell_px_h_ = 0, cell_px_w_ = 0;
   mutable std::vector<ImagePlacement> placements_;

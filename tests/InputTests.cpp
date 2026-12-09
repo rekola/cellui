@@ -478,7 +478,6 @@ TEST(the_move_that_starts_a_drag_is_its_first_move) {
 
 TEST(a_drag_ghost_follows_the_pointer_and_shows_the_drag_cursor) {
   Screen s;
-  s.root.setFlatChildren(true);
   bool last_accepted = true;
   int drawn_y = -1, drawn_x = -1;
   {
@@ -507,7 +506,6 @@ TEST(a_drag_ghost_follows_the_pointer_and_shows_the_drag_cursor) {
 // the plane must reach the cell before it (the slivers) and the cells after.
 TEST(a_drag_ghost_between_cells_has_room_for_the_slivers_it_shifts_in) {
   Screen s;
-  s.root.setFlatChildren(true);
   s.root.setSmoothScroll(true);
   DragGhost ghost(s.root, 1, 4, 0.0f, 0.0f, [](Plane & plane, int y, int x, bool) {
     plane.setLift(1.0f);

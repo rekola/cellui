@@ -106,17 +106,10 @@ class Plane {
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
   // face itself, so it is not the count of cells it takes as cell text. The application measures nothing else.
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }
-  // What to add to a position inside this plane to give the move() of a plane made from it (createChild()): in a tree
-  // that is flat (BufferPlane::setFlatChildren()) every plane's position is the root's, so it is this plane's own
-  // position; otherwise a child is placed in its parent, and it is nothing.
-  virtual std::pair<int, int> childOrigin() const { return { 0, 0 }; }
-  // This plane's top-left corner on the screen, whichever way its tree is built.
+  // This plane's top-left corner on the screen: its own position plus its parents'.
   virtual std::pair<int, int> screenPosition() const { return getPosition(); }
   // Puts `child`, a plane made from this one (createChild()), at (row, col) in this plane's own cells.
-  void placeChild(Plane & child, int row, int col) const {
-    const auto [origin_row, origin_col] = childOrigin();
-    child.move(origin_row + row, origin_col + col);
-  }
+  void placeChild(Plane & child, int row, int col) const { child.move(row, col); }
   // Whether the display draws a band's border (DisplayInfo::cell_borders): the application tints where not.
   virtual bool cellBorders() const { return false; }
   // The plane's size in pixels, when the display can show pixels here;
