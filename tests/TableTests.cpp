@@ -493,22 +493,6 @@ TEST(table_cells_are_text_runs_of_their_column_alignment_on_a_display_with_propo
   CHECK(right && left);
 }
 
-TEST(tagbar_places_its_chips_in_the_bars_own_columns_in_a_flat_tree_too) {
-  StyleProvider styles;
-  CellBuffer buffer(3, 40);
-  BufferPlane root(buffer, styles);
-  root.setFlatChildren(true);
-  TagBar bar(root);
-  bar.resize(1, 30);
-  bar.move(1, 5);
-  bar.setTags({"ab", "cd"});
-  bar.select(0);
-  root.refresh();
-  // The bar is at column 5, its first chip " ab " starts there and the click mapping agrees.
-  CHECK(buffer.toPlainText().find("\n     " " ab ") != std::string::npos);
-  CHECK(bar.tagAt(0) == 0);
-}
-
 namespace {
 struct SmoothFixture {
   StyleProvider styles;

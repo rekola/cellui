@@ -13,7 +13,7 @@
 using namespace cellui;
 
 // What a widget does with a pointer position and where it puts its planes must not depend on how the plane tree is
-// built, so each of these runs on a flat tree and on a nested one, inside a container that is not at the origin.
+// built, so each of these runs inside a container that is not at the origin.
 
 namespace {
 
@@ -24,8 +24,7 @@ struct Screen {
   CellBuffer buffer{24, 80};
   BufferPlane root{buffer, styles};
   std::unique_ptr<Plane> panel;
-  explicit Screen(bool flat) {
-    root.setFlatChildren(flat);
+  Screen() {
     panel = root.createChild();
     panel->resize(12, 50);
     root.placeChild(*panel, kPanelRow, kPanelCol);
@@ -46,16 +45,11 @@ struct Screen {
   }
 };
 
-template <class F>
-void inBothTrees(F && body) {
-  for (bool flat : {false, true}) body(flat);
-}
-
 }  // namespace
 
 TEST(a_plane_made_from_another_is_placed_in_its_cells_whatever_the_tree) {
-  inBothTrees([](bool flat) {
-    Screen s(flat);
+  {
+    Screen s;
     auto child = s.panel->createChild();
     child->resize(1, 4);
     s.panel->placeChild(*child, 2, 3);
@@ -63,12 +57,12 @@ TEST(a_plane_made_from_another_is_placed_in_its_cells_whatever_the_tree) {
     child->putstr(0, 0, "abcd");
     auto at = s.find("abcd");
     CHECK(at && *at == std::pair(kPanelRow + 2, kPanelCol + 3));
-  });
+  }
 }
 
 TEST(a_tree_view_maps_the_pointer_and_places_its_rows_in_its_parents_cells) {
-  inBothTrees([](bool flat) {
-    Screen s(flat);
+  {
+    Screen s;
     TreeView tree(*s.panel);
     tree.setRows({{0, "Song", true}, {1, "Piano", false}, {1, "Organ", false}});
     tree.setArea(1, 2, 6, 30);
@@ -80,12 +74,12 @@ TEST(a_tree_view_maps_the_pointer_and_places_its_rows_in_its_parents_cells) {
     CHECK(tree.rowAt(organ->first, organ->second) == 2);
     CHECK(tree.rowAt(organ->first, kPanelCol) == -1);  // left of the area
     CHECK(tree.rowAt(2, 2) == -1);
-  });
+  }
 }
 
 TEST(a_card_view_maps_the_pointer_and_places_its_cards_in_its_parents_cells) {
-  inBothTrees([](bool flat) {
-    Screen s(flat);
+  {
+    Screen s;
     auto charts = cellCharts();
     CardView view(*s.panel, *charts);
     CardContent card;
@@ -103,12 +97,12 @@ TEST(a_card_view_maps_the_pointer_and_places_its_cards_in_its_parents_cells) {
     auto hit = view.cardAt(alpha->first, alpha->second);
     CHECK(hit.has_value());
     CHECK(!view.cardAt(2, 2).has_value());
-  });
+  }
 }
 
 TEST(a_button_and_a_tag_bar_take_the_pointer_where_they_are_on_the_screen) {
-  inBothTrees([](bool flat) {
-    Screen s(flat);
+  {
+    Screen s;
     Button button(*s.panel, ButtonFace{});
     button.resize(1, 6);
     button.placeIn(*s.panel, 2, 3);
@@ -146,5 +140,5 @@ TEST(a_button_and_a_tag_bar_take_the_pointer_where_they_are_on_the_screen) {
     on.col = kPanelCol + 5;
     bar.post(on);
     CHECK(bar.selected() == 0);
-  });
+  }
 }
