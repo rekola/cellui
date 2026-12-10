@@ -122,18 +122,6 @@ Parse selectedDouble() {
 ParseF selectedFloat() {
   return [](const char * a, const char * b, float & v) { return parseFloat(a, b, v); };
 }
-Parse fastDouble() {
-  return [](const char * a, const char * b, double & v) { return detail::parseFloatFastFloat(a, b, v); };
-}
-ParseF fastFloatF() {
-  return [](const char * a, const char * b, float & v) { return detail::parseFloatFastFloat(a, b, v); };
-}
-Parse stdDouble() {
-  return [](const char * a, const char * b, double & v) { return detail::parseFloatStd(a, b, v); };
-}
-ParseF stdFloatF() {
-  return [](const char * a, const char * b, float & v) { return detail::parseFloatStd(a, b, v); };
-}
 
 // A locale whose decimal separator is not a point, when the machine has one.
 bool useCommaLocale(std::string & previous) {
@@ -147,25 +135,14 @@ bool useCommaLocale(std::string & previous) {
 
 }  // namespace
 
-TEST(parsefloat_follows_from_chars_on_the_selected_implementation) {
-  CHECK(all("selected", selectedDouble(), selectedFloat()));
-}
-
-TEST(parsefloat_fast_float_follows_from_chars) {
-  CHECK(all("fast_float", fastDouble(), fastFloatF()));
-}
-
-TEST(parsefloat_standard_library_follows_from_chars_where_it_has_it) {
-  if (!detail::hasStdFloatFromChars()) return;  // libc++ below its availability target
-  CHECK(all("std", stdDouble(), stdFloatF()));
+TEST(parsefloat_follows_from_chars) {
+  CHECK(all("std", selectedDouble(), selectedFloat()));
 }
 
 TEST(parsefloat_ignores_the_locale) {
   std::string previous;
   bool comma = useCommaLocale(previous);
-  bool ok = all("selected, locale", selectedDouble(), selectedFloat());
-  ok = all("fast_float, locale", fastDouble(), fastFloatF()) && ok;
-  if (detail::hasStdFloatFromChars()) ok = all("std, locale", stdDouble(), stdFloatF()) && ok;
+  bool ok = all("locale", selectedDouble(), selectedFloat());
   double v = 0;
   const char * text = "0.75";
   ParseResult r = parseFloat(text, text + 4, v);

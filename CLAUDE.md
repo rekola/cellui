@@ -8,8 +8,8 @@ include that leaves the repository. Headers are `cellui/X.h`, in `namespace
 cellui`. Tests in `tests/` use a copy of the tiny test framework. cellui owns
 the Unicode (libunistring or utf8proc, `-DCELLUI_UNICODE=`; Windows and Linux
 ARM64 CI use utf8proc, which also keeps flags and emoji ZWJ sequences whole)
-and canvas dependencies; fast_float is vendored in
-`third_party/` (never reformat it).
+and canvas dependencies. macOS needs 26.0 or newer (libc++'s floating-point
+`std::from_chars`).
 
 Tests, the gallery and the tools build only when cellui is the top-level
 project, or with `-DCELLUI_BUILD_TESTS=ON`: an application that fetches cellui
@@ -34,10 +34,9 @@ carries the app's object as an opaque `getAppContext()`.
   `neutralToneMap()` is the general form of that tone map. `mix()`
   is in linear light (the compositor, `bg_blend`, backdrops); `blend()` is a
   widget's tween in encoded sRGB, where the theme was tuned.
-- `NumberParse.h`: `parseFloat()` is `std::from_chars` on every platform,
+- `NumberParse.h`: `parseFloat()` is `std::from_chars`,
   never the locale (a window toolkit sets it, and a decimal comma reads
-  "0.7" as 0); vendored fast_float where the standard library lacks it
-  (libc++ below macOS 26.0). Use it, never `strtof`/`atof`/`istringstream`.
+  "0.7" as 0); libc++ has it from macOS 26.0. Use it, never `strtof`/`atof`/`istringstream`.
 - `utf8` (grapheme-aware width, truncation, padding), `markdown` (the info
   dialogs' tiny subset), `Digit.h`, `Signal.h` (`Signal<Args...>` + RAII
   `Connection`: point-to-point, synchronous on the UI thread, tolerant of
