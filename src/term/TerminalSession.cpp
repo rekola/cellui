@@ -530,7 +530,7 @@ void TerminalSession::logLinkStats(std::chrono::steady_clock::time_point now) {
   }
   std::fprintf(link_log_, "%s", first ? "-" : "");
   // The UI thread's CPU this second, and each stage's share of it (nested stages are counted in the ones
-  // that hold them), in microseconds.
+  // that hold them), in microseconds. writer_render is other threads' CPU (ImageSlot writers), not part of cpu_us.
   auto stages = StageStats::totals();
   int64_t cpu = StageStats::cpuNs();
   std::fprintf(link_log_, " cpu_us=%lld stages=", static_cast<long long>((cpu - link_log_cpu_) / 1000));

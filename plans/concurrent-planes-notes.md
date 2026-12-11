@@ -4,6 +4,91 @@ Notes, not the plan: they record how cellui is built today, the direction the
 author wants, and where it meets the code, so whoever writes the plan starts
 from the facts. Spans cellui, `rekola/canvas` and synth.
 
+## Decisions
+
+These come from a review of the notes and override them where they differ.
+
+- Prove the design with one end-to-end case before any large refactor. The
+  scene/content split inside `BufferPlane` is postponed until the meter works
+  and has shown what the simple approach cannot do.
+- A picture is already an immutable `shared_ptr<const Image>` that reaches the
+  backend as a placement. So the mechanism for the first slice is a **slot**
+  holding the latest image, attached to a plane's rectangle, which the
+  compositor reads once per frame.
+- A pixel layer is a separate handle attached to a plane's rectangle, not a new
+  kind of `Plane`. `Plane`'s API and all widgets stay unchanged.
+- One writer thread per slot.
+- Cells stay UI-thread-only, permanently as far as this work is concerned.
+  Displays without pictures, and the headless mode, keep today's path: results
+  through `ThreadInbox` and cell charts drawn on the UI thread.
+- Each publish is a complete new image for now. Retained content, tiles, triple
+  buffering and damage rectangles are postponed; the meter is small and redrawn
+  in full. The writer-facing calls are shaped so that a later change of handover
+  mechanism does not change the callers.
+- The event and listener model ("Events without a widget tree") is a separate
+  project: `events-without-a-widget-tree.md`.
+
+Not in the first slice: moving or hiding planes from other threads (atomic place
+and visible), resize and display-scale changes reaching the writer, retained
+content, tiles, damage rectangles, the scene/content split, the event and
+listener model, concurrent writes to cells, the spectrum and the heatmap.
+
+## Status
+
+Kept current as steps are completed.
+
+- [x] Decisions recorded; events section moved out.
+- [x] Step 1: ThreadSanitizer build (`CELLUI_ENABLE_TSAN` standalone, `SYNTH_ENABLE_TSAN`; `tools/tsan.supp` for the
+  uninstrumented system libraries). No data race in cellui's or synth's own code. Not clean, all single-threaded or
+  timing: `session_restores_the_terminal_when_killed` fails under TSan only (a fork child's `raise(SIGTERM)`
+  returns: TSan defers the signal); one intermittent "unlock of an unlocked mutex" from `~FontFallback` ->
+  `FcCharSetDestroy` (fontconfig's own mutex, one thread); the pacing harness's link-class check and two synth chord
+  entry tests (wall-clock intervals) fail from TSan's slowdown. See the report.
+- [x] Step 2: `FrameRequests`/`FrameRequester` (`FrameRequest.h`), `Application::frameRequester()`.
+- [x] Step 3: `ImageSlot`, `ImageSlotWriter` (`ImageSlot.h`), `Plane::attachImageSlot()`, the atomic
+  `nextImageVersion()`; `tests/ImageSlotTests.cpp` (the TSan publish/destroy test is
+  `slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_the_middle`).
+- [x] Canvas audit: `concurrent-planes-canvas-audit.md` (canvas unchanged); `tests/CanvasThreadsTests.cpp`.
+- [x] Pre-step-4 follow-ups: `tools/tsan.supp` narrowed to `race:libcairo.so.2` (a race report with a Cairo frame; Cairo has no
+  symbols here, so no function names to match) and `mutex:~FontFallback`; the `~FontFallback` warning is a TSan artefact
+  of fontconfig's own cache lock (reproduces on every run in one thread, not during static destruction, no `FcFini`
+  anywhere), no lifetime bug; a plain `synth_tests` run passes both chord-entry tests (they fail only from TSan's
+  slowdown) and the plain pacing harness passes its link-class check (it too fails only under TSan); canvas
+  (branch `claude/charming-galileo-gk9hrw`, its own commit): `std::call_once` for GDI+'s start-up,
+  `Color::BLACK/WHITE/RED` const. **The Quartz and GDI+ findings of the canvas audit are from reading the code only and
+  still need a run on those platforms, as does the GDI+ edit (not compiled here).**
+- [x] Step 4: the level meter on the visualization thread. synth: `MeterSink.h` (what `VisualizationThread` calls with
+  every block's levels), `ChannelLevels.h` (the bars' smoothing, shared with `ChannelMeter`), `MeterSlotSink` (keeps its
+  own `ChannelLevels`, draws with `sparkline_image::renderPicture()` on the visualization thread, publishes to the
+  meter's `ImageSlot`; skips unchanged readings, honours the profile's frame rate itself), `InteractiveUI::updateMeterSlot()`
+  (allowed in Arrangement view with the scopes shown while `profile_.meter` or in its hold; cleared after the hold;
+  styles re-sent on a theme change), `UI::meterSink()`. Result events leave the meter alone while it is on a slot
+  (`meterOnSlot()`); displays with no pictures and headless keep the cell path. cellui: `ImageSlot::fresh()` (the frame
+  hook shows a frame for a slot that has something new), the geometry carries the cell's size,
+  `Stage::WRITER_RENDER`. Spectrum and heatmap are unchanged.
+- Measured (GTK window under Xvfb, `gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog`): a slot that
+  publishes a new picture every frame under a dialog's backdrop makes the stack again each frame (0 of 60 frames from
+  the kept stack, against 59-60 of 60 with the slot still) and the snapshot goes from about 0.1 ms to about 75 ms a frame
+  on the software renderer the display gave (no DRI3 under Xvfb). That figure is not a GPU's and says nothing about a
+  real display; it was not measured on one.
+
+## Where the notes did not match the code
+
+- `Image::version` comes from `nextImageVersion()`, a function-static, non-atomic counter in `BufferPlane.cpp`, not
+  from the root plane (as "not the root's" implies); placement keys (`nextKey()`) are the same kind of static. The
+  version counter is now one atomic for the process (`Image.h`); keys stay UI-thread-only.
+- canvas' Cairo backend draws text with Cairo's toy API (`cairo_select_font_face`), not Pango; Pango is the GTK
+  window's.
+- The painters (`trace_image`, `sparkline_image`, `dial_image`, `heatmap_image`, `waveform_image`) each record a
+  `StageTimer(Stage::PICTURE_RENDER)`, so they touch the stage statistics from whatever thread draws (atomics, so
+  race-free). The only reader is the per-second link log in `TerminalSession`, which prints the UI thread's CPU and each
+  stage's share; a thread that called `StageStats::markWriterThread()` counts those renders as `writer_render`.
+- The meter is gated by `profile_.meter` and the Arrangement view, not by `profile_.scopes` and
+  `scopes_on_screen_` alone; and `handleVisualizationResultEvent()` says every result is applied for the spectrum
+  and grid (only the meter and the grid skip unchanged readings).
+- The scroll-layer branch of `compose()` places images in the plane's own coordinates, not the screen's, which the
+  notes do not say; a slot goes through the same code.
+
 ## Goal
 
 A thread other than the UI thread draws into something that is on screen,
@@ -251,77 +336,8 @@ next publish (until then the compositor scales or clips the old picture).
 
 ### Events without a widget tree
 
-The question: does anything need the widget tree, if the plane tree is the
-scene? A plane could name a **listener** (a mailbox, a FIFO) and the dispatcher
-could do the rest from the scene:
-
-- a press or wheel on a plane is posted to that plane's listener, in the
-  plane's *own* cells (the dispatcher converts at dispatch, so a widget never
-  subtracts a position: `screenPosition()` has no use for a listener that is
-  handed local coordinates);
-- keyboard focus is a plane; its listener gets the keys;
-- destroying a plane (a dialog closing) walks its subtree and posts a
-  termination request, last in line after what is already queued, to every
-  listener found, whoever owns it and on whichever thread. The listener's
-  handle to the plane is weak: a late write or a late `publish()` does
-  nothing.
-
-This is the detached case above (a scope that wants clicks, a raytracer that
-wants to be stopped) and it needs no tree of widgets: the plane tree is the one
-tree, and a listener is whatever drains a FIFO, on the UI thread or its own.
-
-What the widget tree does today, and what takes it over:
-
-| Today (widget tree) | In the plane model |
-|---|---|
-| Hit target: `Plane::owner()` is a `Widget`, found by `inTree()` | The owner is a `Listener*` (any, in any thread); hit areas come out of the compositor as now |
-| Focus and Tab order | A `focusable` flag per plane; the order is the plane tree's (creation order, or an explicit key); focus is one plane |
-| Capture and bubble (`Phase`, `Handled`): a modal swallows everything, the root keymap takes what the focused widget declines | Capture is scene state, not code: a plane flagged `modal` (and its scrim) takes every event, a **grab** keeps a press with its plane until the release, both decided by the dispatcher. Bubbling a declined event is the hard part: see below |
-| `postToRoot()` registry (Resize and similar broadcasts) | A subscription list on the root: planes (listeners) that asked for `Resize` get it |
-| `deleteLater()` for widgets freed inside a nested loop | The termination request is the same idea, and a nested loop (`showModal()`) becomes a wait on the dialog's own FIFO |
-
-**What the synchronous model gives that a FIFO does not**, and has to be
-replaced on purpose:
-
-1. **Declining.** A handler returns `Handled::no` and the event goes on to
-   the parent, then the keymap. With a FIFO the dispatcher has moved on. Either
-   the listener forwards the event itself (a message to the next listener:
-   the parent plane's, then the application's keymap), which is fine for keys
-   and wheel, or the question is answered ahead of time by a declared property
-   on the plane (below).
-2. **Questions that need an answer now.** The drag target says in its handler
-   whether it accepts (`DragOver` returns `Handled::yes`), and the cursor shape
-   depends on it; a key that is only a prefix has to know whether a command
-   follows. These become properties the owner sets in advance (the kinds of
-   drag a plane accepts; the pointer shape, which a plane already declares),
-   and the keymap stays a dispatcher service, not a listener.
-3. **Ordering across planes.** Two listeners on two threads see their events
-   in order each, but not relative to each other. Only the UI thread's
-   dispatcher sees the whole order, which is where it is decided (a press goes
-   to one plane; focus changes are made there).
-4. **Latency and reentrancy.** An event is handled a turn later and never
-   inside the dispatcher's call, which removes a class of reentrancy bugs
-   (`Signal`'s notes on handlers that destroy their owner) and adds the one
-   that the state a listener sees may be a frame old. A press carries the
-   plane-local position as it was, so a plane that has moved since is still
-   answered correctly.
-
-**Two kinds of listener make this a migration, not a rewrite.** An *inline*
-listener runs on the UI thread, in the dispatcher's call, and may return
-`Handled`: that is every widget today, unchanged, with the widget tree as its
-bubbling path. A *FIFO* listener gets a copy of the event, answers nothing and
-may be on any thread: that is the detached case. The dispatcher routes to a
-`Listener` interface; `Widget` is its inline implementation. Widgets can move
-to FIFOs one at a time if there is ever a reason, and the tree shrinks as they
-do, but nothing forces it: the widgets that are UI-thread documents (a table,
-a form) lose nothing by staying inline.
-
-So: the widget tree is not needed for **detached** writers and listeners, and
-this plan should not need it. Removing it altogether is a separate and much
-larger change (every widget's event code, the keymap fallbacks, the modal
-loops), with gains only where concurrency or single-threaded determinism
-(testing a FIFO is easier than a call chain) pays for it, and it can be
-decided after the first detached widget exists.
+Moved to `events-without-a-widget-tree.md`: a separate project, not part of the
+concurrent-drawing work.
 
 ## Example usage (sketches: the names are not decided)
 
@@ -435,11 +451,6 @@ Steps 1 and 2 change no behaviour and can be tested with what exists.
 
 ## Open questions
 
-- Is `Listener` one interface with inline and FIFO implementations, or are
-  the two kept apart (a FIFO listener only ever gets copies)? What does a
-  termination request carry, and may a listener refuse it for a while (a
-  raytracer finishing a scanline), or is it a request the plane's destruction
-  does not wait for?
 - Is a pixel layer a kind of plane (`Plane::createPixelChild()`), or a
   separate handle that is attached to a plane's rectangle? The second keeps
   `Plane`'s API as it is and puts the cells and the picture in the same cells

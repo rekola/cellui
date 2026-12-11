@@ -94,6 +94,10 @@ struct ImageKey {
   bool operator==(const ImageKey & o) const { return id == o.id && (kind == o.kind || (kind && o.kind && std::string_view(kind) == o.kind)); }
 };
 
+// The next picture version: one counter for the whole process, atomic, so a picture made on any thread (a writer's,
+// ImageSlot.h) never shares a version with another. Never 0.
+uint64_t nextImageVersion();
+
 struct ImagePlacement {
   std::shared_ptr<const Image> image;
   uint64_t key = 0;

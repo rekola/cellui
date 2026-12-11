@@ -21,6 +21,17 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(CELLUI_STANDALONE ON)
 endif()
 
+# ThreadSanitizer for cellui's own build (an application that fetches cellui
+# sets the flags for the whole build, as synth's SYNTH_ENABLE_TSAN does). TSan
+# cannot be combined with ASan, so it is a configuration of its own. canvas is
+# built with it too (the flags are directory-wide); the system's Cairo and
+# Pango are not, so TSan sees their locks but not their internals.
+option(CELLUI_ENABLE_TSAN "Build with -fsanitize=thread (standalone only)" OFF)
+if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
+endif()
+
 # Tests, the gallery and the tools: on when built on its own, off when an
 # application pulls cellui in (cellui's own CI runs them).
 option(CELLUI_BUILD_TESTS "Build cellui's tests, gallery and tools" ${CELLUI_STANDALONE})
@@ -76,7 +87,7 @@ if(NOT TARGET canvas)
   include(FetchContent)
   FetchContent_Declare(canvas
     GIT_REPOSITORY https://github.com/rekola/canvas
-    GIT_TAG cc94a5483d99fe0f52cfb7b71597c9d149ccc487
+    GIT_TAG 8d747cee3b53af2716cc6ecd233bed06f4ce5aea
     # No CMakeLists there: MakeAvailable only downloads, and the
     # add_subdirectory below applies our flags.
     SOURCE_SUBDIR cellui_no_add_subdirectory)
@@ -134,6 +145,8 @@ add_library(cellui STATIC
   src/EscapeCoalescer.cpp
   src/EventLoop.cpp
   src/Wakeup.cpp
+  src/FrameRequest.cpp
+  src/ImageSlot.cpp
   src/ThreadPosts.cpp
   src/LinkStatus.cpp
   src/KeyReader.cpp
@@ -390,12 +403,15 @@ add_executable(cellui_tests
   tests/StatusLineTests.cpp
   tests/TestBackendTests.cpp
   tests/ApplicationTests.cpp
+  tests/FrameRequestTests.cpp
+  tests/ImageSlotTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
   target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp
     tests/SparklineTests.cpp
+  tests/CanvasThreadsTests.cpp
   tests/StageStatsTests.cpp tests/DialTests.cpp)
 endif()
 if(WIN32)
@@ -407,6 +423,9 @@ if(NOT WIN32 AND NOT APPLE)
 endif()
 target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 add_test(NAME cellui_tests COMMAND cellui_tests)
+if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
+  set_tests_properties(cellui_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
+endif()
 
 # No text-to-float conversion that consults the locale (strtod, atof, scanf %f ...): use std::from_chars.
 find_package(Python3 COMPONENTS Interpreter QUIET)

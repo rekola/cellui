@@ -1,5 +1,6 @@
 #include <cellui/BufferPlane.h>
 
+#include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
 #include <cellui/Widget.h>
 
@@ -36,11 +37,6 @@ uint64_t nextKey() {
   return ++key;
 }
 
-uint64_t nextImageVersion() {
-  static uint64_t version = 0;
-  return ++version;
-}
-
 }  // namespace
 
 BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
@@ -58,6 +54,8 @@ BufferPlane::BufferPlane(BufferPlane & parent)
 }
 
 BufferPlane::~BufferPlane() {
+  // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
+  for (SlotAttachment & slot : slots_) slot.state->close();
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
@@ -192,6 +190,39 @@ std::unique_ptr<Plane> BufferPlane::createChild() {
   auto child = makeChild();
   if (root().themed_bases_) child->base_bg_ = getStyles().plane_base_bg_color;
   return child;
+}
+
+bool BufferPlane::attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
+  for (SlotAttachment & existing : slots_) {
+    if (existing.state != slot) continue;
+    existing.row = row, existing.col = col, existing.rows = rows, existing.cols = cols;
+    return true;
+  }
+  slots_.push_back(SlotAttachment{ slot, row, col, rows, cols, nextKey() });
+  return true;
+}
+
+void BufferPlane::detachImageSlot(const ImageSlotState * slot) {
+  slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](const SlotAttachment & s) { return s.state.get() == slot; }), slots_.end());
+}
+
+// The pictures other threads have published, one load of each for the frame. Placed as a picture drawn with
+// drawImageAt() is, under a key of the slot's own, but covering no more than the slot's rectangle.
+std::vector<BufferPlane::PlacedImage> BufferPlane::loadSlots() const {
+  std::vector<PlacedImage> out;
+  for (const SlotAttachment & slot : slots_) {
+    std::shared_ptr<const Image> image = slot.state->load();
+    if (!image || slot.rows <= 0 || slot.cols <= 0) continue;
+    PlacedImage placed;
+    placed.row = slot.row;
+    placed.col = slot.col;
+    placed.image = std::move(image);
+    placed.key = slot.key;
+    placed.max_rows = slot.rows;
+    placed.max_cols = slot.cols;
+    out.push_back(std::move(placed));
+  }
+  return out;
 }
 
 void BufferPlane::drawBorder() {
@@ -350,6 +381,15 @@ static CellBuffer setAside(CellBuffer & out) {
 void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) const {
   if (!visible_) return;
   const BufferPlane & top = root();
+  // What this plane shows as pictures: its own, and the latest of each slot (loaded once here, for both of the
+  // ways below to place).
+  std::vector<PlacedImage> combined;
+  const std::vector<PlacedImage> & shown_images = [&]() -> const std::vector<PlacedImage> & {
+    if (slots_.empty()) return images_;
+    combined = images_;
+    for (PlacedImage & slot_image : loadSlots()) combined.push_back(std::move(slot_image));
+    return combined;
+  }();
   // The plane's own rectangle, inside the clip.
   int plane_rows = std::min(local_.rows(), getDim().first), plane_cols = std::min(local_.cols(), getDim().second);
   int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + plane_rows);
@@ -386,10 +426,10 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
     // The pictures the plane shows, marked over their cells (positions are the plane's own).
     {
       int cell_h = top.cell_px_h_, cell_w = top.cell_px_w_;
-      for (const PlacedImage & placed : images_) {
+      for (const PlacedImage & placed : shown_images) {
         if (cell_h <= 0 || cell_w <= 0) break;
-        int r_hi = std::min(content.cells.rows(), placed.row + placed.image->coveredRows(cell_h));
-        int c_hi = std::min(content.cells.cols(), placed.col + placed.image->coveredCols(cell_w));
+        int r_hi = std::min(content.cells.rows(), placed.row + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
+        int c_hi = std::min(content.cells.cols(), placed.col + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
         int r_lo = std::max(0, placed.row), c_lo = std::max(0, placed.col);
         if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, placed.clip_top);
         if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, placed.clip_bottom);
@@ -538,11 +578,11 @@ void BufferPlane::compose(CellBuffer & out, int row, int col, int clip_row, int 
   // An image shows its pixels in place of the cells it covers: they are
   // marked for the backend, which draws the image wherever they stay marked.
   int cell_h = top.cell_px_h_, cell_w = top.cell_px_w_;
-  for (const PlacedImage & placed : images_) {
+  for (const PlacedImage & placed : shown_images) {
     if (cell_h <= 0 || cell_w <= 0 || row_lo >= row_hi || col_lo >= col_hi) break;
     int top_row = row + placed.row, left_col = col + placed.col;
-    int r_hi = std::min(row_hi, top_row + placed.image->coveredRows(cell_h));
-    int c_hi = std::min(col_hi, left_col + placed.image->coveredCols(cell_w));
+    int r_hi = std::min(row_hi, top_row + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
+    int c_hi = std::min(col_hi, left_col + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
     int r_lo = std::max(row_lo, top_row), c_lo = std::max(col_lo, left_col);
     if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, row + placed.clip_top);
     if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, row + placed.clip_bottom);

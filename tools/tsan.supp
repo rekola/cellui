@@ -1,0 +1,8 @@
+# ThreadSanitizer suppressions for the system libraries, which are not instrumented. TSan sees their memory
+# accesses through the libc interceptors (memcpy) but not their atomics and lock-free pools, so a pooled object
+# handed from one thread to another by Cairo looks like a race. Cairo ships without symbols here, so the
+# narrowest match there is is a race report with a libcairo frame in its stack; a race in how canvas or cellui
+# touch their own memory has none, and still shows. Only races are matched, not every report type.
+race:libcairo.so.2
+# fontconfig's cache lock, taken where TSan does not see the lock, is "unlocked" at ~FontFallback (one thread).
+mutex:~FontFallback

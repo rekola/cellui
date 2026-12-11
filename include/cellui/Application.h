@@ -6,6 +6,7 @@
 #include <cellui/Charts.h>
 #include <cellui/CommandPalette.h>
 #include <cellui/CommandRegistry.h>
+#include <cellui/FrameRequest.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/LineShell.h>
 #include <cellui/PlainConsole.h>
@@ -272,6 +273,11 @@ class Application {
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived).
   void requestFrame() { backend_->requestFrame(); }
+  // The same from any thread (a thread that has drawn something a plane shows): coalesced, and the frame is asked
+  // for on the UI thread, so the backend's pacing and the program's own frame rate decide when it is made. Copy
+  // it to the thread; it does nothing once the application is gone.
+  FrameRequester frameRequester() const { return frame_requests_.requester(); }
+  const FrameRequests & frameRequests() const { return frame_requests_; }
 
   // Runs until quit() or the display closes. Returns the status given to quit(), 0 when the display closed.
   // A frame is asked for when the display reported something (an input, a resize); a source of the program's own
@@ -354,6 +360,8 @@ class Application {
   int output_width_ = 72;
   // Where print() goes while a command runs.
   const LineShell::Say * say_ = nullptr;
+  // Last, so it goes first: its hooks are on the backend's loop.
+  FrameRequests frame_requests_;
 };
 
 }  // namespace cellui

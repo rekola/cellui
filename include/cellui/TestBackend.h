@@ -49,6 +49,8 @@ class TestBackend : public Backend {
   // minimum interval.
   void requestFrame() override { gate_.request(); }
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
+  // No frame sooner than this after the last (a pacer's rate); a frame held back starts in the first turn after.
+  void setMinFrameInterval(std::chrono::microseconds interval) { gate_.setMinInterval(interval); }
   // Shows backdrops as a terminal would (blurred cells or pictures); off,
   // the layers are stacked as they are, and info().backdrops has them.
   void emulateBackdrops(bool on) { emulate_backdrops_ = on; }

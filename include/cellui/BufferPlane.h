@@ -156,6 +156,8 @@ class BufferPlane : public Plane {
   }
   bool pixelSize(int & height, int & width) const override;
   bool cellPixelSize(int & height, int & width) const override;
+  bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) override;
+  void detachImageSlot(const ImageSlotState * slot) override;
   void drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0) override;
   bool hdrPictures() const override { return root().hdr_pictures_; }
   void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) override;
@@ -312,13 +314,23 @@ class BufferPlane : public Plane {
   // a key of its own so the backend can tell a moved or redrawn image apart.
   struct PlacedImage {
     int row = 0, col = 0;
-    std::shared_ptr<Image> image;
+    std::shared_ptr<const Image> image;
     uint64_t key = 0;
     uint64_t identity = 0;  // the caller's id, or a hash of the pixels
     bool explicit_id = false;
     int clip_top = INT_MIN, clip_bottom = INT_MAX;  // plane rows it shows in
     ImageKey shared;  // set for a picture of Plane::drawSharedImageAt()
+    int max_rows = INT_MAX, max_cols = INT_MAX;  // cells it may cover (an image slot's rectangle)
   };
+  // The rectangles of this plane's cells that other threads draw (ImageSlot.h), and the key their pictures are placed under.
+  struct SlotAttachment {
+    std::shared_ptr<ImageSlotState> state;
+    int row = 0, col = 0, rows = 0, cols = 0;
+    uint64_t key = 0;
+  };
+  std::vector<SlotAttachment> slots_;
+  // The latest picture of each slot, loaded once for the frame (UI thread).
+  std::vector<PlacedImage> loadSlots() const;
   // The pictures of drawSharedImageAt(), by key and size (root only).
   std::map<std::tuple<std::string, uint64_t, int, int, int, int>, std::shared_ptr<Image>> shared_images_;
   // drawSharedImageAt() and drawSharedImageFitted(): `fit_rows` x `fit_cols` cells to fit the picture in, 0 for none.
