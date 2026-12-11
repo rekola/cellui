@@ -80,8 +80,9 @@ Meters
                        ⠉⠁ ⠈⠉⠁⠈⠓⠋ ⠙⠒⠋⠙⠦⠞⠁    ⣧⢸⢸
                                             ⣿⣽⣸
 
-Spin box
+Spinner
 Octave ◂ 4 ▸
+◁       D  E  F  G  A       ▷
 
 
 Dials

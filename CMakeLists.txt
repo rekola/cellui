@@ -141,6 +141,7 @@ add_library(cellui STATIC
   src/InfoModal.cpp
   src/ChartModal.cpp
   src/FormModal.cpp
+  src/Spinner.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
   src/EventLoop.cpp
@@ -382,7 +383,7 @@ add_executable(cellui_tests
   tests/InfoDialogTests.cpp
   tests/MarkdownTests.cpp
   tests/ThemeTests.cpp
-  tests/SpinBoxTests.cpp
+  tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
   tests/WheelAccelerationTests.cpp

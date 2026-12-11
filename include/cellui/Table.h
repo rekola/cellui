@@ -106,7 +106,7 @@ class TableModel {
 // covers only part of the span (`traceSpan()`) takes that part of the cell, at its right end.
 //
 // It lays out with the plane's own position in the parent, so a table sits on
-// the screen's root plane, as a SpinBox does. Redraws itself whenever
+// the screen's root plane, as a Spinner does. Redraws itself whenever
 // something changed.
 class Table : public Widget {
  public:

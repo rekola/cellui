@@ -2,13 +2,13 @@
 
 #include <cellui/InputDispatcher.h>
 #include <cellui/BufferPlane.h>
-#include <cellui/SpinBox.h>
+#include <cellui/Spinner.h>
 
 using namespace cellui;
 
 namespace {
 
-bool offer(SpinBox & s, const Input & in) {
+bool offer(Spinner & s, const Input & in) {
   int id = in.getId();
   bool release = in.getKind() == Input::Kind::RELEASE;
   if (id == Key::Button1) return release ? s.release(in.getY(), in.getX()) : s.press(in.getY(), in.getX());
@@ -26,7 +26,7 @@ struct Fixture {
   CellBuffer buffer{3, 30};
   BufferPlane root{buffer, styles};
   int value = 4;
-  SpinBox spin{root, "Octave", 0, 8, [this] { return value; }, [this](int v) { value = v; }, Color("#202020"), Color("#c0c0c0")};
+  Spinner spin{root, Spinner::Form::COMPACT, "Octave", 0, 8, [this] { return value; }, [this](int v) { value = v; }, Color("#202020"), Color("#c0c0c0")};
   int minus_x = -1, plus_x = -1, field_x = -1;
   Fixture() {
     spin.resize(1, spin.preferredWidth());
@@ -47,17 +47,17 @@ struct Fixture {
 
 }  // namespace
 
-TEST(spinbox_shows_label_arrows_and_value) {
+TEST(spinner_shows_label_arrows_and_value) {
   Fixture f;
   CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 4 ▸\n");
 }
 
-TEST(spinbox_width_fits_the_widest_value) {
+TEST(spinner_width_fits_the_widest_value) {
   Fixture f;
   CHECK(f.spin.preferredWidth() == 13);
 }
 
-TEST(spinbox_render_only_redraws_when_something_changed) {
+TEST(spinner_render_only_redraws_when_something_changed) {
   Fixture f;
   CHECK(!f.spin.render(f.styles, false));
   f.value = 5;
@@ -66,7 +66,7 @@ TEST(spinbox_render_only_redraws_when_something_changed) {
   CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
 }
 
-TEST(spinbox_arrow_clicks_and_wheel_step_within_the_range) {
+TEST(spinner_arrow_clicks_and_wheel_step_within_the_range) {
   Fixture f;
   CHECK(offer(f.spin, clickAt(1, f.plus_x)));
   CHECK(f.value == 5);
@@ -83,7 +83,7 @@ TEST(spinbox_arrow_clicks_and_wheel_step_within_the_range) {
   CHECK(f.value == 8);  // clamped at the maximum
 }
 
-TEST(spinbox_pressing_an_arrow_is_pending_until_release) {
+TEST(spinner_pressing_an_arrow_is_pending_until_release) {
   Fixture f;
   Input press(cellui::Key::Button1, 1, f.plus_x, false, false, false, false, Input::Kind::PRESS);
   CHECK(offer(f.spin, press));
@@ -94,7 +94,7 @@ TEST(spinbox_pressing_an_arrow_is_pending_until_release) {
   CHECK(f.value == 5);
 }
 
-TEST(spinbox_typing_a_value_commits_when_no_digit_could_follow) {
+TEST(spinner_typing_a_value_commits_when_no_digit_could_follow) {
   Fixture f;
   CHECK(!f.spin.isEditing());
   CHECK(!offer(f.spin, typed('5')));  // not editing: left to the app
@@ -105,7 +105,7 @@ TEST(spinbox_typing_a_value_commits_when_no_digit_could_follow) {
   CHECK(f.value == 7);
 }
 
-TEST(spinbox_escape_cancels_an_edit_and_other_keys_end_it) {
+TEST(spinner_escape_cancels_an_edit_and_other_keys_end_it) {
   Fixture f;
   offer(f.spin, clickAt(1, f.field_x));
   CHECK(offer(f.spin, typed(cellui::Key::Escape)));
@@ -116,7 +116,7 @@ TEST(spinbox_escape_cancels_an_edit_and_other_keys_end_it) {
   CHECK(!f.spin.isEditing());
 }
 
-TEST(spinbox_a_paste_types_its_digits_while_editing) {
+TEST(spinner_a_paste_types_its_digits_while_editing) {
   Fixture f;
   CHECK(!f.spin.paste("7"));  // not editing
   offer(f.spin, clickAt(1, f.field_x));
