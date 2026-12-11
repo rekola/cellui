@@ -240,6 +240,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestFrame(); }) {
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
+  makeTooltipService();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
   // A bare Escape waits for the key after it, in case it was an Alt prefix,
   // unless what has the focus wants it at once, or the palette or a modal dialog is up.
@@ -247,6 +248,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     Widget * focused = dispatcher_->focused();
     if (!palette_.isOpen() && !own_root_widget_.activeModal() && (!focused || !focused->wantsBareEscape())) return false;
     escape_given_to_widget_ = !palette_.isOpen() && !own_root_widget_.activeModal();
+    tooltips_->dismiss();
     dispatcher_->offer(escape);
     return true;
   };
@@ -582,7 +584,9 @@ void Application::configurePlane() {
 
 void Application::setRootWidget(Widget & root) {
   root_widget_ = &root;
+  tooltips_.reset();  // before the dispatcher it reads
   dispatcher_ = std::make_unique<InputDispatcher>(root);
+  makeTooltipService();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
   installRootHandlers();
 }
@@ -640,7 +644,25 @@ void Application::handle(const BackendEvent & event) {
   }
 }
 
+void Application::makeTooltipService() {
+  tooltips_ = std::make_unique<TooltipService>(root_plane_, *dispatcher_, [this] { backend_->requestFrame(); });
+}
+
+// What the tooltips make of an input: the pointer at rest shows one, a key, a click or the wheel hides it.
 void Application::offerInput(const Input & in) {
+  const auto now = std::chrono::steady_clock::now();
+  tooltips_->setEnabled(!palette_.isOpen());
+  const int id = in.getId();
+  if (id == Key::Motion) {
+    tooltips_->pointerMoved(in.getY(), in.getX(), dispatcher_->pressedButtons() != 0, now);
+  } else if (id != Key::Resize && in.getKind() != Input::Kind::RELEASE) {
+    tooltips_->dismiss();  // a key, a button or the wheel
+  }
+  dispatchInput(in);
+  tooltips_->focusMayHaveChanged(now, id >= Key::Button1 && id <= Key::Button11);
+}
+
+void Application::dispatchInput(const Input & in) {
   if (escape_echoed_ && !key_reader_.escapePending()) {
     // The key the Escape waited for: the echo goes before what that key has to say.
     escape_echoed_ = false;
@@ -659,6 +681,9 @@ void Application::present() {
   auto now = std::chrono::steady_clock::now();
   double seconds = last_frame_ ? std::min(0.1, std::chrono::duration<double>(now - *last_frame_).count()) : 0.0;
   last_frame_ = now;
+  tooltips_->setEnabled(!palette_.isOpen());
+  tooltips_->tick(now);
+  tooltips_->takeChanged();  // this frame shows it
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {
@@ -687,7 +712,9 @@ void Application::present() {
 int Application::run() {
   EventLoop & loop = backend_->eventLoop();
   backend_->setFrameHandler([this](int64_t) {
-    if (!frame_hook_ || frame_hook_()) present();
+    // A program that skips frames with nothing new still shows a tooltip that opened or closed.
+    const bool tooltip_changed = tooltips_->takeChanged();
+    if (!frame_hook_ || frame_hook_() || tooltip_changed) present();
   });
   // A wake with nothing from the display (another thread's post) asks for no frame by itself.
   auto pump = [this] {
@@ -713,6 +740,7 @@ int Application::run() {
     if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due));
     if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due));
     if (prompt_due_) sooner(msUntil(*prompt_due_));
+    if (auto due = tooltips_->due()) sooner(msUntil(*due));
     if (before_turn_) {
       if (int own = before_turn_(); own >= 0) sooner(own);
     }
@@ -724,6 +752,7 @@ int Application::run() {
     }
     expireEscape();
     echoEscape();
+    tooltips_->tick(Clock::now());
     if (prompt_due_ && !quitting_ && Clock::now() >= *prompt_due_) {
       prompt_due_.reset();
       console_->showPrompt();

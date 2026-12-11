@@ -57,6 +57,8 @@ class BufferPlane : public Plane {
   void setElevationArea(bool area) override { elevation_area_ = area; }
   void setMouseCursor(MouseCursor cursor) override { mouse_cursor_ = cursor; }
   MouseCursor mouseCursor() const override { return mouse_cursor_; }
+  void setTooltip(std::string text) override { tooltip_ = std::move(text); }
+  const std::string & tooltip() const override { return tooltip_; }
   bool isVisible() const { return visible_; }
   void setName(const std::string & name) override { name_ = name; }
   // This plane and the planes on it, as they are now.
@@ -266,6 +268,7 @@ class BufferPlane : public Plane {
   bool scrim_ = false;
   bool elevation_area_ = true;
   MouseCursor mouse_cursor_ = MouseCursor::INHERIT;
+  std::string tooltip_;
   std::string name_;
 
   // The reader: the text, the plane it shows in, its colour and column.

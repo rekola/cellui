@@ -36,6 +36,9 @@ class Tooltip {
   // as it is (the same content in the same place), nothing is redrawn. No content hides it.
   void show(int row, int col, std::unique_ptr<TooltipContent> content);
   void hide();
+  // The height it floats at, in cell widths (Theme::elevation); the overlay's where this is not called (a negative height).
+  // The tooltip service raises it above a modal dialog, so nothing hides it.
+  void setElevation(float elevation) { elevation_ = elevation; }
   bool visible() const { return plane_ != nullptr; }
   const TooltipContent * content() const { return content_.get(); }
 
@@ -47,6 +50,7 @@ class Tooltip {
 
  private:
   Plane & screen_;
+  float elevation_ = -1;
   std::unique_ptr<Plane> plane_;
   std::unique_ptr<TooltipContent> content_;
   Place place_;

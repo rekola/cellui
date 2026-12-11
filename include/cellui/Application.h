@@ -14,6 +14,7 @@
 #include <cellui/Keymap.h>
 #include <cellui/Signal.h>
 #include <cellui/StyleProvider.h>
+#include <cellui/TooltipService.h>
 #include <cellui/Widget.h>
 #include <cellui/term/ImageEncoder.h>
 
@@ -134,6 +135,10 @@ class Application {
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
   void setRootWidget(Widget & root);
   InputDispatcher & input() { return *dispatcher_; }
+  // The one service that shows the tooltips widgets declare (Widget::setTooltip()): it is fed every input the application
+  // sees, ticks in run()'s loop and in present(), and draws its popup above everything. Its delays are set here
+  // (setHoverDelay(), setFocusDelay()). setRootWidget() makes a new one.
+  TooltipService & tooltips() { return *tooltips_; }
   KeyReader & keyReader() { return key_reader_; }
   // Takes the "ESC-" echo off the echo line, before what an Escape's end has to say is said.
   void clearEscapeEcho();
@@ -294,6 +299,8 @@ class Application {
   void configurePlane();
   void applyTheme(const std::string & name);
   void offerInput(const Input & input);
+  void dispatchInput(const Input & input);
+  void makeTooltipService();
   void resizeTo(int rows, int cols);
   void installRootHandlers();
   // The key the focused widget left: a binding of the keymap, or the start of a prefix.
@@ -321,6 +328,7 @@ class Application {
   Widget own_root_widget_;
   Widget * root_widget_ = &own_root_widget_;
   std::unique_ptr<InputDispatcher> dispatcher_;
+  std::unique_ptr<TooltipService> tooltips_;
   InputHook input_hook_;
   KeyReader key_reader_;
   std::optional<KeymapProfile> keymap_override_;
