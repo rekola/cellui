@@ -13,6 +13,7 @@
 #include <cellui/StyleProvider.h>
 #include <cellui/term/TerminalSession.h>
 
+#include <format>
 #include <charconv>
 #include <chrono>
 #include <cstdio>
@@ -203,7 +204,7 @@ int main(int argc, char ** argv) {
     if (t >= next_tick) {
       next_tick += 1.0;
       PacerStats ps = session->pacerStats();
-      std::fprintf(log, "TICK %lld frames=%zu bandwidth=%.0f class=%d\n", epochMicros(), ps.frames, ps.bandwidth, static_cast<int>(session->linkStatus().cls));
+      std::fputs(std::format("TICK {} frames={} bandwidth={:.0f} class={}\n", epochMicros(), ps.frames, ps.bandwidth, static_cast<int>(session->linkStatus().cls)).c_str(), log);
     }
     if (now >= end) loop.quit();
   });

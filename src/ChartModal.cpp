@@ -3,6 +3,7 @@
 #include <cellui/Input.h>
 #include <cellui/Utf8.h>
 
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -19,14 +20,8 @@ constexpr double kBorderWidth = 1.0;  // logical pixels
 constexpr float kBorderAlpha = 0.35f;  // faint: the line is what the eye is meant to go to
 constexpr int kMinChartRows = 3;
 
-// A short number: five significant digits, a point whatever the locale.
-std::string shortNumber(float v) {
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%.5g", static_cast<double>(v));
-  std::string s = buf;
-  std::replace(s.begin(), s.end(), ',', '.');
-  return s;
-}
+// A short number: five significant digits, a point whatever the locale (std::format never consults it).
+std::string shortNumber(float v) { return std::format("{:.5g}", static_cast<double>(v)); }
 
 const TextStyle kLeft{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT};
 const TextStyle kRight{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::RIGHT};

@@ -3,6 +3,7 @@
 #include <cellui/Utf8.h>
 
 
+#include <format>
 #include <charconv>
 #include <algorithm>
 #include <array>
@@ -98,9 +99,7 @@ float Dial::fraction() const { return std::clamp((value_ - spec_.min) / (spec_.m
 
 std::string Dial::valueText() const {
   if (value_ < spec_.min - 1.0f) return "off";
-  char buf[32];
-  std::snprintf(buf, sizeof buf, "%.0f", static_cast<double>(value_));
-  return buf;
+  return std::format("{:.0f}", static_cast<double>(value_));
 }
 
 void Dial::draw() {
@@ -147,9 +146,7 @@ void Dial::startEdit() {
   if (value_ < spec_.off + 1.0f) {
     edit_text_ = "off";
   } else {
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%g", std::round(static_cast<double>(value_) * 10.0) / 10.0);
-    edit_text_ = buf;
+    edit_text_ = std::format("{:.6g}", std::round(static_cast<double>(value_) * 10.0) / 10.0);
   }
   version_++;
 }

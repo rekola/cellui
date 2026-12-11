@@ -8,6 +8,7 @@
 #include <cellui/StyleProvider.h>
 #include <cellui/term/ImageEncoder.h>
 
+#include <format>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -58,8 +59,9 @@ int main(int argc, char ** argv) {
       for (int r = 0; r < rounds; r++) draw();
       return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / rounds;
     };
-    std::printf("draw: spectrum 328x80 %.0f us, heatmap 232x80 %.0f us\n", time_us([&] { trace_image::render(levels, spectrum_look, 328, 80); }),
-                time_us([&] { heatmap_image::render(bright, sat, cols, rows, {}, {}, 232, 80, styles, 0.0f); }));
+    const double spectrum_us = time_us([&] { trace_image::render(levels, spectrum_look, 328, 80); });
+    const double heatmap_us = time_us([&] { heatmap_image::render(bright, sat, cols, rows, {}, {}, 232, 80, styles, 0.0f); });
+    std::fputs(std::format("draw: spectrum 328x80 {:.0f} us, heatmap 232x80 {:.0f} us\n", spectrum_us, heatmap_us).c_str(), stdout);
   }
   std::vector<SixelPicture> pictures;
   {
@@ -151,7 +153,7 @@ int main(int argc, char ** argv) {
       }
       stages_before = stages_now;
       all = fnv(std::to_string(hash), all);
-      std::printf("%-26s %-14s %9zu %10.0f  %016llx%s\n", pic.name, mode.name, bytes, us, static_cast<unsigned long long>(hash), stage_text.c_str());
+      std::fputs(std::format("{:<26} {:<14} {:9} {:10.0f}  {:016x}{}\n", pic.name, mode.name, bytes, us, static_cast<unsigned long long>(hash), stage_text).c_str(), stdout);
     }
   }
   std::printf("all: %016llx\n", static_cast<unsigned long long>(all));

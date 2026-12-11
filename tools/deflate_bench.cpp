@@ -3,6 +3,7 @@
 // and the speed at each level.
 #include <cellui/term/Deflate.h>
 
+#include <format>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -45,7 +46,7 @@ int main(int argc, char ** argv) {
         rounds++;
         seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       } while (seconds < 0.3);
-      std::printf(" %14.0f %6.0f |", size, bytes / seconds / 1e6);
+      std::fputs(std::format(" {:14.0f} {:6.0f} |", size, bytes / seconds / 1e6).c_str(), stdout);
     }
     std::printf("\n");
   }

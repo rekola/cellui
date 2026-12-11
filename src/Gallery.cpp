@@ -8,6 +8,7 @@
 #include <cellui/Charts.h>
 #include <cellui/Utf8.h>
 
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -157,9 +158,7 @@ Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display
     page.colors(readableOn(color), color);
     page.text(0, utf8::padToWidth(std::string(" ") + name, 24));
     page.colors(theme.text_primary, theme.surface_base);
-    char y[16];
-    std::snprintf(y, sizeof y, "Y %.2f", static_cast<double>(color.luminance()));
-    page.text(25, hex(color) + "  " + y);
+    page.text(25, hex(color) + "  " + std::format("Y {:.2f}", static_cast<double>(color.luminance())));
     page.skip();
   }
   page.plain();
