@@ -263,13 +263,20 @@ Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display
   page.skip(5);
 
   page.skip();
-  page.heading("Spin box");
-  spin_ = std::make_unique<SpinBox>(plane, "Octave", 0, 8, [this] { return octave_; },
+  page.heading("Spinner");
+  spin_ = std::make_unique<Spinner>(plane, Spinner::Form::COMPACT, "Octave", 0, 8, [this] { return octave_; },
                                     [this](int v) { octave_ = v; }, theme.surface_panel, theme.text_primary);
   spin_->resize(1, spin_->preferredWidth());
   spin_->move(page.row(), 0);
   spin_->render(plane.getStyles(), true);
-  page.skip(2);
+  // The same spinner in its wide form, over names.
+  spin_wide_ = std::make_unique<Spinner>(plane, Spinner::Form::WIDE, "", std::vector<std::string>{"C", "D", "E", "F", "G", "A", "B"},
+                                         [this] { return key_; }, [this](int v) { key_ = v; }, theme.surface_panel, theme.text_primary);
+  spin_wide_->resize(1, 30);
+  spin_wide_->move(page.row() + 1, 0);
+  spin_wide_->setAnimated(false);
+  spin_wide_->render(plane.getStyles(), true);
+  page.skip(3);
 
   page.skip();
   page.heading("Dials");

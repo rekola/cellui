@@ -2,7 +2,7 @@
 
 #include <cellui/TextField.h>
 #include <cellui/ModalDialog.h>
-#include <cellui/SpinnerWheel.h>
+#include <cellui/Spinner.h>
 
 #include <chrono>
 #include <functional>
@@ -84,14 +84,15 @@ class FormModal : public ModalDialog {
   void setOptions(size_t field, std::vector<std::string> options);
   // Whether a spinner is still sliding to its new value, so another frame is due.
   bool animating() const override {
-    for (const SpinnerWheel & wheel : wheels_)
-      if (wheel.animating()) return true;
+    for (const auto & spinner : spinners_)
+      if (spinner && spinner->animating()) return true;
     return false;
   }
   // Turns the spinner's slide off (a test reads the screen at once).
   void setAnimated(bool animated) {
     animated_ = animated;
-    for (SpinnerWheel & wheel : wheels_) wheel.setAnimated(animated);
+    for (const auto & spinner : spinners_)
+      if (spinner) spinner->setAnimated(animated);
   }
   // The value of a NUMBER field, none where it is empty or wrong.
   std::optional<double> number(size_t field) const;
@@ -116,7 +117,10 @@ class FormModal : public ModalDialog {
   void mouseMove(const MouseMove & e) override;
   void mouseUp(const MouseUp & e) override;
   void wheel(const Wheel & e) override;
-  void close() override { plane_.reset(); }
+  void close() override {
+    spinners_.clear();  // before the plane they lie on
+    plane_.reset();
+  }
 
  private:
   struct Spot {  // a place on the dialog's plane
@@ -126,7 +130,6 @@ class FormModal : public ModalDialog {
     return fields_[field].kind == FieldKind::CHOICE || fields_[field].kind == FieldKind::SPINNER || fields_[field].kind == FieldKind::CHECKBOX;
   }
   static int rowsOf(const FormField &) { return 1; }
-  SpinnerItems wheelItems(size_t field) const;
   void changed();
   void accept();
   std::string formError() const;
@@ -140,11 +143,9 @@ class FormModal : public ModalDialog {
   std::vector<FormField> fields_;
   std::vector<TextField> editors_;
   bool animated_ = true;
-  std::vector<SpinnerWheel> wheels_;  // one for each field (used by the spinners)
+  std::vector<std::unique_ptr<Spinner>> spinners_;  // one for each SPINNER field, on the dialog's plane
   std::vector<size_t> chosen_;  // the option each CHOICE field holds
   void step(size_t field, int delta);
-  size_t spinnerIndex(size_t field, int offset) const;
-  void drawSpinner(size_t field, int y, int x, int width, bool here, bool bad);
   // Opens the list of a CHOICE field over the form and takes the entry chosen.
   void dropDown(size_t field);
   void pick(size_t field, size_t option);

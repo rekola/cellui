@@ -87,7 +87,7 @@ FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::strin
     if (found != options.end()) chosen_[i] = static_cast<size_t>(found - options.begin());
   }
   field_spots_.resize(fields_.size());
-  wheels_.assign(fields_.size(), SpinnerWheel(SpinnerWheel::Form::WIDE));
+  spinners_.resize(fields_.size());
 }
 
 void FormModal::setSummary(std::function<std::string(const std::vector<std::string> &)> summary) {
@@ -108,7 +108,6 @@ std::string FormModal::text(size_t field) const {
 
 void FormModal::pick(size_t field, size_t option) {
   if (option >= fields_[field].options.size() || option == chosen_[field]) return;
-  if (fields_[field].kind == FieldKind::SPINNER) wheels_[field].turn(wheelItems(field), static_cast<int>(chosen_[field]), static_cast<int>(option));
   chosen_[field] = option;
   changed();
 }
@@ -140,6 +139,7 @@ void FormModal::setOptions(size_t field, std::vector<std::string> options) {
   if (field >= fields_.size() || !listed(field)) return;
   const std::string held = text(field);
   fields_[field].options = std::move(options);
+  if (spinners_[field]) spinners_[field]->setOptions(fields_[field].options);
   const auto & now = fields_[field].options;
   const auto found = std::find(now.begin(), now.end(), held);
   chosen_[field] = found == now.end() ? 0 : static_cast<size_t>(found - now.begin());
@@ -227,25 +227,6 @@ void FormModal::accept() {
   done(0);
 }
 
-// The option `offset` places from the one the wheel shows, round the ends.
-size_t FormModal::spinnerIndex(size_t field, int offset) const {
-  const int n = static_cast<int>(fields_[field].options.size());
-  if (n == 0) return 0;
-  return static_cast<size_t>((((static_cast<int>(chosen_[field]) + offset) % n) + n) % n);
-}
-
-SpinnerItems FormModal::wheelItems(size_t field) const {
-  SpinnerItems items;
-  const auto & options = fields_[field].options;
-  items.count = static_cast<int>(options.size());
-  items.text = [&options](int i) { return options[static_cast<size_t>(i)]; };
-  return items;
-}
-
-void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bool bad) {
-  wheels_[field].draw(*plane_, y, x, width, wheelItems(field), static_cast<int>(chosen_[field]), here, bad);
-}
-
 void FormModal::layout(Plane & screen, int rows, int cols) {
   int label_width = 0;
   for (const FormField & f : fields_) label_width = std::max(label_width, utf8::displayWidth(f.label));
@@ -296,7 +277,19 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
       continue;
     }
     if (fields_[static_cast<size_t>(i)].kind == FieldKind::SPINNER) {
-      drawSpinner(static_cast<size_t>(i), y, x, field_width, here, bad);
+      const auto k = static_cast<size_t>(i);
+      if (!spinners_[k]) {
+        spinners_[k] = std::make_unique<Spinner>(
+            *plane_, Spinner::Form::WIDE, "", fields_[k].options, [this, k] { return static_cast<int>(chosen_[k]); },
+            [this, k](int v) { pick(k, static_cast<size_t>(v)); }, bg, fg);
+        spinners_[k]->setAnimated(animated_);
+      }
+      Spinner & spinner = *spinners_[k];
+      spinner.resize(1, field_width);
+      spinner.placeIn(*plane_, y, x);
+      spinner.setFocused(here);
+      spinner.setWrong(bad);
+      spinner.render(styles, true);
       continue;
     }
     paint(bad ? wrong : strong, here ? styles.window_bg_color.blend(0.3f, styles.highlight_bg_color) : styles.window_bg_color);
@@ -434,10 +427,12 @@ void FormModal::mouseDown(const MouseDown & e) {
     if (fields_[focus_].kind == FieldKind::SPINNER) {
       const Spot & at = field_spots_[focus_];
       const int col = (e.col - left_) - at.col;
-      const SpinnerWheel::Where hit = wheels_[focus_].hitAt(wheelItems(focus_), at.width, col);
-      if (hit.hit == SpinnerWheel::Hit::PREVIOUS) step(focus_, -1);
-      else if (hit.hit == SpinnerWheel::Hit::NEXT) step(focus_, 1);
-      else if (hit.hit == SpinnerWheel::Hit::ITEM) pick(focus_, spinnerIndex(focus_, hit.offset));
+      if (spinners_[focus_]) {
+        const Spinner::Where hit = spinners_[focus_]->hitAt(col);
+        if (hit.hit == Spinner::Hit::PREVIOUS) step(focus_, -1);
+        else if (hit.hit == Spinner::Hit::NEXT) step(focus_, 1);
+        else if (hit.hit == Spinner::Hit::ITEM) spinners_[focus_]->turnTo(hit.offset);
+      }
     }
   } else if (target >= n) {
     pressed_ = target;

@@ -13,7 +13,7 @@
 namespace cellui {
 
 // A check box: a box, ☑ (U+2611) when on and ☐ (U+2610) when off, and a label after it, on one row. It owns no state
-// (get/set callbacks, like SpinBox), so it can show any flag. It takes the keyboard focus (focusable, so the
+// (get/set callbacks, like Spinner), so it can show any flag. It takes the keyboard focus (focusable, so the
 // dispatcher's focus order and a click reach it); focused it is drawn with the theme's highlight, and Space or
 // Enter toggles it. A press of the left button on it toggles it as well. A host that does not use the
 // dispatcher's focus (a panel that routes its own keys) sets the look with setFocused() and passes keys to
