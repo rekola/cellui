@@ -231,23 +231,50 @@ TEST(slot_moved_handle_keeps_the_slot_and_a_plane_that_cannot_show_one_closes_it
   CHECK(!refused.writer().wanted());
 }
 
-TEST(slot_publish_asks_for_a_frame_only_while_scopes_are_allowed_and_coalesces) {
+TEST(slot_publish_asks_for_a_frame_and_coalesces) {
   Screen s;
   PlatformEventLoop loop;
   int wanted = 0;
   FrameRequests requests(loop, [&] { wanted++; });
   ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
   ImageSlotWriter w = slot.writer();
-  CHECK(w.publish(solid(8, 16, 1)));  // not allowed: stored, no frame
+  CHECK(!w.publish(solid(8, 16, 1)));  // not allowed: refused, no frame
   loop.iterate(false);
   CHECK(wanted == 0);
-  slot.setAllowed(true);  // showing again is a frame
+  slot.setAllowed(true);
   loop.iterate(false);
-  CHECK(wanted == 1);
+  CHECK(wanted == 0);  // nothing to show yet: no frame for that
   for (int i = 0; i < 100; i++) CHECK(w.publish(solid(8, 16, static_cast<uint32_t>(i))));
   loop.iterate(false);
-  CHECK(wanted == 2);  // one wake for a hundred publishes
-  CHECK(requests.wakes() == 2);
+  CHECK(wanted == 1);  // one wake for a hundred publishes
+  CHECK(requests.wakes() == 1);
+}
+
+TEST(slot_disallowed_is_cleared_and_shows_nothing_until_the_next_publish) {
+  Screen s;
+  PlatformEventLoop loop;
+  int wanted = 0;
+  FrameRequests requests(loop, [&] { wanted++; });
+  ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+  loop.iterate(false);
+  wanted = 0;
+  slot.setAllowed(false);
+  loop.iterate(false);
+  CHECK(wanted == 1);  // a frame to blank it
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 2)));  // a writer that was late: refused, not kept
+  slot.setAllowed(true);
+  s.root.refresh();
+  CHECK(s.root.images().empty());  // not the stale reading
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 3)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1 && s.root.images()[0].image->pixels.front() == 3);
 }
 
 // The proof of the design: a thread publishes as fast as it can while the UI thread composes frames and the

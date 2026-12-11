@@ -26,7 +26,7 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
   const bool real = picture != nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (closed.load(std::memory_order_relaxed)) {
+    if (closed.load(std::memory_order_relaxed) || (picture && !allowed.load(std::memory_order_relaxed))) {
       dropped.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
@@ -35,6 +35,13 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
   }
   if (real) stored.fetch_add(1, std::memory_order_relaxed);
   return true;
+}
+
+void ImageSlotState::setAllowed(bool on) {
+  std::shared_ptr<const Image> old;
+  std::lock_guard<std::mutex> lock(mutex_);
+  allowed.store(on, std::memory_order_release);
+  if (!on) old = std::move(image_);
 }
 
 void ImageSlotState::close() {
@@ -76,7 +83,7 @@ bool ImageSlotWriter::publish(Picture picture) {
   image->hdr_peak = picture.hdr_peak;
   image->version = nextImageVersion();
   if (!state_->store(std::move(image))) return false;
-  if (state_->allowed.load(std::memory_order_acquire)) state_->frame.request();
+  state_->frame.request();
   return true;
 }
 
@@ -118,9 +125,10 @@ ImageSlotWriter ImageSlot::writer() {
 
 void ImageSlot::setAllowed(bool allowed) {
   if (!open()) return;
-  bool was = state_->allowed.exchange(allowed, std::memory_order_acq_rel);
-  // A scope that was blanked while it was not allowed shows again when it is.
-  if (allowed && !was) state_->frame.request();
+  bool was = state_->allowed.load(std::memory_order_acquire);
+  state_->setAllowed(allowed);
+  // What was shown is gone: a frame blanks it.
+  if (was && !allowed) state_->frame.request();
 }
 
 void ImageSlot::setRect(int row, int col, int rows, int cols) {

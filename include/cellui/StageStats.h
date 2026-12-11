@@ -25,6 +25,7 @@ enum class Stage {
   SIXEL_PALETTE,   // the colours of a Sixel picture: its exact colours or the median cut
   SIXEL_MAP,       // each pixel to a register, with the dither
   SIXEL_ENCODE,    // a Sixel picture's bytes (holds the map)
+  WRITER_RENDER,   // a picture drawn on a writer thread (ImageSlot.h): another thread's CPU, never part of the UI frame's
   COUNT
 };
 
@@ -40,6 +41,7 @@ constexpr const char * stageName(Stage s) {
     case Stage::SIXEL_PALETTE: return "sixel_palette";
     case Stage::SIXEL_MAP: return "sixel_map";
     case Stage::SIXEL_ENCODE: return "sixel_encode";
+    case Stage::WRITER_RENDER: return "writer_render";
     case Stage::COUNT: break;
   }
   return "";
@@ -59,6 +61,10 @@ class StageStats {
     for (size_t i = 0; i < kStageCount; i++) out[i] = total(static_cast<Stage>(i)).load(std::memory_order_relaxed);
     return out;
   }
+  // The calling thread draws pictures for a slot of its own (a writer, ImageSlot.h), not for the UI's frame:
+  // what the painters count as PICTURE_RENDER goes to WRITER_RENDER, so the UI thread's figures stay its own.
+  static void markWriterThread(bool writer = true) { writerFlag() = writer; }
+  static bool onWriterThread() { return writerFlag(); }
   // CPU time of this thread so far.
   static int64_t cpuNs() {
 #ifdef _WIN32
@@ -71,6 +77,10 @@ class StageStats {
   }
 
  private:
+  static bool & writerFlag() {
+    static thread_local bool writer = false;
+    return writer;
+  }
   static std::atomic<bool> & on() {
     static std::atomic<bool> value{false};
     return value;
@@ -84,7 +94,7 @@ class StageStats {
 // Counts the CPU time of its scope towards a stage.
 class StageTimer {
  public:
-  explicit StageTimer(Stage stage) : stage_(stage), start_(StageStats::enabled() ? StageStats::cpuNs() : -1) { }
+  explicit StageTimer(Stage stage) : stage_(stage == Stage::PICTURE_RENDER && StageStats::onWriterThread() ? Stage::WRITER_RENDER : stage), start_(StageStats::enabled() ? StageStats::cpuNs() : -1) { }
   ~StageTimer() {
     if (start_ >= 0) StageStats::add(stage_, StageStats::cpuNs() - start_);
   }

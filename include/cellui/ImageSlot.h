@@ -35,8 +35,11 @@ struct ImageSlotState {
 
   // The compositor, once a frame: the latest picture, or none. UI thread.
   std::shared_ptr<const Image> load();
-  // The writer: swaps `picture` in. False when closed (nothing happens).
+  // The writer: swaps `picture` in. False when closed or not allowed (nothing happens).
   bool store(std::shared_ptr<const Image> picture);
+  // The UI thread: scopes may be drawn or not. Not allowed drops the picture, so allowing again shows nothing until
+  // the next publish.
+  void setAllowed(bool on);
   // The UI thread: the writer sees it closed from now on, and the picture is dropped.
   void close();
   void setGeometry(const SlotGeometry & g);
@@ -44,7 +47,7 @@ struct ImageSlotState {
 
   const FrameRequester frame;  // immutable
   std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
-  std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now
+  std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now (set under `mutex`)
   std::atomic<bool> has_pixels{ false };  // geometry is not empty
   std::atomic<bool> writer_taken{ false };
   std::atomic<uint64_t> stored{ 0 };  // pictures swapped in
@@ -75,8 +78,8 @@ class ImageSlotWriter {
   // The size and scale to draw at (as the UI thread last set them; see SlotGeometry).
   SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
 
-  // Shows `picture`, complete, in place of the last one; asks for a frame (coalesced, answered at the pacer's rate)
-  // when scopes are allowed. False when the slot is closed: nothing was done. The version is the process's atomic
+  // Shows `picture`, complete, in place of the last one, and asks for a frame (coalesced, answered at the pacer's
+  // rate). False when the slot is closed or scopes are not allowed: nothing was done. The version is the process's atomic
   // counter's.
   bool publish(Picture picture);
 
@@ -110,6 +113,8 @@ class ImageSlot {
   // The writer's end; one writer per slot, so a second call gives an inert one.
   ImageSlotWriter writer();
   // Whether scopes may be drawn now (the same conditions the UI uses for its own scopes); a writer's wanted().
+  // Disallowing clears the slot, and a publish that comes after it is refused, so allowing again shows nothing
+  // until the next publish and never a stale reading.
   void setAllowed(bool allowed);
   bool allowed() const { return state_ && state_->allowed.load(std::memory_order_acquire); }
   // Moves and resizes the rectangle, and tells the writers of the new pixel size from now on.
