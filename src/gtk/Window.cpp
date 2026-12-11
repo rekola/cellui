@@ -95,6 +95,8 @@ int keyFor(guint keyval, unsigned & mods) {
   }
   // A dead key makes no character of its own: the input method joins it to the next key.
   if (keyval >= GDK_KEY_dead_grave && keyval <= GDK_KEY_dead_greek) return 0;
+  // Caps Lock is a key of its own (an application may bind it); the other locks and modifiers are not.
+  if (keyval == GDK_KEY_Caps_Lock) return Key::CapsLock;
   // Modifiers, locks and the other keys that make no character.
   if (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) return 0;
   if (keyval == GDK_KEY_ISO_Level3_Shift || keyval == GDK_KEY_ISO_Level5_Shift || keyval == GDK_KEY_Mode_switch) return 0;
@@ -2201,6 +2203,10 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     const std::string text = selectedText();
     if (!text.empty()) gdk_clipboard_set_text(gtk_widget_get_clipboard(view), text.c_str());
     return true;
+  }
+  // A latched Caps Lock must not change which key a letter is: only Shift does.
+  if ((state & GDK_LOCK_MASK) && keyval != GDK_KEY_Caps_Lock && gdk_keyval_is_upper(keyval) != gdk_keyval_is_lower(keyval)) {
+    keyval = (state & GDK_SHIFT_MASK) ? gdk_keyval_to_upper(keyval) : gdk_keyval_to_lower(keyval);
   }
   int key = keyFor(keyval, mods);
   if (key == 0) return false;
