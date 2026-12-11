@@ -87,7 +87,7 @@ if(NOT TARGET canvas)
   include(FetchContent)
   FetchContent_Declare(canvas
     GIT_REPOSITORY https://github.com/rekola/canvas
-    GIT_TAG cc94a5483d99fe0f52cfb7b71597c9d149ccc487
+    GIT_TAG 8d747cee3b53af2716cc6ecd233bed06f4ce5aea
     # No CMakeLists there: MakeAvailable only downloads, and the
     # add_subdirectory below applies our flags.
     SOURCE_SUBDIR cellui_no_add_subdirectory)
