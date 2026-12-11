@@ -25,6 +25,7 @@
 namespace cellui {
 
 class Widget;
+struct ImageSlotState;
 
 // A rectangle of character cells that a widget draws into: its own position
 // and size under a parent plane, one current style (colours and attributes)
@@ -132,6 +133,19 @@ class Plane {
   virtual void drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0) {
     drawImageAt(0, 0, pixels, width, height, id);
   }
+  // Shows what another thread publishes to `slot` (ImageSlot.h) in the rectangle of this plane's cells from
+  // (row, col), `rows` x `cols` of them: the latest picture at its own size from the rectangle's corner, cut off at
+  // its edges. Says whether the plane can; a plane that draws nothing (the default) cannot, and the slot is closed.
+  // Use ImageSlot, which calls these.
+  virtual bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
+    (void)slot;
+    (void)row;
+    (void)col;
+    (void)rows;
+    (void)cols;
+    return false;
+  }
+  virtual void detachImageSlot(const ImageSlotState * slot) { (void)slot; }
   // Whether drawHdrImage() shows anything (DisplayInfo::hdr_pictures); a widget asks first and draws
   // with drawImage() when it is false.
   virtual bool hdrPictures() const { return false; }

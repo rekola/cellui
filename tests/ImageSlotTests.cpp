@@ -1,0 +1,317 @@
+#include "TestFramework.h"
+
+#include <cellui/BufferPlane.h>
+#include <cellui/ImageSlot.h>
+#include <cellui/PlatformEventLoop.h>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+using namespace cellui;
+
+namespace {
+
+constexpr int kCellH = 16, kCellW = 8;
+
+// A picture of one colour: `value` in every pixel, so a torn one would show two.
+Picture solid(int width, int height, uint32_t value) {
+  Picture p;
+  p.width = width;
+  p.height = height;
+  p.pixels.assign(static_cast<size_t>(width) * static_cast<size_t>(height), value);
+  return p;
+}
+
+struct Screen {
+  StyleProvider styles;
+  CellBuffer cells{ 12, 30 };
+  BufferPlane root{ cells, styles };
+  Screen() { root.setCellPixelSize(kCellH, kCellW); }
+  size_t imageCells() const {
+    size_t n = 0;
+    for (int r = 0; r < cells.rows(); r++) {
+      for (int c = 0; c < cells.cols(); c++) if (cells.at(r, c).image > 0) n++;
+    }
+    return n;
+  }
+};
+
+}  // namespace
+
+TEST(slot_geometry_is_the_rectangle_in_pixels_at_the_displays_scale) {
+  Screen s;
+  s.root.setDisplayScale(2.0);
+  s.root.setHdrPictures(true);
+  ImageSlot slot(s.root, 1, 2, 3, 5);
+  SlotGeometry g = slot.geometry();
+  CHECK(g.width == 5 * kCellW && g.height == 3 * kCellH);
+  CHECK(g.scale == 2.0 && g.hdr);
+  slot.setRect(1, 2, 2, 4);
+  CHECK(slot.geometry().width == 4 * kCellW && slot.geometry().height == 2 * kCellH);
+}
+
+TEST(slot_is_worth_drawing_only_when_open_allowed_and_there_are_pixels) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  CHECK(w.open());
+  CHECK(!w.wanted());  // the UI has not said scopes are allowed
+  slot.setAllowed(true);
+  CHECK(w.wanted());
+  slot.setAllowed(false);
+  CHECK(!w.wanted());
+  slot.setAllowed(true);
+  slot.close();
+  CHECK(!w.open() && !w.wanted());
+
+  // A display with no pictures: no cell size, so there is nothing to draw however it is allowed.
+  Screen none;
+  none.root.setCellPixelSize(0, 0);
+  ImageSlot flat(none.root, 0, 0, 2, 4);
+  ImageSlotWriter fw = flat.writer();
+  flat.setAllowed(true);
+  CHECK(fw.open() && !fw.wanted() && fw.geometry().empty());
+}
+
+TEST(slot_has_one_writer_and_a_default_writer_is_inert) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter first = slot.writer();
+  ImageSlotWriter second = slot.writer();
+  CHECK(first.open());
+  CHECK(!second.open());
+  ImageSlotWriter inert;
+  CHECK(!inert.open() && !inert.wanted() && inert.geometry().empty());
+  CHECK(!inert.publish(solid(8, 16, 1)));
+  ImageSlot none;
+  CHECK(!none.open());
+  none.setAllowed(true);
+  none.clear();
+}
+
+TEST(slot_picture_is_placed_as_an_ordinary_image_and_the_latest_wins) {
+  Screen s;
+  auto child = s.root.createChild();
+  child->resize(6, 12);
+  child->move(2, 3);
+  ImageSlot slot(*child, 1, 2, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+
+  s.root.refresh();
+  CHECK(s.root.images().empty());  // nothing published yet
+
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 7)));
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 9)));  // only the latest is composed
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+  const ImagePlacement & placed = s.root.images()[0];
+  CHECK(placed.row == 2 + 1 && placed.col == 3 + 2);
+  CHECK(placed.image->pixels.front() == 9);
+  CHECK(placed.image->version > 0);
+  CHECK(s.imageCells() == 8);
+  uint64_t first_version = placed.image->version, first_key = placed.key;
+
+  // The same picture again with no new publish keeps its version and key: it is not sent again.
+  s.root.refresh();
+  CHECK(s.root.images()[0].image->version == first_version && s.root.images()[0].key == first_key);
+
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 11)));
+  s.root.refresh();
+  CHECK(s.root.images()[0].image->version > first_version);
+  CHECK(s.root.images()[0].key == first_key);
+  CHECK(slot.published() == 3);
+}
+
+TEST(slot_picture_is_cut_off_at_its_rectangle_and_a_smaller_one_leaves_the_rest) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 3);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  // Twice as large as the rectangle, from its corner: only its 2 x 3 cells are marked.
+  CHECK(w.publish(solid(6 * kCellW, 4 * kCellH, 5)));
+  s.root.refresh();
+  CHECK(s.imageCells() == 6);
+  // One cell, centred nowhere: from the corner, and the other five cells are the plane's.
+  CHECK(w.publish(solid(kCellW, kCellH, 6)));
+  s.root.refresh();
+  CHECK(s.imageCells() == 1);
+  CHECK(s.cells.at(0, 0).image > 0 && s.cells.at(0, 1).image == 0);
+}
+
+TEST(slot_shows_nothing_when_cleared_or_when_its_plane_is_hidden) {
+  Screen s;
+  auto child = s.root.createChild();
+  child->resize(4, 8);
+  ImageSlot slot(*child, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 5)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+  child->setVisible(false);
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+  child->setVisible(true);
+  slot.clear();
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+  CHECK(w.open());
+}
+
+TEST(slot_is_closed_when_its_plane_is_destroyed_and_the_handle_may_outlive_it) {
+  Screen s;
+  auto child = s.root.createChild();
+  child->resize(4, 8);
+  ImageSlot slot(*child, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  CHECK(w.publish(solid(8, 16, 1)));
+  child.reset();
+  CHECK(!w.open() && !w.wanted());
+  CHECK(!w.publish(solid(8, 16, 2)));  // does nothing
+  CHECK(!slot.open());
+  slot.setAllowed(false);  // the plane is gone: none of these may touch it
+  slot.setRect(0, 0, 1, 1);
+  slot.clear();
+  slot.close();
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+}
+
+TEST(slot_is_closed_and_detached_when_its_handle_is_destroyed) {
+  Screen s;
+  ImageSlotWriter w;
+  {
+    ImageSlot slot(s.root, 0, 0, 2, 4);
+    slot.setAllowed(true);
+    w = slot.writer();
+    CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 3)));
+    s.root.refresh();
+    CHECK(s.root.images().size() == 1);
+  }
+  CHECK(!w.open());
+  CHECK(!w.publish(solid(8, 16, 4)));
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+}
+
+TEST(slot_moved_handle_keeps_the_slot_and_a_plane_that_cannot_show_one_closes_it) {
+  Screen s;
+  ImageSlot a(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = a.writer();
+  ImageSlot b(std::move(a));
+  CHECK(!a.open() && b.open() && w.open());
+  b = ImageSlot();
+  CHECK(!w.open());
+
+  struct Bare : Plane {
+    Bare(const StyleProvider & styles) : Plane(nullptr, styles) { }
+    void setFgColor(const Color &) override { }
+    void setBgColor(const Color &) override { }
+    void setUnderline(bool) override { }
+    void erase() override { }
+    void putstr(int, int, const std::string &, const TextFace &) override { }
+    std::unique_ptr<Plane> createChild() override { return nullptr; }
+    void drawBorder() override { }
+    bool offerKey(const KeyDown &) override { return false; }
+    void showReader(const std::string &, int, int, int, int, const std::string &, std::optional<Color>) override { }
+    std::string closeReader() override { return {}; }
+    bool readerActive() const override { return false; }
+    std::string getReaderContents() const override { return {}; }
+    void setReaderContents(const std::string &) override { }
+    void showReaderIndicator(int, const std::string &) override { }
+    void hideReaderIndicator() override { }
+    void refresh() override { }
+  };
+  Bare bare(s.styles);
+  ImageSlot refused(bare, 0, 0, 1, 1);
+  CHECK(!refused.open());
+  CHECK(!refused.writer().wanted());
+}
+
+TEST(slot_publish_asks_for_a_frame_only_while_scopes_are_allowed_and_coalesces) {
+  Screen s;
+  PlatformEventLoop loop;
+  int wanted = 0;
+  FrameRequests requests(loop, [&] { wanted++; });
+  ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
+  ImageSlotWriter w = slot.writer();
+  CHECK(w.publish(solid(8, 16, 1)));  // not allowed: stored, no frame
+  loop.iterate(false);
+  CHECK(wanted == 0);
+  slot.setAllowed(true);  // showing again is a frame
+  loop.iterate(false);
+  CHECK(wanted == 1);
+  for (int i = 0; i < 100; i++) CHECK(w.publish(solid(8, 16, static_cast<uint32_t>(i))));
+  loop.iterate(false);
+  CHECK(wanted == 2);  // one wake for a hundred publishes
+  CHECK(requests.wakes() == 2);
+}
+
+// The proof of the design: a thread publishes as fast as it can while the UI thread composes frames and the
+// plane is destroyed in the middle. Meant to be run under ThreadSanitizer (cmake -DCELLUI_ENABLE_TSAN=ON); it
+// also checks what a data race would break: every picture the compositor sees is whole (one colour in all its
+// pixels), versions never go back, and the writer stops by itself when the slot closes.
+TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_the_middle) {
+  Screen s;
+  PlatformEventLoop loop;
+  std::atomic<int> frames_wanted{ 0 };
+  FrameRequests requests(loop, [&] { frames_wanted.fetch_add(1); });
+  auto child = s.root.createChild();
+  child->resize(6, 12);
+  child->move(1, 1);
+  ImageSlot slot(*child, 0, 0, 4, 8, requests.requester());
+  slot.setAllowed(true);
+
+  std::atomic<uint64_t> published{ 0 }, refused{ 0 };
+  std::atomic<bool> writer_stopped{ false };
+  std::thread writer([w = slot.writer(), &published, &refused, &writer_stopped]() mutable {
+    const int width = 8 * kCellW, height = 4 * kCellH;
+    uint32_t n = 0;
+    // Stops by itself, with nothing to join it from the UI thread's teardown.
+    while (w.open()) {
+      if (!w.wanted()) continue;
+      (w.publish(solid(width, height, ++n)) ? published : refused).fetch_add(1);
+    }
+    // And a publish after the close does nothing.
+    if (w.publish(solid(width, height, 0))) published.fetch_add(1);
+    writer_stopped = true;
+  });
+
+  uint64_t last_version = 0, seen = 0, torn = 0, backwards = 0;
+  auto compose = [&] {
+    s.root.refresh();
+    loop.iterate(false);
+    for (const ImagePlacement & p : s.root.images()) {
+      seen++;
+      if (p.image->version < last_version) backwards++;
+      last_version = p.image->version;
+      uint32_t first = p.image->pixels.front();
+      for (uint32_t px : p.image->pixels) {
+        if (px != first) {
+          torn++;
+          break;
+        }
+      }
+    }
+  };
+  while (published.load() < 50) compose();
+  for (int i = 0; i < 300; i++) compose();
+  child.reset();  // the plane goes in the middle; the handle outlives it
+  CHECK(!slot.open());
+  for (int i = 0; i < 20; i++) compose();
+  CHECK(s.root.images().empty());
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!writer_stopped && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+  writer.join();
+
+  CHECK(writer_stopped);
+  CHECK(seen > 0);
+  CHECK(torn == 0);
+  CHECK(backwards == 0);
+  CHECK(published.load() >= 50);
+  CHECK(frames_wanted.load() > 0);
+  CHECK(requests.wakes() < published.load());  // coalesced
+}

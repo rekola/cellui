@@ -236,7 +236,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
       keymap_override_(options.keymap),
       app_name_(options.title),
-      app_version_(options.version) {
+      app_version_(options.version),
+      frame_requests_(backend_->eventLoop(), [this] { backend_->requestFrame(); }) {
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);

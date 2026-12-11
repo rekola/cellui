@@ -20,6 +20,7 @@ class FrameGate {
   explicit FrameGate(std::chrono::microseconds min_interval = {}) : min_interval_(min_interval) { }
 
   void request() { dirty_ = true; }
+  void setMinInterval(std::chrono::microseconds interval) { min_interval_ = interval; }
   void setHandler(Handler handler) { handler_ = std::move(handler); }
   bool dirty() const { return dirty_; }
 

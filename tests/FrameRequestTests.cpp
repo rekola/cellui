@@ -1,0 +1,90 @@
+#include "TestFramework.h"
+
+#include <cellui/Application.h>
+#include <cellui/TestBackend.h>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+using namespace cellui;
+using namespace std::chrono;
+
+namespace {
+
+struct Fixture {
+  test::TestBackend * backend;
+  std::unique_ptr<Application> app;
+  Fixture() {
+    auto owned = std::make_unique<test::TestBackend>(6, 30);
+    backend = owned.get();
+    app = Application::adopt(std::move(owned));
+  }
+  // Runs the application's own loop for `ms`: a turn at least every 2 ms, as a program with a timer would.
+  void runFor(int ms) {
+    auto end = steady_clock::now() + milliseconds(ms);
+    app->setBeforeTurn([] { return 2; });
+    app->setAfterTurn([&](bool) {
+      if (steady_clock::now() >= end) app->quit();
+    });
+    app->run();
+  }
+};
+
+}  // namespace
+
+TEST(frame_request_from_another_thread_asks_the_backend_for_a_frame) {
+  Fixture f;
+  size_t before = f.backend->frameCount();
+  FrameRequester requester = f.app->frameRequester();
+  CHECK(static_cast<bool>(requester));
+  f.app->setBeforeTurn([] { return 1000; });
+  f.app->setAfterTurn([&](bool) {
+    if (f.backend->frameCount() > before + 1) f.app->quit();
+  });
+  // run() asks for a first frame itself; the thread's request is the second.
+  std::thread t([&] {
+    std::this_thread::sleep_for(milliseconds(20));
+    requester.request();
+  });
+  f.app->run();
+  t.join();
+  CHECK(f.backend->frameCount() > before + 1);
+  CHECK(f.app->frameRequests().wakes() == 1);
+}
+
+TEST(frame_requests_coalesce_and_frames_stay_at_the_pacers_rate) {
+  Fixture f;
+  f.backend->setMinFrameInterval(milliseconds(20));
+  FrameRequester requester = f.app->frameRequester();
+  std::atomic<bool> stop{ false };
+  std::thread t([&] {
+    while (!stop.load(std::memory_order_relaxed)) requester.request();
+  });
+  size_t before = f.backend->frameCount();
+  f.runFor(400);
+  stop = true;
+  t.join();
+  size_t frames = f.backend->frameCount() - before;
+  uint64_t requests = f.app->frameRequests().requests(), wakes = f.app->frameRequests().wakes();
+  // A thread asking as fast as it can: far more requests than wakes, and at most one frame per 20 ms
+  // however many were asked for (400 ms / 20 ms, and the first, and the loop's own).
+  CHECK(requests > 1000);
+  CHECK(wakes < requests / 4);
+  CHECK(frames >= 5);
+  CHECK(frames <= 22);
+}
+
+TEST(frame_requester_outlives_the_application_and_does_nothing) {
+  FrameRequester requester;
+  {
+    Fixture f;
+    requester = f.app->frameRequester();
+    requester.request();
+  }
+  requester.request();  // the loop is gone
+  FrameRequester none;
+  none.request();       // a default one is inert
+  CHECK(!none);
+  CHECK(static_cast<bool>(requester));
+}

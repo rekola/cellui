@@ -1,0 +1,134 @@
+#pragma once
+
+#include <cellui/FrameRequest.h>
+#include <cellui/Image.h>
+#include <cellui/Picture.h>
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+
+namespace cellui {
+
+class Plane;
+
+// What a writer should draw: the size of the slot's rectangle in pixels, the display scale to draw text and line
+// widths at, and whether the display takes float pictures (Picture::hdr). Set by the UI thread.
+struct SlotGeometry {
+  int width = 0, height = 0;
+  double scale = 1.0;
+  bool hdr = false;
+  bool empty() const { return width <= 0 || height <= 0; }
+};
+
+// The record the UI-side handle (ImageSlot), the writer's end (ImageSlotWriter) and the plane's compositor share.
+// It is held by shared_ptr from all three, so it outlives the plane it is attached to.
+//
+// The latest picture and the geometry are under one mutex, held only for a pointer swap or a struct copy: neither
+// the writer nor the UI thread ever waits for anything but the other's few instructions. (A mutex rather than
+// std::atomic<std::shared_ptr>: that is not in every standard library cellui builds with, libstdc++'s is a lock
+// in disguise that ThreadSanitizer cannot see through, and the picture's last reference is dropped outside the
+// lock either way.)
+struct ImageSlotState {
+  explicit ImageSlotState(FrameRequester requester) : frame(std::move(requester)) { }
+
+  // The compositor, once a frame: the latest picture, or none. UI thread.
+  std::shared_ptr<const Image> load();
+  // The writer: swaps `picture` in. False when closed (nothing happens).
+  bool store(std::shared_ptr<const Image> picture);
+  // The UI thread: the writer sees it closed from now on, and the picture is dropped.
+  void close();
+  void setGeometry(const SlotGeometry & g);
+  SlotGeometry geometryNow();
+
+  const FrameRequester frame;  // immutable
+  std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
+  std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now
+  std::atomic<bool> has_pixels{ false };  // geometry is not empty
+  std::atomic<bool> writer_taken{ false };
+  std::atomic<uint64_t> stored{ 0 };  // pictures swapped in
+  std::atomic<uint64_t> dropped{ 0 };  // publishes that found it closed
+  std::atomic<uint64_t> loads{ 0 };  // pictures the compositor took
+
+ private:
+  std::mutex mutex_;
+  std::shared_ptr<const Image> image_;
+  SlotGeometry geometry_;
+};
+
+
+// The writer's end of a slot, for one other thread (move it there; it cannot be copied). It never touches the plane
+// tree, never keeps a plane alive, and never waits for a frame or for the UI thread. A default one is inert: it is
+// never open, never worth drawing and publishes nothing, which is what a program that shows nothing (headless)
+// hands its drawing thread.
+class ImageSlotWriter {
+ public:
+  ImageSlotWriter() = default;
+  ImageSlotWriter(ImageSlotWriter &&) noexcept = default;
+  ImageSlotWriter & operator=(ImageSlotWriter &&) noexcept = default;
+
+  // The slot has not been closed (the plane or the handle is not gone). A thread that sees false should stop.
+  bool open() const { return state_ && !state_->closed.load(std::memory_order_acquire); }
+  // Whether drawing is worthwhile: open, and the UI thread says scopes are allowed and there are pixels to draw.
+  bool wanted() const { return open() && state_->allowed.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
+  // The size and scale to draw at (as the UI thread last set them; see SlotGeometry).
+  SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
+
+  // Shows `picture`, complete, in place of the last one; asks for a frame (coalesced, answered at the pacer's rate)
+  // when scopes are allowed. False when the slot is closed: nothing was done. The version is the process's atomic
+  // counter's.
+  bool publish(Picture picture);
+
+ private:
+  friend class ImageSlot;
+  explicit ImageSlotWriter(std::shared_ptr<ImageSlotState> state) : state_(std::move(state)) { }
+  std::shared_ptr<ImageSlotState> state_;
+};
+
+// The UI thread's handle on a rectangle of a plane that another thread draws: not a widget, not a plane, owns no
+// events. Destroying it (or the plane) closes the slot. UI thread only, except for what the writer end does.
+//
+// The compositor loads the latest picture once per frame and places it as an ordinary image: at its own pixel
+// size from the rectangle's top-left cell, cut off at the rectangle's edges (a picture smaller than the
+// rectangle leaves the rest of it as the plane's cells are). So a slot works wherever a placed image does.
+class ImageSlot {
+ public:
+  ImageSlot() = default;
+  // Attaches a slot to cells (row, col) .. +rows, +cols of `plane`. Its geometry is read from the plane now (cells
+  // times the cell's size in pixels). `frame` is what the writer's publishes ask for a frame with
+  // (Application::frameRequester()); the default asks for none. Nothing is worth drawing until setAllowed(true).
+  ImageSlot(Plane & plane, int row, int col, int rows, int cols, FrameRequester frame = {});
+  ~ImageSlot() { close(); }
+  ImageSlot(const ImageSlot &) = delete;
+  ImageSlot & operator=(const ImageSlot &) = delete;
+  ImageSlot(ImageSlot && other) noexcept : plane_(other.plane_), state_(std::move(other.state_)) { other.plane_ = nullptr; }
+  ImageSlot & operator=(ImageSlot && other) noexcept;
+
+  // Attached and not closed (a plane that cannot show it closes it at once).
+  bool open() const { return state_ && !state_->closed.load(std::memory_order_acquire); }
+  // The writer's end; one writer per slot, so a second call gives an inert one.
+  ImageSlotWriter writer();
+  // Whether scopes may be drawn now (the same conditions the UI uses for its own scopes); a writer's wanted().
+  void setAllowed(bool allowed);
+  bool allowed() const { return state_ && state_->allowed.load(std::memory_order_acquire); }
+  // Moves and resizes the rectangle, and tells the writers of the new pixel size from now on.
+  void setRect(int row, int col, int rows, int cols);
+  // Shows nothing until the next publish.
+  void clear();
+  // The slot is closed and detached. Also what the destructor does.
+  void close();
+  SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
+
+  // For tests: pictures published, publishes that found it closed, pictures the compositor took.
+  uint64_t published() const { return state_ ? state_->stored.load() : 0; }
+  uint64_t loads() const { return state_ ? state_->loads.load() : 0; }
+
+ private:
+  SlotGeometry geometryFor(int rows, int cols) const;
+
+  Plane * plane_ = nullptr;
+  std::shared_ptr<ImageSlotState> state_;
+};
+
+}  // namespace cellui
