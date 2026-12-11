@@ -86,10 +86,9 @@ class TableModel {
   // The cell's colour: the text's, or a trace's line. Unset is the theme's.
   virtual std::optional<Color> color(int /*row*/, int /*column*/) const { return std::nullopt; }
   // The cell's value, which it sorts by: a model with numbers gives them
-  // here, so a sort never reads them back from rounded text. The default
-  // reads the text as a number when it is one (a sign and a trailing % are
-  // allowed); unset for text.
-  virtual std::optional<double> number(int row, int column) const;
+  // here, so a sort never reads them back from rounded text. Unset (the
+  // default) is text, which never has a number read from it.
+  virtual std::optional<double> number(int /*row*/, int /*column*/) const { return std::nullopt; }
   // Negative if row `a` sorts before row `b` by `column`, positive if after,
   // 0 if neither: by number() when both have one, else by text, letters of
   // either case alike. A trace column sorts as equal.

@@ -1,6 +1,5 @@
 #include <cellui/Table.h>
 
-#include <cellui/NumberParse.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
 
@@ -17,17 +16,6 @@ constexpr int kGap = 1;          // cells between columns
 constexpr int kMinFlexWidth = 4;
 constexpr int kWheelStep = 1;    // rows per isolated wheel notch, more in a quick spin
 
-bool asNumber(const std::string & text, double & out) {
-  std::string s = text;
-  while (!s.empty() && (s.back() == '%' || s.back() == ' ')) s.pop_back();
-  size_t start = 0;
-  while (start < s.size() && s[start] == ' ') start++;
-  if (start < s.size() && s[start] == '+') start++;
-  if (start >= s.size()) return false;
-  auto result = parseFloat(s.data() + start, s.data() + s.size(), out);
-  return result.ec == std::errc() && result.ptr == s.data() + s.size();
-}
-
 std::string lower(std::string s) {
   for (char & c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
@@ -42,12 +30,6 @@ TextAlign textAlign(Align align) {
 }
 
 }  // namespace
-
-std::optional<double> TableModel::number(int row, int column) const {
-  double value = 0;
-  if (asNumber(text(row, column), value)) return value;
-  return std::nullopt;
-}
 
 int TableModel::compare(int a, int b, int column) const {
   std::optional<double> na = number(a, column), nb = number(b, column);

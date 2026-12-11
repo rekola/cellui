@@ -13,12 +13,24 @@
 #include <cellui/StyleProvider.h>
 #include <cellui/term/TerminalSession.h>
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+
+namespace {
+
+// A decimal number from a command-line argument; 0 when it is none (never the locale).
+double number(const char * text) {
+  double v = 0;
+  std::from_chars(text, text + std::strlen(text), v);
+  return v;
+}
+
+}  // namespace
 
 using namespace cellui;
 using namespace cellui::term;
@@ -43,12 +55,12 @@ int main(int argc, char ** argv) {
   for (int i = 1; i + 1 < argc; i += 2) {
     std::string a = argv[i];
     if (a == "--mode") mode = argv[i + 1];
-    else if (a == "--seconds") seconds = std::atof(argv[i + 1]);
+    else if (a == "--seconds") seconds = number(argv[i + 1]);
     else if (a == "--out") out_path = argv[i + 1];
     else if (a == "--images") images = std::atoi(argv[i + 1]);
     else if (a == "--min-interval-ms") min_interval_ms = std::atoi(argv[i + 1]);
     else if (a == "--pin") pin = argv[i + 1];
-    else if (a == "--burst-seconds") burst_seconds = std::atof(argv[i + 1]);
+    else if (a == "--burst-seconds") burst_seconds = number(argv[i + 1]);
     else if (a == "--small-bytes") small_bytes = std::atoi(argv[i + 1]);
     else if (a == "--img") std::sscanf(argv[i + 1], "%dx%d", &img_w, &img_h);
   }

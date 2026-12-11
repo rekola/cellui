@@ -3,9 +3,9 @@
 #include <cellui/PopupMenu.h>
 #include <cellui/DialogPanel.h>
 #include <cellui/Input.h>
-#include <cellui/NumberParse.h>
 #include <cellui/Utf8.h>
 
+#include <charconv>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -58,7 +58,7 @@ std::optional<double> parseFormNumber(const std::string & text) {
   if (s[0] == '+') start = 1;  // from_chars takes a minus but not a plus
   if (start >= s.size()) return std::nullopt;
   double v = 0;
-  const auto result = parseFloat(s.data() + start, s.data() + s.size(), v);
+  const auto result = std::from_chars(s.data() + start, s.data() + s.size(), v);
   if (result.ec != std::errc() || result.ptr != s.data() + s.size() || !std::isfinite(v)) return std::nullopt;
   return v;
 }

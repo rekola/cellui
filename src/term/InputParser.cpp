@@ -1,8 +1,8 @@
 #include <cellui/term/InputParser.h>
 
-#include <cellui/NumberParse.h>
 #include <cellui/Utf8.h>
 
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 
@@ -82,7 +82,7 @@ int colorComponent(const std::string & hex) {
 // A decimal number rounded to a whole one, 0 when it is none.
 int roundedNumber(const std::string & s) {
   double v = 0;
-  if (parseFloat(s.c_str(), s.c_str() + s.size(), v).ec != std::errc()) return 0;
+  if (std::from_chars(s.c_str(), s.c_str() + s.size(), v).ec != std::errc()) return 0;
   return static_cast<int>(std::lround(v));
 }
 

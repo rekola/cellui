@@ -4,6 +4,8 @@
 #include <cellui/Table.h>
 #include <cellui/TagBar.h>
 
+#include <charconv>
+
 using namespace cellui;
 
 namespace {
@@ -17,6 +19,12 @@ struct Quotes : TableModel {
   int rowCount() const override { return static_cast<int>(rows.size()); }
   std::string text(int r, int c) const override { return c == 0 ? rows[static_cast<size_t>(r)].name : rows[static_cast<size_t>(r)].price; }
   std::span<const float> trace(int r, int) const override { return rows[static_cast<size_t>(r)].history; }
+  std::optional<double> number(int r, int c) const override {
+    if (c != 1) return std::nullopt;
+    const std::string & price = rows[static_cast<size_t>(r)].price;
+    double v = 0;
+    return std::from_chars(price.data(), price.data() + price.size(), v).ec == std::errc() ? std::optional<double>(v) : std::nullopt;
+  }
   double span = 1.0;
   double traceSpan(int, int) const override { return span; }
 };
@@ -191,7 +199,7 @@ TEST(table_sorts_by_the_models_numbers_not_its_rounded_text) {
   f.table.setModel(std::make_shared<Rounded>());
   f.table.sortBy(0, SortOrder::ASCENDING);
   CHECK(f.table.rowAt(0) == 1 && f.table.rowAt(1) == 0 && f.table.rowAt(2) == 2);  // 9.4, 9.6, 10.2 although two read "10"
-  // The default reads a number from the text: "15.50" after "9.00", not before it.
+  // A model with numbers sorts by them: "15.50" after "9.00", not before it. Without them text sorts as text.
   f.table.setColumns({{"Name", 10, Align::LEFT, true, false}, {"Price", 8, Align::RIGHT, true, false}});
   f.table.setModel(f.model);
   f.table.sortBy(1, SortOrder::ASCENDING);
@@ -853,4 +861,13 @@ TEST(a_hidden_table_shows_no_rows_and_takes_no_pointer_hits_and_a_shown_one_has_
   CHECK(f.text().find("Nokia") == std::string::npos);
   f.table.setVisible(true);
   CHECK(f.text().find("Nokia") != std::string::npos);
+}
+
+TEST(table_default_number_is_none_so_numeric_looking_text_sorts_as_text) {
+  struct Plain : TableModel {
+    int rowCount() const override { return 2; }
+    std::string text(int r, int) const override { return r == 0 ? "9" : "15"; }
+  } model;
+  CHECK(!model.number(0, 0) && !model.number(1, 0));
+  CHECK(model.compare(1, 0, 0) < 0);  // "15" before "9" as text
 }

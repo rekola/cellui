@@ -1,9 +1,9 @@
 #include <cellui/Color.h>
 
-#include <cellui/NumberParse.h>
 
 #include <canvas/ColorSpace.h>
 
+#include <charconv>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -461,9 +461,9 @@ float number(const std::string & tok, float percent_of) {
   if (tok == "none") return 0.0f;
   const char * begin = tok.c_str();
   const char * last = begin + tok.size();
-  if (begin != last && *begin == '+') begin++;  // allowed here, not by parseFloat()
+  if (begin != last && *begin == '+') begin++;  // allowed here, not by std::from_chars()
   float v = 0.0f;
-  ParseResult r = parseFloat(begin, last, v);
+  auto r = std::from_chars(begin, last, v);
   if (r.ec != std::errc()) return 0.0f;
   if (r.ptr != last && *r.ptr == '%') return v / 100.0f * percent_of;
   return v;
