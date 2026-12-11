@@ -158,6 +158,9 @@ class BufferPlane : public Plane {
   bool cellPixelSize(int & height, int & width) const override;
   bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) override;
   void detachImageSlot(const ImageSlotState * slot) override;
+  // The tree's style changed (a theme, reduced motion): makes a new snapshot() of the provider and gives it to every
+  // live slot, which gives its writer a new generation. Root only; the UI thread (the application calls it).
+  void restyleSlots();
   void drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0) override;
   bool hdrPictures() const override { return root().hdr_pictures_; }
   void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) override;
@@ -329,6 +332,9 @@ class BufferPlane : public Plane {
     uint64_t key = 0;
   };
   std::vector<SlotAttachment> slots_;
+  // Every slot attached anywhere in the tree, and the style snapshot they were last given (root only).
+  std::vector<std::weak_ptr<ImageSlotState>> live_slots_;
+  std::shared_ptr<const StyleProvider> style_snapshot_;
   // The latest picture of each slot, loaded once for the frame (UI thread).
   std::vector<PlacedImage> loadSlots() const;
   // The pictures of drawSharedImageAt(), by key and size (root only).

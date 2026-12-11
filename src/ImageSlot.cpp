@@ -27,7 +27,7 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
   const bool real = picture != nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (closed.load(std::memory_order_relaxed) || (picture && !allowed.load(std::memory_order_relaxed))) {
+    if (closed.load(std::memory_order_relaxed) || (picture && (!allowed.load(std::memory_order_relaxed) || paused.load(std::memory_order_relaxed)))) {
       dropped.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
@@ -42,11 +42,18 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
 void ImageSlotState::setAllowed(bool on) {
   std::shared_ptr<const Image> old;  // dropped after the lock
   std::lock_guard<std::mutex> lock(mutex_);
-  allowed.store(on, std::memory_order_release);
+  const bool was = allowed.exchange(on, std::memory_order_acq_rel);
+  if (on && !was) remakeSnapshot();  // what was cleared is drawn again
   if (!on && image_) {
     old = std::move(image_);
     fresh.store(true, std::memory_order_release);
   }
+}
+
+void ImageSlotState::setPaused(bool on) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool was = paused.exchange(on, std::memory_order_acq_rel);
+  if (was && !on) remakeSnapshot();  // a publish refused while paused is drawn again
 }
 
 void ImageSlotState::close() {
@@ -58,17 +65,47 @@ void ImageSlotState::close() {
   }
 }
 
+void ImageSlotState::remakeSnapshot() {
+  auto next = std::make_shared<WriterSnapshot>();
+  next->generation = ++generation_;
+  next->geometry = geometry_;
+  next->style = style_;
+  snapshot_ = std::move(next);
+}
+
 void ImageSlotState::setGeometry(const SlotGeometry & g) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    geometry_ = g;
+    if (!snapshot_ || !(g == geometry_)) {
+      geometry_ = g;
+      remakeSnapshot();
+    }
   }
   has_pixels.store(!g.empty(), std::memory_order_release);
+}
+
+void ImageSlotState::setStyle(std::shared_ptr<const StyleProvider> style) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (snapshot_ && style == style_) return;
+  style_ = std::move(style);
+  remakeSnapshot();
+}
+
+std::shared_ptr<const WriterSnapshot> ImageSlotState::snapshotNow() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!snapshot_) remakeSnapshot();
+  return snapshot_;
 }
 
 SlotGeometry ImageSlotState::geometryNow() {
   std::lock_guard<std::mutex> lock(mutex_);
   return geometry_;
+}
+
+std::shared_ptr<const WriterSnapshot> ImageSlotWriter::snapshot() const {
+  if (state_) return state_->snapshotNow();
+  static const auto inert = std::make_shared<const WriterSnapshot>();
+  return inert;
 }
 
 bool ImageSlotWriter::publish(Picture picture) {
@@ -142,6 +179,16 @@ void ImageSlot::setRect(int row, int col, int rows, int cols) {
   if (!open() || !plane_) return;
   state_->setGeometry(geometryFor(rows, cols));
   plane_->attachImageSlot(state_, row, col, rows, cols);
+}
+
+void ImageSlot::setPaused(bool paused) {
+  if (state_) state_->setPaused(paused);
+}
+
+void ImageSlot::setPauseUnderBackdrop(bool on) {
+  if (!state_) return;
+  state_->pause_under_backdrop.store(on, std::memory_order_release);
+  if (!on) state_->setPaused(false);
 }
 
 void ImageSlot::clear() {

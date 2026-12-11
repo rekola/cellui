@@ -139,6 +139,10 @@ class Application {
   void clearEscapeEcho();
   // The style provider planes draw with: the one in the options, else the toolkit's.
   StyleProvider & styles() { return *styles_; }
+  // The program changed what writers read from styles() (a theme of its own, reduced_motion): every image slot's
+  // writer is given a new snapshot of it. applyTheme() says it itself. A change of window_focused is not one: a
+  // writer never draws for the focus.
+  void stylesChanged();
   // The display's charts. The reference stays valid when the display changes.
   const Charts & charts() const;
   Backend & backend() { return *backend_; }

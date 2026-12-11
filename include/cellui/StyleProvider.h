@@ -6,12 +6,26 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <memory>
 #include <utility>
 
 namespace cellui {
 
+// What every plane draws its colours from. The application's one is changed in place by the UI thread
+// (applyTheme(), window_focused, reduced_motion), so another thread never reads it: it reads a snapshot().
+// A provider (this one and anything derived from it) therefore holds plain values only and computes nothing
+// lazily: no mutable member, no cache, no static state, so a const one may be read from any thread.
 class StyleProvider {
  public:
+  virtual ~StyleProvider() = default;
+  StyleProvider(const StyleProvider &) = default;
+  StyleProvider & operator=(const StyleProvider &) = default;
+
+  // A copy of this provider as it is now, of the same (derived) type: a class derived from StyleProvider
+  // overrides it to copy itself. The copy is never modified afterwards, so a thread that holds it may read it
+  // for as long as it likes.
+  virtual std::shared_ptr<const StyleProvider> snapshot() const { return std::make_shared<const StyleProvider>(*this); }
+
   // Motion off: states change at once instead of easing, and what pulses or
   // flashes holds a steady shade. Not part of a theme; set by the app.
   bool reduced_motion = false;

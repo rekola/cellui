@@ -1258,12 +1258,19 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
   dialog->move(10, 5);
   dialog->setBgColor(40, 40, 60);
   uint8_t shade = 0;
-  auto run = [&](bool publish, int frames) {
+  auto run = [&](int mode, int frames) {
+    // 0: nothing changes; 1: the slot publishes each frame; 2: the old path, a widget redrawing its picture with drawImageAt().
+    const bool publish = mode == 1 || mode == 3;  // 3: as 1, but a writer that only draws while wanted(), and the slot pauses under the dialog's backdrop
     const size_t hits = w->stats().stack_hits, kept = w->stats().stacks_kept, frames_before = w->stats().frames;
     const double draw_ms = w->stats().draw_ms_total, raster_ms = w->stats().raster_ms_total;
     for (int i = 0; i < frames; i++) {
       dialog->putstr(1, 2, std::to_string(i));
-      if (publish) writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), shade += 7));
+      if (publish && (mode == 1 || writer.wanted())) writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), shade += 7));
+      if (mode == 2) {
+        shade += 7;
+        root.drawImageAt(2, 2, std::vector<uint32_t>(static_cast<size_t>(std::max(1, g.width)) * static_cast<size_t>(std::max(1, g.height)), 0xFF000000u | (static_cast<uint32_t>(shade) << 8)),
+                         std::max(1, g.width), std::max(1, g.height), 77);
+      }
       root.refresh();
       FrameInfo info;
       info.backdrops = root.takeBackdropLayers();
@@ -1272,16 +1279,23 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
       pumpUntil(*w, [&] { return w->stats().frames > before; });
     }
     const double n = static_cast<double>(std::max<size_t>(1, w->stats().frames - frames_before));
-    std::fputs(std::format("MEASURE slot {}: {} frames, {} from the kept stack, {} stacks made, snapshot {:.2f} ms/frame, raster {:.2f} ms/frame\n",
-                           publish ? "publishing every frame" : "still", frames, w->stats().stack_hits - hits, w->stats().stacks_kept - kept,
-                           (w->stats().draw_ms_total - draw_ms) / n, (w->stats().raster_ms_total - raster_ms) / n)
+    std::fputs(std::format("MEASURE picture {}: {} frames, {} from the kept stack, {} stacks made, snapshot {:.2f} ms/frame, raster {:.2f} ms/frame\n",
+                           mode == 1 ? "slot publishing every frame" : mode == 3 ? "slot that pauses under the dialog" : mode == 2 ? "drawImageAt every frame (the old path)" : "still", frames,
+                           w->stats().stack_hits - hits, w->stats().stacks_kept - kept, (w->stats().draw_ms_total - draw_ms) / n, (w->stats().raster_ms_total - raster_ms) / n)
                    .c_str(),
                stdout);
   };
   writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), 1));
   root.refresh();
   std::fputs(std::format("MEASURE geometry {}x{}, images in the frame {}, backdrop layers {}\n", g.width, g.height, root.images().size(), root.takeBackdropLayers().size()).c_str(), stdout);
-  run(false, 60);
-  run(true, 60);
-  run(false, 60);
+  run(0, 60);
+  run(1, 60);
+  slot.setAllowed(false);  // the old path draws where the slot was
+  run(2, 60);
+  run(0, 60);
+  slot.setAllowed(true);  // the slot again, now pausing under the dialog's backdrop
+  slot.setPauseUnderBackdrop(true);
+  writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), 1));
+  run(3, 60);
+  CHECK(slot.paused());
 }

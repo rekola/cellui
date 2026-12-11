@@ -71,7 +71,7 @@ TEST(slot_is_worth_drawing_only_when_open_allowed_and_there_are_pixels) {
   ImageSlot flat(none.root, 0, 0, 2, 4);
   ImageSlotWriter fw = flat.writer();
   flat.setAllowed(true);
-  CHECK(fw.open() && !fw.wanted() && fw.geometry().empty());
+  CHECK(fw.open() && !fw.wanted() && fw.snapshot()->geometry.empty());
 }
 
 TEST(slot_has_one_writer_and_a_default_writer_is_inert) {
@@ -82,7 +82,7 @@ TEST(slot_has_one_writer_and_a_default_writer_is_inert) {
   CHECK(first.open());
   CHECK(!second.open());
   ImageSlotWriter inert;
-  CHECK(!inert.open() && !inert.wanted() && inert.geometry().empty());
+  CHECK(!inert.open() && !inert.wanted() && inert.snapshot()->geometry.empty() && !inert.snapshot()->style);
   CHECK(!inert.publish(solid(8, 16, 1)));
   ImageSlot none;
   CHECK(!none.open());
@@ -291,10 +291,165 @@ TEST(slot_is_fresh_from_a_publish_until_the_compositor_has_shown_it) {
   CHECK(slot.fresh());
 }
 
+TEST(slot_paused_keeps_its_picture_and_refuses_publishes_until_resumed) {
+  Screen s;
+  PlatformEventLoop loop;
+  int wanted = 0;
+  FrameRequests requests(loop, [&] { wanted++; });
+  ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  CHECK(w.wanted());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  slot.setPaused(true);
+  CHECK(!w.wanted());
+  CHECK(w.open());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 2)));  // late: refused
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1 && s.root.images()[0].image->pixels.front() == 1);  // still the last one
+  slot.setPaused(false);
+  CHECK(w.wanted());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 3)));
+  s.root.refresh();
+  CHECK(s.root.images()[0].image->pixels.front() == 3);
+  // Disallowing, unlike pausing, clears.
+  slot.setPaused(true);
+  slot.setAllowed(false);
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+}
+
+TEST(slot_pauses_under_a_backdrop_when_asked_and_resumes_when_it_goes) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  slot.setPauseUnderBackdrop(true);
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  auto scrim = s.root.createChild();
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < s.root.getDim().first; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(s.root.getDim().second), ' '));
+  s.root.refresh();
+  CHECK(slot.paused());
+  CHECK(!w.wanted());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 2)));
+  scrim->setBackdrop(Backdrop{});
+  scrim->erase();
+  s.root.refresh();
+  CHECK(!slot.paused());
+  CHECK(w.wanted());
+  // A slot that did not ask is left alone under the same backdrop.
+  ImageSlot other(s.root, 3, 0, 2, 4);
+  other.setAllowed(true);
+  CHECK(other.writer().publish(solid(4 * kCellW, 2 * kCellH, 5)));
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < s.root.getDim().first; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(s.root.getDim().second), ' '));
+  s.root.refresh();
+  CHECK(slot.paused() && !other.paused());
+}
+
 // The proof of the design: a thread publishes as fast as it can while the UI thread composes frames and the
 // plane is destroyed in the middle. Meant to be run under ThreadSanitizer (cmake -DCELLUI_ENABLE_TSAN=ON); it
 // also checks what a data race would break: every picture the compositor sees is whole (one colour in all its
 // pixels), versions never go back, and the writer stops by itself when the slot closes.
+TEST(slot_snapshot_holds_geometry_style_and_a_generation_that_changes_with_either) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  auto first = w.snapshot();
+  CHECK(first->style && first->geometry.width == 4 * kCellW);
+  CHECK(w.snapshot()->generation == first->generation);  // nothing changed: the same snapshot
+  slot.setRect(0, 0, 2, 4);
+  CHECK(w.snapshot()->generation == first->generation);  // same rectangle: not a change
+  slot.setRect(0, 0, 3, 4);
+  auto second = w.snapshot();
+  CHECK(second->generation > first->generation && second->geometry.height == 3 * kCellH);
+  CHECK(first->geometry.height == 2 * kCellH);  // a snapshot held does not change
+
+  s.styles.window_bg_color = Color("#00ff00");
+  s.root.restyleSlots();
+  auto third = w.snapshot();
+  CHECK(third->generation > second->generation);
+  CHECK(third->style.get() != second->style.get());
+  CHECK(third->style->window_bg_color == s.styles.window_bg_color);
+  CHECK(second->style->window_bg_color != s.styles.window_bg_color);  // the old one is as it was
+}
+
+TEST(slot_geometry_change_keeps_the_picture_until_the_writer_redraws) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 7)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+  slot.setRect(0, 0, 3, 5);
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+}
+
+TEST(slot_resume_and_allowing_again_are_new_generations) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  uint64_t g = w.snapshot()->generation;
+  slot.setPaused(true);
+  CHECK(w.snapshot()->generation == g);
+  slot.setPaused(false);
+  CHECK(w.snapshot()->generation > g);
+  g = w.snapshot()->generation;
+  slot.setPaused(false);  // not a resume
+  CHECK(w.snapshot()->generation == g);
+  slot.setAllowed(false);
+  slot.setAllowed(true);
+  CHECK(w.snapshot()->generation > g);
+}
+
+TEST(slot_a_slot_made_after_a_style_change_gets_the_current_style_and_closed_slots_are_forgotten) {
+  Screen s;
+  s.styles.window_bg_color = Color("#ff0000");
+  ImageSlot a(s.root, 0, 0, 2, 4);
+  s.styles.window_bg_color = Color("#00ff00");
+  s.root.restyleSlots();
+  ImageSlot b(s.root, 0, 0, 2, 4);
+  CHECK(b.writer().snapshot()->style->window_bg_color == s.styles.window_bg_color);
+  CHECK(a.writer().snapshot()->style->window_bg_color == s.styles.window_bg_color);
+  a.close();
+  s.root.restyleSlots();  // prunes
+  CHECK(b.open());
+}
+
+TEST(slot_a_theme_change_while_the_writer_publishes) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  std::atomic<bool> stop{ false };
+  std::atomic<uint64_t> seen_changes{ 0 };
+  std::thread writer([&, w = std::move(w)]() mutable {
+    uint64_t last = 0;
+    while (!stop.load()) {
+      auto snap = w.snapshot();
+      // Read the whole snapshot, as a painter does: colours must be those of one theme.
+      const Color bg = snap->style->window_bg_color;
+      const Color fg = snap->style->window_fg_color;
+      if (snap->generation != last) { last = snap->generation; seen_changes++; }
+      Picture p = solid(4 * kCellW, 2 * kCellH, 1);
+      p.pixels[0] = bg == fg ? 2u : 1u;
+      w.publish(std::move(p));
+    }
+  });
+  for (int i = 0; i < 200; i++) {
+    s.styles.applyTheme(i % 2 ? Theme::dark() : Theme::light());
+    s.root.restyleSlots();
+    s.root.refresh();
+  }
+  stop = true;
+  writer.join();
+  CHECK(seen_changes.load() >= 1);
+}
+
 TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_the_middle) {
   Screen s;
   PlatformEventLoop loop;
