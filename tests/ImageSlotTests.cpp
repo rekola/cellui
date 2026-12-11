@@ -277,6 +277,20 @@ TEST(slot_disallowed_is_cleared_and_shows_nothing_until_the_next_publish) {
   CHECK(s.root.images().size() == 1 && s.root.images()[0].image->pixels.front() == 3);
 }
 
+TEST(slot_is_fresh_from_a_publish_until_the_compositor_has_shown_it) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  CHECK(!slot.fresh());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  CHECK(slot.fresh());
+  s.root.refresh();
+  CHECK(!slot.fresh());
+  slot.setAllowed(false);  // the picture goes, and a frame has to show that
+  CHECK(slot.fresh());
+}
+
 // The proof of the design: a thread publishes as fast as it can while the UI thread composes frames and the
 // plane is destroyed in the middle. Meant to be run under ThreadSanitizer (cmake -DCELLUI_ENABLE_TSAN=ON); it
 // also checks what a data race would break: every picture the compositor sees is whole (one colour in all its

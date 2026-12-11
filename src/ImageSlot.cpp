@@ -16,6 +16,7 @@ std::shared_ptr<const Image> ImageSlotState::load() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     shown = image_;
+    fresh.store(false, std::memory_order_release);
   }
   if (shown) loads.fetch_add(1, std::memory_order_relaxed);
   return shown;
@@ -32,16 +33,20 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
     }
     old = std::move(image_);
     image_ = std::move(picture);
+    fresh.store(true, std::memory_order_release);
   }
   if (real) stored.fetch_add(1, std::memory_order_relaxed);
   return true;
 }
 
 void ImageSlotState::setAllowed(bool on) {
-  std::shared_ptr<const Image> old;
+  std::shared_ptr<const Image> old;  // dropped after the lock
   std::lock_guard<std::mutex> lock(mutex_);
   allowed.store(on, std::memory_order_release);
-  if (!on) old = std::move(image_);
+  if (!on && image_) {
+    old = std::move(image_);
+    fresh.store(true, std::memory_order_release);
+  }
 }
 
 void ImageSlotState::close() {
@@ -93,6 +98,8 @@ SlotGeometry ImageSlot::geometryFor(int rows, int cols) const {
   if (plane_ && rows > 0 && cols > 0 && plane_->cellPixelSize(cell_h, cell_w)) {
     g.width = cols * cell_w;
     g.height = rows * cell_h;
+    g.cell_width = cell_w;
+    g.cell_height = cell_h;
   }
   g.scale = plane_ ? plane_->displayScale() : 1.0;
   g.hdr = plane_ && plane_->hdrPictures();

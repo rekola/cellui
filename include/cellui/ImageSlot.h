@@ -17,6 +17,7 @@ class Plane;
 // widths at, and whether the display takes float pictures (Picture::hdr). Set by the UI thread.
 struct SlotGeometry {
   int width = 0, height = 0;
+  int cell_width = 0, cell_height = 0;  // one cell, in pixels (a painter that lays out by cells)
   double scale = 1.0;
   bool hdr = false;
   bool empty() const { return width <= 0 || height <= 0; }
@@ -48,6 +49,7 @@ struct ImageSlotState {
   const FrameRequester frame;  // immutable
   std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
   std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now (set under `mutex`)
+  std::atomic<bool> fresh{ false };  // stored since the compositor last loaded: a frame has something to show
   std::atomic<bool> has_pixels{ false };  // geometry is not empty
   std::atomic<bool> writer_taken{ false };
   std::atomic<uint64_t> stored{ 0 };  // pictures swapped in
@@ -124,6 +126,10 @@ class ImageSlot {
   // The slot is closed and detached. Also what the destructor does.
   void close();
   SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
+
+  // Whether the slot holds something the compositor has not shown yet (a published picture, or a clear), for a
+  // program that shows a frame only when something changed.
+  bool fresh() const { return state_ && state_->fresh.load(std::memory_order_acquire); }
 
   // For tests: pictures published, publishes that found it closed, pictures the compositor took.
   uint64_t published() const { return state_ ? state_->stored.load() : 0; }
