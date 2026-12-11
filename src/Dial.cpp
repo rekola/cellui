@@ -2,8 +2,8 @@
 
 #include <cellui/Utf8.h>
 
-#include <cellui/NumberParse.h>
 
+#include <charconv>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -174,7 +174,7 @@ void Dial::commitEdit() {
   const char * begin = text.c_str();
   if (*begin == '+') begin++;  // "+3" is a fine thing to type
   float value = 0.0f;
-  if (parseFloat(begin, text.c_str() + text.size(), value).ec != std::errc()) return;  // not a number: the value stays
+  if (std::from_chars(begin, text.c_str() + text.size(), value).ec != std::errc()) return;  // not a number: the value stays
   value_ = snap(std::clamp(value, spec_.typed_min, spec_.typed_max));
   if (on_change) on_change(value_);
 }

@@ -34,9 +34,10 @@ carries the app's object as an opaque `getAppContext()`.
   `neutralToneMap()` is the general form of that tone map. `mix()`
   is in linear light (the compositor, `bg_blend`, backdrops); `blend()` is a
   widget's tween in encoded sRGB, where the theme was tuned.
-- `NumberParse.h`: `parseFloat()` is `std::from_chars`,
-  never the locale (a window toolkit sets it, and a decimal comma reads
-  "0.7" as 0); libc++ has it from macOS 26.0. Use it, never `strtof`/`atof`/`istringstream`.
+- Numbers from text are `std::from_chars`, never the locale (a window toolkit
+  sets it, and a decimal comma reads "0.7" as 0); libc++ has it from macOS 26.0.
+  Never `strtof`/`atof`/`istringstream`. A `Table` never reads a number from a
+  cell's text: a model gives `number()`.
 - `utf8` (grapheme-aware width, truncation, padding), `markdown` (the info
   dialogs' tiny subset), `Digit.h`, `Signal.h` (`Signal<Args...>` + RAII
   `Connection`: point-to-point, synchronous on the UI thread, tolerant of
