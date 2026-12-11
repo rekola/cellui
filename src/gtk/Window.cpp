@@ -1,6 +1,7 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
+#include <format>
 #include <cctype>
 
 #include <cellui/CellRasterizer.h>
@@ -485,10 +486,8 @@ double Window::Impl::monitorHz() const {
 
 std::string Window::Impl::vsyncText(double hz) {
   if (hz <= 0) return "vsync unknown";
-  char buf[32];
-  if (std::fabs(hz - std::round(hz)) < 0.05) std::snprintf(buf, sizeof buf, "%d Hz vsync", static_cast<int>(std::lround(hz)));
-  else std::snprintf(buf, sizeof buf, "%.2f Hz vsync", hz);
-  return buf;
+  if (std::fabs(hz - std::round(hz)) < 0.05) return std::format("{} Hz vsync", std::lround(hz));
+  return std::format("{:.2f} Hz vsync", hz);
 }
 
 void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {

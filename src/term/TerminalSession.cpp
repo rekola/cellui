@@ -3,6 +3,7 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/term/Discovery.h>
 
+#include <format>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -503,9 +504,11 @@ std::string TerminalSession::fenceBytes() {
 void TerminalSession::logPacerFrame(std::chrono::steady_clock::time_point at) {
   if (pacer_log_start_ == std::chrono::steady_clock::time_point{}) pacer_log_start_ = at;
   PacerStats s = pacerStats();
-  std::fprintf(pacer_log_, "t=%.3f S=%zu D=%.1fms Dmin=%.1fms B=%.0f class=%d in_flight=%zu grade=%d sample=%.0f\n",
-               std::chrono::duration<double>(at - pacer_log_start_).count(), s.last_payload, s.delay_typ_us / 1000.0, s.rtt_min_us / 1000.0, s.bandwidth,
-               static_cast<int>(link_.status().cls), s.bytes_in_flight, s.last_grade, s.last_sample);
+  const std::string line =
+      std::format("t={:.3f} S={} D={:.1f}ms Dmin={:.1f}ms B={:.0f} class={} in_flight={} grade={} sample={:.0f}\n",
+                  std::chrono::duration<double>(at - pacer_log_start_).count(), s.last_payload, s.delay_typ_us / 1000.0, s.rtt_min_us / 1000.0,
+                  s.bandwidth, static_cast<int>(link_.status().cls), s.bytes_in_flight, s.last_grade, s.last_sample);
+  std::fputs(line.c_str(), pacer_log_);
   std::fflush(pacer_log_);
 }
 
@@ -515,9 +518,11 @@ void TerminalSession::logLinkStats(std::chrono::steady_clock::time_point now) {
   double dt = std::chrono::duration<double>(now - link_log_last_).count();
   if (dt < 1.0) return;
   PacerStats s = pacerStats();
-  std::fprintf(link_log_, "t=%.1f frames=%zu upload=%zu placement=%zu other=%zu bandwidth=%.0f rtt_ms=%.1f in_flight=%zu pics=", dt,
-               s.frames - link_log_frames_, s.totals.upload - link_log_mark_.upload, s.totals.placement - link_log_mark_.placement,
-               s.totals.other - link_log_mark_.other, s.bandwidth, s.rtt_min_us / 1000.0, s.bytes_in_flight);
+  const std::string head = std::format("t={:.1f} frames={} upload={} placement={} other={} bandwidth={:.0f} rtt_ms={:.1f} in_flight={} pics=", dt,
+                                       s.frames - link_log_frames_, s.totals.upload - link_log_mark_.upload,
+                                       s.totals.placement - link_log_mark_.placement, s.totals.other - link_log_mark_.other, s.bandwidth,
+                                       s.rtt_min_us / 1000.0, s.bytes_in_flight);
+  std::fputs(head.c_str(), link_log_);
   bool first = true;
   for (const auto & [label, stat] : link_log_pictures_) {
     std::fprintf(link_log_, "%s%s:%zu/%zu", first ? "" : ",", label.c_str(), stat.uploads, stat.bytes);
@@ -549,11 +554,9 @@ void TerminalSession::logLinkStats(std::chrono::steady_clock::time_point now) {
 namespace {
 
 std::string formatRate(double bytes_per_sec) {
-  char buf[32];
-  if (bytes_per_sec >= 1e6) std::snprintf(buf, sizeof buf, "%.1f MB/s", bytes_per_sec / 1e6);
-  else if (bytes_per_sec >= 1e3) std::snprintf(buf, sizeof buf, "%.0f kB/s", bytes_per_sec / 1e3);
-  else std::snprintf(buf, sizeof buf, "%.0f B/s", bytes_per_sec);
-  return buf;
+  if (bytes_per_sec >= 1e6) return std::format("{:.1f} MB/s", bytes_per_sec / 1e6);
+  if (bytes_per_sec >= 1e3) return std::format("{:.0f} kB/s", bytes_per_sec / 1e3);
+  return std::format("{:.0f} B/s", bytes_per_sec);
 }
 
 }  // namespace

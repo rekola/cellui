@@ -8,6 +8,7 @@
 #include <cellui/gtk/GlibEventLoop.h>
 #include <cellui/gtk/Window.h>
 
+#include <format>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -69,7 +70,7 @@ TEST(gtk_bench_glow) {
   if (!w) return;
   StyleProvider styles;
   pumpUntil(*w, [] { return false; }, 800);
-  std::printf("BENCH window %dx%d cells, frames %zu, raster %.2f, cell %dx%d\n", w->rows(), w->cols(), w->stats().frames, w->stats().raster_ms_total, w->display().cell_px_width, w->display().cell_px_height);
+  std::fputs(std::format("BENCH window {}x{} cells, frames {}, raster {:.2f}, cell {}x{}\n", w->rows(), w->cols(), w->stats().frames, w->stats().raster_ms_total, w->display().cell_px_width, w->display().cell_px_height).c_str(), stdout);
   const int frames = 150;
   auto run = [&](const char * name, int mode) {
     auto start = std::chrono::steady_clock::now();
@@ -96,8 +97,8 @@ TEST(gtk_bench_glow) {
       pumpUntil(*w, [&] { return w->stats().frames > before; });
     }
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    std::printf("BENCH %-22s %6.2f ms/frame  (snapshot %5.2f ms, raster %5.2f ms)\n", name, ms / frames,
-                (w->stats().draw_ms_total - draw0) / frames, (w->stats().raster_ms_total - raster0) / frames);
+    std::fputs(std::format("BENCH {:<22} {:6.2f} ms/frame  (snapshot {:5.2f} ms, raster {:5.2f} ms)\n", name, ms / frames,
+                           (w->stats().draw_ms_total - draw0) / frames, (w->stats().raster_ms_total - raster0) / frames).c_str(), stdout);
   };
   run("no glow (control)", 0);
   run("glow, continuous", 1);

@@ -3,6 +3,7 @@
 #include <cellui/Color.h>
 #include <cellui/HdrBloom.h>
 
+#include <format>
 #include <cmath>
 
 using namespace cellui;
@@ -229,7 +230,7 @@ TEST(to_srgb_float_table_matches_the_exact_curve) {
     float exact = x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
     worst = std::max(worst, std::fabs(Color::linear(x, x, x).toSrgbFloat()[1] - exact) * 255.0f);
   }
-  if (worst >= 0.005f) std::printf("worst %g levels\n", worst);
+  if (worst >= 0.005f) std::fputs(std::format("worst {} levels\n", worst).c_str(), stdout);
   CHECK(worst < 0.005f);
 }
 
