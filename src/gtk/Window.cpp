@@ -1,6 +1,7 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
+#include <cctype>
 
 #include <cellui/CellRasterizer.h>
 #include <cellui/Utf8.h>
@@ -2204,10 +2205,10 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     if (!text.empty()) gdk_clipboard_set_text(gtk_widget_get_clipboard(view), text.c_str());
     return true;
   }
-  // A latched Caps Lock must not change which key a letter is: only Shift does.
-  if ((state & GDK_LOCK_MASK) && keyval != GDK_KEY_Caps_Lock && gdk_keyval_is_upper(keyval) != gdk_keyval_is_lower(keyval)) {
-    keyval = (state & GDK_SHIFT_MASK) ? gdk_keyval_to_upper(keyval) : gdk_keyval_to_lower(keyval);
-  }
+  // A latched Caps Lock changes the text a letter types but not which key it is: Shift alone does that, as
+  // key bindings and note entry expect. The true-case id is what a text field is fed.
+  const int typed = (state & GDK_LOCK_MASK) && keyval != GDK_KEY_Caps_Lock ? static_cast<int>(keyval) : 0;
+  if (typed && gdk_keyval_is_upper(keyval) != gdk_keyval_is_lower(keyval)) keyval = (state & GDK_SHIFT_MASK) ? gdk_keyval_to_upper(keyval) : gdk_keyval_to_lower(keyval);
   int key = keyFor(keyval, mods);
   if (key == 0) return false;
   Input::Kind kind;
@@ -2216,7 +2217,12 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     held_keys.erase(keycode);
     kind = Input::Kind::RELEASE;
   }
-  push(BackendEvent::makeInput(keyInput(key, mods, kind)));
+  Input input = keyInput(key, mods, kind);
+  if (typed && typed < 0x80 && std::isalpha(typed) && !(mods & kModCtrl)) {
+    // The letter as GDK typed it (Caps Lock included); the key is the one pressed, shifted or not.
+    input = Input(std::tolower(typed), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
+  }
+  push(BackendEvent::makeInput(input));
   return true;
 }
 
