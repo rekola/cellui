@@ -349,8 +349,17 @@ finished picture, and ask for a frame.
   on the UI thread, so the pacer's rate still holds. Safe after the application is gone.
 - `ImageSlot` (`ImageSlot.h`): a rectangle of a plane (in its cells) whose picture a writer thread draws. The UI
   thread owns the handle (`setRect()`, `setAllowed()`, `clear()`, `fresh()`), hands `writer()` to one thread, and the
-  writer's `wanted()` says whether drawing is worth it (open, allowed, pixels) and `geometry()` the size, scale,
-  cell size and float-or-not to draw at; `publish(Picture)` swaps a complete picture in (a mutex held for a
+  writer's `wanted()` says whether drawing is worth it (open, allowed, not paused, pixels) and `snapshot()` is
+  everything it draws with, as one immutable `WriterSnapshot` (`generation`, the `SlotGeometry`: size, scale, cell size,
+  float-or-not, and the style: a `shared_ptr<const StyleProvider>`, cast to the program's own type where its colours
+  are wanted); a writer redraws when the generation differs from the one it last published, and a publish the slot
+  refused was not a publish, so it does not record it. The generation changes with the geometry, the style, a resume
+  from a pause and being allowed again, so a resumed slot is redrawn once. A new size keeps the old picture on show
+  until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
+  holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
+  the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
+  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` hands a new snapshot to every
+  live slot of the tree (the root keeps their list; a slot made later is given the current one on attach); `publish(Picture)` swaps a complete picture in (a mutex held for a
   pointer swap), asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
   picture, so allowing again shows nothing until the next publish. The compositor loads the latest picture once a
   frame and places it as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so

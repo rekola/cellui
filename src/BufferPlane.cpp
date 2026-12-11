@@ -199,7 +199,25 @@ bool BufferPlane::attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, 
     return true;
   }
   slots_.push_back(SlotAttachment{ slot, row, col, rows, cols, nextKey() });
+  BufferPlane & top = root();
+  if (!top.style_snapshot_) top.style_snapshot_ = top.getStyles().snapshot();
+  top.live_slots_.push_back(slot);
+  slot->setStyle(top.style_snapshot_);
   return true;
+}
+
+void BufferPlane::restyleSlots() {
+  BufferPlane & top = root();
+  top.style_snapshot_ = top.getStyles().snapshot();
+  auto & live = top.live_slots_;
+  live.erase(std::remove_if(live.begin(), live.end(),
+                            [&](const std::weak_ptr<ImageSlotState> & w) {
+                              auto s = w.lock();
+                              if (!s || s->closed.load(std::memory_order_acquire)) return true;
+                              s->setStyle(top.style_snapshot_);
+                              return false;
+                            }),
+             live.end());
 }
 
 void BufferPlane::detachImageSlot(const ImageSlotState * slot) {

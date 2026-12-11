@@ -3,6 +3,7 @@
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 #include <cellui/Picture.h>
+#include <cellui/StyleProvider.h>
 
 #include <atomic>
 #include <cstdint>
@@ -21,6 +22,18 @@ struct SlotGeometry {
   double scale = 1.0;
   bool hdr = false;
   bool empty() const { return width <= 0 || height <= 0; }
+  bool operator==(const SlotGeometry &) const = default;
+};
+
+// Everything a writer needs to draw, as one immutable value: the geometry, the style (a snapshot of the
+// application's provider, never modified; a program's own derived provider is cast back to its type where its
+// colours are wanted) and a generation. The generation differs from the last whenever anything in the snapshot
+// changed, and also when the slot comes back to be drawn (resumed after a pause, allowed again), so a writer that
+// redraws when it differs from the generation it last published always redraws what the slot lost.
+struct WriterSnapshot {
+  uint64_t generation = 0;
+  SlotGeometry geometry;
+  std::shared_ptr<const StyleProvider> style;  // null only for an inert writer's
 };
 
 // The record the UI-side handle (ImageSlot), the writer's end (ImageSlotWriter) and the plane's compositor share.
@@ -47,8 +60,11 @@ struct ImageSlotState {
   void setPaused(bool on);
   // The UI thread: the writer sees it closed from now on, and the picture is dropped.
   void close();
+  // The UI thread: each makes a new snapshot (a new generation) when it changes something. The picture stays.
   void setGeometry(const SlotGeometry & g);
+  void setStyle(std::shared_ptr<const StyleProvider> style);
   SlotGeometry geometryNow();
+  std::shared_ptr<const WriterSnapshot> snapshotNow();
 
   const FrameRequester frame;  // immutable
   std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
@@ -63,9 +79,14 @@ struct ImageSlotState {
   std::atomic<uint64_t> loads{ 0 };  // pictures the compositor took
 
  private:
+  void remakeSnapshot();  // under mutex_
+
   std::mutex mutex_;
   std::shared_ptr<const Image> image_;
   SlotGeometry geometry_;
+  std::shared_ptr<const StyleProvider> style_;
+  uint64_t generation_ = 0;
+  std::shared_ptr<const WriterSnapshot> snapshot_;
 };
 
 
@@ -83,8 +104,9 @@ class ImageSlotWriter {
   bool open() const { return state_ && !state_->closed.load(std::memory_order_acquire); }
   // Whether drawing is worthwhile: open, allowed, not paused and there are pixels to draw.
   bool wanted() const { return open() && state_->allowed.load(std::memory_order_acquire) && !state_->paused.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
-  // The size and scale to draw at (as the UI thread last set them; see SlotGeometry).
-  SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
+  // What to draw with, as the UI thread last set it: one snapshot, so the size, the scale and the colours agree.
+  // Cheap (a lock for a pointer copy); take it once per picture. Never null.
+  std::shared_ptr<const WriterSnapshot> snapshot() const;
 
   // Shows `picture`, complete, in place of the last one, and asks for a frame (coalesced, answered at the pacer's
   // rate). False when the slot is closed or scopes are not allowed: nothing was done. The version is the process's atomic
@@ -122,7 +144,7 @@ class ImageSlot {
   ImageSlotWriter writer();
   // Whether scopes may be drawn now (the same conditions the UI uses for its own scopes); a writer's wanted().
   // Disallowing clears the slot, and a publish that comes after it is refused, so allowing again shows nothing
-  // until the next publish and never a stale reading.
+  // until the next publish and never a stale reading; allowing again is a new generation, so the writer redraws.
   void setAllowed(bool allowed);
   bool allowed() const { return state_ && state_->allowed.load(std::memory_order_acquire); }
   // Keeps the last picture on screen while the writer is told not to draw (wanted() false). Not the same as
@@ -133,7 +155,8 @@ class ImageSlot {
   // picture, and resumed when it goes: a picture that changes under a backdrop makes the window blur the whole
   // stack again for every frame. setPaused() is then the compositor's.
   void setPauseUnderBackdrop(bool on);
-  // Moves and resizes the rectangle, and tells the writers of the new pixel size from now on.
+  // Moves and resizes the rectangle. A new pixel size, scale or cell size is a new snapshot for the writer; the
+  // picture on show stays (cut to the rectangle) until the writer's next one.
   void setRect(int row, int col, int rows, int cols);
   // Shows nothing until the next publish.
   void clear();

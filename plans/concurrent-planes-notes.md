@@ -77,6 +77,13 @@ Kept current as steps are completed.
   one run of the test, on the Xvfb software renderer): the slot exposed the cost, it did not add it. A slot that
   pauses under the backdrop (`setPauseUnderBackdrop()`) has 59 of 60 frames from the kept stack, about 2.4 ms a frame.
 
+- Writer snapshot: `ImageSlotWriter::snapshot()` gives one immutable `WriterSnapshot` (generation, geometry, style
+  as `shared_ptr<const StyleProvider>`). The live provider is changed in place by the UI thread and every plane holds
+  a reference to it, so a new *object* is a copy (`StyleProvider::snapshot()`, virtual, the derived type's own) made
+  when the program says the style changed (`Application::stylesChanged()`); the root plane keeps the list of live slots
+  and gives each the new copy. Both providers (cellui's and synth's) hold plain values only: no mutable member, cache,
+  lazy computation or static state. A resume and being allowed again also bump the generation.
+
 ## Where the notes did not match the code
 
 - `Image::version` comes from `nextImageVersion()`, a function-static, non-atomic counter in `BufferPlane.cpp`, not
