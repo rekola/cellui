@@ -356,7 +356,10 @@ finished picture, and ask for a frame.
   frame and places it as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so
   a slot works under backdrops, in scrolled planes and under bands as `drawImageAt()` does. `fresh()` is true from a
   publish (or a clear) until the compositor has loaded it: a program that shows a frame only when something
-  changed adds it to its own test. The plane closes its slots when it goes; a writer that sees `open()` false stops.
+  changed adds it to its own test. `setPaused()` keeps the last picture on screen while `wanted()` is false and a late
+  publish is refused (not allowed, by contrast, clears); `setPauseUnderBackdrop(true)` has `refresh()` pause the slot
+  for as long as an active backdrop lies over its picture (a dialog's blur: the GTK window remakes its kept stack for
+  every new picture under one). The plane closes its slots when it goes; a writer that sees `open()` false stops.
 - A writer draws with canvas on its own thread (a context per thread, `nativeLinearContext()`), counts its
   time under `Stage::WRITER_RENDER` (`StageStats::markWriterThread()`, so `PICTURE_RENDER` stays the UI frame's),
   and takes image versions from `nextImageVersion()` (atomic; the only counter). Placement keys and the root's shared

@@ -291,6 +291,63 @@ TEST(slot_is_fresh_from_a_publish_until_the_compositor_has_shown_it) {
   CHECK(slot.fresh());
 }
 
+TEST(slot_paused_keeps_its_picture_and_refuses_publishes_until_resumed) {
+  Screen s;
+  PlatformEventLoop loop;
+  int wanted = 0;
+  FrameRequests requests(loop, [&] { wanted++; });
+  ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  CHECK(w.wanted());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  slot.setPaused(true);
+  CHECK(!w.wanted());
+  CHECK(w.open());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 2)));  // late: refused
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1 && s.root.images()[0].image->pixels.front() == 1);  // still the last one
+  slot.setPaused(false);
+  CHECK(w.wanted());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 3)));
+  s.root.refresh();
+  CHECK(s.root.images()[0].image->pixels.front() == 3);
+  // Disallowing, unlike pausing, clears.
+  slot.setPaused(true);
+  slot.setAllowed(false);
+  s.root.refresh();
+  CHECK(s.root.images().empty());
+}
+
+TEST(slot_pauses_under_a_backdrop_when_asked_and_resumes_when_it_goes) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  slot.setPauseUnderBackdrop(true);
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  auto scrim = s.root.createChild();
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < s.root.getDim().first; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(s.root.getDim().second), ' '));
+  s.root.refresh();
+  CHECK(slot.paused());
+  CHECK(!w.wanted());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 2)));
+  scrim->setBackdrop(Backdrop{});
+  scrim->erase();
+  s.root.refresh();
+  CHECK(!slot.paused());
+  CHECK(w.wanted());
+  // A slot that did not ask is left alone under the same backdrop.
+  ImageSlot other(s.root, 3, 0, 2, 4);
+  other.setAllowed(true);
+  CHECK(other.writer().publish(solid(4 * kCellW, 2 * kCellH, 5)));
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < s.root.getDim().first; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(s.root.getDim().second), ' '));
+  s.root.refresh();
+  CHECK(slot.paused() && !other.paused());
+}
+
 // The proof of the design: a thread publishes as fast as it can while the UI thread composes frames and the
 // plane is destroyed in the middle. Meant to be run under ThreadSanitizer (cmake -DCELLUI_ENABLE_TSAN=ON); it
 // also checks what a data race would break: every picture the compositor sees is whole (one colour in all its

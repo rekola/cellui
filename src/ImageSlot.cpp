@@ -27,7 +27,7 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
   const bool real = picture != nullptr;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (closed.load(std::memory_order_relaxed) || (picture && !allowed.load(std::memory_order_relaxed))) {
+    if (closed.load(std::memory_order_relaxed) || (picture && (!allowed.load(std::memory_order_relaxed) || paused.load(std::memory_order_relaxed)))) {
       dropped.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
@@ -47,6 +47,11 @@ void ImageSlotState::setAllowed(bool on) {
     old = std::move(image_);
     fresh.store(true, std::memory_order_release);
   }
+}
+
+void ImageSlotState::setPaused(bool on) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  paused.store(on, std::memory_order_release);
 }
 
 void ImageSlotState::close() {
@@ -142,6 +147,16 @@ void ImageSlot::setRect(int row, int col, int rows, int cols) {
   if (!open() || !plane_) return;
   state_->setGeometry(geometryFor(rows, cols));
   plane_->attachImageSlot(state_, row, col, rows, cols);
+}
+
+void ImageSlot::setPaused(bool paused) {
+  if (state_) state_->setPaused(paused);
+}
+
+void ImageSlot::setPauseUnderBackdrop(bool on) {
+  if (!state_) return;
+  state_->pause_under_backdrop.store(on, std::memory_order_release);
+  if (!on) state_->setPaused(false);
 }
 
 void ImageSlot::clear() {

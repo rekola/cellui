@@ -41,6 +41,10 @@ struct ImageSlotState {
   // The UI thread: scopes may be drawn or not. Not allowed drops the picture, so allowing again shows nothing until
   // the next publish.
   void setAllowed(bool on);
+  // The UI thread: paused keeps the picture on screen but the writer is not asked for another and a late
+  // publish is refused, so what is shown does not change (a blurred backdrop over the slot would redo its stack
+  // for every new picture). Unlike not allowed, nothing is cleared.
+  void setPaused(bool on);
   // The UI thread: the writer sees it closed from now on, and the picture is dropped.
   void close();
   void setGeometry(const SlotGeometry & g);
@@ -50,6 +54,8 @@ struct ImageSlotState {
   std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
   std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now (set under `mutex`)
   std::atomic<bool> fresh{ false };  // stored since the compositor last loaded: a frame has something to show
+  std::atomic<bool> paused{ false };  // set under `mutex`; read anywhere
+  std::atomic<bool> pause_under_backdrop{ false };  // the compositor pauses it while a backdrop covers the picture
   std::atomic<bool> has_pixels{ false };  // geometry is not empty
   std::atomic<bool> writer_taken{ false };
   std::atomic<uint64_t> stored{ 0 };  // pictures swapped in
@@ -75,8 +81,8 @@ class ImageSlotWriter {
 
   // The slot has not been closed (the plane or the handle is not gone). A thread that sees false should stop.
   bool open() const { return state_ && !state_->closed.load(std::memory_order_acquire); }
-  // Whether drawing is worthwhile: open, and the UI thread says scopes are allowed and there are pixels to draw.
-  bool wanted() const { return open() && state_->allowed.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
+  // Whether drawing is worthwhile: open, allowed, not paused and there are pixels to draw.
+  bool wanted() const { return open() && state_->allowed.load(std::memory_order_acquire) && !state_->paused.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
   // The size and scale to draw at (as the UI thread last set them; see SlotGeometry).
   SlotGeometry geometry() const { return state_ ? state_->geometryNow() : SlotGeometry{}; }
 
@@ -119,6 +125,14 @@ class ImageSlot {
   // until the next publish and never a stale reading.
   void setAllowed(bool allowed);
   bool allowed() const { return state_ && state_->allowed.load(std::memory_order_acquire); }
+  // Keeps the last picture on screen while the writer is told not to draw (wanted() false). Not the same as
+  // disallowing, which clears.
+  void setPaused(bool paused);
+  bool paused() const { return state_ && state_->paused.load(std::memory_order_acquire); }
+  // Paused by the compositor, each frame, while an active backdrop (a dialog's blur or dim) lies over the slot's
+  // picture, and resumed when it goes: a picture that changes under a backdrop makes the window blur the whole
+  // stack again for every frame. setPaused() is then the compositor's.
+  void setPauseUnderBackdrop(bool on);
   // Moves and resizes the rectangle, and tells the writers of the new pixel size from now on.
   void setRect(int row, int col, int rows, int cols);
   // Shows nothing until the next publish.
