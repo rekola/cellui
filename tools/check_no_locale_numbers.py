@@ -24,7 +24,7 @@ PARSERS = re.compile(r"\b(?:std::)?(?:strtod|strtof|strtold|atof|stod|stof|stold
 SCANF = re.compile(r"\b(?:std::)?(?:sscanf|fscanf|scanf|vsscanf)\s*\(")
 SCANF_FLOAT = re.compile(r"%[*0-9]*(?:l|L)?[aAeEfFgG]")
 PRINTF = re.compile(r"\b(?:std::)?(?:printf|fprintf|sprintf|snprintf|vprintf|vfprintf|vsnprintf|vsprintf|dprintf)\s*\(")
-PRINTF_FLOAT = re.compile(r"%[-+ #0-9.*]*(?:l|L)?[aAeEfFgG]")
+PRINTF_FLOAT = re.compile(r"(?<!%)%[-+ #0-9.*]*(?:l|L)?[aAeEfFgG]")
 EXCLUDED = {"build", "third_party", "_deps", ".git"}
 EXTENSIONS = {".cpp", ".h", ".hpp", ".cc", ".mm"}
 
