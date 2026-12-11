@@ -3,7 +3,6 @@
 #include <cellui/PopupMenu.h>
 #include <cellui/DialogPanel.h>
 #include <cellui/Input.h>
-#include <cellui/SpinnerLook.h>
 #include <cellui/Utf8.h>
 
 #include <charconv>
@@ -20,8 +19,6 @@ constexpr int kMaxWidth = 80;
 constexpr int kFieldWidth = 30;
 constexpr const char * kOk = " OK ";
 constexpr const char * kCancel = " Cancel ";
-constexpr int kArrowCols = 2;  // each arrow of a spinner takes two cells
-constexpr float kSlideSeconds = 0.16f;
 constexpr const char * kHint = "Tab: next  Enter: OK  Esc: cancel";
 
 std::string trimmed(const std::string & s) {
@@ -90,6 +87,7 @@ FormModal::FormModal(Widget & root, Plane & screen, EventLoop & loop, std::strin
     if (found != options.end()) chosen_[i] = static_cast<size_t>(found - options.begin());
   }
   field_spots_.resize(fields_.size());
+  wheels_.assign(fields_.size(), SpinnerWheel(SpinnerWheel::Form::WIDE));
 }
 
 void FormModal::setSummary(std::function<std::string(const std::vector<std::string> &)> summary) {
@@ -110,16 +108,7 @@ std::string FormModal::text(size_t field) const {
 
 void FormModal::pick(size_t field, size_t option) {
   if (option >= fields_[field].options.size() || option == chosen_[field]) return;
-  if (animated_ && fields_[field].kind == FieldKind::SPINNER) {
-    // The way round the wheel that is shorter: the new value slides in from that side.
-    const int n = static_cast<int>(fields_[field].options.size());
-    int d = (static_cast<int>(option) - static_cast<int>(chosen_[field]) + n) % n;
-    if (d > n / 2) d -= n;
-    spin_from_ = static_cast<float>(std::clamp(d, -2, 2));
-    spin_field_ = field;
-    spin_start_ = std::chrono::steady_clock::now();
-    spin_active_ = true;
-  }
+  if (fields_[field].kind == FieldKind::SPINNER) wheels_[field].turn(wheelItems(field), static_cast<int>(chosen_[field]), static_cast<int>(option));
   chosen_[field] = option;
   changed();
 }
@@ -245,62 +234,16 @@ size_t FormModal::spinnerIndex(size_t field, int offset) const {
   return static_cast<size_t>((((static_cast<int>(chosen_[field]) + offset) % n) + n) % n);
 }
 
-// Where the slots of a horizontal wheel lie in a field of `width` cells: one slot's width, how many each side of the middle, and
-// the first slot's column (the arrows take the first and last cell).
-FormModal::WheelSlots FormModal::wheelSlots(size_t field, int width) const {
-  int widest = 1;
-  for (const std::string & o : fields_[field].options) widest = std::max(widest, utf8::displayWidth(o));
-  const int inner = std::max(1, width - 2 * kArrowCols);
-  const int slot = std::clamp(widest + 2, 3, std::max(3, inner));
-  int sides = std::min(2, std::max(0, (inner / slot - 1) / 2));
-  const int shown = 2 * sides + 1;
-  return {slot, sides, kArrowCols + (inner - shown * slot) / 2};
+SpinnerItems FormModal::wheelItems(size_t field) const {
+  SpinnerItems items;
+  const auto & options = fields_[field].options;
+  items.count = static_cast<int>(options.size());
+  items.text = [&options](int i) { return options[static_cast<size_t>(i)]; };
+  return items;
 }
 
-// A wheel of ivory seen from its rim, turning left and right: the chosen option in the middle, the ones either side fading and
-// darkening towards the ends as the surface turns away, an arrow at each end. Where the display scales text (the window) the
-// middle one is drawn larger.
 void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bool bad) {
-  const SpinnerLook look = spinnerLook(plane_->getStyles());
-  const Color &ivory = look.face, &turned = look.turned, &lit = look.lit, &ink = look.ink;
-  const WheelSlots w = wheelSlots(field, width);
-  const auto & options = fields_[field].options;
-  const int shown = 2 * w.sides + 1;
-  // The slide: eased out over a moment, in whole cells.
-  float shift = 0;
-  if (spin_active_ && spin_field_ == field) {
-    const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - spin_start_).count() / kSlideSeconds;
-    if (t >= 1) spin_active_ = false;
-    else shift = spin_from_ * (1 - t) * (1 - t);
-  }
-  const int cells = static_cast<int>(std::lround(shift * static_cast<float>(w.slot)));
-  auto shade = [&](int distance) { return (here && distance == 0 ? lit : ivory).blend(0.28f * static_cast<float>(distance), turned); };
-  const int hi = width - kArrowCols;  // the rim between the arrows
-  plane_->clearFrosted();
-  plane_->setFgColor(ink.blend(0.4f, turned));
-  plane_->setBgColor(turned.blend(0.5f, ivory));
-  plane_->putstr(y, x, std::string(static_cast<size_t>(width), ' '));
-  const TextStyle arrow{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::CENTER};
-  plane_->putText(y, x, kArrowCols, "\u25C1", arrow);
-  plane_->putText(y, x + width - kArrowCols, kArrowCols, "\u25B7", arrow);
-  // One slot more either side while it slides, cut off at the arrows.
-  for (int i = -1; i <= shown; i++) {
-    const int offset = i - w.sides, distance = std::abs(offset);
-    const int left = w.first + i * w.slot + cells, right = left + w.slot;
-    const int from = std::max(left, kArrowCols), to = std::min(right, hi);
-    if (to <= from) continue;
-    if (i < 0 || i >= shown) { if (cells == 0) continue; }
-    const Color background = shade(std::min(distance, 2));
-    plane_->setBgColor(background);
-    plane_->setFgColor(bad && distance == 0 ? look.wrong : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background));
-    plane_->putstr(y, x + from, std::string(static_cast<size_t>(to - from), ' '));
-    if (options.empty() || static_cast<int>(options.size()) <= std::min(distance, 2) * 2) continue;  // fewer options than slots: the rest stays bare
-    TextFace face = distance == 0 ? kBoldFace : kPlainFace;
-    if (distance == 0) face.zoom = 30;
-    // A slot cut off at an arrow keeps its text against the cut-off side.
-    const TextAlign align = (to - from == w.slot) ? TextAlign::CENTER : from > left ? TextAlign::RIGHT : TextAlign::LEFT;
-    plane_->putText(y, x + from, to - from, options[spinnerIndex(field, offset)], TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, align});
-  }
+  wheels_[field].draw(*plane_, y, x, width, wheelItems(field), static_cast<int>(chosen_[field]), here, bad);
 }
 
 void FormModal::layout(Plane & screen, int rows, int cols) {
@@ -491,10 +434,10 @@ void FormModal::mouseDown(const MouseDown & e) {
     if (fields_[focus_].kind == FieldKind::SPINNER) {
       const Spot & at = field_spots_[focus_];
       const int col = (e.col - left_) - at.col;
-      const WheelSlots w = wheelSlots(focus_, at.width);
-      if (col < kArrowCols) step(focus_, -1);
-      else if (col >= at.width - kArrowCols) step(focus_, 1);
-      else if (col >= w.first && col < w.first + (2 * w.sides + 1) * w.slot) pick(focus_, spinnerIndex(focus_, (col - w.first) / w.slot - w.sides));
+      const SpinnerWheel::Where hit = wheels_[focus_].hitAt(wheelItems(focus_), at.width, col);
+      if (hit.hit == SpinnerWheel::Hit::PREVIOUS) step(focus_, -1);
+      else if (hit.hit == SpinnerWheel::Hit::NEXT) step(focus_, 1);
+      else if (hit.hit == SpinnerWheel::Hit::ITEM) pick(focus_, spinnerIndex(focus_, hit.offset));
     }
   } else if (target >= n) {
     pressed_ = target;

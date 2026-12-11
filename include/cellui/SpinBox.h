@@ -2,7 +2,7 @@
 
 #include <cellui/Widget.h>
 #include <cellui/StyleProvider.h>
-#include <cellui/SpinnerLook.h>
+#include <cellui/SpinnerWheel.h>
 #include <cellui/Color.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
@@ -25,12 +25,10 @@ inline std::string centered(const std::string & text, int width) {
 }
 }  // namespace spinbox_detail
 
-// A small, reusable inline numeric stepper: an optional label, a small
-// left-arrow button, a directly-editable value field, and a small right-
-// arrow button, all mouse-clickable - a compact toolbar-style spinner,
-// sized to disappear into a single line (e.g. an info bar) rather than
-// needing its own bordered box. It looks like a form's spinner (SpinnerLook.h:
-// ivory, ebony on a light theme) cut down to the chosen value and an arrow each side.
+// A small, reusable inline numeric stepper: an optional label and a compact
+// SpinnerWheel (the same component as a form's spinner: ivory, ebony on a light
+// theme) with an arrow each side of the value. A click on an arrow steps, on the
+// value types a number. Sized to disappear into a single line (e.g. an info bar).
 // Owns none of the value itself (only get_value/set_value callbacks), so
 // the same class can back any bounded integer.
 class SpinBox : public Widget {
@@ -58,10 +56,7 @@ class SpinBox : public Widget {
   // Exact column width this widget needs at its current label/min/max -
   // callers size their resize() call from this instead of guessing a
   // round number, so layout and hit-testing can never drift apart.
-  int preferredWidth() const {
-    auto c = layoutColumns();
-    return c.plus_start + buttonWidth() + 1;
-  } // +1: blank column right of the right arrow
+  int preferredWidth() const { return wheelStart() + wheelWidth() + 1; } // +1: blank column right of the wheel
 
   bool render(const StyleProvider & styles, bool refresh = false) {
     auto value = get_value_();
@@ -69,7 +64,6 @@ class SpinBox : public Widget {
       return false;
     }
 
-    auto c = layoutColumns();
     auto cols = getDim().second;
 
     // Blank the whole row first in the ambient bar colors - otherwise the
@@ -82,28 +76,8 @@ class SpinBox : public Widget {
     putstr(0, 0, std::string(static_cast<size_t>(std::max(0, cols)), ' '));
     if (!label_.empty()) putstr(0, 0, label_);
 
-    // The same wheel of ivory (ebony on a light theme) as a form's spinner, with only the chosen value
-    // on it and a one-cell arrow at each end, so it fits a line of an info bar.
-    const SpinnerLook look = spinnerLook(styles);
-    auto chip_width = c.plus_start + buttonWidth() + 1 - c.label_width; // +1: trailing padding column
-    setFgColor(look.ink.blend(0.4f, look.turned));
-    setBgColor(look.turned.blend(0.5f, look.face));
-    putstr(0, c.label_width, std::string(static_cast<size_t>(std::max(0, chip_width)), ' '));
-    putstr(0, c.minus_start, kMinusGlyph);
-    putstr(0, c.plus_start, kPlusGlyph);
-
-    if (editing_) {
-      setFgColor(styles.highlight_fg_color);
-      setBgColor(styles.highlight_bg_color);
-    } else {
-      setFgColor(look.ink);
-      setBgColor(look.lit);
-    }
-    // One character of padding on each side of the digit - part of the
-    // field's own width (see layoutColumns()), filled here via center
-    // alignment rather than as separately-drawn blank cells.
-    auto field_width = c.field_end - c.field_start;
-    putstr(0, c.field_start, spinbox_detail::centered(fieldText(), field_width));
+    SpinnerWheel::Typed typed{fieldText(), styles.highlight_fg_color, styles.highlight_bg_color};
+    wheel_.draw(getPlane(), 0, wheelStart(), wheelWidth(), items(), value - min_value_, false, false, editing_ ? &typed : nullptr);
 
     current_value_ = value;
     current_editing_ = editing_;
@@ -123,14 +97,14 @@ class SpinBox : public Widget {
     auto [rows, cols] = getDim();
     auto y = screen_y - pos_y, x = screen_x - pos_x;
     if (y < 0 || y >= rows || x < 0 || x >= cols) return true; // shouldn't happen - only reached while this is the click's own target
-    auto c = layoutColumns();
-    if (y == 0 && x >= c.minus_start && x < c.minus_start + buttonWidth()) {
+    const auto hit = y == 0 ? wheel_.hitAt(items(), wheelWidth(), x - wheelStart()).hit : SpinnerWheel::Hit::NONE;
+    if (hit == SpinnerWheel::Hit::PREVIOUS) {
       cancelEditing();
       step(-1);
-    } else if (y == 0 && x >= c.plus_start && x < c.plus_start + buttonWidth()) {
+    } else if (hit == SpinnerWheel::Hit::NEXT) {
       cancelEditing();
       step(1);
-    } else if (y == 0 && x >= c.field_start && x < c.field_end) {
+    } else if (hit == SpinnerWheel::Hit::ITEM) {
       editing_ = true;
       edit_buffer_.clear();
     } else {
@@ -181,10 +155,9 @@ class SpinBox : public Widget {
   // handled without taking focus.
   bool hitsArrow(int screen_y, int screen_x) const {
     auto [pos_y, pos_x] = screenPosition();
-    auto c = layoutColumns();
-    auto y = screen_y - pos_y, x = screen_x - pos_x;
-    auto w = buttonWidth();
-    return y == 0 && ((x >= c.minus_start && x < c.minus_start + w) || (x >= c.plus_start && x < c.plus_start + w));
+    if (screen_y - pos_y != 0) return false;
+    const auto hit = wheel_.hitAt(items(), wheelWidth(), screen_x - pos_x - wheelStart()).hit;
+    return hit == SpinnerWheel::Hit::PREVIOUS || hit == SpinnerWheel::Hit::NEXT;
   }
 
   // True between a press on an arrow and its release.
@@ -202,34 +175,20 @@ class SpinBox : public Widget {
     edit_buffer_ += static_cast<char>('0' + d);
     if (parsedBuffer() * 10 > max_value_ || static_cast<int>(edit_buffer_.size()) >= fieldWidth()) commitEdit(); // no further digit could apply
   }
-  // Small triangular arrows (U+25C2/U+25B8), not the heavy plus/minus this
-  // widget used to draw as separate bright chips - their actual column
-  // width is confirmed via utf8::displayWidth() below, not assumed, which
-  // is why every column below is computed through buttonWidth() rather
-  // than a hardcoded 1.
-  static constexpr const char * kMinusGlyph = "◂";
-  static constexpr const char * kPlusGlyph = "▸";
-
-  // Single-row layout: "<label><gap><minus><pad><digit><pad><plus>" - the
-  // gap after the label and the padding around the digit are both real
-  // reserved columns; the buttons themselves need no such gap since the
-  // whole minus/pad/digit/pad/plus span shares one dark chip background
-  // (see render()).
-  struct Columns { int label_width, minus_start, field_start, field_end, plus_start; };
-
-  // Column ranges (half-open), shared by render() and release() so
-  // layout and hit-testing can never drift apart.
-  Columns layoutColumns() const {
-    auto label_width = utf8::displayWidth(label_);
-    auto minus_start = label_width + (label_width > 0 ? 1 : 0); // 1-column gap after a non-empty label
-    auto field_start = minus_start + buttonWidth();
-    auto field_end = field_start + fieldWidth() + 2; // +2 = one padding column on each side of the digit
-    auto plus_start = field_end;
-    return { label_width, minus_start, field_start, field_end, plus_start };
+  // Single-row layout: "<label><gap><wheel>" with the wheel as wide as its value needs (SpinnerWheel::preferredWidth()).
+  int wheelStart() const {
+    const auto label_width = utf8::displayWidth(label_);
+    return label_width + (label_width > 0 ? 1 : 0); // 1-column gap after a non-empty label
   }
-
-  static int buttonWidth() {
-    return std::max(utf8::displayWidth(kMinusGlyph), utf8::displayWidth(kPlusGlyph));
+  int wheelWidth() const { return wheel_.preferredWidth(items()); }
+  SpinnerItems items() const {
+    SpinnerItems items;
+    items.count = max_value_ - min_value_ + 1;
+    items.wrap = false;
+    items.widest = fieldWidth() ;
+    const int low = min_value_;
+    items.text = [low](int i) { return std::to_string(low + i); };
+    return items;
   }
 
   int fieldWidth() const {
@@ -265,6 +224,7 @@ class SpinBox : public Widget {
   bool editing_ = false;
   std::vector<Connection> connections_;
   bool arrow_press_ = false;
+  SpinnerWheel wheel_{SpinnerWheel::Form::COMPACT};
   std::string edit_buffer_;
 
   // Dirty-check cache, same convention as the other widgets' current_*_ fields.

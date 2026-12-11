@@ -130,6 +130,7 @@ add_library(cellui STATIC
   src/InfoModal.cpp
   src/ChartModal.cpp
   src/FormModal.cpp
+  src/SpinnerWheel.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
   src/EventLoop.cpp
