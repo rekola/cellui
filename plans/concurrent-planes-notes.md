@@ -49,7 +49,28 @@ Kept current as steps are completed.
   `nextImageVersion()`; `tests/ImageSlotTests.cpp` (the TSan publish/destroy test is
   `slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_the_middle`).
 - [x] Canvas audit: `concurrent-planes-canvas-audit.md` (canvas unchanged); `tests/CanvasThreadsTests.cpp`.
-- [ ] Step 4: the level meter on the visualization thread (after review).
+- [x] Pre-step-4 follow-ups: `tools/tsan.supp` narrowed to `race:libcairo.so.2` (a race report with a Cairo frame; Cairo has no
+  symbols here, so no function names to match) and `mutex:~FontFallback`; the `~FontFallback` warning is a TSan artefact
+  of fontconfig's own cache lock (reproduces on every run in one thread, not during static destruction, no `FcFini`
+  anywhere), no lifetime bug; a plain `synth_tests` run passes both chord-entry tests (they fail only from TSan's
+  slowdown) and the plain pacing harness passes its link-class check (it too fails only under TSan); canvas
+  (branch `claude/charming-galileo-gk9hrw`, its own commit): `std::call_once` for GDI+'s start-up,
+  `Color::BLACK/WHITE/RED` const. **The Quartz and GDI+ findings of the canvas audit are from reading the code only and
+  still need a run on those platforms, as does the GDI+ edit (not compiled here).**
+- [x] Step 4: the level meter on the visualization thread. synth: `MeterSink.h` (what `VisualizationThread` calls with
+  every block's levels), `ChannelLevels.h` (the bars' smoothing, shared with `ChannelMeter`), `MeterSlotSink` (keeps its
+  own `ChannelLevels`, draws with `sparkline_image::renderPicture()` on the visualization thread, publishes to the
+  meter's `ImageSlot`; skips unchanged readings, honours the profile's frame rate itself), `InteractiveUI::updateMeterSlot()`
+  (allowed in Arrangement view with the scopes shown while `profile_.meter` or in its hold; cleared after the hold;
+  styles re-sent on a theme change), `UI::meterSink()`. Result events leave the meter alone while it is on a slot
+  (`meterOnSlot()`); displays with no pictures and headless keep the cell path. cellui: `ImageSlot::fresh()` (the frame
+  hook shows a frame for a slot that has something new), the geometry carries the cell's size,
+  `Stage::WRITER_RENDER`. Spectrum and heatmap are unchanged.
+- Measured (GTK window under Xvfb, `gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog`): a slot that
+  publishes a new picture every frame under a dialog's backdrop makes the stack again each frame (0 of 60 frames from
+  the kept stack, against 59-60 of 60 with the slot still) and the snapshot goes from about 0.1 ms to about 75 ms a frame
+  on the software renderer the display gave (no DRI3 under Xvfb). That figure is not a GPU's and says nothing about a
+  real display; it was not measured on one.
 
 ## Where the notes did not match the code
 
@@ -60,7 +81,8 @@ Kept current as steps are completed.
   window's.
 - The painters (`trace_image`, `sparkline_image`, `dial_image`, `heatmap_image`, `waveform_image`) each record a
   `StageTimer(Stage::PICTURE_RENDER)`, so they touch the stage statistics from whatever thread draws (atomics, so
-  race-free).
+  race-free). The only reader is the per-second link log in `TerminalSession`, which prints the UI thread's CPU and each
+  stage's share; a thread that called `StageStats::markWriterThread()` counts those renders as `writer_render`.
 - The meter is gated by `profile_.meter` and the Arrangement view, not by `profile_.scopes` and
   `scopes_on_screen_` alone; and `handleVisualizationResultEvent()` says every result is applied for the spectrum
   and grid (only the meter and the grid skip unchanged readings).

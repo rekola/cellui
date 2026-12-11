@@ -4,6 +4,7 @@
 #include <cellui/Charts.h>
 #include <cellui/Scrim.h>
 #include <cellui/FormModal.h>
+#include <cellui/ImageSlot.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/gtk/GlibEventLoop.h>
 #include <cellui/gtk/Window.h>
@@ -1218,4 +1219,67 @@ TEST(gtk_window_keeps_the_blurred_stack_while_only_the_layer_above_changes) {
   frame("six");
   frame("seven");
   CHECK(w->stats().stack_hits == hits + 2);
+}
+
+namespace {
+
+// A full-colour picture of `w` x `h` pixels; the colour is what changes between publishes.
+Picture slotPicture(int w, int h, uint8_t shade) {
+  Picture p;
+  p.width = w;
+  p.height = h;
+  p.pixels.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0xFF000000u | (static_cast<uint32_t>(shade) << 8));
+  return p;
+}
+
+}  // namespace
+
+// What a slot that publishes every frame costs the window's kept stack: a picture under a dialog's backdrop changes
+// what lies under it, so the stack is made again each frame, as a changing cell under it would. Prints the figures
+// (frames drawn from the kept stack, textures made, snapshot time per frame) for a dialog over a live slot and for the
+// same dialog over a still one.
+TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  StyleProvider styles;
+  CellBuffer screen(w->rows(), w->cols());
+  BufferPlane root(screen, styles);
+  root.putstr(1, 2, "below the dialog");
+  root.setCellPixelSize(w->display().cell_px_height, w->display().cell_px_width);
+  ImageSlot slot(root, 2, 2, 5, 18);
+  auto writer = slot.writer();
+  slot.setAllowed(true);
+  auto g = slot.geometry();
+  auto scrim = root.createChild();
+  scrim->setBackdrop(Backdrop{ 2, 0.3f });
+  for (int r = 0; r < w->rows(); r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(w->cols()), ' '));
+  auto dialog = root.createChild();
+  dialog->resize(3, 20);
+  dialog->move(10, 5);
+  dialog->setBgColor(40, 40, 60);
+  uint8_t shade = 0;
+  auto run = [&](bool publish, int frames) {
+    const size_t hits = w->stats().stack_hits, kept = w->stats().stacks_kept, frames_before = w->stats().frames;
+    const double draw_ms = w->stats().draw_ms_total, raster_ms = w->stats().raster_ms_total;
+    for (int i = 0; i < frames; i++) {
+      dialog->putstr(1, 2, std::to_string(i));
+      if (publish) writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), shade += 7));
+      root.refresh();
+      FrameInfo info;
+      info.backdrops = root.takeBackdropLayers();
+      size_t before = w->stats().frames;
+      w->present(screen, {}, root.images(), &info);
+      pumpUntil(*w, [&] { return w->stats().frames > before; });
+    }
+    const double n = static_cast<double>(std::max<size_t>(1, w->stats().frames - frames_before));
+    std::printf("MEASURE slot %s: %d frames, %zu from the kept stack, %zu stacks made, snapshot %.2f ms/frame, raster %.2f ms/frame\n",
+                publish ? "publishing every frame" : "still", frames, w->stats().stack_hits - hits, w->stats().stacks_kept - kept,
+                (w->stats().draw_ms_total - draw_ms) / n, (w->stats().raster_ms_total - raster_ms) / n);
+  };
+  writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), 1));
+  root.refresh();
+  std::printf("MEASURE geometry %dx%d, images in the frame %zu, backdrop layers %zu\n", g.width, g.height, root.images().size(), root.takeBackdropLayers().size());
+  run(false, 60);
+  run(true, 60);
+  run(false, 60);
 }

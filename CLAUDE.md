@@ -339,6 +339,31 @@ end of stdin too.
   a backend with `Backend::presentTaking()`, which takes the `FrameInfo` (the
   GTK window keeps its contents; the default copies through `present()`).
 
+## Drawing from other threads: frame requests and image slots
+
+Cells and the plane tree are UI-thread-only, permanently. What another thread may do is hand the UI thread a
+finished picture, and ask for a frame.
+
+- `FrameRequester` (`FrameRequest.h`, `Application::frameRequester()`): `request()` from any thread asks for a
+  frame. Requests coalesce (one wake until the UI thread has answered), the answer is `Backend::requestFrame()`
+  on the UI thread, so the pacer's rate still holds. Safe after the application is gone.
+- `ImageSlot` (`ImageSlot.h`): a rectangle of a plane (in its cells) whose picture a writer thread draws. The UI
+  thread owns the handle (`setRect()`, `setAllowed()`, `clear()`, `fresh()`), hands `writer()` to one thread, and the
+  writer's `wanted()` says whether drawing is worth it (open, allowed, pixels) and `geometry()` the size, scale,
+  cell size and float-or-not to draw at; `publish(Picture)` swaps a complete picture in (a mutex held for a
+  pointer swap), asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
+  picture, so allowing again shows nothing until the next publish. The compositor loads the latest picture once a
+  frame and places it as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so
+  a slot works under backdrops, in scrolled planes and under bands as `drawImageAt()` does. `fresh()` is true from a
+  publish (or a clear) until the compositor has loaded it: a program that shows a frame only when something
+  changed adds it to its own test. The plane closes its slots when it goes; a writer that sees `open()` false stops.
+- A writer draws with canvas on its own thread (a context per thread, `nativeLinearContext()`), counts its
+  time under `Stage::WRITER_RENDER` (`StageStats::markWriterThread()`, so `PICTURE_RENDER` stays the UI frame's),
+  and takes image versions from `nextImageVersion()` (atomic; the only counter). Placement keys and the root's shared
+  image registry are UI-thread-only: a writer never reaches them.
+- A display with no pictures gives a slot no pixels (`wanted()` false): the program keeps its cell path there.
+  `ThreadSanitizer`: `-DCELLUI_ENABLE_TSAN=ON` (standalone) with `tools/tsan.supp` for the uninstrumented Cairo.
+
 ## Text, pictures and the pointer
 
 - `Plane::putText(y, x, cols, text, TextStyle)` gives text a box of `cols`
