@@ -1272,13 +1272,15 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
       pumpUntil(*w, [&] { return w->stats().frames > before; });
     }
     const double n = static_cast<double>(std::max<size_t>(1, w->stats().frames - frames_before));
-    std::printf("MEASURE slot %s: %d frames, %zu from the kept stack, %zu stacks made, snapshot %.2f ms/frame, raster %.2f ms/frame\n",
-                publish ? "publishing every frame" : "still", frames, w->stats().stack_hits - hits, w->stats().stacks_kept - kept,
-                (w->stats().draw_ms_total - draw_ms) / n, (w->stats().raster_ms_total - raster_ms) / n);
+    std::fputs(std::format("MEASURE slot {}: {} frames, {} from the kept stack, {} stacks made, snapshot {:.2f} ms/frame, raster {:.2f} ms/frame\n",
+                           publish ? "publishing every frame" : "still", frames, w->stats().stack_hits - hits, w->stats().stacks_kept - kept,
+                           (w->stats().draw_ms_total - draw_ms) / n, (w->stats().raster_ms_total - raster_ms) / n)
+                   .c_str(),
+               stdout);
   };
   writer.publish(slotPicture(std::max(1, g.width), std::max(1, g.height), 1));
   root.refresh();
-  std::printf("MEASURE geometry %dx%d, images in the frame %zu, backdrop layers %zu\n", g.width, g.height, root.images().size(), root.takeBackdropLayers().size());
+  std::fputs(std::format("MEASURE geometry {}x{}, images in the frame {}, backdrop layers {}\n", g.width, g.height, root.images().size(), root.takeBackdropLayers().size()).c_str(), stdout);
   run(false, 60);
   run(true, 60);
   run(false, 60);
