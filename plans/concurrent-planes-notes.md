@@ -38,10 +38,12 @@ listener model, concurrent writes to cells, the spectrum and the heatmap.
 Kept current as steps are completed.
 
 - [x] Decisions recorded; events section moved out.
-- [x] Step 1: ThreadSanitizer build (`CELLUI_ENABLE_TSAN` standalone, `SYNTH_ENABLE_TSAN`). cellui's tests: no
-  race reported; one existing test fails under TSan only (`session_restores_the_terminal_when_killed`, a fork child's
-  `raise(SIGTERM)` returns: TSan's signal deferral, not a data race), and the timing-based pacing harness's link-class
-  check fails (TSan slowdown). See the report.
+- [x] Step 1: ThreadSanitizer build (`CELLUI_ENABLE_TSAN` standalone, `SYNTH_ENABLE_TSAN`; `tools/tsan.supp` for the
+  uninstrumented system libraries). No data race in cellui's or synth's own code. Not clean, all single-threaded or
+  timing: `session_restores_the_terminal_when_killed` fails under TSan only (a fork child's `raise(SIGTERM)`
+  returns: TSan defers the signal); one intermittent "unlock of an unlocked mutex" from `~FontFallback` ->
+  `FcCharSetDestroy` (fontconfig's own mutex, one thread); the pacing harness's link-class check and two synth chord
+  entry tests (wall-clock intervals) fail from TSan's slowdown. See the report.
 - [x] Step 2: `FrameRequests`/`FrameRequester` (`FrameRequest.h`), `Application::frameRequester()`.
 - [x] Step 3: `ImageSlot`, `ImageSlotWriter` (`ImageSlot.h`), `Plane::attachImageSlot()`, the atomic
   `nextImageVersion()`; `tests/ImageSlotTests.cpp` (the TSan publish/destroy test is
