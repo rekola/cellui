@@ -72,6 +72,11 @@ Kept current as steps are completed.
   on the software renderer the display gave (no DRI3 under Xvfb). That figure is not a GPU's and says nothing about a
   real display; it was not measured on one.
 
+- Baseline and paused slots: under the same dialog a picture redrawn every frame with `drawImageAt()` (the path the
+  spectrum uses) costs the same as a publishing slot (0 of 60 frames from the kept stack, about 100 ms a frame in both,
+  one run of the test, on the Xvfb software renderer): the slot exposed the cost, it did not add it. A slot that
+  pauses under the backdrop (`setPauseUnderBackdrop()`) has 59 of 60 frames from the kept stack, about 2.4 ms a frame.
+
 ## Where the notes did not match the code
 
 - `Image::version` comes from `nextImageVersion()`, a function-static, non-atomic counter in `BufferPlane.cpp`, not

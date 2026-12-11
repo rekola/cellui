@@ -314,6 +314,25 @@ void BufferPlane::refresh() {
     }
   }
   top.collectLifts(*top.target_, top.layers_.size());
+
+  // A slot whose picture lies under an active backdrop is paused for as long as it does (ImageSlot::
+  // setPauseUnderBackdrop()): the picture is in the cells set aside under it.
+  std::vector<uint64_t> covered;
+  for (const BackdropLayer & layer : top.layers_) {
+    if (!layer.backdrop.active()) continue;
+    for (int r = 0; r < layer.cells.rows(); r++) {
+      for (int c = 0; c < layer.cells.cols(); c++) {
+        const int image = layer.cells.at(r, c).image;
+        if (image > 0 && static_cast<size_t>(image) <= top.placements_.size()) covered.push_back(top.placements_[static_cast<size_t>(image - 1)].key);
+      }
+    }
+  }
+  std::sort(covered.begin(), covered.end());
+  for (const Paint & p : paints) {
+    for (const SlotAttachment & slot : p.plane->slots_) {
+      if (slot.state->pause_under_backdrop.load(std::memory_order_acquire)) slot.state->setPaused(std::binary_search(covered.begin(), covered.end(), slot.key));
+    }
+  }
 }
 
 // The lifted cells of `out` still showing, as rectangles: a run of one height
