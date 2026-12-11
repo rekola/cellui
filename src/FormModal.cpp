@@ -3,6 +3,7 @@
 #include <cellui/PopupMenu.h>
 #include <cellui/DialogPanel.h>
 #include <cellui/Input.h>
+#include <cellui/SpinnerLook.h>
 #include <cellui/Utf8.h>
 
 #include <charconv>
@@ -260,7 +261,8 @@ FormModal::WheelSlots FormModal::wheelSlots(size_t field, int width) const {
 // darkening towards the ends as the surface turns away, an arrow at each end. Where the display scales text (the window) the
 // middle one is drawn larger.
 void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bool bad) {
-  const Color ivory("#f4eed8"), turned("#b8ad8c"), lit("#fffaf0"), ink("#3b3325");
+  const SpinnerLook look = spinnerLook(plane_->getStyles());
+  const Color &ivory = look.face, &turned = look.turned, &lit = look.lit, &ink = look.ink;
   const WheelSlots w = wheelSlots(field, width);
   const auto & options = fields_[field].options;
   const int shown = 2 * w.sides + 1;
@@ -290,7 +292,7 @@ void FormModal::drawSpinner(size_t field, int y, int x, int width, bool here, bo
     if (i < 0 || i >= shown) { if (cells == 0) continue; }
     const Color background = shade(std::min(distance, 2));
     plane_->setBgColor(background);
-    plane_->setFgColor(bad && distance == 0 ? Color(0xb0, 0x20, 0x20) : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background));
+    plane_->setFgColor(bad && distance == 0 ? look.wrong : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background));
     plane_->putstr(y, x + from, std::string(static_cast<size_t>(to - from), ' '));
     if (options.empty() || static_cast<int>(options.size()) <= std::min(distance, 2) * 2) continue;  // fewer options than slots: the rest stays bare
     TextFace face = distance == 0 ? kBoldFace : kPlainFace;

@@ -60,7 +60,7 @@ carries the app's object as an opaque `getAppContext()`.
   drawing, keymap and prefix-key dispatch),
   `UIMenu`, `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,
   `ChoiceDialog` and `CommandPalette` share, `ChoiceList::thumb()` its geometry), the generic widgets (`ChoiceList`/`ChoiceDialog`,
-  `InlineEditor`, `SpinBox`, `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `Dial`, `Lamp`, `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
+  `InlineEditor`, `SpinBox` (one row, the form spinner's look cut down to the chosen value and an arrow each side: `SpinnerLook.h` is the one palette of every spinner, ivory, ebony on a light theme), `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `Dial`, `Lamp`, `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
   `CommandPalette` with `FuzzyMatch.h`, `ModalDialog`, `StatusLine`: the bottom row's message
   and its Emacs-style prompt with Tab completion; `Label`: a line of text on a background of its
   own, its colours fixed or theme roles (`&StyleProvider::info_line_fg_color`), drawn again on

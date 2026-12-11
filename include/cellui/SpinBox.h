@@ -2,6 +2,7 @@
 
 #include <cellui/Widget.h>
 #include <cellui/StyleProvider.h>
+#include <cellui/SpinnerLook.h>
 #include <cellui/Color.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
@@ -28,15 +29,14 @@ inline std::string centered(const std::string & text, int width) {
 // left-arrow button, a directly-editable value field, and a small right-
 // arrow button, all mouse-clickable - a compact toolbar-style spinner,
 // sized to disappear into a single line (e.g. an info bar) rather than
-// needing its own bordered box. The arrows and the value field all share
-// one dark chip look (see render()) rather than the arrows standing out
-// as separate bright buttons.
+// needing its own bordered box. It looks like a form's spinner (SpinnerLook.h:
+// ivory, ebony on a light theme) cut down to the chosen value and an arrow each side.
 // Owns none of the value itself (only get_value/set_value callbacks), so
 // the same class can back any bounded integer.
 class SpinBox : public Widget {
  public:
   // bg_color/fg_color are the widget's own idle colors (label text only -
-  // the value field always shows dark-on-bright regardless, see render())
+  // the value field always has the spinner look, see render())
   // - passed in rather than pulled from StyleProvider since this widget is
   // meant to blend into whatever bar it's embedded in, not the theme's
   // generic window colors.
@@ -82,15 +82,12 @@ class SpinBox : public Widget {
     putstr(0, 0, std::string(static_cast<size_t>(std::max(0, cols)), ' '));
     if (!label_.empty()) putstr(0, 0, label_);
 
-    // Arrows: same dark-background/bright-text look as the field's own
-    // idle state below, so the whole minus/digit/plus run reads as one
-    // chip rather than the arrows standing out as separate buttons. Blank
-    // from right after the label (not just from minus_start) so the gap
-    // column before the left arrow is part of the dark chip too, rather
-    // than showing the ambient bar color between the label and the chip.
-    setFgColor(styles.window_accent_fg_color);
-    setBgColor(styles.window_bg_color);
+    // The same wheel of ivory (ebony on a light theme) as a form's spinner, with only the chosen value
+    // on it and a one-cell arrow at each end, so it fits a line of an info bar.
+    const SpinnerLook look = spinnerLook(styles);
     auto chip_width = c.plus_start + buttonWidth() + 1 - c.label_width; // +1: trailing padding column
+    setFgColor(look.ink.blend(0.4f, look.turned));
+    setBgColor(look.turned.blend(0.5f, look.face));
     putstr(0, c.label_width, std::string(static_cast<size_t>(std::max(0, chip_width)), ' '));
     putstr(0, c.minus_start, kMinusGlyph);
     putstr(0, c.plus_start, kPlusGlyph);
@@ -99,12 +96,8 @@ class SpinBox : public Widget {
       setFgColor(styles.highlight_fg_color);
       setBgColor(styles.highlight_bg_color);
     } else {
-      // Dark background, bright text - real per-cell transparency isn't
-      // something this terminal-cell model offers, so "dark" stands in
-      // for it: the field reads as its own cut-out chip against the
-      // ambient bar rather than just more label-colored text.
-      setFgColor(styles.window_accent_fg_color);
-      setBgColor(styles.window_bg_color);
+      setFgColor(look.ink);
+      setBgColor(look.lit);
     }
     // One character of padding on each side of the digit - part of the
     // field's own width (see layoutColumns()), filled here via center
