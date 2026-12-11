@@ -129,23 +129,34 @@ bool ImageSlotWriter::publish(Picture picture) {
   return true;
 }
 
-SlotGeometry ImageSlot::geometryFor(int rows, int cols) const {
+SlotGeometry slotGeometryFor(const Plane & plane, int rows, int cols) {
   SlotGeometry g;
   int cell_h = 0, cell_w = 0;
-  if (plane_ && rows > 0 && cols > 0 && plane_->cellPixelSize(cell_h, cell_w)) {
+  if (rows > 0 && cols > 0 && plane.cellPixelSize(cell_h, cell_w)) {
     g.width = cols * cell_w;
     g.height = rows * cell_h;
     g.cell_width = cell_w;
     g.cell_height = cell_h;
   }
-  g.scale = plane_ ? plane_->displayScale() : 1.0;
-  g.hdr = plane_ && plane_->hdrPictures();
+  g.scale = plane.displayScale();
+  g.hdr = plane.hdrPictures();
   return g;
+}
+
+void ImageSlotState::setCells(int rows, int cols) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  cell_rows_ = rows;
+  cell_cols_ = cols;
+}
+
+std::pair<int, int> ImageSlotState::cellsNow() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return { cell_rows_, cell_cols_ };
 }
 
 ImageSlot::ImageSlot(Plane & plane, int row, int col, int rows, int cols, FrameRequester frame)
   : plane_(&plane), state_(std::make_shared<ImageSlotState>(std::move(frame))) {
-  state_->setGeometry(geometryFor(rows, cols));
+  state_->setGeometry(slotGeometryFor(plane, rows, cols));
   if (!plane.attachImageSlot(state_, row, col, rows, cols)) {
     state_->close();
     plane_ = nullptr;
@@ -177,7 +188,7 @@ void ImageSlot::setAllowed(bool allowed) {
 
 void ImageSlot::setRect(int row, int col, int rows, int cols) {
   if (!open() || !plane_) return;
-  state_->setGeometry(geometryFor(rows, cols));
+  state_->setGeometry(slotGeometryFor(*plane_, rows, cols));
   plane_->attachImageSlot(state_, row, col, rows, cols);
 }
 

@@ -357,9 +357,11 @@ finished picture, and ask for a frame.
   from a pause and being allowed again, so a resumed slot is redrawn once. A new size keeps the old picture on show
   until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
   holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
-  the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
-  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` hands a new snapshot to every
-  live slot of the tree (the root keeps their list; a slot made later is given the current one on attach); `publish(Picture)` swaps a complete picture in (a mutex held for a
+  the live provider is changed in place on the UI thread, so `Application::styles()` is read only and a program
+  edits it through `Application::editStyles(fn)` (`applyTheme()` goes through it), which ends in `BufferPlane::restyleSlots()`:
+  a new snapshot for every live slot of the tree (the root keeps their list; a slot made later is given the current one
+  on attach). The root plane's `setCellPixelSize()`, `setDisplayScale()` and `setHdrPictures()` measure every live slot
+  again (`remeasureSlots()`), so a font size or a move to another monitor is a new snapshot though the rectangle is the same; `publish(Picture)` swaps a complete picture in (a mutex held for a
   pointer swap), asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
   picture, so allowing again shows nothing until the next publish. The compositor loads the latest picture once a
   frame and places it as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so

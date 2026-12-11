@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace cellui {
 
@@ -24,6 +25,9 @@ struct SlotGeometry {
   bool empty() const { return width <= 0 || height <= 0; }
   bool operator==(const SlotGeometry &) const = default;
 };
+
+// The geometry of a rectangle of `rows` x `cols` cells on `plane`, from what the tree's root says of the display now.
+SlotGeometry slotGeometryFor(const Plane & plane, int rows, int cols);
 
 // Everything a writer needs to draw, as one immutable value: the geometry, the style (a snapshot of the
 // application's provider, never modified; a program's own derived provider is cast back to its type where its
@@ -62,6 +66,10 @@ struct ImageSlotState {
   void close();
   // The UI thread: each makes a new snapshot (a new generation) when it changes something. The picture stays.
   void setGeometry(const SlotGeometry & g);
+  // The rectangle in cells, kept so the root plane can measure it again when the cell's pixel size, the display scale
+  // or the picture format changes with the rectangle as it is.
+  void setCells(int rows, int cols);
+  std::pair<int, int> cellsNow();
   void setStyle(std::shared_ptr<const StyleProvider> style);
   SlotGeometry geometryNow();
   std::shared_ptr<const WriterSnapshot> snapshotNow();
@@ -86,6 +94,7 @@ struct ImageSlotState {
   SlotGeometry geometry_;
   std::shared_ptr<const StyleProvider> style_;
   uint64_t generation_ = 0;
+  int cell_rows_ = 0, cell_cols_ = 0;
   std::shared_ptr<const WriterSnapshot> snapshot_;
 };
 
@@ -173,8 +182,6 @@ class ImageSlot {
   uint64_t loads() const { return state_ ? state_->loads.load() : 0; }
 
  private:
-  SlotGeometry geometryFor(int rows, int cols) const;
-
   Plane * plane_ = nullptr;
   std::shared_ptr<ImageSlotState> state_;
 };

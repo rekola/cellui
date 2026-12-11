@@ -420,6 +420,33 @@ TEST(slot_a_slot_made_after_a_style_change_gets_the_current_style_and_closed_slo
   CHECK(b.open());
 }
 
+TEST(slot_measured_again_when_the_cell_size_or_the_display_scale_changes_with_the_same_rectangle) {
+  Screen s;
+  auto child = s.root.createChild();
+  child->resize(6, 12);
+  ImageSlot slot(*child, 1, 1, 2, 4);  // on a child plane, whose own setters are not the root's
+  ImageSlotWriter w = slot.writer();
+  auto first = w.snapshot();
+  s.root.setCellPixelSize(kCellH + 2, kCellW + 1);  // a font size change
+  auto second = w.snapshot();
+  CHECK(second->generation > first->generation);
+  CHECK(second->geometry.width == 4 * (kCellW + 1) && second->geometry.height == 2 * (kCellH + 2));
+  CHECK(second->geometry.cell_width == kCellW + 1 && second->geometry.cell_height == kCellH + 2);
+  s.root.setDisplayScale(2.0);  // another monitor
+  auto third = w.snapshot();
+  CHECK(third->generation > second->generation && third->geometry.scale == 2.0);
+  s.root.setHdrPictures(true);
+  auto fourth = w.snapshot();
+  CHECK(fourth->generation > third->generation && fourth->geometry.hdr);
+  s.root.setCellPixelSize(kCellH + 2, kCellW + 1);  // nothing changed: nothing new
+  s.root.setDisplayScale(2.0);
+  CHECK(w.snapshot()->generation == fourth->generation);
+  s.root.setCellPixelSize(0, 0);  // a display with no pictures
+  CHECK(w.snapshot()->geometry.empty() && !w.wanted());
+  slot.close();
+  s.root.setCellPixelSize(kCellH, kCellW);  // a closed slot is left alone
+}
+
 TEST(slot_a_theme_change_while_the_writer_publishes) {
   Screen s;
   ImageSlot slot(s.root, 0, 0, 2, 4);

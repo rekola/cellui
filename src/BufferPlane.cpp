@@ -196,14 +196,26 @@ bool BufferPlane::attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, 
   for (SlotAttachment & existing : slots_) {
     if (existing.state != slot) continue;
     existing.row = row, existing.col = col, existing.rows = rows, existing.cols = cols;
+    slot->setCells(rows, cols);
     return true;
   }
   slots_.push_back(SlotAttachment{ slot, row, col, rows, cols, nextKey() });
   BufferPlane & top = root();
   if (!top.style_snapshot_) top.style_snapshot_ = top.getStyles().snapshot();
   top.live_slots_.push_back(slot);
+  slot->setCells(rows, cols);
   slot->setStyle(top.style_snapshot_);
   return true;
+}
+
+void BufferPlane::remeasureSlots() {
+  BufferPlane & top = root();
+  for (const std::weak_ptr<ImageSlotState> & w : top.live_slots_) {
+    auto s = w.lock();
+    if (!s || s->closed.load(std::memory_order_acquire)) continue;
+    const auto [rows, cols] = s->cellsNow();
+    s->setGeometry(slotGeometryFor(top, rows, cols));
+  }
 }
 
 void BufferPlane::restyleSlots() {

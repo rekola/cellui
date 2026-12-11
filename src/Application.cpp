@@ -548,11 +548,8 @@ void Application::applyTheme(const std::string & name) {
     theme = light ? Theme::light() : Theme::dark();
     theme_name_ = light ? "light" : "dark";
   }
-  styles_->applyTheme(theme);
-  stylesChanged();
+  editStyles([&](StyleProvider & styles) { styles.applyTheme(theme); });
 }
-
-void Application::stylesChanged() { root_plane_.restyleSlots(); }
 
 bool Application::setTheme(const std::string & name) {
   Theme probe;

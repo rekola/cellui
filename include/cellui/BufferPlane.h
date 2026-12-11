@@ -161,13 +161,19 @@ class BufferPlane : public Plane {
   // The tree's style changed (a theme, reduced motion): makes a new snapshot() of the provider and gives it to every
   // live slot, which gives its writer a new generation. Root only; the UI thread (the application calls it).
   void restyleSlots();
+  // Measures every live slot again from the display as it is now: its geometry (and so its writer's snapshot) changes
+  // with the cell's pixel size, the display scale or the picture format even when its rectangle of cells does not
+  // (a font size, another monitor). Done by the setters of those (root only).
+  void remeasureSlots();
   void drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0) override;
   bool hdrPictures() const override { return root().hdr_pictures_; }
   void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) override;
   void drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                       int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) override;
   // Whether the display takes float pictures (root only).
-  void setHdrPictures(bool on) { hdr_pictures_ = on; }
+  void setHdrPictures(bool on) {
+    if (on != hdr_pictures_) { hdr_pictures_ = on; remeasureSlots(); }
+  }
   void drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                    int clip_bottom = INT_MAX) override;
   void drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,
@@ -179,8 +185,10 @@ class BufferPlane : public Plane {
   // pictures: they were drawn for the old one.
   void setCellPixelSize(int height, int width) {
     if (height != cell_px_h_ || width != cell_px_w_) shared_images_.clear();
+    const bool changed = height != cell_px_h_ || width != cell_px_w_;
     cell_px_h_ = height;
     cell_px_w_ = width;
+    if (changed) remeasureSlots();
   }
   // The images the last refresh() composed, bottom to top (root only).
   const std::vector<ImagePlacement> & images() const { return placements_; }
@@ -210,8 +218,10 @@ class BufferPlane : public Plane {
   KeymapProfile keymapProfile() const override { return root().keymap_profile_; }
   // What displayScale() reports, for the whole tree (root only).
   void setDisplayScale(double scale) {
-    if (scale != display_scale_) shared_images_.clear();
+    const bool changed = scale != display_scale_;
+    if (changed) shared_images_.clear();
     display_scale_ = scale;
+    if (changed) remeasureSlots();
   }
   double displayScale() const override { return root().display_scale_; }
   // Where the terminal's cursor goes: in the open reader, if any (root only).

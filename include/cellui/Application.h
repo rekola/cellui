@@ -137,12 +137,16 @@ class Application {
   KeyReader & keyReader() { return key_reader_; }
   // Takes the "ESC-" echo off the echo line, before what an Escape's end has to say is said.
   void clearEscapeEcho();
-  // The style provider planes draw with: the one in the options, else the toolkit's.
-  StyleProvider & styles() { return *styles_; }
-  // The program changed what writers read from styles() (a theme of its own, reduced_motion): every image slot's
-  // writer is given a new snapshot of it. applyTheme() says it itself. A change of window_focused is not one: a
-  // writer never draws for the focus.
-  void stylesChanged();
+  // The style provider planes draw with: the one in the options, else the toolkit's. Read only: it is changed through
+  // editStyles(), so a writer on another thread is never left with the old look.
+  const StyleProvider & styles() const { return *styles_; }
+  // Changes the provider in `fn(StyleProvider &)` and then hands every image slot's writer a new snapshot of it.
+  // The one way to edit what writers read (a theme of its own, reduced_motion); applyTheme() goes through it.
+  // window_focused is not one of those: it is set here with no snapshot, since a writer never draws for the focus.
+  template<class F> void editStyles(F && fn) {
+    fn(*styles_);
+    root_plane_.restyleSlots();
+  }
   // The display's charts. The reference stays valid when the display changes.
   const Charts & charts() const;
   Backend & backend() { return *backend_; }

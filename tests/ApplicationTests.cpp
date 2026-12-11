@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include <cellui/ImageSlot.h>
 
 #include <cellui/Application.h>
 #include <cellui/InfoModal.h>
@@ -84,6 +85,18 @@ struct OwnStyles : StyleProvider {
 };
 }  // namespace
 
+TEST(application_edit_styles_gives_every_slot_writer_a_new_snapshot_and_applying_a_theme_does_too) {
+  auto app = Application::adopt(std::make_unique<test::TestBackend>(8, 30), ApplicationOptions{});
+  ImageSlot slot(app->root(), 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  auto before = w.snapshot();
+  app->editStyles([](StyleProvider & s) { s.reduced_motion = true; });
+  auto after = w.snapshot();
+  CHECK(after->generation > before->generation && after->style->reduced_motion && !before->style->reduced_motion);
+  CHECK(app->setTheme("light"));
+  CHECK(w.snapshot()->generation > after->generation);
+}
+
 TEST(application_takes_the_programs_styles_and_object_and_serves_its_own_loop) {
   auto owned = std::make_unique<test::TestBackend>(8, 30);
   test::TestBackend * backend = owned.get();
@@ -91,7 +104,7 @@ TEST(application_takes_the_programs_styles_and_object_and_serves_its_own_loop) {
   options.styles = std::make_unique<OwnStyles>();
   options.app_context = std::make_shared<int>(7);
   auto app = Application::adopt(std::move(owned), std::move(options));
-  CHECK(static_cast<OwnStyles &>(app->styles()).marker == 42);
+  CHECK(static_cast<const OwnStyles &>(app->styles()).marker == 42);
   CHECK(&app->root().getStyles() == &app->styles());
   CHECK(*std::static_pointer_cast<int>(app->root().getAppContext()) == 7);
   CHECK(!app->setTheme("light"));  // the program's own colours are its own to set

@@ -80,7 +80,7 @@ Kept current as steps are completed.
 - Writer snapshot: `ImageSlotWriter::snapshot()` gives one immutable `WriterSnapshot` (generation, geometry, style
   as `shared_ptr<const StyleProvider>`). The live provider is changed in place by the UI thread and every plane holds
   a reference to it, so a new *object* is a copy (`StyleProvider::snapshot()`, virtual, the derived type's own) made
-  when the program says the style changed (`Application::stylesChanged()`); the root plane keeps the list of live slots
+  when the program edits it (`Application::editStyles()`, the only way: `styles()` is const); the root plane keeps the list of live slots
   and gives each the new copy. Both providers (cellui's and synth's) hold plain values only: no mutable member, cache,
   lazy computation or static state. A resume and being allowed again also bump the generation.
 
