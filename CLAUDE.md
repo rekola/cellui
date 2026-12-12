@@ -427,7 +427,7 @@ finished picture, and ask for a frame.
   on the `BufferPlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
   read). `Application::tooltips()` is the one `TooltipService` (`TooltipService.h`) that shows it: it finds the widget
   under the pointer in the dispatcher's hit areas, waits `kHoverDelay` (500 ms, restarted by every move) and opens a
-  `Tooltip` plane (`TooltipTable` of the text's lines, in the theme's own tooltip colours: `tooltip_bg`/`tooltip_fg`/`tooltip_emphasis`, the inverse of the surfaces so it stands apart) under the pointer, over a modal too (`Tooltip::setElevation()`),
+  `Tooltip` plane (`TooltipTable` of the text's lines, in the theme's own tooltip colours: `tooltip_bg`/`tooltip_fg`/`tooltip_emphasis`, one light blue in every theme but the terminal palette's, apart from the surfaces and the spinner's ivory) under the pointer, over a modal too (`Tooltip::setElevation()`),
   kept on the screen. The focused widget's tooltip opens `kFocusDelay` (1 s) after the focus arrives (for a terminal
   that reports no motion, and the keyboard), under the widget, once for each arrival: a click that focused it arms
   nothing, a key press hides it and typing does not bring it back. A key press, a click, the wheel, a drag, the

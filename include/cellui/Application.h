@@ -94,7 +94,7 @@ struct ApplicationOptions {
 // display is there, the terminal otherwise, and the dumb platform where the terminal cannot be
 // addressed (BackendChoice.h). CELLUI_PLATFORM names one the same way where the command line and
 // the program do not. `--daemon` (`--log-file F`, `--pid-file F`) is headless, detached.
-// `--theme original|dark|light` overrides the theme. Everything else is left in arguments() for
+// `--theme dark|light` overrides the theme. Everything else is left in arguments() for
 // the program.
 //
 // The dumb and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.

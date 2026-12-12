@@ -83,53 +83,10 @@ struct Theme {
   // by its DPI), where it draws by pixels. 0 is square.
   double dialog_radius_px = 6.0;
 
-  static Theme original() {
-    Theme t;
-    t.surface_base = Color("#111111");
-    t.surface_panel = Color("#292929");
-    t.surface_raised = Color("#3d3d3d");
-    t.surface_overlay = Color("#323232");
-    t.text_primary = Color("#ffffff");
-    t.text_secondary = Color("#9e9e9e");
-    t.text_disabled = Color("#323232");
-    t.text_on_accent = Color("#000000");
-    t.accent = Color("#bcd4e0");
-    t.accent_dim = Color("#3a4a54");
-    t.focus = Color("#bcd4e0");
-    t.cursor_tint = Color("#d0ecff");
-    t.cursor_row_tint = Color("#90b8cc");
-    t.reader_text = Color("#c080c0");
-    t.info_line_fg = Color("#1e1e1e");
-    t.info_line_bg = Color("#787878");
-    t.level_full = Color("#e01040");
-    t.level_active = Color("#10e040");
-    t.level_low = Color("#0b5f2a");
-    t.level_mid = Color("#0f9a3a");
-    t.line_low = Color("#1e5fd0");
-    t.line_high = Color("#7af0d8");
-    t.emphasis = Color("#e3b341");
-    t.button_fg = Color("#ffffff");
-    t.button_bg = Color("#c04080");
-    t.button_pressed_bg = Color("#7a2850");
-    t.row_selected_bg = Color("#5c7c8c");
-    t.row_pressed_bg = Color("#486270");
-    t.menu_fg = Color("#ffffff");
-    t.menu_bg = Color("#7f347f");
-    t.menu_section_fg = Color("#ffffff");
-    t.menu_section_bg = Color("#000000");
-    t.plane_base_bg = Color("#200020");
-    t.picker_bg = Color("#202020");
-    t.picker_fg = Color("#c0c0c0");
-    t.tooltip_bg = Color("#f2e3b3");
-    t.tooltip_fg = Color("#1b1a14");
-    t.tooltip_emphasis = Color("#8a5a00");
-    return t;
-  }
-
   // The modern look (colour values and their contrast checks: the modern
   // look token tables).
   static Theme dark() {
-    Theme t = original();
+    Theme t = base();
     t.surface_base = Color("#11161a");
     t.surface_panel = Color("#1c2227");
     t.surface_raised = Color("#2c3338");
@@ -162,9 +119,6 @@ struct Theme {
     t.plane_base_bg = t.surface_base;
     t.picker_bg = t.surface_overlay;
     t.picker_fg = t.text_primary;
-    t.tooltip_bg = Color("#f2e3b3");
-    t.tooltip_fg = Color("#1b1a14");
-    t.tooltip_emphasis = Color("#8a5a00");
     t.modal_backdrop = Backdrop{ 2, 0.35f, t.surface_base };
     return t;
   }
@@ -204,9 +158,6 @@ struct Theme {
     t.plane_base_bg = t.surface_base;
     t.picker_bg = t.surface_overlay;
     t.picker_fg = t.text_primary;
-    t.tooltip_bg = Color("#2b2d31");
-    t.tooltip_fg = Color("#f5f5f5");
-    t.tooltip_emphasis = Color("#f0c24a");
     t.modal_backdrop = Backdrop{ 2, 0.3f, t.surface_base };
     return t;
   }
@@ -223,7 +174,7 @@ struct Theme {
     Color fg = default_fg ? *default_fg : ansi16Color(7), bg = default_bg ? *default_bg : ansi16Color(0);
     bool light = luma(bg) > luma(fg);
     auto c = [&](int i) { return ansi16Color(eight && i >= 8 ? (i == 8 ? 0 : i - 8) : i); };
-    Theme t = original();
+    Theme t = base();
     t.surface_base = t.surface_panel = t.plane_base_bg = bg;
     t.text_primary = t.text_secondary = t.menu_section_fg = t.picker_fg = fg;
     t.text_disabled = c(8);
@@ -277,14 +228,58 @@ struct Theme {
 
   // The names a setting or command line can give.
   static bool byName(const std::string & name, Theme & out) {
-    if (name == "original") out = original();
-    else if (name == "dark") out = dark();
+    if (name == "dark") out = dark();
     else if (name == "light") out = light();
     else return false;
     return true;
   }
 
  private:
+  // What the themes start from: the first look, never offered by name.
+  static Theme base() {
+    Theme t;
+    t.surface_base = Color("#111111");
+    t.surface_panel = Color("#292929");
+    t.surface_raised = Color("#3d3d3d");
+    t.surface_overlay = Color("#323232");
+    t.text_primary = Color("#ffffff");
+    t.text_secondary = Color("#9e9e9e");
+    t.text_disabled = Color("#323232");
+    t.text_on_accent = Color("#000000");
+    t.accent = Color("#bcd4e0");
+    t.accent_dim = Color("#3a4a54");
+    t.focus = Color("#bcd4e0");
+    t.cursor_tint = Color("#d0ecff");
+    t.cursor_row_tint = Color("#90b8cc");
+    t.reader_text = Color("#c080c0");
+    t.info_line_fg = Color("#1e1e1e");
+    t.info_line_bg = Color("#787878");
+    t.level_full = Color("#e01040");
+    t.level_active = Color("#10e040");
+    t.level_low = Color("#0b5f2a");
+    t.level_mid = Color("#0f9a3a");
+    t.line_low = Color("#1e5fd0");
+    t.line_high = Color("#7af0d8");
+    t.emphasis = Color("#e3b341");
+    t.button_fg = Color("#ffffff");
+    t.button_bg = Color("#c04080");
+    t.button_pressed_bg = Color("#7a2850");
+    t.row_selected_bg = Color("#5c7c8c");
+    t.row_pressed_bg = Color("#486270");
+    t.menu_fg = Color("#ffffff");
+    t.menu_bg = Color("#7f347f");
+    t.menu_section_fg = Color("#ffffff");
+    t.menu_section_bg = Color("#000000");
+    t.plane_base_bg = Color("#200020");
+    t.picker_bg = Color("#202020");
+    t.picker_fg = Color("#c0c0c0");
+    // One light blue in every theme, apart from the accent and from the ivory of the spinner.
+    t.tooltip_bg = Color("#a9d8f0");
+    t.tooltip_fg = Color("#0c1c26");
+    t.tooltip_emphasis = Color("#0a4a78");
+    return t;
+  }
+
   // The colours that are the same in every modern theme: the level meter ramp.
   static void shareStates(Theme & t) {
     t.level_low = Color("#2d8949");
