@@ -25,6 +25,18 @@ These come from a review of the notes and override them where they differ.
   buffering and damage rectangles are postponed; the meter is small and redrawn
   in full. The writer-facing calls are shaped so that a later change of handover
   mechanism does not change the callers.
+- Rate limiting is by consumption (to be built after the spectrum and the
+  heatmap are on slots; until then the UI passes the writers a rate and one
+  shared throttle, `SlotRate`, applies it). A writer draws at most one picture
+  per frame shown, with no rate from the UI. The slot tracks whether the last
+  accepted picture has been consumed: when the compositor loads a newly published
+  picture it marks the slot consumed, and `wanted()` is false while the last
+  accepted picture is not. "Consumed" means composed, not presented by the
+  backend (the pacer already accounts for the link). It is a check, never a
+  wait: the visualization thread has other work and must not block on a slot.
+  A slot that is paused, disallowed or not composed (plane hidden or scrolled
+  away) must never stay unconsumed for ever while otherwise wanted; the unchanged-
+  reading skips stay. A picture's data is then up to one frame interval old.
 - The event and listener model ("Events without a widget tree") is a separate
   project: `events-without-a-widget-tree.md`.
 
