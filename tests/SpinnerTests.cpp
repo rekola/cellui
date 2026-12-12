@@ -29,6 +29,7 @@ struct Fixture {
   Spinner spin{root, Spinner::Form::COMPACT, "Octave", 0, 8, [this] { return value; }, [this](int v) { value = v; }, Color("#202020"), Color("#c0c0c0")};
   int minus_x = -1, plus_x = -1, field_x = -1;
   Fixture() {
+    spin.setAnimated(false);
     spin.resize(1, spin.preferredWidth());
     spin.move(1, 2);
     spin.render(styles, true);
@@ -64,6 +65,14 @@ TEST(spinner_render_only_redraws_when_something_changed) {
   CHECK(f.spin.render(f.styles, false));
   f.root.refresh();
   CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
+}
+
+TEST(compact_spinner_slides_when_the_value_changes) {
+  Fixture f;
+  f.spin.setAnimated(true);
+  f.value = 5;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
 }
 
 TEST(spinner_arrow_clicks_and_wheel_step_within_the_range) {
