@@ -105,6 +105,21 @@ int keyFor(guint keyval, unsigned & mods) {
   return static_cast<int>(gdk_keyval_to_unicode(keyval));
 }
 
+// A numpad key as the keyboard's Num Lock says, whatever keyval the translation gave: the digit
+// and the navigation key of one physical key are a pair, and the lock picks between them. GDK's own
+// translation can lag behind the lock (the LED toggles, the keyval does not).
+guint keypadForNumLock(guint keyval, bool num_lock) {
+  struct Pair { guint digit, nav; };
+  static constexpr Pair pairs[] = {
+      {GDK_KEY_KP_0, GDK_KEY_KP_Insert}, {GDK_KEY_KP_1, GDK_KEY_KP_End},       {GDK_KEY_KP_2, GDK_KEY_KP_Down},
+      {GDK_KEY_KP_3, GDK_KEY_KP_Page_Down}, {GDK_KEY_KP_4, GDK_KEY_KP_Left},   {GDK_KEY_KP_6, GDK_KEY_KP_Right},
+      {GDK_KEY_KP_7, GDK_KEY_KP_Home},   {GDK_KEY_KP_8, GDK_KEY_KP_Up},       {GDK_KEY_KP_9, GDK_KEY_KP_Page_Up},
+      {GDK_KEY_KP_Decimal, GDK_KEY_KP_Delete}};
+  for (const Pair & pair : pairs)
+    if (keyval == pair.digit || keyval == pair.nav) return num_lock ? pair.digit : pair.nav;
+  return keyval;
+}
+
 }  // namespace
 
 // The widget: a GtkWidget subclass whose snapshot() shows the frame.
@@ -2206,6 +2221,9 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
   }
   // A latched Caps Lock changes the text a letter types but not which key it is: Shift alone does that, as
   // key bindings and note entry expect. The true-case id is what a text field is fed.
+  if (GdkEvent * event = gtk_event_controller_get_current_event(controller)) {
+    if (GdkDevice * device = gdk_event_get_device(event)) keyval = keypadForNumLock(keyval, gdk_device_get_num_lock_state(device));
+  }
   const int typed = (state & GDK_LOCK_MASK) && keyval != GDK_KEY_Caps_Lock ? static_cast<int>(keyval) : 0;
   if (typed && gdk_keyval_is_upper(keyval) != gdk_keyval_is_lower(keyval)) keyval = (state & GDK_SHIFT_MASK) ? gdk_keyval_to_upper(keyval) : gdk_keyval_to_lower(keyval);
   int key = keyFor(keyval, mods);
