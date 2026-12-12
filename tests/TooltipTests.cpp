@@ -105,11 +105,13 @@ TEST(a_tooltip_holds_any_content_and_a_table_row_can_have_an_ink_of_its_own) {
 }
 
 TEST(a_tooltip_stands_apart_from_the_surfaces_in_every_theme) {
-  for (const char * name : {"original", "dark", "light"}) {
+  for (const char * name : {"dark", "light"}) {
     Theme t;
     CHECK(Theme::byName(name, t));
     CHECK(t.tooltip_bg != t.picker_bg && t.tooltip_bg != t.surface_base && t.tooltip_bg != t.surface_overlay);
     CHECK(t.tooltip_fg != t.tooltip_bg);
+    CHECK(t.tooltip_bg != t.accent && t.tooltip_bg != t.text_primary);
+    CHECK(t.tooltip_bg == Theme::dark().tooltip_bg);
   }
   Fixture f;
   f.tip.show(2, 5, table({{"Nokia"}}));

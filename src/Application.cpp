@@ -144,7 +144,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (!is_ui && (arg == "--theme" || arg.substr(0, 8) == "--theme=")) {
       if (arg == "--theme") {
         if (i + 1 >= argc) {
-          if (error) *error = "--theme needs a name: original, dark or light";
+          if (error) *error = "--theme needs a name: dark or light";
           return nullptr;
         }
         options.theme = argv[++i];
@@ -153,7 +153,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       }
       Theme probe;
       if (!Theme::byName(options.theme, probe)) {
-        if (error) *error = "unknown --theme '" + options.theme + "': use original, dark or light";
+        if (error) *error = "unknown --theme '" + options.theme + "': use dark or light";
         return nullptr;
       }
       continue;

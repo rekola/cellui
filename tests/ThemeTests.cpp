@@ -15,11 +15,11 @@ bool same(const Color & a, const Color & b) {
 }  // namespace
 
 TEST(applying_a_theme_changes_what_its_tokens_cover) {
-  Theme t = Theme::original();
+  Theme t = Theme::dark();
   t.surface_base = Color("#ffffff");
   StyleProvider s(t);
   CHECK(same(s.window_bg_color, "#ffffff"));
-  CHECK(same(s.window_fg_color, "#9e9e9e"));
+  CHECK(same(s.window_fg_color, Theme::dark().text_secondary));
 }
 
 namespace {
@@ -45,8 +45,7 @@ double contrast(const Color & a, const Color & b) {
 
 TEST(themes_are_found_by_name) {
   Theme t;
-  CHECK(Theme::byName("original", t));
-  CHECK(same(t.surface_base, "#111111"));
+  CHECK(!Theme::byName("original", t));
   CHECK(Theme::byName("dark", t));
   CHECK(same(t.surface_base, Theme::dark().surface_base));
   CHECK(Theme::byName("light", t));
@@ -55,7 +54,7 @@ TEST(themes_are_found_by_name) {
 }
 
 TEST(a_theme_changes_the_ramps_too) {
-  Theme t = Theme::original();
+  Theme t = Theme::dark();
   t.level_low = Color("#010203");
   StyleProvider s(t);
   CHECK(same(s.levelColor(0.0f), "#010203"));
