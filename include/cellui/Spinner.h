@@ -21,7 +21,7 @@ namespace cellui {
 //            larger where the display zooms text, and a short slide when the value changes (`animating()`; the owner draws
 //            again while it is true). A form's field.
 //   COMPACT  a one-cell arrow at each end and only the chosen value between them: a chip that fits a line of a bar
-//            (`preferredWidth()` is its width). It does not slide.
+//            (`preferredWidth()` is its width). The value slides too.
 // An optional label comes before the wheel. Left button: an arrow steps, a neighbour turns to it, the value (of a numeric one)
 // opens typing; the wheel steps. It owns no value, only get/set callbacks, so it can back any bounded integer or any list.
 class Spinner : public Widget {

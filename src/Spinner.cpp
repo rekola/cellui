@@ -119,7 +119,7 @@ bool Spinner::valueAt(int offset, int & out) const {
 
 void Spinner::turnFrom(int from, int to) {
   const int n = count();
-  if (!animated_ || form_ == Form::COMPACT || n <= 0 || from == to) return;
+  if (!animated_ || n <= 0 || from == to) return;
   int d = numeric_ ? to - from : ((to - from) % n + n) % n;
   if (!numeric_ && d > n / 2) d -= n;
   from_ = static_cast<float>(std::clamp(d, -2, 2));
@@ -277,14 +277,13 @@ void Spinner::draw(const StyleProvider & styles) {
   const TextStyle arrow{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::CENTER};
   plane.putText(0, x, w.arrow, wide ? "◁" : "◂", arrow);
   plane.putText(0, x + width - w.arrow, w.arrow, wide ? "▷" : "▸", arrow);
-  // One slot more either side while it slides, cut off at the arrows. A compact wheel's one slot spans its whole rim.
+  // One slot more either side while it slides, cut off at the arrows. A compact wheel's one slot spans its whole rim, so only the value slides.
   for (int i = -1; i <= shown; i++) {
     const int offset = i - w.sides, distance = std::abs(offset);
-    const int left = wide ? w.first + i * w.slot + cells : w.arrow, right = wide ? left + w.slot : hi;
+    const int left = w.first + i * w.slot + cells, right = left + w.slot;
     const int from = std::max(left, w.arrow), to = std::min(right, hi);
     if (to <= from) continue;
     if ((i < 0 || i >= shown) && cells == 0) continue;
-    if (!wide && offset != 0) continue;
     const bool typing = editing_ && offset == 0 && cells == 0;
     Color background = shade(std::min(distance, 2));
     Color foreground = wrong_ && distance == 0 ? look.wrong : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background);
@@ -300,7 +299,7 @@ void Spinner::draw(const StyleProvider & styles) {
     TextFace face = distance == 0 ? kBoldFace : kPlainFace;
     if (distance == 0 && wide) face.zoom = 30;
     // A slot cut off at an arrow keeps its text against the cut-off side.
-    const TextAlign align = (to - from == w.slot || !wide) ? TextAlign::CENTER : from > left ? TextAlign::RIGHT : TextAlign::LEFT;
+    const TextAlign align = to - from == w.slot ? TextAlign::CENTER : from > left ? TextAlign::RIGHT : TextAlign::LEFT;
     plane.putText(0, x + from, to - from, typing ? fieldText() : textOf(value), TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, align});
   }
 }
