@@ -1,3 +1,5 @@
+#include <chrono>
+#include <thread>
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
@@ -73,6 +75,32 @@ TEST(compact_spinner_slides_when_the_value_changes) {
   f.value = 5;
   CHECK(f.spin.render(f.styles, false));
   CHECK(f.spin.animating());
+}
+
+TEST(spinner_on_a_smooth_display_settles_on_the_new_value) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  f.spin.setAnimated(true);
+  f.spin.render(f.styles, true);
+  f.value = 5;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(!f.spin.animating());
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
+}
+
+TEST(spinner_does_not_slide_with_reduced_motion) {
+  Fixture f;
+  f.spin.setAnimated(true);
+  f.styles.reduced_motion = true;
+  f.value = 5;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(!f.spin.animating());
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
 }
 
 TEST(spinner_arrow_clicks_and_wheel_step_within_the_range) {

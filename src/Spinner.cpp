@@ -230,7 +230,8 @@ std::string Spinner::fieldText() const {
 
 bool Spinner::render(const StyleProvider & styles, bool refresh) {
   const int value = get_value_();
-  if (shown_ && value != current_value_) turnFrom(current_value_, value);
+  if (styles.reduced_motion) active_ = false;  // the value just changes
+  else if (shown_ && value != current_value_) turnFrom(current_value_, value);
   if (!refresh && !active_ && shown_ && value == current_value_ && editing_ == current_editing_ && edit_buffer_ == current_edit_buffer_ &&
       focused_ == current_focused_ && wrong_ == current_wrong_)
     return false;
@@ -261,27 +262,49 @@ void Spinner::draw(const StyleProvider & styles) {
   const int x = wheelStart(), width = wheelWidth();
   const Slots w = slots(width);
   const int shown = 2 * w.sides + 1;
-  // The slide: eased out over a moment, in whole cells.
+  // The slide: eased out over a moment. Where the display scrolls smoothly the rim is a plane of its own shifted by the
+  // fraction of a cell; elsewhere the slots move by whole cells.
   float shift = 0;
   if (active_) {
     const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start_).count() / kSlideSeconds;
     if (t >= 1) active_ = false;
     else shift = from_ * (1 - t) * (1 - t);
   }
-  const int cells = static_cast<int>(std::lround(shift * static_cast<float>(w.slot)));
+  const bool smooth = plane.smoothScroll();
+  const float moved = shift * static_cast<float>(w.slot);  // in cells, to the right of the resting place
+  const int cells = smooth ? static_cast<int>(std::ceil(moved)) : static_cast<int>(std::lround(moved));
+  const int rim = width - 2 * w.arrow;  // the cells between the arrows
   auto shade = [&](int distance) { return (focused_ && distance == 0 ? lit : ivory).blend(0.28f * static_cast<float>(distance), turned); };
-  const int hi = width - w.arrow;  // the rim between the arrows
   plane.setFgColor(ink.blend(0.4f, turned));
   plane.setBgColor(turned.blend(0.5f, ivory));
   plane.putstr(0, x, std::string(static_cast<size_t>(width), ' '));
   const TextStyle arrow{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::CENTER};
   plane.putText(0, x, w.arrow, wide ? "◁" : "◂", arrow);
   plane.putText(0, x + width - w.arrow, w.arrow, wide ? "▷" : "▸", arrow);
-  // One slot more either side while it slides, cut off at the arrows. A compact wheel's one slot spans its whole rim, so only the value slides.
-  for (int i = -1; i <= shown; i++) {
+
+  // The slots go on the rim plane (columns counted from the first cell between the arrows) or straight on this one.
+  Plane * target = &plane;
+  int origin = x + w.arrow;
+  int room = rim;
+  if (smooth) {
+    if (!rim_plane_) rim_plane_ = plane.createChild();
+    rim_plane_->setVisible(true);
+    plane.placeChild(*rim_plane_, 0, origin);
+    room = rim + 1;  // one column more, for the plane to shift into view
+    rim_plane_->resize(1, room);
+    rim_plane_->setScrollOffset(0.0, static_cast<double>(cells) - static_cast<double>(moved));
+    rim_plane_->erase();
+    target = rim_plane_.get();
+    origin = 0;
+  } else if (rim_plane_) {
+    rim_plane_->setVisible(false);
+  }
+  // Two slots more either side while it slides, cut off at the rim. A compact wheel's one slot spans its whole rim, so only the
+  // value slides.
+  for (int i = -2; i <= shown + 1; i++) {
     const int offset = i - w.sides, distance = std::abs(offset);
-    const int left = w.first + i * w.slot + cells, right = left + w.slot;
-    const int from = std::max(left, w.arrow), to = std::min(right, hi);
+    const int left = w.first - w.arrow + i * w.slot + cells, right = left + w.slot;
+    const int from = std::max(left, 0), to = std::min(right, smooth ? room : rim);
     if (to <= from) continue;
     if ((i < 0 || i >= shown) && cells == 0) continue;
     const bool typing = editing_ && offset == 0 && cells == 0;
@@ -291,16 +314,16 @@ void Spinner::draw(const StyleProvider & styles) {
       background = styles.highlight_bg_color;
       foreground = styles.highlight_fg_color;
     }
-    plane.setBgColor(background);
-    plane.setFgColor(foreground);
-    plane.putstr(0, x + from, std::string(static_cast<size_t>(to - from), ' '));
+    target->setBgColor(background);
+    target->setFgColor(foreground);
+    target->putstr(0, origin + from, std::string(static_cast<size_t>(to - from), ' '));
     int value = 0;
     if (!valueAt(offset, value) && !typing) continue;
     TextFace face = distance == 0 ? kBoldFace : kPlainFace;
     if (distance == 0 && wide) face.zoom = 30;
-    // A slot cut off at an arrow keeps its text against the cut-off side.
+    // A slot cut off at the rim keeps its text against the cut-off side.
     const TextAlign align = to - from == w.slot ? TextAlign::CENTER : from > left ? TextAlign::RIGHT : TextAlign::LEFT;
-    plane.putText(0, x + from, to - from, typing ? fieldText() : textOf(value), TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, align});
+    target->putText(0, origin + from, to - from, typing ? fieldText() : textOf(value), TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, align});
   }
 }
 
