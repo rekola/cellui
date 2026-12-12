@@ -44,6 +44,17 @@ TEST(keymap_binds_prefixes_and_checks_names) {
   CHECK(!map.allBoundIn(reg));
 }
 
+TEST(keymap_all_bound_in_accepts_a_name_defined_in_any_of_several_registries) {
+  CommandRegistry app, program;
+  app.define("command-palette", "Opens the palette", [] {});
+  program.define("save", "Saves", [] {});
+  Keymap map;
+  map.bind(KeyStroke::pack('x', false, true, false, false), "command-palette");
+  map.bind(KeyStroke::pack('s', true, false, false, false), "save");
+  CHECK(!map.allBoundIn(app) && !map.allBoundIn(program));
+  CHECK(map.allBoundIn({&app, &program}));
+}
+
 TEST(keymap_profiles_keep_their_own_bindings) {
   using P = KeymapProfile;
   Keymap map;
