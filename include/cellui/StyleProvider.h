@@ -69,6 +69,9 @@ class StyleProvider {
     plane_base_bg_color = t.plane_base_bg;
     picker_bg_color = t.picker_bg;
     picker_fg_color = t.picker_fg;
+    tooltip_bg_color = t.tooltip_bg;
+    tooltip_fg_color = t.tooltip_fg;
+    tooltip_emphasis_color = t.tooltip_emphasis;
   }
 
   Theme theme;
@@ -180,6 +183,10 @@ class StyleProvider {
   Color plane_base_bg_color;
   Color picker_bg_color;
   Color picker_fg_color;
+  // A tooltip's note, its ink, and its ink for what counts.
+  Color tooltip_bg_color;
+  Color tooltip_fg_color;
+  Color tooltip_emphasis_color;
 };
 
 }  // namespace cellui

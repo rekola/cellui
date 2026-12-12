@@ -39,11 +39,11 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
   const StyleProvider & styles = plane_->getStyles();
   for (int i = 0; i < height; i++) {
     // Glass where the display blurs, else the opaque picker colour.
-    if (!plane_->setFrosted(styles.picker_bg_color)) {
+    if (!plane_->setFrosted(styles.tooltip_bg_color)) {
       plane_->clearFrosted();
-      plane_->setBgColor(styles.picker_bg_color);
+      plane_->setBgColor(styles.tooltip_bg_color);
     }
-    plane_->setFgColor(styles.window_fg_color);
+    plane_->setFgColor(styles.tooltip_fg_color);
     plane_->putstr(i, 0, std::string(static_cast<size_t>(width), ' '));
   }
   content_->paint(*plane_, 0, 2, height, std::max(0, width - 4));
@@ -75,7 +75,9 @@ void TooltipTable::paint(Plane & plane, int row, int col, int rows, int cols) co
   for (int i = 0; i < rows && i < static_cast<int>(cells_.size()); i++) {
     const size_t r = static_cast<size_t>(i);
     const TooltipInk ink = static_cast<int>(r) < heading_rows_ ? TooltipInk::Quiet : inkOf(r);
-    plane.setFgColor(ink == TooltipInk::Quiet ? styles.theme.text_secondary : ink == TooltipInk::Emphasis ? styles.emphasis_color : styles.window_fg_color);
+    plane.setFgColor(ink == TooltipInk::Quiet ? styles.tooltip_fg_color.blend(0.4f, styles.tooltip_bg_color)
+                     : ink == TooltipInk::Emphasis ? styles.tooltip_emphasis_color
+                                                   : styles.tooltip_fg_color);
     int at = col;
     for (size_t c = 0; c < cells_[r].size() && at < col + cols; c++) {
       const TextAlign a = c < align_.size() ? align_[c] : TextAlign::LEFT;

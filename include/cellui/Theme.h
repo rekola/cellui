@@ -62,6 +62,11 @@ struct Theme {
   Color plane_base_bg;
   Color picker_bg;
   Color picker_fg;
+  // A tooltip stands apart from every surface (the inverse of the theme's own: a pale warm note on a dark theme, a dark one on a
+  // light theme), with its ink for what counts. Its quiet ink is the text colour part way to the background.
+  Color tooltip_bg;
+  Color tooltip_fg;
+  Color tooltip_emphasis;
   // What a modal dialog does to everything behind it.
   Backdrop modal_backdrop;
   // How far above its parent a plane (or a lifted cell) stands, by role, in
@@ -115,6 +120,9 @@ struct Theme {
     t.plane_base_bg = Color("#200020");
     t.picker_bg = Color("#202020");
     t.picker_fg = Color("#c0c0c0");
+    t.tooltip_bg = Color("#f2e3b3");
+    t.tooltip_fg = Color("#1b1a14");
+    t.tooltip_emphasis = Color("#8a5a00");
     return t;
   }
 
@@ -154,6 +162,9 @@ struct Theme {
     t.plane_base_bg = t.surface_base;
     t.picker_bg = t.surface_overlay;
     t.picker_fg = t.text_primary;
+    t.tooltip_bg = Color("#f2e3b3");
+    t.tooltip_fg = Color("#1b1a14");
+    t.tooltip_emphasis = Color("#8a5a00");
     t.modal_backdrop = Backdrop{ 2, 0.35f, t.surface_base };
     return t;
   }
@@ -193,6 +204,9 @@ struct Theme {
     t.plane_base_bg = t.surface_base;
     t.picker_bg = t.surface_overlay;
     t.picker_fg = t.text_primary;
+    t.tooltip_bg = Color("#2b2d31");
+    t.tooltip_fg = Color("#f5f5f5");
+    t.tooltip_emphasis = Color("#f0c24a");
     t.modal_backdrop = Backdrop{ 2, 0.3f, t.surface_base };
     return t;
   }
@@ -253,6 +267,10 @@ struct Theme {
       t.button_pressed_bg = c(14);
       t.row_selected_bg = t.row_pressed_bg = c(14);
     }
+    // A palette colour that is not the surface's own: yellow with black ink, or on a light terminal black with white.
+    t.tooltip_bg = c(light ? 0 : 3);
+    t.tooltip_fg = c(light ? 15 : 0);
+    t.tooltip_emphasis = c(light ? 11 : 1);
     t.dialog_radius_px = 0.0;
     return t;
   }

@@ -99,7 +99,20 @@ TEST(a_tooltip_holds_any_content_and_a_table_row_can_have_an_ink_of_its_own) {
   const auto & used = f.buffer.at(p.row, p.col + 2);
   const auto & left = f.buffer.at(p.row + 1, p.col + 2);
   const auto & plain = f.buffer.at(p.row + 2, p.col + 2);
-  CHECK(used.fg && *used.fg == f.styles.emphasis_color);
-  CHECK(left.fg && *left.fg == f.styles.theme.text_secondary);
-  CHECK(plain.fg && *plain.fg == f.styles.window_fg_color);
+  CHECK(used.fg && *used.fg == f.styles.tooltip_emphasis_color);
+  CHECK(left.fg && *left.fg == f.styles.tooltip_fg_color.blend(0.4f, f.styles.tooltip_bg_color));
+  CHECK(plain.fg && *plain.fg == f.styles.tooltip_fg_color);
+}
+
+TEST(a_tooltip_stands_apart_from_the_surfaces_in_every_theme) {
+  for (const char * name : {"original", "dark", "light"}) {
+    Theme t;
+    CHECK(Theme::byName(name, t));
+    CHECK(t.tooltip_bg != t.picker_bg && t.tooltip_bg != t.surface_base && t.tooltip_bg != t.surface_overlay);
+    CHECK(t.tooltip_fg != t.tooltip_bg);
+  }
+  Fixture f;
+  f.tip.show(2, 5, table({{"Nokia"}}));
+  f.root.refresh();
+  CHECK(f.buffer.at(f.tip.place().row, f.tip.place().col + 1).bg == f.styles.tooltip_bg_color);
 }
