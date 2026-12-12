@@ -115,7 +115,9 @@ add_library(cellui STATIC
   src/BackendChoice.cpp
   src/SystemInfo.cpp
   src/Daemon.cpp
+  src/Completion.cpp
   src/LineShell.cpp
+  src/LineSyntax.cpp
   src/NoScreenBackend.cpp
   src/PlainConsole.cpp
   src/PlainText.cpp
@@ -350,7 +352,9 @@ endif()
 add_executable(cellui_tests
   tests/test_main.cpp
   tests/BackendChoiceTests.cpp
+  tests/CompletionTests.cpp
   tests/LineShellTests.cpp
+  tests/LineSyntaxTests.cpp
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
   tests/BufferPlaneTests.cpp

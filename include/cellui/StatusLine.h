@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Completion.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Widget.h>
 
@@ -138,18 +139,10 @@ class StatusLine : public Widget {
   // candidate. It never submits by itself.
   void completeAgainstSet(const std::function<std::set<std::string>(const std::string &)> & candidates_for) {
     auto text = getPlane().getReaderContents();
-    auto matches = candidates_for(text);
-    if (matches.empty()) {
-      showIndicator("[No match]");
-      return;
-    }
-    auto completed = longestCommonPrefix(matches);
-    if (completed.size() > text.size()) {
-      getPlane().setReaderContents(completed);
-      showIndicator("");
-    } else {
-      showIndicator(matches.size() == 1 ? "[Sole completion]" : "");
-    }
+    const auto found = candidates_for(text);
+    const Completion done = completeAmong(text, std::vector<std::string>(found.begin(), found.end()));
+    if (done.text != text) getPlane().setReaderContents(done.text);
+    showIndicator(done.note);
   }
 
   // Completes the last path component against what is in its directory;
@@ -200,16 +193,6 @@ class StatusLine : public Widget {
     auto submit = std::move(on_submit_);
     on_submit_ = nullptr;
     if (submit) submit(text);
-  }
-
-  // The names are sorted, so the common prefix of the set is that of its first and last.
-  static std::string longestCommonPrefix(const std::set<std::string> & names) {
-    const std::string & a = *names.begin();
-    const std::string & b = *names.rbegin();
-    size_t n = std::min(a.size(), b.size());
-    size_t i = 0;
-    while (i < n && a[i] == b[i]) i++;
-    return a.substr(0, i);
   }
 
   // Draws or clears ("" clears) the indicator one column past the typed text,

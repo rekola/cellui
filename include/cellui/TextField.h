@@ -2,9 +2,15 @@
 
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
+#include <cellui/Color.h>
 #include <cellui/LineEditor.h>
+#include <cellui/LineSyntax.h>
 
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace cellui {
 
@@ -33,12 +39,26 @@ class TextField {
     std::string text;
     int cursor_column = 0;
   };
-  Drawn draw(Plane & plane, int row, int col, int width);
+  // The colours the plain text is drawn in, which a highlighted span returns to when it is done (a plane
+  // cannot be asked what it is writing with).
+  struct Ink {
+    Color fg;
+    std::optional<Color> bg;  // none: the plane's default background
+  };
+  // With a highlighter set the text is drawn in the spans' looks (lineLook(), from the plane's styles) and
+  // `base` is required; the caller's own cursor is drawn over it as before.
+  Drawn draw(Plane & plane, int row, int col, int width, const Ink * base = nullptr);
+
+  // Where the roles of the text come from: analyzeLine() for a command line, or nothing for a plain field.
+  using Highlighter = std::function<std::vector<LineSpan>(std::string_view text, size_t cursor)>;
+  void setHighlighter(Highlighter h) { highlighter_ = std::move(h); }
+  const Highlighter & highlighter() const { return highlighter_; }
   // The character under the cursor in what draw() drew (a space past the end), for a field that paints its own cursor cell.
   static std::string cellUnder(const Drawn & drawn);
 
  private:
   LineEditor editor_;
+  Highlighter highlighter_;
 };
 
 }  // namespace cellui

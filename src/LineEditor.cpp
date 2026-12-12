@@ -22,6 +22,12 @@ std::string LineEditor::text() const {
   return out;
 }
 
+size_t LineEditor::cursorByte() const {
+  size_t bytes = 0;
+  for (size_t i = 0; i < cursor_ && i < clusters_.size(); i++) bytes += clusters_[i].size();
+  return bytes;
+}
+
 void LineEditor::insert(const std::string & text) {
   // Re-segment around the insertion, so a combining mark joins the cluster
   // before it.
@@ -127,6 +133,7 @@ LineEditor::View LineEditor::view(int field_width) {
   while (scroll_ < cursor_ && width(scroll_, cursor_) > usable) scroll_++;
   if (scroll_ > clusters_.size()) scroll_ = clusters_.size();
   v.cursor_column = width(scroll_, cursor_);
+  for (size_t i = 0; i < scroll_; i++) v.first_byte += clusters_[i].size();
   int used = 0;
   for (size_t i = scroll_; i < clusters_.size(); i++) {
     int w = std::max(0, utf8::displayWidth(clusters_[i]));
