@@ -7,6 +7,7 @@
 #include <cassert>
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -113,8 +114,16 @@ class Keymap {
 
   // Startup-time safety net: a typo'd command name is an assertion failure
   // instead of a silently dead keybinding.
-  bool allBoundIn(const CommandRegistry & registry) const {
-    return allBound(shared_, registry) && allBound(emacs_, registry) && allBound(desktop_, registry);
+  bool allBoundIn(const CommandRegistry & registry) const { return allBoundIn({&registry}); }
+  // The same where a name may be in any of several registries (the application's own and a program's).
+  bool allBoundIn(std::initializer_list<const CommandRegistry *> registries) const {
+    auto defined = [&](const std::string & name) {
+      for (const CommandRegistry * registry : registries) {
+        if (registry->has(name)) return true;
+      }
+      return false;
+    };
+    return allBound(shared_, defined) && allBound(emacs_, defined) && allBound(desktop_, defined);
   }
 
  private:
@@ -144,13 +153,14 @@ class Keymap {
     auto it = t.prefixed.find(prefix);
     return it == t.prefixed.end() ? nullptr : find(it->second, stroke);
   }
-  static bool allBound(const Table & t, const CommandRegistry & registry) {
+  template <class Defined>
+  static bool allBound(const Table & t, const Defined & defined) {
     for (auto & [stroke, name] : t.bindings) {
-      if (!registry.has(name)) return false;
+      if (!defined(name)) return false;
     }
     for (auto & [prefix, strokes] : t.prefixed) {
       for (auto & [stroke, name] : strokes) {
-	if (!registry.has(name)) return false;
+        if (!defined(name)) return false;
       }
     }
     return true;

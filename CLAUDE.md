@@ -45,7 +45,7 @@ carries the app's object as an opaque `getAppContext()`.
   mid-emission).
 - Input: `Input.h` (key id, modifiers, position, press/release kind;
   `Key::Up` etc.), key stroke packing and `KeyStroke::parse()`/`describe()`,
-  `Keymap` (`bindingFor()`: the simplest binding as a person reads it),
+  `Keymap` (`bindingFor()`: the simplest binding as a person reads it; `allBoundIn({&a, &b})` checks every bound name is in one of several registries, a program's and the application's),
   `CommandRegistry` (with descriptions), `KeymapProfile`. `EscapeCoalescer.h`/`KeyReader` fold a bare ESC followed
   by a character key, Enter or Backspace into one Meta event (an arrow or function key after an ESC is itself; Emacs's ESC-as-Meta, the coalescer itself with no
   timing window) and know when the "ESC-" indicator is due. `KeyReader` gives the
