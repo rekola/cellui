@@ -192,6 +192,16 @@ class Widget {
     if (plane_) plane_->setElevationArea(area);
     return *this;
   }
+  // The widget's tooltip (Plane::setTooltip()): shown by the application's tooltip service where the pointer rests over the
+  // widget or the widget has the focus. Empty is none.
+  Widget & setTooltip(std::string text) {
+    if (plane_) plane_->setTooltip(std::move(text));
+    return *this;
+  }
+  const std::string & tooltip() const {
+    static const std::string none;
+    return plane_ ? plane_->tooltip() : none;
+  }
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
     return *this;

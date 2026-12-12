@@ -423,6 +423,21 @@ finished picture, and ask for a frame.
   backend shows the last one under the pointer (GTK by cursor name, the
   terminal with OSC 22, which is why it asks for any-motion mouse reporting).
   A popup sets `DEFAULT` so its area isn't taken for what lies below.
+- A tooltip is a declared property, not behaviour in a widget: `Widget::setTooltip(text)` (`Plane::setTooltip()`, kept
+  on the `BufferPlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
+  read). `Application::tooltips()` is the one `TooltipService` (`TooltipService.h`) that shows it: it finds the widget
+  under the pointer in the dispatcher's hit areas, waits `kHoverDelay` (500 ms, restarted by every move) and opens a
+  `Tooltip` plane (`TooltipTable` of the text's lines) under the pointer, over a modal too (`Tooltip::setElevation()`),
+  kept on the screen. The focused widget's tooltip opens `kFocusDelay` (1 s) after the focus arrives (for a terminal
+  that reports no motion, and the keyboard), under the widget, once for each arrival: a click that focused it arms
+  nothing, a key press hides it and typing does not bring it back. A key press, a click, the wheel, a drag, the
+  pointer leaving the widget, the command palette opening, a widget without text or gone hide it; after a dismissal the
+  pointer's tooltip waits for the pointer to leave the widget. Text read again on every tick follows a change while
+  shown. `Application` feeds it in `offerInput()`, ticks it in `present()` and in `run()`'s after-turn hook, waits for its
+  `due()` in the before-turn hook, and presents a frame for a change even where the frame hook says nothing is new. It
+  asks for no motion reports of its own: a terminal reports hover (`?1003`) unless `Backend::setPointerDetail()` turned
+  it off for a slow link, and then only the focus tooltip shows. A program that has its own loop calls
+  `tooltips().tick()` and waits for `due()`.
 - The time axis of a trace is in `TraceLook`, not a second renderer (`at`, `domain`, `broken`; `timed()`): `trace_image::sampleTrace()` samples the trace at one column per pixel column (the picture) or per dot column (braille), the one place that maps a value to a column, so the two versions agree; `placeOf()` is where along the box a value is (the cursor). A trace with none of the three is `resample()` as before, so the table, cards and `LineChart` are unchanged. Columns outside the line (before the first value, after the last) are blank; a `broken` stretch has no fill, is dashed and dimmer (`kDashedLine`; in cells two dot columns on and two off, the cell in the dim colour) and a lone dot where it ends at the last value. `PixelCharts`' picture print includes all three (as doubles: seconds do not fit a float).
 - Charts (`cellui/Charts.h`, `chartsFor(display)` picks the display's): the
   application asks `Charts` for a trace (the one line chart: `TraceLook` has an optional value `range` and a `cursor`; `LineChart` and `ChartModal` draw through it), a heatmap, a sparkline or a

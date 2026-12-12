@@ -93,6 +93,15 @@ class Plane {
   // pointer.
   virtual void setMouseCursor(MouseCursor) {}
   virtual MouseCursor mouseCursor() const { return MouseCursor::INHERIT; }
+  // The text the tooltip service (Application::tooltips()) shows where the pointer rests over the plane's widget, or where
+  // that widget has the keyboard focus; empty is none. A declared property like the pointer's shape, kept with the plane on
+  // the UI thread and read when the tooltip is due, so a change while it shows updates it. Lines are split at '\n'.
+  // Default no-op for a plane that has no pointer.
+  virtual void setTooltip(std::string) {}
+  virtual const std::string & tooltip() const {
+    static const std::string none;
+    return none;
+  }
   // A name for the plane in a test's or an inspector's view of the tree
   // (PlaneInfo); default no-op.
   virtual void setName(const std::string &) {}

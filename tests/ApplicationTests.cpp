@@ -376,3 +376,91 @@ TEST(application_a_bare_escape_reaches_an_open_modal_at_once) {
   press(*f.app, 'i');
   CHECK(result == 0);  // closed by the Escape (done), not by the loop ending
 }
+
+namespace {
+
+// A focusable widget with a tooltip on a drawn application; the tooltip delays are nothing, so a frame shows it.
+struct TipFixture : Fixture {
+  Widget w{app->root()};
+  TipFixture() : Fixture(10, 40) {
+    w.attach(app->widgets());
+    w.resize(1, 12).move(3, 4);
+    w.setFocusable(true);
+    w.setTooltip("Octave");
+    app->tooltips().setHoverDelay(std::chrono::milliseconds(0));
+    app->tooltips().setFocusDelay(std::chrono::milliseconds(0));
+    app->present();  // the hit areas
+  }
+  // What the display reported, taken as the loop does.
+  void pump() {
+    for (const BackendEvent & event : backend->poll()) app->handle(event);
+  }
+  bool shows() const { return backend->text().find("Octave") != std::string::npos; }
+};
+
+}  // namespace
+
+TEST(application_shows_a_widgets_tooltip_where_the_pointer_rests_and_hides_it_on_a_key) {
+  TipFixture f;
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows());
+  f.backend->pushKey('x');
+  f.pump();
+  f.app->present();
+  CHECK(!f.shows());
+}
+
+TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointer_leaves) {
+  TipFixture f;
+  for (int how = 0; how < 3; how++) {
+    f.backend->pushMotion(8, 30);
+    f.pump();
+    f.backend->pushMotion(3, 6);
+    f.pump();
+    f.app->present();
+    CHECK(f.shows());
+    if (how == 0) {
+      f.backend->pushMouse(3, 6, Key::Button1);
+      f.pump();
+      f.backend->pushMouse(3, 6, Key::Button1, 0, Input::Kind::RELEASE);
+    }
+    if (how == 1) f.backend->pushMouse(3, 6, Key::Button4);
+    if (how == 2) f.backend->pushMotion(8, 30);
+    f.pump();
+    f.app->present();
+    CHECK(!f.shows());
+  }
+}
+
+TEST(application_shows_the_focused_widgets_tooltip_without_any_pointer) {
+  TipFixture f;
+  f.app->input().setFocus(&f.w);
+  f.app->present();
+  CHECK(f.shows());
+}
+
+TEST(application_run_shows_a_tooltip_after_its_delay_with_no_other_input) {
+  TipFixture f;
+  f.app->tooltips().setHoverDelay(std::chrono::milliseconds(30));
+  f.backend->pushMotion(3, 6);
+  const auto start = std::chrono::steady_clock::now();
+  auto elapsed = [&] { return std::chrono::steady_clock::now() - start; };
+  // A program that draws nothing of its own: the tooltip alone asks for the frame, and its delay wakes the loop (the
+  // program's own longest wait is far longer, so a loop that ignored the delay would end at that).
+  f.app->setFrameHook([] { return false; });
+  std::chrono::steady_clock::duration shown_at{};
+  // The frame is drawn at the start of a turn, so what shows is seen by the hook that follows it.
+  f.app->setBeforeTurn([&]() -> int {
+    if (f.shows()) shown_at = elapsed();
+    if (f.shows() || elapsed() > std::chrono::milliseconds(1400)) {
+      f.app->quit();
+      return 0;
+    }
+    return 1500;
+  });
+  CHECK(f.app->run() == 0);
+  CHECK(f.shows());
+  CHECK(shown_at >= std::chrono::milliseconds(30) && shown_at < std::chrono::milliseconds(1000));
+}

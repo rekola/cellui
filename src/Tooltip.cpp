@@ -31,7 +31,7 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
   if (!plane_) {
     plane_ = screen_.createChild();
     plane_->setMouseCursor(MouseCursor::DEFAULT);
-    plane_->setElevation(plane_->getStyles().theme.elevation.overlay);
+    plane_->setElevation(elevation_ >= 0 ? elevation_ : plane_->getStyles().theme.elevation.overlay);
     plane_->setCornerRadius(plane_->getStyles().theme.dialog_radius_px / 2);
   }
   plane_->resize(height, width);
