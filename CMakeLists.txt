@@ -190,7 +190,7 @@ if(NOT CELLUI_REVISION)
 endif()
 set_source_files_properties(src/Version.cpp PROPERTIES COMPILE_DEFINITIONS "CELLUI_REVISION=\"${CELLUI_REVISION}\"")
 if(NOT WIN32)
-  target_sources(cellui PRIVATE src/Charset.cpp src/LineBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
+  target_sources(cellui PRIVATE src/LineBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui PUBLIC Threads::Threads)
   if(APPLE)
@@ -282,7 +282,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/Button.cpp src/Dial.cpp src/DialImage.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/Charset.cpp src/Button.cpp src/Dial.cpp src/DialImage.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
