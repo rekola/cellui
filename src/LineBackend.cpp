@@ -45,10 +45,10 @@ void LineBackend::put(const std::string & bytes) {
   std::fflush(out_);
 }
 
-int LineBackend::width() const {
+int LineBackend::columns() const {
   struct winsize size {};
   if (ioctl(fileno(out_), TIOCGWINSZ, &size) == 0 && size.ws_col > 0) return size.ws_col;
-  return 80;
+  return 0;
 }
 
 void LineBackend::draw() {

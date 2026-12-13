@@ -31,6 +31,11 @@ std::string toPrintable(std::string_view text);
 // line is kept on the lines it wraps to.
 std::vector<std::string> wrapPlain(std::string_view text, int width);
 
+// The same for text that is kept as UTF-8 (a terminal that can show it, after toPrintable()): lines of at most
+// `width` display columns, a wide character counting two and a combining mark none, a word too long broken
+// between grapheme clusters.
+std::vector<std::string> wrapDisplay(std::string_view text, int width);
+
 // The width of the output: COLUMNS if it is a positive number, else the
 // terminfo `columns` of TERM, else kTeletypeWidth. `rule` says which.
 struct OutputWidth {

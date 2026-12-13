@@ -63,3 +63,16 @@ TEST(printable_text_keeps_utf8_and_drops_what_could_act_as_a_control_sequence) {
   CHECK(toPrintable("bad \xff bytes") == "bad \xef\xbf\xbd bytes");
   CHECK(toPrintable("\xf0\x9f\x98\x80") == "\xf0\x9f\x98\x80");  // an emoji is text too
 }
+
+TEST(wrap_display_counts_columns_not_bytes_and_keeps_utf8) {
+  // "café" is 5 bytes and 4 columns; a width of 9 holds "café café" and not a third word.
+  auto lines = wrapDisplay("café café café", 9);
+  CHECK(lines.size() == 2);
+  CHECK(lines[0] == "café café" && lines[1] == "café");
+  // A wide character is two columns, and a word too long breaks between characters, never inside one.
+  lines = wrapDisplay("日本語日本語", 6);
+  CHECK(lines.size() == 2 && lines[0] == "日本語" && lines[1] == "日本語");
+  // Indent and newlines are kept as wrapPlain keeps them.
+  lines = wrapDisplay("  ab cd\n\nef", 5);
+  CHECK(lines.size() == 4 && lines[0] == "  ab" && lines[1] == "  cd" && lines[2].empty() && lines[3] == "ef");
+}

@@ -295,11 +295,19 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
     prompting_ = screenless.inputIsTerminal();
     OutputWidth width = outputWidth();
+#ifndef _WIN32
+    // A terminal that can be addressed knows its own width.
+    if (kind_ == BackendKind::LINE) {
+      const int columns = static_cast<LineBackend &>(*backend_).columns();
+      if (columns > 0) width = {columns, "the terminal"};
+    }
+#endif
     output_width_ = width.columns;
     LineShell::Context context;
     context.app_name = app_name_;
     context.app_version = app_version_;
     context.platform = backendName(kind_);
+    context.ascii = kind_ != BackendKind::LINE;
     if (const char * term = std::getenv("TERM")) context.term = term;
     context.width = width.columns;
     context.width_source = width.source;
@@ -362,8 +370,12 @@ void Application::print(const std::string & text) {
     return;
   }
   switch (kind_) {
-    case BackendKind::DUMB:
     case BackendKind::LINE:
+      // A terminal that can be addressed shows UTF-8: only what could act as a control sequence goes.
+      for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
+      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      break;
+    case BackendKind::DUMB:
       for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       // More may follow: the prompt waits until it has been quiet for a moment.
       if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;

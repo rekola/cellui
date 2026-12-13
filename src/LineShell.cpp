@@ -53,7 +53,8 @@ std::vector<std::string> LineShell::names() const {
 }
 
 void LineShell::say(const Output & out, const std::string & text) const {
-  for (const std::string & line : wrapPlain(toAscii(text), context_.width)) out(line);
+  const std::vector<std::string> lines = context_.ascii ? wrapPlain(toAscii(text), context_.width) : wrapDisplay(toPrintable(text), context_.width);
+  for (const std::string & line : lines) out(line);
 }
 
 std::string LineShell::describe(const std::string & name) const {

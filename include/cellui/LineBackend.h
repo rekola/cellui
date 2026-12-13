@@ -34,6 +34,8 @@ class LineBackend : public NoScreenBackend, public LiveLine {
   // False when the terminal could not be put in raw mode (not a terminal).
   bool ok() const { return raw_; }
   LinePrompt & prompt() { return prompt_; }
+  // The terminal's width in columns, 0 when it does not say.
+  int columns() const;
 
   // LiveLine
   void suspend() override;
@@ -52,7 +54,7 @@ class LineBackend : public NoScreenBackend, public LiveLine {
   void handle(const term::TermEvent & e, std::vector<BackendEvent> & events);
   void draw();
   void put(const std::string & bytes);
-  int width() const;
+  int width() const { return columns() > 0 ? columns() : 80; }
 
   std::FILE * out_;
   bool raw_ = false;
