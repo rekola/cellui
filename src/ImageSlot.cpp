@@ -17,6 +17,7 @@ std::shared_ptr<const Image> ImageSlotState::load() {
     std::lock_guard<std::mutex> lock(mutex_);
     shown = image_;
     fresh.store(false, std::memory_order_release);
+    unconsumed.store(false, std::memory_order_release);
   }
   if (shown) loads.fetch_add(1, std::memory_order_relaxed);
   return shown;
@@ -34,6 +35,7 @@ bool ImageSlotState::store(std::shared_ptr<const Image> picture) {
     old = std::move(image_);
     image_ = std::move(picture);
     fresh.store(true, std::memory_order_release);
+    unconsumed.store(real, std::memory_order_release);
   }
   if (real) stored.fetch_add(1, std::memory_order_relaxed);
   return true;
@@ -48,6 +50,7 @@ void ImageSlotState::setAllowed(bool on) {
     old = std::move(image_);
     fresh.store(true, std::memory_order_release);
   }
+  if (!on) unconsumed.store(false, std::memory_order_release);
 }
 
 void ImageSlotState::setPaused(bool on) {

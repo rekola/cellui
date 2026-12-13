@@ -349,7 +349,7 @@ finished picture, and ask for a frame.
   on the UI thread, so the pacer's rate still holds. Safe after the application is gone.
 - `ImageSlot` (`ImageSlot.h`): a rectangle of a plane (in its cells) whose picture a writer thread draws. The UI
   thread owns the handle (`setRect()`, `setAllowed()`, `clear()`, `fresh()`), hands `writer()` to one thread, and the
-  writer's `wanted()` says whether drawing is worth it (open, allowed, not paused, pixels) and `snapshot()` is
+  writer's `wanted()` says whether drawing is worth it (`accepting()`: open, allowed, not paused, pixels; and the last picture published has been loaded by the compositor, so a writer draws at most one picture for each frame composed, whatever the frame rate, with no rate from the UI: a check, never a wait; `accepting()` is for keeping readings current while a picture waits; disallowing or `clear()` forgets a waiting picture, a paused slot is still loaded each frame, a plane not composed (hidden, scrolled away) keeps it waiting until it is, one stale frame) and `snapshot()` is
   everything it draws with, as one immutable `WriterSnapshot` (`generation`, the `SlotGeometry`: size, scale, cell size,
   float-or-not, and the style: a `shared_ptr<const StyleProvider>`, cast to the program's own type where its colours
   are wanted); a writer redraws when the generation differs from the one it last published, and a publish the slot

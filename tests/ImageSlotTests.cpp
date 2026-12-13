@@ -509,5 +509,57 @@ TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_
   CHECK(backwards == 0);
   CHECK(published.load() >= 50);
   CHECK(frames_wanted.load() > 0);
-  CHECK(requests.wakes() < published.load());  // coalesced
+  // The writer draws once for each frame composed: coalescing is by consumption now, so no wake is lost to a flood.
+  CHECK(requests.wakes() <= published.load());
+  CHECK(published.load() <= slot.loads() + 2);
+}
+
+TEST(slot_wants_another_picture_only_once_the_compositor_has_taken_the_last) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  CHECK(w.wanted() && w.accepting());
+  CHECK(w.publish(solid(32, 32, 0xff0000ffu)));
+  CHECK(!w.wanted() && w.accepting());  // waiting for a frame: keep readings, draw nothing
+  s.root.refresh();
+  CHECK(w.wanted());  // composed: one picture for the frame
+  CHECK(slot.loads() == 1);
+  s.root.refresh();  // a frame with nothing new takes nothing and changes nothing
+  CHECK(w.wanted());
+}
+
+TEST(slot_waiting_picture_is_forgotten_when_cleared_disallowed_or_paused_and_resumed) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  w.publish(solid(32, 32, 1));
+  slot.clear();
+  CHECK(w.wanted());
+  w.publish(solid(32, 32, 2));
+  slot.setAllowed(false);
+  slot.setAllowed(true);
+  CHECK(w.wanted());  // nothing is waiting for a picture that is gone
+  // A paused slot still loads each frame, so the picture that waited is taken and resuming leaves nothing stuck.
+  w.publish(solid(32, 32, 3));
+  slot.setPaused(true);
+  CHECK(!w.accepting() && !w.wanted());
+  s.root.refresh();
+  slot.setPaused(false);
+  CHECK(w.wanted());
+}
+
+TEST(slot_new_geometry_while_a_picture_waits_is_drawn_after_one_frame_of_the_old) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  ImageSlotWriter w = slot.writer();
+  slot.setAllowed(true);
+  w.publish(solid(32, 32, 1));
+  const uint64_t before = w.snapshot()->generation;
+  slot.setRect(0, 0, 3, 5);
+  CHECK(w.snapshot()->generation != before);
+  CHECK(!w.wanted());
+  s.root.refresh();
+  CHECK(w.wanted());
 }
