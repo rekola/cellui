@@ -57,6 +57,19 @@ class NoScreenBackend : public Backend {
   // Ends the program as a signal does.
   void requestClose();
 
+ protected:
+#ifndef _WIN32
+  // What the bytes read from the input become: by default lines (the terminal's cooked mode hands one at a time,
+  // a pipe whatever it holds). A platform that does its own editing (LineBackend) reads keys instead.
+  virtual void consume(const char * data, size_t size, std::vector<BackendEvent> & events);
+  // The input ended; whatever was pending is settled.
+  virtual void inputEnded(std::vector<BackendEvent> & events);
+  // Called at the end of every poll(), whether or not anything was read: for what waits on time.
+  virtual void settle(std::vector<BackendEvent> &) { }
+  bool closed() const { return closed_; }
+  int inputDescriptor() const { return fd_; }
+#endif
+
  private:
   struct Channel;
 

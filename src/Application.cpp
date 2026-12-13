@@ -6,6 +6,9 @@
 #include <cellui/PlainText.h>
 #include <cellui/Version.h>
 #include <cellui/NoScreenBackend.h>
+#ifndef _WIN32
+#include <cellui/LineBackend.h>
+#endif
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
 #endif
@@ -88,6 +91,20 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
       return nullptr;
 #endif
     }
+    case BackendKind::LINE: {
+#ifndef _WIN32
+      auto backend = std::make_unique<LineBackend>();
+      if (!backend->ok()) {
+        if (error) *error = "the line platform needs a terminal on stdin";
+        return nullptr;
+      }
+      light = false;
+      return backend;
+#else
+      if (error) *error = "there is no line platform on Windows";
+      return nullptr;
+#endif
+    }
     case BackendKind::DUMB:
     case BackendKind::HEADLESS: {
       auto backend = std::make_unique<NoScreenBackend>(kind == BackendKind::DUMB);
@@ -115,7 +132,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (arg == "--ui") {
       is_ui = true;
       if (i + 1 >= argc) {
-        if (error) *error = "--ui needs a platform: auto, terminal, window, dumb or headless";
+        if (error) *error = "--ui needs a platform: auto, terminal, window, dumb, line or headless";
         return nullptr;
       }
       name = argv[++i];
@@ -163,7 +180,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, dumb or headless";
+      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, dumb, line or headless";
       return nullptr;
     }
   }
@@ -180,7 +197,7 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool understood = true;
     requested = platformFromEnvironment(&understood);
     if (!understood) {
-      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, dumb or headless";
+      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, dumb, line or headless";
       return nullptr;
     }
     source = "requested by CELLUI_PLATFORM";
@@ -207,7 +224,7 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool light = false;
     if (auto backend = openOne(kind, options, light, &why)) {
       std::string rule = source;
-      if (requested == BackendKind::TERMINAL && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
+      if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
       if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
       if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
       return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {kind, rule}, light));
@@ -274,7 +291,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", "redraw-screen");
   installRootHandlers();
-  if (kind_ == BackendKind::DUMB) {
+  if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
     prompting_ = screenless.inputIsTerminal();
     OutputWidth width = outputWidth();
@@ -289,6 +306,16 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     context.rule = rule_;
     shell_ = std::make_unique<LineShell>(shellHost(), std::move(context));
     console_ = std::make_unique<PlainConsole>(stdout, "> ");
+#ifndef _WIN32
+    if (kind_ == BackendKind::LINE) {
+      // The prompt is edited where it stands: the console draws around it, and Tab completes the program's commands.
+      auto & line = static_cast<LineBackend &>(*backend_);
+      prompting_ = true;
+      line.prompt().setPrompt("> ");
+      line.prompt().setHost({[this] { return shell_->names(); }});
+      console_->setLive(&line);
+    }
+#endif
   }
 }
 
@@ -336,6 +363,7 @@ void Application::print(const std::string & text) {
   }
   switch (kind_) {
     case BackendKind::DUMB:
+    case BackendKind::LINE:
       for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       // More may follow: the prompt waits until it has been quiet for a moment.
       if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;

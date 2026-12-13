@@ -161,7 +161,7 @@ class Application {
   // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
   // status lines are better kept off stdout.
   bool hasPrompt() const { return prompting_; }
-  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::HEADLESS; }
+  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
   int cols() const { return buffer_.cols(); }

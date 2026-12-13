@@ -116,6 +116,7 @@ add_library(cellui STATIC
   src/SystemInfo.cpp
   src/Daemon.cpp
   src/Completion.cpp
+  src/LinePrompt.cpp
   src/LineShell.cpp
   src/LineSyntax.cpp
   src/NoScreenBackend.cpp
@@ -187,7 +188,7 @@ if(NOT CELLUI_REVISION)
 endif()
 set_source_files_properties(src/Version.cpp PROPERTIES COMPILE_DEFINITIONS "CELLUI_REVISION=\"${CELLUI_REVISION}\"")
 if(NOT WIN32)
-  target_sources(cellui PRIVATE src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
+  target_sources(cellui PRIVATE src/LineBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui PUBLIC Threads::Threads)
 endif()
@@ -353,6 +354,7 @@ add_executable(cellui_tests
   tests/test_main.cpp
   tests/BackendChoiceTests.cpp
   tests/CompletionTests.cpp
+  tests/LinePromptTests.cpp
   tests/LineShellTests.cpp
   tests/LineSyntaxTests.cpp
   tests/PlainTextTests.cpp

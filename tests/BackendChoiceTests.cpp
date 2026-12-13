@@ -13,6 +13,7 @@ TEST(backend_names_parse_and_nothing_else_does) {
   CHECK(parseBackendKind("window", kind) && kind == BackendKind::WINDOW);
   CHECK(parseBackendKind("dumb", kind) && kind == BackendKind::DUMB);
   CHECK(parseBackendKind("headless", kind) && kind == BackendKind::HEADLESS);
+  CHECK(parseBackendKind("line", kind) && kind == BackendKind::LINE);
   kind = BackendKind::WINDOW;
   CHECK(!parseBackendKind("raster", kind) && kind == BackendKind::WINDOW);
   CHECK(!parseBackendKind("gtk", kind) && kind == BackendKind::WINDOW);
@@ -148,4 +149,15 @@ TEST(the_terminal_request_means_the_terminal_there_is_and_that_may_be_a_dumb_one
   CHECK(selectPlatform(BackendKind::TERMINAL, BackendEnvironment{}).kind == BackendKind::TERMINAL);
   CHECK((backendCandidates(BackendKind::TERMINAL, BackendEnvironment{}) == std::vector{BackendKind::TERMINAL}));
   CHECK(selectPlatform(BackendKind::DUMB, BackendEnvironment{}).kind == BackendKind::DUMB);
+}
+
+TEST(line_is_only_ever_asked_for_and_is_dumb_where_the_terminal_cannot_be_addressed) {
+  BackendEnvironment tty;
+  CHECK(selectPlatform(BackendKind::LINE, tty).kind == BackendKind::LINE);
+  CHECK(selectPlatform(BackendKind::AUTO, tty).kind == BackendKind::TERMINAL);
+  CHECK((backendCandidates(BackendKind::LINE, tty) == std::vector{BackendKind::LINE}));
+  BackendEnvironment pipe;
+  pipe.stdin_tty = false;
+  CHECK(selectPlatform(BackendKind::LINE, pipe).kind == BackendKind::DUMB);
+  CHECK((backendCandidates(BackendKind::LINE, pipe) == std::vector{BackendKind::DUMB}));
 }

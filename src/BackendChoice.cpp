@@ -17,13 +17,14 @@ const char * backendName(BackendKind kind) {
     case BackendKind::TERMINAL: return "terminal";
     case BackendKind::WINDOW: return "window";
     case BackendKind::DUMB: return "dumb";
+    case BackendKind::LINE: return "line";
     case BackendKind::HEADLESS: return "headless";
   }
   return "";
 }
 
 bool parseBackendKind(std::string_view name, BackendKind & kind) {
-  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW, BackendKind::DUMB, BackendKind::HEADLESS}) {
+  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW, BackendKind::DUMB, BackendKind::LINE, BackendKind::HEADLESS}) {
     if (name == backendName(k)) {
       kind = k;
       return true;
@@ -81,6 +82,10 @@ PlatformSelection selectPlatform(BackendKind requested, const BackendEnvironment
     if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, "the terminal cannot be addressed (" + rule + "), so a line prompt"};
     return {BackendKind::TERMINAL, "requested"};
   }
+  if (requested == BackendKind::LINE) {
+    if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, "the terminal cannot be addressed (" + rule + "), so the plain line prompt"};
+    return {BackendKind::LINE, "requested"};
+  }
   if (requested != BackendKind::AUTO) return {requested, "requested"};
   if (environment.window_built && environment.display) return {BackendKind::WINDOW, "window built and a display is there"};
   if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, rule};
@@ -99,6 +104,7 @@ BackendKind platformFromEnvironment(bool * understood) {
 
 std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendEnvironment & environment) {
   if (requested == BackendKind::TERMINAL) return {dumbRule(environment).empty() ? BackendKind::TERMINAL : BackendKind::DUMB};
+  if (requested == BackendKind::LINE) return {dumbRule(environment).empty() ? BackendKind::LINE : BackendKind::DUMB};
   if (requested != BackendKind::AUTO) return {requested};
   std::vector<BackendKind> candidates;
   if (environment.window_built && environment.display) candidates.push_back(BackendKind::WINDOW);

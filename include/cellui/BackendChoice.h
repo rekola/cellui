@@ -14,12 +14,13 @@ enum class BackendKind {
   TERMINAL,
   WINDOW,
   DUMB,      // no screen: a line prompt on stdin and stdout, plain text (a teleprinter, TERM=dumb, a pipe)
+  LINE,      // no screen, but a terminal that can be addressed: the line prompt edited in place (readline-style), on the scrollback
   HEADLESS,  // no screen and no input from the terminal: runs until SIGTERM or SIGINT; messages go to stderr
 };
 
 const char * backendName(BackendKind kind);
 
-// "auto", "terminal", "window", "dumb" or "headless"; false for anything else.
+// "auto", "terminal", "window", "dumb", "line" or "headless"; false for anything else.
 bool parseBackendKind(std::string_view name, BackendKind & kind);
 
 // What the machine offers, known before anything is shown.
@@ -46,7 +47,9 @@ std::string dumbRule(const BackendEnvironment & environment);
 // The platform a request names, as the program is to run on it. An explicit
 // request stands, except that `terminal` means the terminal there is: where
 // dumbRule() says it cannot be addressed (TERM=dumb, a teleprinter, an Emacs
-// shell) it is the dumb platform's line prompt. `dumb` itself is the way to ask
+// shell) it is the dumb platform's line prompt. `line` is the same prompt with editing, history and completion,
+// for a terminal that can be addressed; asked for on one that cannot, it is the dumb platform. It is only ever
+// asked for: `auto` never picks it. `dumb` itself is the way to ask
 // for the line prompt on a terminal that could be addressed. `auto` is the window where the build has one and a
 // display is there (a program started from a desktop launcher has no tty and
 // is still a window), else the dumb platform when dumbRule() says so, else the
