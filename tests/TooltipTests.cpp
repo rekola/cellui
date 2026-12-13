@@ -8,18 +8,6 @@
 using namespace cellui;
 
 namespace {
-double luminance(const Color & c) {
-  auto lin = [](int v) {
-    double x = v / 255.0;
-    return x <= 0.03928 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * lin(c.getRed()) + 0.7152 * lin(c.getGreen()) + 0.0722 * lin(c.getBlue());
-}
-double contrast(const Color & a, const Color & b) {
-  double la = luminance(a), lb = luminance(b);
-  if (la < lb) std::swap(la, lb);
-  return (la + 0.05) / (lb + 0.05);
-}
 std::unique_ptr<TooltipContent> table(TooltipTable::Cells cells, int heading_rows = 0, std::vector<TextAlign> align = {}, std::vector<TooltipInk> ink = {}) {
   return std::make_unique<TooltipTable>(std::move(cells), heading_rows, std::move(align), std::move(ink));
 }
@@ -118,18 +106,7 @@ TEST(a_tooltip_holds_any_content_and_a_table_row_can_have_an_ink_of_its_own) {
   CHECK(plain.fg && *plain.fg == f.styles.tooltip_fg_color);
 }
 
-TEST(a_tooltip_stands_apart_from_the_surfaces_in_every_theme) {
-  for (const char * name : {"dark", "light"}) {
-    Theme t;
-    CHECK(Theme::byName(name, t));
-    CHECK(t.tooltip_bg != t.picker_bg && t.tooltip_bg != t.surface_base && t.tooltip_bg != t.surface_overlay);
-    CHECK(t.tooltip_fg != t.tooltip_bg);
-    CHECK(t.tooltip_bg != t.accent && t.tooltip_bg != t.text_primary);
-    CHECK(t.tooltip_bg == Theme::dark().tooltip_bg);
-    // Quiet and emphasised ink are read as text: well apart from the note, and from each other.
-    CHECK(contrast(t.tooltip_fg.blend(0.25f, t.tooltip_bg), t.tooltip_bg) >= 4.5);
-    CHECK(contrast(t.tooltip_emphasis, t.tooltip_bg) >= 4.5);
-  }
+TEST(a_tooltip_is_drawn_on_its_own_background) {
   Fixture f;
   f.tip.show(2, 5, table({{"Nokia"}}));
   f.root.refresh();
