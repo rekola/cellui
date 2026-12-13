@@ -290,10 +290,14 @@ void Spinner::draw(const StyleProvider & styles) {
     if (!rim_plane_) rim_plane_ = plane.createChild();
     rim_plane_->setVisible(true);
     plane.placeChild(*rim_plane_, 0, origin);
-    room = rim + 1;  // one column more, for the plane to shift into view
-    rim_plane_->resize(1, room);
+    room = rim + 1;  // the plane keeps one column beyond its size, to shift into view
+    rim_plane_->resize(1, rim);
     rim_plane_->setScrollOffset(0.0, static_cast<double>(cells) - static_cast<double>(moved));
     rim_plane_->erase();
+    // A plane starts out dark: lay the rim's own colour over all of it, since the slots do not reach everywhere.
+    rim_plane_->setFgColor(ink.blend(0.4f, turned));
+    rim_plane_->setBgColor(turned.blend(0.5f, ivory));
+    rim_plane_->putstr(0, 0, std::string(static_cast<size_t>(room), ' '));
     target = rim_plane_.get();
     origin = 0;
   } else if (rim_plane_) {
