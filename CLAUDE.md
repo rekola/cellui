@@ -725,8 +725,6 @@ rewritten with `CELLUI_UPDATE_GOLDEN=1`.
   "the tooltip's background is such and such"). The colours are kept in one place, the theme, and which they are is irrelevant to what a widget does. What
   a test may say is that a widget uses the right role of the style it is given, and that is checked against a style the test made itself (or the
   provider's own field, never a copy of its value), or that two things differ (the emphasised ink is not the quiet one).
-- A test never reads the machine's clock or calendar: the day, the wall clock and the weekday it works from are fixed in the test (a test that passed
-  on a Wednesday and failed on a Sunday is the example).
 
 ## Git and sessions
 
