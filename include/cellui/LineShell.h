@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cellui/StyledText.h>
+
 #include <functional>
 #include <string>
 #include <string_view>
@@ -49,12 +51,17 @@ class LineShell {
 
   // Each line of text the shell has to say; a line is at most Context::width long.
   using Output = std::function<void(const std::string & line)>;
+  // The same with the styling: a display with colour shows the spans' looks, one without writes line.plain().
+  using StyledOutput = std::function<void(const StyledLine & line)>;
 
   LineShell(Host host, Context context) : host_(std::move(host)), context_(std::move(context)) {}
 
   // Runs one line, saying what there is to say through `say`. False when the
   // line asked to end the session.
   bool run(std::string_view line, const Output & say);
+  bool runStyled(std::string_view line, const StyledOutput & say);
+  // A command said something by a way of its own (Application::printLines()): no "ok" after it.
+  void noteSaid() { said_ = true; }
 
   // Every command name the shell answers to, sorted: the program's and the shell's own.
   std::vector<std::string> names() const;
@@ -64,13 +71,14 @@ class LineShell {
   void setAscii(bool ascii) { context_.ascii = ascii; }
 
  private:
-  void say(const Output & out, const std::string & text) const;
-  void help(const std::string & argument, const Output & out) const;
-  bool builtin(const std::string & name, const std::string & args, const Output & out, bool & keep_going) const;
+  void say(const StyledOutput & out, const std::string & text) const;
+  void help(const std::string & argument, const StyledOutput & out) const;
+  bool builtin(const std::string & name, const std::string & args, const StyledOutput & out, bool & keep_going) const;
   std::string describe(const std::string & name) const;
 
   Host host_;
   Context context_;
+  bool said_ = false;
 };
 
 }  // namespace cellui

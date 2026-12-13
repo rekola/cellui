@@ -156,6 +156,13 @@ end of stdin too.
   roles, `lineLook()`: how a role is drawn from the theme). The grammar is the programs' common one and grows
   in `analyzeLine()`; `TextField::setHighlighter()` draws a field through it, which nothing sets yet. None of it
   is needed by the dumb platform.
+- **Styled output** (`StyledText.h`, `term/Sgr.h`): a line is a `StyledLine` of `StyledSpan`s, each a text with a `TextRole` (plain,
+  strong, quiet, emphasis) and an optional colour of its own. `flowColumns(cells, width, columns, gap, ellipsis)` sets cells in
+  columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
+  `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
+  `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
+  headless get the plain text, so a program never asks which. `help` is set this way, names strong and descriptions quiet, in two columns
+  (`help NAME` is the full text).
 - **headless**: no input channel, nothing on stdout; `print()` writes timestamped lines to
   stderr, UTF-8 kept (`toPrintable()`: only control characters go). Stdin at its end changes nothing; the signals above end it.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached

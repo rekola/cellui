@@ -52,9 +52,9 @@ std::vector<std::string> LineShell::names() const {
   return all;
 }
 
-void LineShell::say(const Output & out, const std::string & text) const {
+void LineShell::say(const StyledOutput & out, const std::string & text) const {
   const std::vector<std::string> lines = context_.ascii ? wrapPlain(toAscii(text), context_.width) : wrapDisplay(toPrintable(text), context_.width);
-  for (const std::string & line : lines) out(line);
+  for (const std::string & line : lines) out(StyledLine(line));
 }
 
 std::string LineShell::describe(const std::string & name) const {
@@ -65,7 +65,7 @@ std::string LineShell::describe(const std::string & name) const {
   return text;
 }
 
-bool LineShell::builtin(const std::string & name, const std::string & args, const Output & out, bool & keep_going) const {
+bool LineShell::builtin(const std::string & name, const std::string & args, const StyledOutput & out, bool & keep_going) const {
   if (name == "quit") {
     keep_going = false;
     return true;
@@ -89,13 +89,20 @@ bool LineShell::builtin(const std::string & name, const std::string & args, cons
   return false;
 }
 
-void LineShell::help(const std::string & argument, const Output & out) const {
+void LineShell::help(const std::string & argument, const StyledOutput & out) const {
   std::vector<std::string> all = names();
   if (argument.empty()) {
+    // The commands in two columns, the name strong and what it does quiet, cut to the column: `help NAME` has the rest.
+    const std::string ellipsis = context_.ascii ? "~" : "\xE2\x80\xA6";
+    std::vector<StyledLine> cells;
     for (const std::string & name : all) {
-      std::string text = describe(name);
-      say(out, text.empty() ? name : name + " - " + text);
+      StyledLine cell;
+      cell.add(context_.ascii ? toAscii(name) : toPrintable(name), TextRole::STRONG);
+      const std::string text = describe(name);
+      if (!text.empty()) cell.add("  " + (context_.ascii ? toAscii(text) : toPrintable(text)), TextRole::QUIET);
+      cells.push_back(std::move(cell));
     }
+    for (const StyledLine & line : flowColumns(cells, context_.width, 2, 2, ellipsis)) out(line);
     return;
   }
   std::string wanted = lower(argument);
@@ -127,6 +134,10 @@ void LineShell::help(const std::string & argument, const Output & out) const {
 }
 
 bool LineShell::run(std::string_view line, const Output & out) {
+  return runStyled(line, [&out](const StyledLine & styled) { out(styled.plain()); });
+}
+
+bool LineShell::runStyled(std::string_view line, const StyledOutput & out) {
   std::string_view rest = trim(line);
   if (rest.empty()) return true;
   size_t space = 0;
@@ -156,9 +167,9 @@ bool LineShell::run(std::string_view line, const Output & out) {
   }
   const std::string & name = matches.front();
   bool keep_going = true;
-  bool said = false;
+  said_ = false;
   Say speak = [&](const std::string & text) {
-    said = true;
+    said_ = true;
     say(out, text);
   };
   // The program's command of a built-in's name is the one that runs.
@@ -173,7 +184,7 @@ bool LineShell::run(std::string_view line, const Output & out) {
     say(out, "unknown command " + typed + "; try help");
     return true;
   }
-  if (!said) say(out, "ok");
+  if (!said_) say(out, "ok");
   return true;
 }
 
