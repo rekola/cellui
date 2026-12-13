@@ -39,7 +39,8 @@ class TestBackend : public Backend {
     if (!input_.handle()) return {};
     return { input_.handle(), wake_.handle() };
   }
-  std::optional<TimePoint> nextDeadline() const override { return std::nullopt; }
+  // When a frame the gate holds back may start, so a loop that waits on it (Application::run()) does not sleep past it.
+  std::optional<TimePoint> nextDeadline() const override { return gate_.deadline(); }
   std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {},
                const std::vector<ImagePlacement> & images = {}, const FrameInfo * info = nullptr) override;

@@ -88,3 +88,17 @@ TEST(frame_requester_outlives_the_application_and_does_nothing) {
   CHECK(!none);
   CHECK(static_cast<bool>(requester));
 }
+
+TEST(a_frame_the_pacer_holds_back_has_a_deadline_the_loop_waits_for) {
+  Fixture f;
+  f.backend->setMinFrameInterval(milliseconds(60));
+  f.runFor(30);  // the first frame
+  CHECK(!f.backend->nextDeadline());
+  f.backend->requestFrame();
+  CHECK(f.backend->nextDeadline().has_value());
+  // No other wake: run() sleeps to the deadline and starts the frame itself.
+  size_t before = f.backend->frameCount();
+  f.runFor(300);
+  CHECK(f.backend->frameCount() > before);
+  CHECK(!f.backend->nextDeadline());
+}
