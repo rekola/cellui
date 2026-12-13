@@ -2,6 +2,7 @@
 
 #include <cellui/Backend.h>
 #include <cellui/BackendChoice.h>
+#include <cellui/StyledText.h>
 #include <cellui/BufferPlane.h>
 #include <cellui/Charts.h>
 #include <cellui/CommandPalette.h>
@@ -161,6 +162,14 @@ class Application {
   // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
   // status lines are better kept off stdout.
   bool hasPrompt() const { return prompting_; }
+  // Lines of styled text, for a program with no screen (or any: a display with a screen writes them as one message).
+  // Colour only where the display has it (the line platform); the dumb platform and a log get the plain text. Each
+  // line is as wide as outputColumns() at most (flowColumns() fits a list to it), and the text is made printable here.
+  void printLines(const std::vector<StyledLine> & lines);
+  // The width the output is wrapped to on a platform with no screen, in columns.
+  int outputColumns() const { return output_width_; }
+  // Whether the output is ASCII only (the dumb platform, or a locale that names no character set): what a program cuts a list with.
+  bool asciiOutput() const { return ascii_output_; }
   bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
