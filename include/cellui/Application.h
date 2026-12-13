@@ -168,6 +168,8 @@ class Application {
   void printLines(const std::vector<StyledLine> & lines);
   // The width the output is wrapped to on a platform with no screen, in columns.
   int outputColumns() const { return output_width_; }
+  // Whether the output is ASCII only (the dumb platform, or a locale that names no character set): what a program cuts a list with.
+  bool asciiOutput() const { return ascii_output_; }
   bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
