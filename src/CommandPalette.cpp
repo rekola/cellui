@@ -1,5 +1,6 @@
 #include <cellui/CommandPalette.h>
 
+#include <cellui/Completion.h>
 #include <cellui/FuzzyMatch.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
@@ -41,28 +42,14 @@ void CommandPalette::close() {
 // every name that starts with it. It never runs anything, and when there is
 // nothing to add it only says why.
 void CommandPalette::complete() {
-  auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
-  const string query = query_.text();
-  string common;
-  int matches = 0;
-  for (auto & entry : entries_) {
-    auto & name = entry.name;
-    if (name.size() < query.size() || !equal(query.begin(), query.end(), name.begin(), same)) continue;
-    if (matches++ == 0) {
-      common = name;
-      continue;
-    }
-    size_t n = 0;
-    while (n < common.size() && n < name.size() && common[n] == name[n]) n++;
-    common.resize(n);
-  }
-  if (matches == 0) {
-    note_ = "[No match]";
-  } else if (common.size() > query.size()) {
-    query_.setText(common);
+  std::vector<std::string> names;
+  for (auto & entry : entries_) names.push_back(entry.name);
+  const Completion done = completeName(query_.text(), names);
+  if (done.text != query_.text()) {
+    query_.setText(done.text);
     refilter();
   } else {
-    note_ = matches == 1 ? "[Sole completion]" : "";
+    note_ = done.note;
   }
 }
 

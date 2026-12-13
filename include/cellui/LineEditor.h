@@ -28,6 +28,8 @@ class LineEditor {
   std::string text() const;
   // The cursor, in clusters from the start.
   size_t cursor() const { return cursor_; }
+  // The cursor as a byte offset into text(), what LineSyntax's analyzeLine() takes.
+  size_t cursorByte() const;
   void setCursor(size_t cursor) { cursor_ = std::min(cursor, clusters_.size()); }
 
   void insert(const std::string & text);
@@ -40,6 +42,8 @@ class LineEditor {
   struct View {
     std::string text;
     int cursor_column = 0;
+    // The byte offset in text() of the first cluster shown.
+    size_t first_byte = 0;
   };
   View view(int width);
 

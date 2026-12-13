@@ -38,6 +38,9 @@ class LineShell {
     std::string app_name = "cellui";
     std::string app_version;
     std::string platform;   // "dumb"
+    // Plain ASCII for paper (accents and box characters replaced), else UTF-8 kept and wrapped by display width
+    // (the line platform, whose terminal shows it).
+    bool ascii = true;
     std::string term;       // the TERM value, "" when unset
     int width = 72;
     std::string width_source;
@@ -57,6 +60,8 @@ class LineShell {
   std::vector<std::string> names() const;
 
   const Context & context() const { return context_; }
+  // Whether what it says is plain ASCII (Context::ascii), for a platform that finds out after the shell is made.
+  void setAscii(bool ascii) { context_.ascii = ascii; }
 
  private:
   void say(const Output & out, const std::string & text) const;

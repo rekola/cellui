@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #else
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -148,6 +149,23 @@ void NoScreenBackend::quiesceInput() {
   idle_write_fd_ = ends[1];
 }
 
+void NoScreenBackend::consume(const char * data, size_t size, std::vector<BackendEvent> & events) {
+  pending_.append(data, size);
+  size_t start = 0;
+  for (size_t at; (at = pending_.find('\n', start)) != std::string::npos; start = at + 1) {
+    std::string line = pending_.substr(start, at - start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    events.push_back(BackendEvent::makeLine(std::move(line)));
+  }
+  pending_.erase(0, start);
+}
+
+void NoScreenBackend::inputEnded(std::vector<BackendEvent> & events) {
+  // A last line with no newline still counts.
+  if (!pending_.empty()) events.push_back(BackendEvent::makeLine(std::move(pending_)));
+  pending_.clear();
+}
+
 std::vector<BackendEvent> NoScreenBackend::poll() {
   std::vector<BackendEvent> events;
   wake_.drain();
@@ -157,27 +175,25 @@ std::vector<BackendEvent> NoScreenBackend::poll() {
     return events;
   }
   if (!command_channel_ || fd_ < 0 || closed_) return events;
-  // Only what is ready is read: a terminal in cooked mode gives one line at a time, a pipe whatever it holds.
-  char buffer[4096];
-  ssize_t n = ::read(fd_, buffer, sizeof buffer);
-  if (n < 0 && errno == EINTR) return events;
-  if (n <= 0) {
-    // The end of the input: a last line with no newline still counts, then the program ends.
-    if (!pending_.empty()) events.push_back(BackendEvent::makeLine(std::move(pending_)));
-    pending_.clear();
-    events.push_back(BackendEvent::makeClose());
-    closed_ = true;
-    quiesceInput();
-    return events;
+  // poll() may be called for a deadline with nothing to read: only what is ready is read.
+  struct pollfd ready {};
+  ready.fd = fd_;
+  ready.events = POLLIN;
+  if (::poll(&ready, 1, 0) > 0) {
+    char buffer[4096];
+    ssize_t n = ::read(fd_, buffer, sizeof buffer);
+    if (n < 0 && errno == EINTR) return events;
+    if (n <= 0) {
+      // The end of the input, then the program ends.
+      inputEnded(events);
+      events.push_back(BackendEvent::makeClose());
+      closed_ = true;
+      quiesceInput();
+      return events;
+    }
+    consume(buffer, static_cast<size_t>(n), events);
   }
-  pending_.append(buffer, static_cast<size_t>(n));
-  size_t start = 0;
-  for (size_t at; (at = pending_.find('\n', start)) != std::string::npos; start = at + 1) {
-    std::string line = pending_.substr(start, at - start);
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    events.push_back(BackendEvent::makeLine(std::move(line)));
-  }
-  pending_.erase(0, start);
+  settle(events);
   return events;
 }
 

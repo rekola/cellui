@@ -31,6 +31,17 @@ std::string toPrintable(std::string_view text);
 // line is kept on the lines it wraps to.
 std::vector<std::string> wrapPlain(std::string_view text, int width);
 
+// The same for text that is kept as UTF-8 (a terminal that can show it, after toPrintable()): lines of at most
+// `width` display columns, a wide character counting two and a combining mark none, a word too long broken
+// between grapheme clusters.
+std::vector<std::string> wrapDisplay(std::string_view text, int width);
+
+// Whether a locale says UTF-8, read as the C library does: LC_ALL, else LC_CTYPE, else LANG, the first that is
+// set and not empty ("en_US.UTF-8", "C.utf8"; "C", "POSIX" and "fi_FI.ISO-8859-1" are not).
+bool localeIsUtf8(const char * lc_all, const char * lc_ctype, const char * lang);
+// The same for this process's environment.
+bool environmentIsUtf8();
+
 // The width of the output: COLUMNS if it is a positive number, else the
 // terminfo `columns` of TERM, else kTeletypeWidth. `rule` says which.
 struct OutputWidth {

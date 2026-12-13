@@ -161,7 +161,7 @@ class Application {
   // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
   // status lines are better kept off stdout.
   bool hasPrompt() const { return prompting_; }
-  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::HEADLESS; }
+  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
   int cols() const { return buffer_.cols(); }
@@ -363,6 +363,8 @@ class Application {
   std::string app_name_;
   std::string app_version_;
   bool prompting_ = false;
+  // The line platform writes ASCII too where the locale is not UTF-8 (the dumb platform always does).
+  bool ascii_output_ = true;
   // After a command the prompt waits for a quiet moment, so what the command sets going (a status line that
   // arrives a few milliseconds later) is printed before it and not after: when it may show.
   std::optional<std::chrono::steady_clock::time_point> prompt_due_;

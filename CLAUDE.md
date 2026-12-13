@@ -139,6 +139,23 @@ end of stdin too.
   curses; an entry that is not found says nothing against the terminal) lacks `cup` or says
   `hc`, or stdin or stdout is not a tty; else the terminal. `Application::platform()` says
   which and why (`info` prints it).
+- **line** (`--ui line`, `LineBackend.h`, POSIX only): the dumb platform's program with the line edited where
+  it stands, for a terminal that can be addressed: raw mode (Ctrl-C a key, output left alone), no alternate
+  screen and no frames, bracketed paste on. Keys go through `term::InputParser` and `KeyReader`, so Meta, arrows
+  and paste read as in the full-screen UI, into a `LinePrompt` (`LinePrompt.h`: pure, keys in and a `Screen` out;
+  `LineEditor`'s keys, a history, Enter, C-g/C-c clear (a second C-c on an empty line ends), C-d on an empty
+  line ends, Up/Down/C-p/C-n the history, Tab completes the command name through `Completion.h` and a second
+  one lists the choices on a row below). It is only ever asked for (`auto` never picks it), and where
+  `dumbRule()` says the terminal cannot be addressed it is the dumb platform. A submitted line is a `LINE` event
+  as on the dumb platform, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set). Any other set the locale names (`localeCharset()`: what follows the dot, `fi_FI.ISO-8859-1`) is read and written through the C library's iconv (`Charset.h`, no library of ours): the bytes from the terminal become UTF-8 before the parser and the keys see them, and every write (the edit line, `PlainConsole`'s encoder) goes back out in the set, what it lacks as its nearest or `?`; a locale that names none is ASCII both ways (typed bytes that are no character are dropped), as the dumb platform's output always is, whatever the locale; `PlainConsole` has a
+  `LiveLine` (the backend) that takes the edit line off the screen around whatever is written and draws it
+  again, so a message from another thread never lands in the middle of what is being typed. The dumb platform
+  needs none of this and stays the one for teleprinters and pipes.
+- **Shared by the screens and the line**: `Completion.h` (`completeName()`/`completeAmong()`: the Tab rule, used by
+  the palette, the status line and `LinePrompt`) and `LineSyntax.h` (`analyzeLine()`: a command line read into
+  roles, `lineLook()`: how a role is drawn from the theme). The grammar is the programs' common one and grows
+  in `analyzeLine()`; `TextField::setHighlighter()` draws a field through it, which nothing sets yet. None of it
+  is needed by the dumb platform.
 - **headless**: no input channel, nothing on stdout; `print()` writes timestamped lines to
   stderr, UTF-8 kept (`toPrintable()`: only control characters go). Stdin at its end changes nothing; the signals above end it.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached
@@ -491,7 +508,7 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 `Win32EventLoop` waits on the message queue and handles (no descriptors:
 `inputFd()`/`wakeFd()` are -1, `inputHandle()`/`wakeHandle()` are events).
 
-`--ui auto|terminal|window|dumb|headless`: `auto` tries the window when built with
+`--ui auto|terminal|window|dumb|line|headless`: `auto` tries the window when built with
 GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
 platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).

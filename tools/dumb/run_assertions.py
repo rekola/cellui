@@ -323,6 +323,64 @@ with tempfile.TemporaryDirectory() as tmp:
     bad = subprocess.run([PROBE, "--daemon", "--ui", "dumb"], capture_output=True, env=env_with(TERM="dumb"), timeout=10)
     check(bad.returncode == 1 and b"--daemon runs headless" in bad.stderr, "--daemon with another --ui is an error: %r" % bad.stderr)
 
+# The line platform: the same prompt, edited where it stands (raw mode, Tab, history), on a terminal that can be addressed.
+def line_session(steps, args=("--ui", "line"), env=None, timeout=6, encoding="utf-8"):
+    """Starts the probe on a pty; each step is (bytes to send, text to wait for after it)."""
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([PROBE, *args], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env or env_with(TERM="xterm"), close_fds=True)
+    os.close(slave)
+    out = b""
+
+    def read_until(text, seconds):
+        nonlocal out
+        end = time.time() + seconds
+        while time.time() < end and (text is None or text not in out[mark:]):
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    out += os.read(master, 4096)
+                except OSError:
+                    return
+
+    mark = 0
+    read_until(b"\x1b[1m> ", timeout)
+    for send, wait_for in steps:
+        mark = len(out)
+        os.write(master, send)
+        read_until(wait_for, 3)
+    try:
+        code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        code = None
+    os.close(master)
+    return code, out.decode(encoding, errors="replace")
+
+
+# Tab completes the name, editing keys work, Enter runs it.
+code, out = line_session([(b"hell", None), (b"\t", b"hello"), (b"\r", b"hello, world"), (b"quit\r", None)])
+check(code == 0, "--ui line: quit exits 0 (got %r)" % code)
+check("hello, world" in out, "--ui line: a completed command runs: %r" % out)
+check("\x1b[?2004h" in out and "\x1b[?2004l" in out, "--ui line: bracketed paste is turned on and back off")
+check("\x1b[?1049h" not in out, "--ui line: no alternate screen")
+code, out = line_session([(b"helo\x1b[Dl\r", b"hello, world"), (b"\x1b[A", b"hello"), (b"\x15quit\r", None)])
+check("hello, world" in out, "--ui line: Left and an inserted letter edit the line: %r" % out)
+check(code == 0, "--ui line: the history recalls a line, C-u clears it, quit ends")
+code, out = line_session([(b"\x04", None)])
+check(code == 0, "--ui line: Ctrl-D on an empty line ends the program cleanly (got %r)" % code)
+code, out = line_session([("echo café €5 日本\r".encode(), "日本".encode()), (b"\x04", None)], env=env_with(TERM="xterm", LANG="en_US.UTF-8"))
+check(out.count("café €5 日本") >= 2, "--ui line keeps UTF-8 in the output: %r" % out)
+code, out = line_session([(b"echo caf\xe9\r", b"caf\xe9"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="fi_FI.ISO-8859-1"), encoding="latin-1")
+check(out.count("caf\xe9") >= 2, "--ui line in an ISO-8859-1 locale reads a typed \xe9 and writes it back, in the output too: %r" % out)
+check("\xc3" not in out, "--ui line in an ISO-8859-1 locale writes no UTF-8: %r" % out)
+code, out = line_session([("echo café\r".encode(), b"caf"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="C"))
+check(all(ord(c) < 128 for c in out) and "echo caf\r" in out, "--ui line where the locale names no set is ASCII both ways (bytes that are no character are dropped): %r" % out)
+code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm", LANG="en_US.UTF-8"), ["echo café €5", "quit"])
+check("cafe EUR5" in out or "cafe" in out and "caf\u00e9" not in out, "the dumb platform still gives ASCII: %r" % out)
+code, out = line_session([(b"info\r", b"platform:"), (b"\x04", None)])
+check("platform: line" in out, "--ui line: info names the platform: %r" % out)
+code, out = line_session([(b"info\r", b"platform:"), (b"\x04", None)], env=env_with(TERM="dumb"))
+check("platform: dumb" in out, "--ui line on TERM=dumb is the dumb platform: %r" % out)
+
 if failures:
     print("%d check(s) failed" % failures)
     sys.exit(1)

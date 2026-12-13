@@ -1,8 +1,10 @@
 #include <cellui/PlainText.h>
+#include <cellui/Utf8.h>
 
 #include <cellui/Terminfo.h>
 
 #include <cstdint>
+#include <cctype>
 #include <cstdlib>
 #include <string_view>
 
@@ -243,6 +245,88 @@ std::vector<std::string> wrapPlain(std::string_view text, int width) {
   }
   return lines;
 }
+
+std::vector<std::string> wrapDisplay(std::string_view text, int width) {
+  if (width < 1) width = 1;
+  std::vector<std::string> lines;
+  size_t start = 0;
+  while (start <= text.size()) {
+    size_t end = text.find('\n', start);
+    if (end == std::string_view::npos) end = text.size();
+    std::string_view line = text.substr(start, end - start);
+    start = end + 1;
+    size_t indent = 0;
+    while (indent < line.size() && line[indent] == ' ') indent++;
+    if (indent >= static_cast<size_t>(width)) indent = 0;
+    const std::string pad(indent, ' ');
+    const int room = width - static_cast<int>(indent);
+    std::string current;
+    int used = 0;
+    auto flush = [&] {
+      lines.push_back(pad + current);
+      current.clear();
+      used = 0;
+    };
+    size_t i = indent;
+    bool any = false;
+    while (i < line.size()) {
+      while (i < line.size() && line[i] == ' ') i++;
+      size_t word_end = line.find(' ', i);
+      if (word_end == std::string_view::npos) word_end = line.size();
+      std::string word(line.substr(i, word_end - i));
+      i = word_end;
+      if (word.empty()) continue;
+      any = true;
+      int word_width = utf8::displayWidth(word);
+      if (!current.empty() && used + 1 + word_width > room) flush();
+      while (word_width > room) {  // a word longer than the line: as many clusters as fit
+        if (!current.empty()) flush();
+        std::string piece;
+        int piece_width = 0;
+        size_t taken = 0;
+        for (const std::string & cluster : utf8::clusters(word)) {
+          const int w = utf8::displayWidth(cluster);
+          if (piece_width + w > room && !piece.empty()) break;
+          piece += cluster;
+          piece_width += w;
+          taken += cluster.size();
+        }
+        current = piece;
+        used = piece_width;
+        flush();
+        word.erase(0, taken);
+        word_width = utf8::displayWidth(word);
+      }
+      if (!word.empty()) {
+        if (!current.empty()) {
+          current += ' ';
+          used++;
+        }
+        current += word;
+        used += word_width;
+      }
+    }
+    if (!current.empty() || !any) lines.push_back(any ? pad + current : std::string());
+    if (end == text.size()) break;
+  }
+  return lines;
+}
+
+bool localeIsUtf8(const char * lc_all, const char * lc_ctype, const char * lang) {
+  const char * name = nullptr;
+  for (const char * candidate : {lc_all, lc_ctype, lang}) {
+    if (candidate && *candidate) {
+      name = candidate;
+      break;
+    }
+  }
+  if (!name) return false;
+  std::string lower;
+  for (const char * c = name; *c; c++) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+  return lower.find("utf-8") != std::string::npos || lower.find("utf8") != std::string::npos;
+}
+
+bool environmentIsUtf8() { return localeIsUtf8(std::getenv("LC_ALL"), std::getenv("LC_CTYPE"), std::getenv("LANG")); }
 
 OutputWidth outputWidth() {
   OutputWidth width;
