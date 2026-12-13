@@ -2,7 +2,8 @@
 
 namespace cellui {
 
-void PlainConsole::writeLine(const std::string & line) {
+void PlainConsole::writeLine(const std::string & text) {
+  const std::string line = encoder_ ? encoder_(text) : text;
   if (live_) {
     live_->suspend();
     std::fwrite(line.data(), 1, line.size(), out_);

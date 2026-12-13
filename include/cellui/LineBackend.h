@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Charset.h>
 #include <cellui/KeyReader.h>
 #include <cellui/LinePrompt.h>
 #include <cellui/NoScreenBackend.h>
@@ -7,6 +8,7 @@
 #include <cellui/term/InputParser.h>
 
 #include <cstdio>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -34,6 +36,13 @@ class LineBackend : public NoScreenBackend, public LiveLine {
   // False when the terminal could not be put in raw mode (not a terminal).
   bool ok() const { return raw_; }
   LinePrompt & prompt() { return prompt_; }
+  // What the terminal speaks, from the locale (LC_ALL, LC_CTYPE, LANG): UTF-8 as it is, ASCII where the locale names
+  // no character set, else another set that iconv knows, in which what is typed is read and what is written
+  // (encode()) is put. A set iconv does not know is ASCII.
+  enum class Encoding { UTF8, ASCII, OTHER };
+  Encoding encoding() const { return encoding_; }
+  // UTF-8 text as the terminal takes it (unchanged for UTF-8).
+  std::string encode(const std::string & utf8) const;
   // The terminal's width in columns, 0 when it does not say.
   int columns() const;
 
@@ -59,6 +68,9 @@ class LineBackend : public NoScreenBackend, public LiveLine {
   std::FILE * out_;
   bool raw_ = false;
   struct termios saved_ {};
+  Encoding encoding_ = Encoding::UTF8;
+  // Mutable: iconv keeps state, though what encode() does does not show it.
+  mutable std::unique_ptr<CharsetConverter> charset_;
   term::InputParser parser_;
   KeyReader keys_;
   LinePrompt prompt_;

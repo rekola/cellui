@@ -60,6 +60,8 @@ class LineShell {
   std::vector<std::string> names() const;
 
   const Context & context() const { return context_; }
+  // Whether what it says is plain ASCII (Context::ascii), for a platform that finds out after the shell is made.
+  void setAscii(bool ascii) { context_.ascii = ascii; }
 
  private:
   void say(const Output & out, const std::string & text) const;

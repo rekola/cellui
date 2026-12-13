@@ -1,6 +1,7 @@
 #include <cellui/LineBackend.h>
 
 #include <cellui/InputDispatcher.h>
+#include <cellui/PlainText.h>
 #include <cellui/Utf8.h>
 #include <cellui/term/TermEvent.h>
 
@@ -18,7 +19,18 @@ constexpr const char * kPasteOff = "\x1b[?2004l";
 }  // namespace
 
 LineBackend::LineBackend(std::FILE * out, int input_fd) : NoScreenBackend(true, input_fd), out_(out) {
-  // No colour is promised: bold and dim are all the line uses.
+  // The terminal's character set: UTF-8 as it is, anything else through iconv (no set named is ASCII).
+  if (!environmentIsUtf8()) {
+    const std::string charset = environmentCharset();
+    charset_ = std::make_unique<CharsetConverter>(charset.empty() ? "ANSI_X3.4-1968" : charset);
+    if (charset_->ok()) {
+      encoding_ = charset.empty() ? Encoding::ASCII : Encoding::OTHER;
+    } else {
+      charset_ = std::make_unique<CharsetConverter>("ANSI_X3.4-1968");
+      encoding_ = Encoding::ASCII;
+      if (!charset_->ok()) charset_.reset();
+    }
+  }
   if (!isatty(input_fd)) return;
   if (tcgetattr(input_fd, &saved_) != 0) return;
   struct termios t = saved_;
@@ -40,8 +52,12 @@ LineBackend::~LineBackend() {
   tcsetattr(inputDescriptor(), TCSAFLUSH, &saved_);
 }
 
+std::string LineBackend::encode(const std::string & utf8) const { return charset_ ? charset_->fromUtf8(utf8) : utf8; }
+
 void LineBackend::put(const std::string & bytes) {
-  std::fwrite(bytes.data(), 1, bytes.size(), out_);
+  // The escape sequences are ASCII and pass as they are; the text in them is turned into the terminal's set.
+  const std::string text = encode(bytes);
+  std::fwrite(text.data(), 1, text.size(), out_);
   std::fflush(out_);
 }
 
@@ -129,7 +145,13 @@ void LineBackend::drain(std::vector<BackendEvent> & events) {
 }
 
 void LineBackend::consume(const char * data, size_t size, std::vector<BackendEvent> & events) {
-  parser_.feed(data, size, term::InputParser::Clock::now());
+  // The parser reads UTF-8: what the terminal sends in its own set is turned into it first.
+  if (charset_) {
+    const std::string utf8 = charset_->toUtf8(std::string_view(data, size));
+    parser_.feed(utf8, term::InputParser::Clock::now());
+  } else {
+    parser_.feed(data, size, term::InputParser::Clock::now());
+  }
   drain(events);
 }
 

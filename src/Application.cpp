@@ -307,7 +307,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     context.app_name = app_name_;
     context.app_version = app_version_;
     context.platform = backendName(kind_);
-    ascii_output_ = kind_ != BackendKind::LINE || !environmentIsUtf8();
+    ascii_output_ = kind_ != BackendKind::LINE;
     context.ascii = ascii_output_;
     if (const char * term = std::getenv("TERM")) context.term = term;
     context.width = width.columns;
@@ -320,6 +320,10 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       // The prompt is edited where it stands: the console draws around it, and Tab completes the program's commands.
       auto & line = static_cast<LineBackend &>(*backend_);
       prompting_ = true;
+      // A terminal that speaks no UTF-8: plain ASCII where it names no set, else the lines go out in its own set.
+      ascii_output_ = line.encoding() == LineBackend::Encoding::ASCII;
+      shell_->setAscii(ascii_output_);
+      if (line.encoding() == LineBackend::Encoding::OTHER) console_->setEncoder([&line](const std::string & text) { return line.encode(text); });
       line.prompt().setPrompt("> ");
       line.prompt().setHost({[this] { return shell_->names(); }});
       console_->setLive(&line);

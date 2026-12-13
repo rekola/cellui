@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdio>
+#include <functional>
 #include <string>
 
 namespace cellui {
@@ -29,6 +30,8 @@ class PlainConsole {
   PlainConsole(std::FILE * out, std::string prompt) : out_(out), prompt_(std::move(prompt)) {}
 
   void setLive(LiveLine * live) { live_ = live; }
+  // What a line goes through on its way to the terminal, for one that is not UTF-8 (the line platform).
+  void setEncoder(std::function<std::string(const std::string &)> encoder) { encoder_ = std::move(encoder); }
   // One finished line.
   void writeLine(const std::string & line);
   // The prompt, for the person to type after; shown by whoever has no more to say.
@@ -43,6 +46,7 @@ class PlainConsole {
   std::string prompt_;
   bool at_prompt_ = false;
   LiveLine * live_ = nullptr;
+  std::function<std::string(const std::string &)> encoder_;
 };
 
 }  // namespace cellui

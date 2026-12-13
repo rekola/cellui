@@ -324,7 +324,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(bad.returncode == 1 and b"--daemon runs headless" in bad.stderr, "--daemon with another --ui is an error: %r" % bad.stderr)
 
 # The line platform: the same prompt, edited where it stands (raw mode, Tab, history), on a terminal that can be addressed.
-def line_session(steps, args=("--ui", "line"), env=None, timeout=6):
+def line_session(steps, args=("--ui", "line"), env=None, timeout=6, encoding="utf-8"):
     """Starts the probe on a pty; each step is (bytes to send, text to wait for after it)."""
     master, slave = pty.openpty()
     proc = subprocess.Popen([PROBE, *args], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env or env_with(TERM="xterm"), close_fds=True)
@@ -353,7 +353,7 @@ def line_session(steps, args=("--ui", "line"), env=None, timeout=6):
         proc.kill()
         code = None
     os.close(master)
-    return code, out.decode(errors="replace")
+    return code, out.decode(encoding, errors="replace")
 
 
 # Tab completes the name, editing keys work, Enter runs it.
@@ -369,8 +369,11 @@ code, out = line_session([(b"\x04", None)])
 check(code == 0, "--ui line: Ctrl-D on an empty line ends the program cleanly (got %r)" % code)
 code, out = line_session([("echo café €5 日本\r".encode(), "日本".encode()), (b"\x04", None)], env=env_with(TERM="xterm", LANG="en_US.UTF-8"))
 check(out.count("café €5 日本") >= 2, "--ui line keeps UTF-8 in the output: %r" % out)
-code, out = line_session([("echo café €5\r".encode(), b"cafe"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="C"))
-check(out.count("café") == 1 and "cafe" in out, "--ui line on a locale that is not UTF-8 writes ASCII (the typed line echoes once): %r" % out)
+code, out = line_session([(b"echo caf\xe9\r", b"caf\xe9"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="fi_FI.ISO-8859-1"), encoding="latin-1")
+check(out.count("caf\xe9") >= 2, "--ui line in an ISO-8859-1 locale reads a typed \xe9 and writes it back, in the output too: %r" % out)
+check("\xc3" not in out, "--ui line in an ISO-8859-1 locale writes no UTF-8: %r" % out)
+code, out = line_session([("echo café\r".encode(), b"caf"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="C"))
+check(all(ord(c) < 128 for c in out) and "echo caf\r" in out, "--ui line where the locale names no set is ASCII both ways (bytes that are no character are dropped): %r" % out)
 code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm", LANG="en_US.UTF-8"), ["echo café €5", "quit"])
 check("cafe EUR5" in out or "cafe" in out and "caf\u00e9" not in out, "the dumb platform still gives ASCII: %r" % out)
 code, out = line_session([(b"info\r", b"platform:"), (b"\x04", None)])
