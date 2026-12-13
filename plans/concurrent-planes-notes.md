@@ -25,9 +25,7 @@ These come from a review of the notes and override them where they differ.
   buffering and damage rectangles are postponed; the meter is small and redrawn
   in full. The writer-facing calls are shaped so that a later change of handover
   mechanism does not change the callers.
-- Rate limiting is by consumption (to be built after the spectrum and the
-  heatmap are on slots; until then the UI passes the writers a rate and one
-  shared throttle, `SlotRate`, applies it). A writer draws at most one picture
+- Rate limiting is by consumption (built: `ImageSlotState::unconsumed`, `ImageSlotWriter::wanted()`/`accepting()`). A writer draws at most one picture
   per frame shown, with no rate from the UI. The slot tracks whether the last
   accepted picture has been consumed: when the compositor loads a newly published
   picture it marks the slot consumed, and `wanted()` is false while the last

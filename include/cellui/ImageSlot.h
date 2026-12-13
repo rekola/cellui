@@ -69,6 +69,7 @@ struct ImageSlotState {
   const FrameRequester frame;  // immutable
   std::atomic<bool> closed{ false };  // set under `mutex`; read anywhere
   std::atomic<bool> allowed{ false };  // the UI thread: scopes may be drawn now (set under `mutex`)
+  std::atomic<bool> unconsumed{ false };  // a picture was accepted and the compositor has not loaded it yet
   std::atomic<bool> fresh{ false };  // stored since the compositor last loaded: a frame has something to show
   std::atomic<bool> paused{ false };  // set under `mutex`; read anywhere
   std::atomic<bool> pause_under_backdrop{ false };  // the compositor pauses it while a backdrop covers the picture
@@ -102,8 +103,12 @@ class ImageSlotWriter {
 
   // The slot has not been closed (the plane or the handle is not gone). A thread that sees false should stop.
   bool open() const { return state_ && !state_->closed.load(std::memory_order_acquire); }
-  // Whether drawing is worthwhile: open, allowed, not paused and there are pixels to draw.
-  bool wanted() const { return open() && state_->allowed.load(std::memory_order_acquire) && !state_->paused.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
+  // Whether the slot takes a picture now: open, allowed, not paused and there are pixels to draw. A writer that
+  // keeps its readings up to date while a picture waits asks this.
+  bool accepting() const { return open() && state_->allowed.load(std::memory_order_acquire) && !state_->paused.load(std::memory_order_acquire) && state_->has_pixels.load(std::memory_order_acquire); }
+  // Whether drawing is worthwhile: accepting, and the last picture published has been taken by the compositor, so
+  // a writer draws at most one picture for each frame composed, at whatever rate frames are. A check, never a wait.
+  bool wanted() const { return accepting() && !state_->unconsumed.load(std::memory_order_acquire); }
   // What to draw with, as the UI thread last set it: one snapshot, so the size, the scale and the colours agree.
   // Cheap (a lock for a pointer copy); take it once per picture. Never null.
   std::shared_ptr<const WriterSnapshot> snapshot() const;
