@@ -75,7 +75,7 @@ void TooltipTable::paint(Plane & plane, int row, int col, int rows, int cols) co
   for (int i = 0; i < rows && i < static_cast<int>(cells_.size()); i++) {
     const size_t r = static_cast<size_t>(i);
     const TooltipInk ink = static_cast<int>(r) < heading_rows_ ? TooltipInk::Quiet : inkOf(r);
-    plane.setFgColor(ink == TooltipInk::Quiet ? styles.tooltip_fg_color.blend(0.4f, styles.tooltip_bg_color)
+    plane.setFgColor(ink == TooltipInk::Quiet ? styles.tooltip_fg_color.blend(0.25f, styles.tooltip_bg_color)
                      : ink == TooltipInk::Emphasis ? styles.tooltip_emphasis_color
                                                    : styles.tooltip_fg_color);
     int at = col;
