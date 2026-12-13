@@ -363,6 +363,8 @@ class Application {
   std::string app_name_;
   std::string app_version_;
   bool prompting_ = false;
+  // The line platform writes ASCII too where the locale is not UTF-8 (the dumb platform always does).
+  bool ascii_output_ = true;
   // After a command the prompt waits for a quiet moment, so what the command sets going (a status line that
   // arrives a few milliseconds later) is printed before it and not after: when it may show.
   std::optional<std::chrono::steady_clock::time_point> prompt_due_;

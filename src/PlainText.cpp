@@ -4,6 +4,7 @@
 #include <cellui/Terminfo.h>
 
 #include <cstdint>
+#include <cctype>
 #include <cstdlib>
 #include <string_view>
 
@@ -310,6 +311,22 @@ std::vector<std::string> wrapDisplay(std::string_view text, int width) {
   }
   return lines;
 }
+
+bool localeIsUtf8(const char * lc_all, const char * lc_ctype, const char * lang) {
+  const char * name = nullptr;
+  for (const char * candidate : {lc_all, lc_ctype, lang}) {
+    if (candidate && *candidate) {
+      name = candidate;
+      break;
+    }
+  }
+  if (!name) return false;
+  std::string lower;
+  for (const char * c = name; *c; c++) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+  return lower.find("utf-8") != std::string::npos || lower.find("utf8") != std::string::npos;
+}
+
+bool environmentIsUtf8() { return localeIsUtf8(std::getenv("LC_ALL"), std::getenv("LC_CTYPE"), std::getenv("LANG")); }
 
 OutputWidth outputWidth() {
   OutputWidth width;

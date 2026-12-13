@@ -76,3 +76,13 @@ TEST(wrap_display_counts_columns_not_bytes_and_keeps_utf8) {
   lines = wrapDisplay("  ab cd\n\nef", 5);
   CHECK(lines.size() == 4 && lines[0] == "  ab" && lines[1] == "  cd" && lines[2].empty() && lines[3] == "ef");
 }
+
+TEST(locale_is_utf8_reads_the_first_variable_that_is_set) {
+  CHECK(localeIsUtf8(nullptr, nullptr, "en_US.UTF-8"));
+  CHECK(localeIsUtf8("", nullptr, "fi_FI.utf8"));
+  CHECK(localeIsUtf8("C.UTF-8", nullptr, "C"));
+  CHECK(!localeIsUtf8("C", nullptr, "en_US.UTF-8"));  // LC_ALL wins
+  CHECK(!localeIsUtf8(nullptr, "fi_FI.ISO-8859-1", "en_US.UTF-8"));  // so does LC_CTYPE over LANG
+  CHECK(!localeIsUtf8(nullptr, nullptr, "POSIX"));
+  CHECK(!localeIsUtf8(nullptr, nullptr, nullptr));
+}

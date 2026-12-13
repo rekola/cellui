@@ -147,7 +147,7 @@ end of stdin too.
   line ends, Up/Down/C-p/C-n the history, Tab completes the command name through `Completion.h` and a second
   one lists the choices on a row below). It is only ever asked for (`auto` never picks it), and where
   `dumbRule()` says the terminal cannot be addressed it is the dumb platform. A submitted line is a `LINE` event
-  as on the dumb platform, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false), not the dumb platform's ASCII; `PlainConsole` has a
+  as on the dumb platform, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set), else ASCII as the dumb platform's always is, whatever the locale; `PlainConsole` has a
   `LiveLine` (the backend) that takes the edit line off the screen around whatever is written and draws it
   again, so a message from another thread never lands in the middle of what is being typed. The dumb platform
   needs none of this and stays the one for teleprinters and pipes.

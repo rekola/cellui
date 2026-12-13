@@ -307,7 +307,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     context.app_name = app_name_;
     context.app_version = app_version_;
     context.platform = backendName(kind_);
-    context.ascii = kind_ != BackendKind::LINE;
+    ascii_output_ = kind_ != BackendKind::LINE || !environmentIsUtf8();
+    context.ascii = ascii_output_;
     if (const char * term = std::getenv("TERM")) context.term = term;
     context.width = width.columns;
     context.width_source = width.source;
@@ -371,8 +372,9 @@ void Application::print(const std::string & text) {
   }
   switch (kind_) {
     case BackendKind::LINE:
-      // A terminal that can be addressed shows UTF-8: only what could act as a control sequence goes.
-      for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
+      // A terminal that can be addressed and speaks UTF-8 shows it: only what could act as a control sequence goes.
+      if (ascii_output_) for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
+      else for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
       if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
       break;
     case BackendKind::DUMB:
