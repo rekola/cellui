@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cellui/StyledText.h>
+
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -32,6 +34,9 @@ class PlainConsole {
   void setLive(LiveLine * live) { live_ = live; }
   // What a line goes through on its way to the terminal, for one that is not UTF-8 (the line platform).
   void setEncoder(std::function<std::string(const std::string &)> encoder) { encoder_ = std::move(encoder); }
+  // What a styled line becomes where the display has colour (SGR codes); unset, its plain text.
+  void setStyler(std::function<std::string(const StyledLine &)> styler) { styler_ = std::move(styler); }
+  void writeStyled(const StyledLine & line) { writeLine(styler_ ? styler_(line) : line.plain()); }
   // One finished line.
   void writeLine(const std::string & line);
   // The prompt, for the person to type after; shown by whoever has no more to say.
@@ -47,6 +52,7 @@ class PlainConsole {
   bool at_prompt_ = false;
   LiveLine * live_ = nullptr;
   std::function<std::string(const std::string &)> encoder_;
+  std::function<std::string(const StyledLine &)> styler_;
 };
 
 }  // namespace cellui

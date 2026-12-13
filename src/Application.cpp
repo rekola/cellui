@@ -4,6 +4,7 @@
 #include <cellui/Daemon.h>
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/PlainText.h>
+#include <cellui/term/Sgr.h>
 #include <cellui/Version.h>
 #include <cellui/NoScreenBackend.h>
 #ifndef _WIN32
@@ -327,6 +328,9 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       line.prompt().setPrompt("> ");
       line.prompt().setHost({[this] { return shell_->names(); }});
       console_->setLive(&line);
+      // Colour as the terminal can show it, which is told by the environment (the line has no screen to ask).
+      const term::ColorDepth depth = term::colorDepthFromEnvironment();
+      console_->setStyler([this, depth](const StyledLine & styled) { return term::renderSgr(styled, *styles_, depth); });
     }
 #endif
   }
@@ -413,10 +417,34 @@ void Application::print(const std::string & text) {
   }
 }
 
+void Application::printLines(const std::vector<StyledLine> & lines) {
+  // What could act as a control sequence goes; the rest is kept (ASCII on the dumb platform, and the line platform's too where its set is).
+  auto printable = [this](const StyledLine & line) {
+    StyledLine out;
+    for (const StyledSpan & s : line.spans) out.spans.push_back({kind_ == BackendKind::DUMB || ascii_output_ ? toAscii(s.text) : toPrintable(s.text), s.role, s.color});
+    return out;
+  };
+  switch (kind_) {
+    case BackendKind::DUMB:
+    case BackendKind::LINE:
+      // Inside a command: it has said something, so the shell says no "ok".
+      if (say_ && shell_) shell_->noteSaid();
+      for (const StyledLine & line : lines) console_->writeStyled(printable(line));
+      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      break;
+    default: {
+      std::string text;
+      for (const StyledLine & line : lines) text += (text.empty() ? "" : "\n") + line.plain();
+      print(text);
+      break;
+    }
+  }
+}
+
 void Application::runLine(const std::string & line) {
   console_->lineTaken();
   prompt_due_.reset();
-  bool keep_going = shell_->run(line, [this](const std::string & out) { console_->writeLine(out); });
+  bool keep_going = shell_->runStyled(line, [this](const StyledLine & out) { console_->writeStyled(out); });
   if (!keep_going) {
     quit(0);
     return;

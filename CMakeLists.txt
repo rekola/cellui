@@ -117,6 +117,7 @@ add_library(cellui STATIC
   src/Daemon.cpp
   src/Completion.cpp
   src/LinePrompt.cpp
+  src/StyledText.cpp
   src/LineShell.cpp
   src/LineSyntax.cpp
   src/NoScreenBackend.cpp
@@ -178,6 +179,7 @@ add_library(cellui STATIC
   src/ImageScale.cpp
   src/term/KittyImages.cpp
   src/term/InputParser.cpp
+  src/term/Sgr.cpp
   src/term/TermEvent.cpp
   src/TestBackend.cpp)
 # The revision `version` says the toolkit was built from.
@@ -358,6 +360,7 @@ add_executable(cellui_tests
   tests/BackendChoiceTests.cpp
   tests/CompletionTests.cpp
   tests/CharsetTests.cpp
+  tests/StyledTextTests.cpp
   tests/LinePromptTests.cpp
   tests/LineShellTests.cpp
   tests/LineSyntaxTests.cpp
