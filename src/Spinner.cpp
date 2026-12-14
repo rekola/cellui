@@ -303,12 +303,15 @@ void Spinner::draw(const StyleProvider & styles) {
   } else if (rim_plane_) {
     rim_plane_->setVisible(false);
   }
+  // The slots show only inside the window of the ones shown at rest, so what slides in does so from its edge and the rim
+  // beyond stays bare.
+  const int window_left = std::max(0, w.first - w.arrow), window_right = std::min(smooth ? room : rim, window_left + shown * w.slot);
   // Two slots more either side while it slides, cut off at the rim. A compact wheel's one slot spans its whole rim, so only the
   // value slides.
   for (int i = -2; i <= shown + 1; i++) {
     const int offset = i - w.sides, distance = std::abs(offset);
     const int left = w.first - w.arrow + i * w.slot + cells, right = left + w.slot;
-    const int from = std::max(left, 0), to = std::min(right, smooth ? room : rim);
+    const int from = std::max(left, window_left), to = std::min(right, window_right);
     if (to <= from) continue;
     if ((i < 0 || i >= shown) && cells == 0) continue;
     const bool typing = editing_ && offset == 0 && cells == 0;
