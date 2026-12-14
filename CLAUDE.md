@@ -161,8 +161,9 @@ end of stdin too.
   columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
   `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
   `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
-  headless get the plain text, so a program never asks which. `help` is set this way, names strong and descriptions quiet, in two columns
-  (`help NAME` is the full text).
+  headless get the plain text, so a program never asks which. `alignColumns(rows, width, gap, ellipsis, right)` sets rows of cells as a
+  table (each column as wide as its widest cell, a column may be set against its right edge, the last takes the rest of the line and is cut): `help` is one, the
+  names strong in one column and what they do quiet in the other (`help NAME` is the full text).
 - **headless**: no input channel, nothing on stdout; `print()` writes timestamped lines to
   stderr, UTF-8 kept (`toPrintable()`: only control characters go). Stdin at its end changes nothing; the signals above end it.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached

@@ -78,6 +78,51 @@ std::vector<StyledLine> flowColumns(const std::vector<StyledLine> & cells, int w
   return lines;
 }
 
+std::vector<StyledLine> alignColumns(const std::vector<std::vector<StyledLine>> & rows, int width, int gap, const std::string & ellipsis, const std::vector<bool> & right) {
+  std::vector<StyledLine> lines;
+  size_t columns = 0;
+  for (const auto & row : rows) columns = std::max(columns, row.size());
+  if (columns == 0) return lines;
+  width = std::max(1, width);
+  gap = std::max(1, gap);
+  std::vector<int> widths(columns, 0);
+  for (const auto & row : rows)
+    for (size_t c = 0; c < row.size(); c++) widths[c] = std::max(widths[c], row[c].width());
+  // The last column gets what the others leave; when that is too little the widest of the others gives way.
+  const int last_wanted = std::min(widths.back(), 16);
+  auto others = [&] {
+    int total = 0;
+    for (size_t c = 0; c + 1 < columns; c++) total += widths[c] + gap;
+    return total;
+  };
+  while (columns > 1 && width - others() < last_wanted) {
+    size_t widest = 0;
+    for (size_t c = 1; c + 1 < columns; c++)
+      if (widths[c] > widths[widest]) widest = c;
+    if (widths[widest] <= 4) break;
+    widths[widest]--;
+  }
+  widths.back() = std::max(1, std::min(widths.back(), width - others()));
+  for (const auto & row : rows) {
+    StyledLine line;
+    for (size_t c = 0; c < row.size(); c++) {
+      const bool is_last = c + 1 == columns;
+      const StyledLine cell = truncateLine(row[c], widths[c], ellipsis);
+      const int pad = widths[c] - cell.width();
+      const bool flush_right = c < right.size() && right[c];
+      if (flush_right && pad > 0) line.spans.push_back({std::string(static_cast<size_t>(pad), ' '), TextRole::PLAIN, std::nullopt});
+      for (const StyledSpan & s : cell.spans) line.spans.push_back(s);
+      if (is_last || c + 1 == row.size()) break;  // no blanks after the last cell of a line
+      if (!flush_right && pad > 0) line.spans.push_back({std::string(static_cast<size_t>(pad), ' '), TextRole::PLAIN, std::nullopt});
+      line.spans.push_back({std::string(static_cast<size_t>(gap), ' '), TextRole::PLAIN, std::nullopt});
+    }
+    // An empty last cell leaves the padding before it trailing: that goes too.
+    while (!line.spans.empty() && line.spans.back().text.find_first_not_of(' ') == std::string::npos) line.spans.pop_back();
+    lines.push_back(std::move(line));
+  }
+  return lines;
+}
+
 LineLook roleLook(TextRole role, const StyleProvider & styles) {
   LineLook look;
   switch (role) {

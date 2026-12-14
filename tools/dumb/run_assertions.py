@@ -3,6 +3,7 @@
 a pty and signals. Usage: run_assertions.py PROBE"""
 
 import os
+import re
 import pty
 import select
 import signal
@@ -54,9 +55,9 @@ check("platform: dumb" in out, "info says the platform")
 check("TERM: (unset)" in out, "info says TERM")
 check("width: 72 (default)" in out, "info says the width: %r" % out)
 check("selected by: TERM is unset or empty" in out, "info says the rule")
-check("help  List the commands" in out, "help lists the built-ins, in columns")
-check("hello  Say hello" in out, "help lists the program's commands")
-check("echo  Say the arguments" in out, "help lists a command with arguments")
+check(re.search(r"^help +List the commands", out, re.M) is not None, "help lists the built-ins, in columns")
+check(re.search(r"^hello +Say hello", out, re.M) is not None, "help lists the program's commands")
+check(re.search(r"^echo +Say the arguments", out, re.M) is not None, "help lists a command with arguments")
 check("echo TEXT - says TEXT back" in out, "help COMMAND gives the longer description")
 check("hello - Say hello" in out.split("takes arguments")[-1], "help COMMAND of a plain command gives the one-liner")
 check(">" not in out, "no prompt when stdin is not a tty")

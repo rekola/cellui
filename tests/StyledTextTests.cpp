@@ -72,3 +72,19 @@ TEST(color_depth_follows_the_override_then_colorterm_then_term) {
   e.term = "dumb";
   CHECK(term::colorDepthFromEnvironment(e) == term::ColorDepth::NONE);
 }
+
+TEST(align_columns_sets_each_column_as_wide_as_its_widest_and_cuts_only_the_last) {
+  std::vector<std::vector<StyledLine>> rows{{StyledLine("go"), StyledLine("Run it")}, {StyledLine("version"), StyledLine("Show the version of the program and of the tools it was built with")}};
+  auto lines = plain(alignColumns(rows, 40, 2, "~"));
+  CHECK(lines.size() == 2);
+  CHECK(lines[0] == "go       Run it");  // the names' column is as wide as "version"
+  CHECK(lines[1].size() == 40 && lines[1].substr(0, 9) == "version  " && lines[1].back() == '~');
+}
+
+TEST(align_columns_sets_a_right_column_against_its_edge_and_leaves_no_trailing_blank) {
+  std::vector<std::vector<StyledLine>> rows{{StyledLine("A"), StyledLine("9.5"), StyledLine("Alpha")}, {StyledLine("BB"), StyledLine("120.25"), StyledLine("")}};
+  auto lines = plain(alignColumns(rows, 40, 2, "~", {false, true, false}));
+  CHECK(lines[0] == "A      9.5  Alpha");
+  CHECK(lines[1] == "BB  120.25");
+  CHECK(alignColumns({}, 40).empty());
+}
