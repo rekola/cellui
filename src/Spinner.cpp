@@ -274,7 +274,13 @@ void Spinner::draw(const StyleProvider & styles) {
   const float moved = shift * static_cast<float>(w.slot);  // in cells, to the right of the resting place
   const int cells = smooth ? static_cast<int>(std::ceil(moved)) : static_cast<int>(std::lround(moved));
   const int rim = width - 2 * w.arrow;  // the cells between the arrows
-  auto shade = [&](int distance) { return (focused_ && distance == 0 ? lit : ivory).blend(0.28f * static_cast<float>(distance), turned); };
+  // The look follows how far a slot is from the middle (in slots, not whole places), so a slot's colours, weight and size change
+  // with the slide and not when it reaches a place.
+  auto shade = [&](float distance) {
+    const Color base = focused_ ? lit.blend(std::min(distance, 1.0f), ivory) : ivory;
+    return base.blend(0.28f * std::min(distance, 2.0f), turned);
+  };
+  auto dimming = [](float distance) { return distance <= 1 ? 0.45f * distance : 0.45f + 0.25f * (std::min(distance, 2.0f) - 1); };
   plane.setFgColor(ink.blend(0.4f, turned));
   plane.setBgColor(turned.blend(0.5f, ivory));
   plane.putstr(0, x, std::string(static_cast<size_t>(width), ' '));
@@ -309,14 +315,15 @@ void Spinner::draw(const StyleProvider & styles) {
   // Two slots more either side while it slides, cut off at the rim. A compact wheel's one slot spans its whole rim, so only the
   // value slides.
   for (int i = -2; i <= shown + 1; i++) {
-    const int offset = i - w.sides, distance = std::abs(offset);
+    const int offset = i - w.sides;
+    const float distance = std::fabs(static_cast<float>(offset) + shift);  // from the middle, in slots
     const int left = w.first - w.arrow + i * w.slot + cells, right = left + w.slot;
     const int from = std::max(left, window_left), to = std::min(right, window_right);
     if (to <= from) continue;
     if ((i < 0 || i >= shown) && cells == 0) continue;
     const bool typing = editing_ && offset == 0 && cells == 0;
-    Color background = shade(std::min(distance, 2));
-    Color foreground = wrong_ && distance == 0 ? look.wrong : ink.blend(distance == 0 ? 0.0f : distance == 1 ? 0.45f : 0.7f, background);
+    Color background = shade(distance);
+    Color foreground = wrong_ && distance < 0.5f ? look.wrong : ink.blend(dimming(distance), background);
     if (typing) {
       background = styles.highlight_bg_color;
       foreground = styles.highlight_fg_color;
@@ -326,8 +333,10 @@ void Spinner::draw(const StyleProvider & styles) {
     target->putstr(0, origin + from, std::string(static_cast<size_t>(to - from), ' '));
     int value = 0;
     if (!valueAt(offset, value) && !typing) continue;
-    TextFace face = distance == 0 ? kBoldFace : kPlainFace;
-    if (distance == 0 && wide) face.zoom = 30;
+    const float nearness = 1.0f - std::min(distance, 1.0f);
+    TextFace face = kPlainFace;
+    face.weight = kPlainFace.weight + static_cast<int>(std::lround(static_cast<float>(kBoldFace.weight - kPlainFace.weight) * nearness));
+    if (wide) face.zoom = static_cast<uint8_t>(std::lround(30.0f * nearness));
     // A slot cut off at the rim keeps its text against the cut-off side.
     const TextAlign align = to - from == w.slot ? TextAlign::CENTER : from > left ? TextAlign::RIGHT : TextAlign::LEFT;
     target->putText(0, origin + from, to - from, typing ? fieldText() : textOf(value), TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, align});
