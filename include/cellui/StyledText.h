@@ -52,6 +52,12 @@ StyledLine truncateLine(const StyledLine & line, int columns, const std::string 
 // would be under 16 columns there are fewer columns, down to one. The lines carry no trailing blanks.
 std::vector<StyledLine> flowColumns(const std::vector<StyledLine> & cells, int width, int columns = 2, int gap = 2, const std::string & ellipsis = "\xE2\x80\xA6");
 
+// `rows` of cells as a table: one line to a row, each column as wide as its widest cell, `gap` blanks between, the cells of a column in
+// `right` (by index) set against its right edge. The last column takes what is left of `width` and is cut (`ellipsis`) where it is longer; where
+// the others leave it too little (under 16, or its widest cell if that is less) the widest of them is cut instead. The lines carry no trailing blanks.
+std::vector<StyledLine> alignColumns(const std::vector<std::vector<StyledLine>> & rows, int width, int gap = 2, const std::string & ellipsis = "\xE2\x80\xA6",
+                                     const std::vector<bool> & right = {});
+
 // How a role is shown, from the theme.
 LineLook roleLook(TextRole role, const StyleProvider & styles);
 

@@ -92,17 +92,17 @@ bool LineShell::builtin(const std::string & name, const std::string & args, cons
 void LineShell::help(const std::string & argument, const StyledOutput & out) const {
   std::vector<std::string> all = names();
   if (argument.empty()) {
-    // The commands in two columns, the name strong and what it does quiet, cut to the column: `help NAME` has the rest.
+    // The names in one column, strong, and what each does in the other, quiet and cut to the line: `help NAME` has the rest.
     const std::string ellipsis = context_.ascii ? "~" : "\xE2\x80\xA6";
-    std::vector<StyledLine> cells;
+    std::vector<std::vector<StyledLine>> rows;
     for (const std::string & name : all) {
-      StyledLine cell;
-      cell.add(context_.ascii ? toAscii(name) : toPrintable(name), TextRole::STRONG);
+      std::vector<StyledLine> row;
+      row.push_back(StyledLine().add(context_.ascii ? toAscii(name) : toPrintable(name), TextRole::STRONG));
       const std::string text = describe(name);
-      if (!text.empty()) cell.add("  " + (context_.ascii ? toAscii(text) : toPrintable(text)), TextRole::QUIET);
-      cells.push_back(std::move(cell));
+      row.push_back(StyledLine().add(context_.ascii ? toAscii(text) : toPrintable(text), TextRole::QUIET));
+      rows.push_back(std::move(row));
     }
-    for (const StyledLine & line : flowColumns(cells, context_.width, 2, 2, ellipsis)) out(line);
+    for (const StyledLine & line : alignColumns(rows, context_.width, 2, ellipsis)) out(line);
     return;
   }
   std::string wanted = lower(argument);

@@ -99,11 +99,10 @@ TEST(line_shell_has_help_quit_version_and_info_of_its_own) {
   CHECK(!s.run("quit"));
   CHECK(!s.run("q"));
   s.run("help");
-  // go help info quit speak stats stop-all version: two columns of four, the names and what they do
-  CHECK(s.said.size() == 4);
-  CHECK(s.said.front().rfind("go  Go somewhere", 0) == 0);
-  CHECK(s.said.front().find("speak  Say something") != std::string::npos);
-  CHECK(s.said[1].rfind("help  ", 0) == 0);
+  // go help info quit speak stats stop-all version: a line each, the names in one column and what they do in the other
+  CHECK(s.said.size() == 8);
+  CHECK(s.said.front().rfind("go        Go somewhere", 0) == 0);  // the names are padded to the longest, stop-all
+  CHECK(s.said[1].rfind("help      ", 0) == 0);
   s.commands.setDetail("go", "go PLACE - goes there.");
   s.run("help go");
   CHECK((s.said == std::vector<std::string>{"go PLACE - goes there.", "takes arguments: go ..."}));
