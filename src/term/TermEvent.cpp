@@ -87,7 +87,10 @@ Input toInput(const TermEvent & e) {
   int raw = e.key;
   uint32_t produced = singleCodepoint(e.text);
   if (produced >= 0x20 && produced != 0x7F && !ctrl && !alt) raw = static_cast<int>(produced);
-  return keyInput(raw, e.mods, kind);
+  auto input = keyInput(raw, e.mods, kind);
+  // With Shift held the Kitty protocol's key is the one without it ('2' for the '"' of Shift+2 on a Finnish layout).
+  if (shift && !ctrl && !alt && raw != e.key && e.key >= 0x20 && e.key < 0x7F) input.withBaseId(e.key);
+  return input;
 }
 
 std::optional<BackendEvent> toBackendEvent(const TermEvent & e) {

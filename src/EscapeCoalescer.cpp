@@ -61,7 +61,7 @@ isUnmodifiedEscapePress(const Input & in) {
 
 Input
 withAlt(const Input & in) {
-  return Input(in.getId(), in.getY(), in.getX(), true, in.hasShift(), in.hasCtrl(), in.hasMeta(), in.getKind(), in.getTrueCaseId());
+  return Input(in.getId(), in.getY(), in.getX(), true, in.hasShift(), in.hasCtrl(), in.hasMeta(), in.getKind(), in.getTrueCaseId()).withBaseId(in.getBaseId());
 }
 
 }

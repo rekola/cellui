@@ -1,5 +1,6 @@
 #include "TestFramework.h"
 
+#include <cellui/InputDispatcher.h>
 #include <cellui/term/InputParser.h>
 
 #include <string>
@@ -298,6 +299,13 @@ TEST(term_event_to_input) {
   shifted.text = "!";
   Input bang = toInput(shifted);
   CHECK(bang.getId() == '!' && bang.getKind() == Input::Kind::PRESS);
+  // The Kitty protocol's key is the one without Shift: it is the base key whatever the layout makes of Shift.
+  CHECK(bang.getBaseId() == '1');
+  CHECK(toInput(TermEvent::makeKey('a', kModShift)).getBaseId() == 0); // a letter is its own key
+  CHECK(toInput(TermEvent::makeKey('1')).getBaseId() == 0);            // no Shift, no base
+  // It reaches the key events.
+  auto down = cellui::InputDispatcher::keyDownFor(bang);
+  CHECK(down.base_key == '1' && down.key == '!' && down.mods.shift);
   TermEvent drag = TermEvent::makeKey(cellui::Key::Button1, 0, TermEvent::Kind::DRAG);
   drag.type = TermEvent::Type::MOUSE;
   drag.y = 3;

@@ -170,7 +170,7 @@ class InputDispatcher {
       return Handled::no;
     }
     if (id == Key::Resize) return Handled::no;
-    if (kind == Input::Kind::RELEASE) return keyUp(KeyUp{ id, mods });
+    if (kind == Input::Kind::RELEASE) return keyUp(KeyUp{ id, mods, input.getBaseId() });
     return keyDown(keyDownFor(input));
   }
 
@@ -179,7 +179,7 @@ class InputDispatcher {
   static KeyDown keyDownFor(const Input & input) {
     Modifiers mods{ input.hasShift(), input.hasCtrl(), input.hasAlt(), input.hasMeta() };
     KeyDown down{ input.getId(), mods, "", input.getKind() == Input::Kind::REPEAT,
-                  input.getKind() != Input::Kind::UNKNOWN, input.getTimestamp() };
+                  input.getKind() != Input::Kind::UNKNOWN, input.getTimestamp(), input.getBaseId() };
     int ch = input.getTrueCaseId();
     if (!mods.ctrl && !mods.alt && !mods.meta && ch >= 0x20 && ch != 0x7f && ch < Key::First) appendUtf8(down.text, ch);
     return down;

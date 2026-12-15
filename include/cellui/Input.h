@@ -198,6 +198,13 @@ class Input {
 
   int getId() const { return id_; }
   int getTrueCaseId() const { return true_case_id_; }
+  // The key with Shift left out: the symbol the key makes without it ('2' for Shift+2, whatever the layout makes of
+  // Shift+2 where it is not '@'), where the display reports it (the Kitty protocol, a window); 0 where it does not.
+  int getBaseId() const { return base_id_; }
+  Input & withBaseId(int base) {
+    base_id_ = base;
+    return *this;
+  }
   int getY() const { return y_; }
   int getX() const { return x_; }
   // The pointer position in cells from the top left, with the fraction where
@@ -220,6 +227,7 @@ class Input {
 
  private:
   int id_, true_case_id_, y_, x_;
+  int base_id_ = 0;
   bool alt_, shift_, ctrl_, meta_;
   Kind kind_;
   std::chrono::steady_clock::time_point timestamp_;
