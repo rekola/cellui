@@ -2239,6 +2239,17 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     // The letter as GDK typed it (Caps Lock included); the key is the one pressed, shifted or not.
     input = Input(std::tolower(typed), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
   }
+  // With Shift held a key that makes another character (Shift+2 is '"' on a Finnish layout) also carries the symbol
+  // its keycode makes without Shift, in the layout the event was made in, so a program can tell the key whatever the layout.
+  if ((mods & kModShift) && !(mods & (kModCtrl | kModAlt | kModMeta | kModSuper))) {
+    GdkEvent * event = gtk_event_controller_get_current_event(controller);
+    guint plain = 0;
+    const int layout = event ? static_cast<int>(gdk_key_event_get_layout(event)) : 0;
+    if (gdk_display_translate_key(gtk_widget_get_display(view), keycode, static_cast<GdkModifierType>(state & ~(GDK_SHIFT_MASK | GDK_LOCK_MASK)), layout, &plain, nullptr, nullptr, nullptr)) {
+      const guint32 base = gdk_keyval_to_unicode(plain);
+      if (base >= 0x20 && base < 0x7F && static_cast<int>(base) != key) input.withBaseId(static_cast<int>(base));
+    }
+  }
   push(BackendEvent::makeInput(input));
   return true;
 }

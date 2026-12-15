@@ -26,6 +26,8 @@ struct KeyDown {
   bool release_reported = false;
   // When the display got the key, for telling a chord from taps in quick succession.
   std::chrono::steady_clock::time_point timestamp{};
+  // The key without Shift, where the display reports it and Shift is held ('2' for Shift+2 on any layout); 0 otherwise.
+  int base_key = 0;
 };
 
 // Text pasted from the clipboard (one line: newlines are spaces). Goes to the
@@ -38,6 +40,7 @@ struct Paste {
 struct KeyUp {
   int key = 0;
   Modifiers mods;
+  int base_key = 0; // as KeyDown::base_key
 };
 
 // A pointer position: x and y in cells from the top left, with a fraction
