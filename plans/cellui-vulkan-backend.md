@@ -122,6 +122,12 @@ multi-queue use.
 
 ### 2. Frame description and the passes, offscreen
 
+Progress: pass 1 (cell backgrounds) is built, `src/vulkan/Renderer.{h,cpp}`:
+`Renderer::render()` draws a `CellBuffer` into an FP16 linear-Rec.2020 target
+through instanced quads (a run of one colour is one quad; a see-through cell
+has none), tested by reading the floats back, light above white included. The
+other passes follow in the order below.
+
 The renderer consumes exactly what `Backend::present()` already gets: the
 `CellBuffer`, `ImagePlacement`s, and `FrameInfo` (`backdrops`, `elevations`,
 `text_runs`, `borders`). It never sees widgets. Passes, in order, into one FP16

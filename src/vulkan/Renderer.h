@@ -1,0 +1,40 @@
+#pragma once
+
+// Draws a composed frame (the cells `Backend::present()` is given) into an
+// FP16 target in linear Rec.2020, where 1.0 is SDR white and a colour above 1
+// stays above 1. It is the passes of `plans/cellui-vulkan-backend.md`, one at
+// a time; what a pass does not know of is not drawn yet.
+
+#include "Device.h"
+
+#include <cellui/CellBuffer.h>
+#include <cellui/Color.h>
+
+namespace cellui::vulkan {
+
+struct FrameParams {
+  // One cell in target pixels.
+  int cell_w = 8, cell_h = 16;
+  // What a cell with no colour of its own is drawn in.
+  Color default_fg = Color(255, 255, 255), default_bg = Color(0, 0, 0);
+};
+
+class Renderer {
+ public:
+  ~Renderer();
+  static std::unique_ptr<Renderer> create(const Device & device, std::string * error);
+
+  // The target a frame of `rows` x `cols` cells needs: the right size, FP16,
+  // drawable, readable and sampleable.
+  Image makeTarget(int rows, int cols, const FrameParams & params, std::string * error) const;
+
+  // Draws `frame` into `target` (cleared first) and waits for it.
+  bool render(const CellBuffer & frame, const FrameParams & params, Image & target, std::string * error);
+
+ private:
+  Renderer();
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace cellui::vulkan
