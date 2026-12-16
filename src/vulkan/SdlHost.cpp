@@ -107,6 +107,16 @@ struct SdlHost::Impl {
   float last_fy = 0, last_fx = 0;
   int last_row = 0, last_col = 0;
 
+  // The pointer's shape: what the frame asked for over each place, and the system cursors made for them.
+  std::vector<CursorArea> cursor_areas;
+  MouseCursor shown_cursor = MouseCursor::DEFAULT;
+  std::array<SDL_Cursor *, 6> cursors{};
+  ~Impl() {
+    for (SDL_Cursor * cursor : cursors)
+      if (cursor) SDL_DestroyCursor(cursor);
+  }
+  void updateCursor();
+
   // Presenting.
   Device * device = nullptr;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -150,6 +160,26 @@ struct SdlHost::Impl {
   bool makeFinished(std::string * error);
   void push(BackendEvent e) { queue.push_back(std::move(e)); }
 };
+
+void SdlHost::Impl::updateCursor() {
+  const MouseCursor shape = mouseCursorAt(cursor_areas, last_row, last_col);
+  if (shape == shown_cursor) return;
+  shown_cursor = shape;
+  const size_t i = static_cast<size_t>(shape);
+  if (!cursors[i]) {
+    SDL_SystemCursor system = SDL_SYSTEM_CURSOR_DEFAULT;
+    switch (shape) {
+      case MouseCursor::POINTER: system = SDL_SYSTEM_CURSOR_POINTER; break;
+      case MouseCursor::TEXT: system = SDL_SYSTEM_CURSOR_TEXT; break;
+      case MouseCursor::GRABBING: system = SDL_SYSTEM_CURSOR_MOVE; break;  // SDL has no closed hand
+      case MouseCursor::NOT_ALLOWED: system = SDL_SYSTEM_CURSOR_NOT_ALLOWED; break;
+      case MouseCursor::INHERIT:
+      case MouseCursor::DEFAULT: break;
+    }
+    cursors[i] = SDL_CreateSystemCursor(system);
+  }
+  if (cursors[i]) SDL_SetCursor(cursors[i]);
+}
 
 void SdlHost::Impl::measure() {
   const float scale = SDL_GetWindowDisplayScale(window);
@@ -290,6 +320,7 @@ void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
   last_col = col;
   last_fy = fy;
   last_fx = fx;
+  updateCursor();
   const unsigned mods = modsFrom(SDL_GetModState());
   Input input(Key::Motion, row, col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::RELEASE);
   push(BackendEvent::makeInput(input.withPosition(fy, fx)));
@@ -552,6 +583,17 @@ bool SdlHost::attach(Device & device, std::string * error) {
   }
   return true;
 }
+
+void SdlHost::setMouseCursors(const std::vector<CursorArea> & areas) {
+  impl_->cursor_areas = areas;
+  impl_->updateCursor();
+}
+
+MouseCursor SdlHost::shownCursor() const { return impl_->shown_cursor; }
+
+bool SdlHost::setFullscreen(bool on) { return SDL_SetWindowFullscreen(impl_->window, on); }
+
+bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 void SdlHost::setTextCursor(bool visible, int row, int col) {
   Impl & s = *impl_;

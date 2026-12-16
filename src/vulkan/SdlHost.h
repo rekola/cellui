@@ -24,6 +24,11 @@ class SdlHost final : public Host {
   const SurfaceProvider * surface() const override;
   bool attach(Device & device, std::string * error) override;
   void setTextCursor(bool visible, int row, int col) override;
+  void setMouseCursors(const std::vector<CursorArea> & areas) override;
+  bool setFullscreen(bool on) override;
+  bool fullscreen() const override;
+  // The shape the pointer shows now.
+  MouseCursor shownCursor() const;
   EventLoop & eventLoop() override { return loop_; }
   int inputFd() const override;
   int wakeFd() const override { return wake_.fd(); }

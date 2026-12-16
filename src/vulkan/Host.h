@@ -9,6 +9,7 @@
 #include <cellui/Color.h>
 #include <cellui/DisplayInfo.h>
 #include <cellui/EventLoop.h>
+#include <cellui/PlaneInfo.h>
 
 namespace cellui::vulkan {
 
@@ -37,6 +38,12 @@ class Host {
   // Where text is being typed (a cell, in the frame just drawn), or that none is: the host turns the keyboard's
   // text input on there (dead keys, input methods) and puts an input method's windows by it.
   virtual void setTextCursor(bool /*visible*/, int /*row*/, int /*col*/) { }
+
+  // The areas planes asked a pointer shape for (see mouseCursorAt()), after each frame.
+  virtual void setMouseCursors(const std::vector<CursorArea> &) { }
+  // The window fills the screen, or not; says whether the host can.
+  virtual bool setFullscreen(bool) { return false; }
+  virtual bool fullscreen() const { return false; }
 
   // The loop the application runs on, and what wakes it.
   virtual EventLoop & eventLoop() = 0;

@@ -60,6 +60,7 @@ std::vector<BackendEvent> Backend::poll() {
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
   error_.clear();
   host_->setTextCursor(cursor.visible, cursor.y, cursor.x);
+  if (info) host_->setMouseCursors(info->mouse_cursors);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
     scene_ = renderer_->makeTarget(frame.rows(), frame.cols(), params_, &error_);
     if (!scene_) return;

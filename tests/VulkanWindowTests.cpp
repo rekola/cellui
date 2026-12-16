@@ -210,6 +210,36 @@ TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   CHECK(events[2].input.getId() == cellui::Key::Button5 && events[2].input.getX() == 5);
 }
 
+TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is) {
+  Window w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = static_cast<float>(cw * 2);
+  move.motion.y = static_cast<float>(ch * 2);
+  SDL_PushEvent(&move);
+  w.events();
+  cellui::FrameInfo info;
+  info.mouse_cursors.push_back({1, 1, 4, 4, cellui::MouseCursor::TEXT});
+  w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()), {}, {}, &info);
+  CHECK(host.shownCursor() == cellui::MouseCursor::TEXT);
+  // The pointer leaves the area: the arrow.
+  move.motion.x = static_cast<float>(cw * 20);
+  SDL_PushEvent(&move);
+  w.events();
+  CHECK(host.shownCursor() == cellui::MouseCursor::DEFAULT);
+}
+
+TEST(sdl_window_goes_fullscreen_and_back) {
+  Window w;
+  if (!w) return;
+  // Whether the screen then fills is the window manager's to say; the request is what is ours.
+  CHECK(w.backend->setFullscreen(true));
+  CHECK(w.backend->setFullscreen(false));
+}
+
 TEST(sdl_window_reports_a_close_and_the_focus) {
   Window w;
   if (!w) return;
