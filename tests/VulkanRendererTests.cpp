@@ -1103,3 +1103,111 @@ TEST(vulkan_render_the_glow_is_the_colour_of_its_source) {
   CHECK(p.at(30, 40)[0] > 0.05f);
   CHECK_NEAR(p.at(30, 40)[1], 0.0f, 0.001f);  // a red source glows red
 }
+
+namespace {
+
+// The 8-bit output of a frame, as RGBA bytes, row 0 first.
+bool sdrOf(Fixture & f, const CellBuffer & frame, const FrameParams & params, std::vector<uint8_t> & bytes, uint32_t & width) {
+  std::string error;
+  Image scene = f.renderer->makeTarget(frame.rows(), frame.cols(), params, &error);
+  if (!scene) return false;
+  if (!f.renderer->render(frame, params, scene, &error)) return false;
+  Image out = f.renderer->makeSdrTarget(scene, &error);
+  if (!out || !f.renderer->toSdr(scene, out, &error)) return false;
+  width = out.width();
+  return f.device->download(out, bytes, &error);
+}
+
+}  // namespace
+
+TEST(vulkan_output_srgb_colours_come_out_as_the_levels_they_were_made_from) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  CellBuffer frame(2, 3);
+  frame.put(0, 0, {.text = " ", .bg = Color(200, 100, 50)});
+  frame.put(0, 1, {.text = " ", .bg = Color(0, 0, 0)});
+  frame.put(0, 2, {.text = " ", .bg = Color(255, 255, 255)});
+  std::vector<uint8_t> bytes;
+  uint32_t width = 0;
+  CHECK(sdrOf(f, frame, params, bytes, width));
+  auto at = [&](int x, int y, int c) { return static_cast<int>(bytes[(static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4 + static_cast<size_t>(c)]); };
+  CHECK(at(4, 4, 0) == 200 && at(4, 4, 1) == 100 && at(4, 4, 2) == 50);
+  CHECK(at(12, 4, 0) == 0 && at(12, 4, 1) == 0 && at(12, 4, 2) == 0);
+  CHECK(at(20, 4, 0) == 255 && at(20, 4, 1) == 255 && at(20, 4, 2) == 255);
+  CHECK(at(4, 4, 3) == 255);
+}
+
+TEST(vulkan_output_light_past_white_is_compressed_toward_white_and_stays_the_hue) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  CellBuffer frame(1, 3);
+  frame.put(0, 0, {.text = " ", .bg = Color::linear(8, 8, 8)});
+  frame.put(0, 1, {.text = " ", .bg = Color::fromLinearSrgb(4, 1, 0)});
+  std::vector<uint8_t> bytes;
+  uint32_t width = 0;
+  CHECK(sdrOf(f, frame, params, bytes, width));
+  auto at = [&](int x, int c) { return static_cast<int>(bytes[(4 * width + static_cast<size_t>(x)) * 4 + static_cast<size_t>(c)]); };
+  CHECK(at(4, 0) == 255 && at(4, 1) == 255 && at(4, 2) == 255);
+  // Red over white: the red channel is full, and the others lifted toward white, not left at their own.
+  CHECK(at(12, 0) == 255);
+  CHECK(at(12, 1) > 128);
+  CHECK(at(12, 0) >= at(12, 1) && at(12, 1) >= at(12, 2));
+}
+
+TEST(vulkan_output_a_colour_outside_srgb_agrees_with_the_cell_mapping) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  CellBuffer frame(1, 2);
+  const Color green = Color::linear(0.0f, 0.8f, 0.05f);  // a Rec.2020 green no sRGB display has
+  const Color blue = Color::linear(0.1f, 0.0f, 0.9f);
+  frame.put(0, 0, {.text = " ", .bg = green});
+  frame.put(0, 1, {.text = " ", .bg = blue});
+  std::vector<uint8_t> bytes;
+  uint32_t width = 0;
+  CHECK(sdrOf(f, frame, params, bytes, width));
+  auto at = [&](int x, int c) { return static_cast<int>(bytes[(4 * width + static_cast<size_t>(x)) * 4 + static_cast<size_t>(c)]); };
+  const auto g = green.toSrgb8(), b = blue.toSrgb8();
+  for (int c = 0; c < 3; c++) {
+    CHECK(std::abs(at(4, c) - g[static_cast<size_t>(c)]) <= 2);
+    CHECK(std::abs(at(12, c) - b[static_cast<size_t>(c)]) <= 2);
+  }
+}
+
+TEST(vulkan_output_the_dither_is_a_function_of_the_place_and_never_a_full_level_off) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  CellBuffer frame(4, 4);
+  // A colour between two levels: its encoded value is 100.5 of 255.
+  const float linear = Color::srgb8ToLinear(100) * 0.5f + Color::srgb8ToLinear(101) * 0.5f;
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 4; c++) frame.put(r, c, {.text = " ", .bg = Color::fromLinearSrgb(linear, linear, linear)});
+  }
+  std::vector<uint8_t> first, second;
+  uint32_t width = 0;
+  CHECK(sdrOf(f, frame, params, first, width));
+  CHECK(sdrOf(f, frame, params, second, width));
+  CHECK(first == second);
+  int low = 0, high = 0;
+  for (size_t i = 0; i < first.size(); i += 4) {
+    if (first[i] == 100) low++;
+    else if (first[i] == 101) high++;
+    else CHECK(false);
+  }
+  CHECK(low > 0 && high > 0);  // both levels appear: that is what a dither is
+}

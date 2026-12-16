@@ -58,6 +58,13 @@ class Renderer {
   bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
               Image & target, std::string * error);
 
+  // The 8-bit image `toSdr()` fills, the scene's size.
+  Image makeSdrTarget(const Image & scene, std::string * error) const;
+  // The scene as 8-bit sRGB for a display that shows no more than white: colours outside sRGB are brought in at
+  // their own lightness and hue, light past white is compressed (the colour drifting toward white), and the
+  // rounding is dithered by the pixel's place alone, so the same scene always gives the same bytes.
+  bool toSdr(Image & scene, Image & out, std::string * error);
+
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;
   // How many pictures are on the GPU now (for a test).

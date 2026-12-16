@@ -179,6 +179,12 @@ white, in units of the glow range; that is blurred tight and wide (sigma is the 
 in cell heights over two, nothing beyond the screen edge) and added back times the
 two gains, so the glow spills past the source and is the source's colour. The
 window's encoded-space glow is not reproduced; the terminal's model is.
+The output stage for an SDR display (`Renderer::toSdr()`, into an 8-bit
+`makeSdrTarget()`): a colour outside sRGB has its chroma reduced at its own
+lightness and hue (the same OKLab search as the cell version), light past white is
+compressed (the brightest channel to 1, drifting toward white), the value is sRGB
+encoded and rounded to a level with the interleaved-gradient dither of the terminal's
+stage B, a function of the pixel's place alone. The HDR encodes (PQ, scRGB) are phase 8.
 Elevation passes work on the frame's own cells; the planes of lower layers and areas a backdrop covers are not handled yet.
 Not done yet: areas a backdrop covers, a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
