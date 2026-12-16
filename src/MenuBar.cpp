@@ -147,13 +147,6 @@ void MenuBar::open(int section) {
   if (section < 0 || section >= static_cast<int>(sections_.size())) return;
   open_ = section;
   selected_ = -1;
-  int n = static_cast<int>(sections_[static_cast<size_t>(section)].items.size());
-  for (int i = 0; i < n; i++) {
-    if (selectable(section, i)) {
-      selected_ = i;
-      break;
-    }
-  }
   draw();
 }
 

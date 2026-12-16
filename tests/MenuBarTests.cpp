@@ -44,6 +44,9 @@ TEST(menubar_header_and_open_section) {
   CHECK(offer(menu, key('f', true)));
   root.refresh();
   CHECK(b.toPlainText() == "  File  Help\n   Open\n   ────\n   Quit\n");
+  // Nothing is selected until a key or the pointer chooses an item.
+  CHECK(menu.selectedItem() < 0);
+  offer(menu, key(cellui::Key::Down));
   CHECK(menu.selectedItem() == 0);
   // Down skips the separator, and wraps.
   offer(menu, key(cellui::Key::Down));
@@ -51,7 +54,8 @@ TEST(menubar_header_and_open_section) {
   offer(menu, key(cellui::Key::Down));
   CHECK(menu.selectedItem() == 0);
   offer(menu, key(cellui::Key::Right));
-  CHECK(menu.openSection() == 1 && menu.selectedItem() == 0);
+  CHECK(menu.openSection() == 1 && menu.selectedItem() < 0);
+  offer(menu, key(cellui::Key::Down));
   offer(menu, key(cellui::Key::Enter));
   CHECK(!menu.isOpen());
   auto a = menu.takeActivated();
