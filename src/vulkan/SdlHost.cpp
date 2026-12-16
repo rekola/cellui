@@ -8,7 +8,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <atomic>
+#include <chrono>
 #include <set>
+#include <thread>
 
 #include <dlfcn.h>
 
@@ -99,6 +102,9 @@ struct SdlHost::Impl {
   SDL_Window * window = nullptr;
   SurfaceProvider provider;
   int display_fd = -1;
+  // Where the display's connection cannot be waited on, a thread wakes the loop often enough to read the events.
+  std::thread ticker;
+  std::atomic<bool> stop{false};
   HostMetrics m;
   double density = 1.0;  // pixels to a point
   std::deque<BackendEvent> queue;
@@ -501,6 +507,8 @@ bool SdlHost::Impl::makeSwapchain(std::string * error) {
 SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
 
 SdlHost::~SdlHost() {
+  impl_->stop = true;
+  if (impl_->ticker.joinable()) impl_->ticker.join();
   if (impl_->device) {
     impl_->device->waitIdle(nullptr);
     for (Impl::Slot & slot : impl_->slots) {
@@ -534,6 +542,16 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   }
   s.measure();
   s.display_fd = displayFd(s.window);
+  if (s.display_fd < 0) {
+    Wakeup * input = &host->input_;
+    std::atomic<bool> * stop = &s.stop;
+    s.ticker = std::thread([input, stop] {
+      while (!*stop) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        input->signal();
+      }
+    });
+  }
   uint32_t count = 0;
   const char * const * names = SDL_Vulkan_GetInstanceExtensions(&count);
   if (!names) {

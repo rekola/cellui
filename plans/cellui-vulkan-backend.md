@@ -374,8 +374,9 @@ follows as a resize event. `Backend` has no call for setting the clipboard (the 
 sets it only for its native selection), so there is none here either.
 Not done in this slice: native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
-link status from the frame rate, and a way to find the connection where the display is neither X11 nor
-Wayland. Unverified: under xvfb with lavapipe the window's pixels come out
+link status from the frame rate. Where the display's connection is neither X11's nor
+Wayland's, a thread wakes the loop every 8 ms (it has run only when forced, on X11).
+`CELLUI_ENABLE_SDL` is on for cellui itself and off for a program that fetches it. Unverified: under xvfb with lavapipe the window's pixels come out
 as 3-byte rows (a clear alone shows it, so it is the software presentation path and
 not the copy); real hardware has to confirm.
 

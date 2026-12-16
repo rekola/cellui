@@ -262,8 +262,9 @@ if(CELLUI_ENABLE_VULKAN)
     SOURCE_SUBDIR cellui_no_add_subdirectory)
   FetchContent_MakeAvailable(volk vma)
   # The window the Vulkan backend opens: SDL3, fetched at a pinned commit and built static with only what a
-  # window needs. CELLUI_ENABLE_SDL=OFF leaves the backend with no window host (the offscreen one still works).
-  option(CELLUI_ENABLE_SDL "Build the SDL3 window host of the Vulkan backend" ON)
+  # window needs. CELLUI_ENABLE_SDL=OFF (the default for a program that fetches cellui) leaves the backend with no window host (the offscreen one still works).
+  # On for cellui itself; a program that fetches it asks for it (it builds SDL and needs the X11 and Wayland headers).
+  option(CELLUI_ENABLE_SDL "Build the SDL3 window host of the Vulkan backend" ${CELLUI_STANDALONE})
   if(CELLUI_ENABLE_SDL AND (WIN32 OR APPLE))
     set(CELLUI_ENABLE_SDL OFF)  # the host is Linux only until its phases
   endif()
