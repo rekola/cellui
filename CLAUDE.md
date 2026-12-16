@@ -80,7 +80,7 @@ carries the app's object as an opaque `getAppContext()`.
 ## Application
 
 `Application` (`cellui/Application.h`) is a program's whole connection to the
-display: `Application::open(argc, argv)` reads `--ui auto|terminal|window`
+display: `Application::open(argc, argv)` reads `--ui auto|terminal|window|vulkan`
 and `--theme`, opens the terminal or the
 window (`auto`: the window where built and a display is there, else the
 terminal), and owns the screen-sized root plane (kept the size of the display;
@@ -516,7 +516,7 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 `Win32EventLoop` waits on the message queue and handles (no descriptors:
 `inputFd()`/`wakeFd()` are -1, `inputHandle()`/`wakeHandle()` are events).
 
-`--ui auto|terminal|window|dumb|line|headless`: `auto` tries the window when built with
+`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
 GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
 platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).

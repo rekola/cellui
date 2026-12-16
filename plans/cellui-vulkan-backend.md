@@ -307,6 +307,16 @@ main regression net for everything that follows; it runs in CI.
 - Until the backend is good enough, `auto` does not pick it (a switch in
   `selectPlatform()`), so landing it is not a behaviour change.
 
+Done: `BackendKind::VULKAN` (`--ui vulkan`, `CELLUI_PLATFORM=vulkan`), and
+`BackendEnvironment` has `vulkan_built`, `vulkan_device` (the probe found a
+hardware device that is not on the known-bad list, which starts empty) and
+`auto_vulkan` (the policy switch, off). `auto` puts it first only when all three
+and a display are there; an explicit `vulkan` is the only candidate.
+`vulkan::openBackend()` (`cellui/vulkan/Open.h`) says why it cannot start: no
+loader, no hardware device, or no window host in this build yet (until phase 6).
+`cellui` links `cellui_vulkan` privately, a deliberate static-library cycle.
+Still to do: the usage line in synth's `printUsage()` when synth bumps the pin.
+
 ### 6. SDL3 host, SDR output (needs a display; hardware for the full check)
 
 - Window, surface, swap chain (8-bit sRGB), event translation to

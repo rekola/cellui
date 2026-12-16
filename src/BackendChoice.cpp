@@ -1,6 +1,9 @@
 #include <cellui/BackendChoice.h>
 
 #include <cellui/Terminfo.h>
+#ifdef CELLUI_HAS_VULKAN
+#include <cellui/vulkan/Context.h>
+#endif
 
 #include <cstdlib>
 #ifdef _WIN32
@@ -16,6 +19,7 @@ const char * backendName(BackendKind kind) {
     case BackendKind::AUTO: return "auto";
     case BackendKind::TERMINAL: return "terminal";
     case BackendKind::WINDOW: return "window";
+    case BackendKind::VULKAN: return "vulkan";
     case BackendKind::DUMB: return "dumb";
     case BackendKind::LINE: return "line";
     case BackendKind::HEADLESS: return "headless";
@@ -24,7 +28,7 @@ const char * backendName(BackendKind kind) {
 }
 
 bool parseBackendKind(std::string_view name, BackendKind & kind) {
-  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW, BackendKind::DUMB, BackendKind::LINE, BackendKind::HEADLESS}) {
+  for (BackendKind k : {BackendKind::AUTO, BackendKind::TERMINAL, BackendKind::WINDOW, BackendKind::VULKAN, BackendKind::DUMB, BackendKind::LINE, BackendKind::HEADLESS}) {
     if (name == backendName(k)) {
       kind = k;
       return true;
@@ -33,8 +37,18 @@ bool parseBackendKind(std::string_view name, BackendKind & kind) {
   return false;
 }
 
-BackendEnvironment probeBackendEnvironment() {
+BackendEnvironment probeBackendEnvironment(BackendKind requested) {
   BackendEnvironment environment;
+#ifdef CELLUI_HAS_VULKAN
+  environment.vulkan_built = true;
+  if (requested == BackendKind::AUTO || requested == BackendKind::VULKAN) {
+    vulkan::Capabilities caps = vulkan::query();
+    // The best usable device that is not a CPU rasteriser, and not one of a driver known to misbehave.
+    environment.vulkan_device = caps.best(false) != nullptr && !vulkan::knownBadDriver(*caps.best(false));
+  }
+#else
+  (void)requested;
+#endif
 #if defined(CELLUI_HAS_GTK) || defined(CELLUI_HAS_WIN32)
   environment.window_built = true;
 #endif
@@ -87,6 +101,9 @@ PlatformSelection selectPlatform(BackendKind requested, const BackendEnvironment
     return {BackendKind::LINE, "requested"};
   }
   if (requested != BackendKind::AUTO) return {requested, "requested"};
+  if (environment.auto_vulkan && environment.vulkan_built && environment.vulkan_device && environment.display) {
+    return {BackendKind::VULKAN, "a display and a hardware Vulkan device are there"};
+  }
   if (environment.window_built && environment.display) return {BackendKind::WINDOW, "window built and a display is there"};
   if (std::string rule = dumbRule(environment); !rule.empty()) return {BackendKind::DUMB, rule};
   return {BackendKind::TERMINAL, "a terminal that can be addressed"};
@@ -107,6 +124,7 @@ std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendE
   if (requested == BackendKind::LINE) return {dumbRule(environment).empty() ? BackendKind::LINE : BackendKind::DUMB};
   if (requested != BackendKind::AUTO) return {requested};
   std::vector<BackendKind> candidates;
+  if (environment.auto_vulkan && environment.vulkan_built && environment.vulkan_device && environment.display) candidates.push_back(BackendKind::VULKAN);
   if (environment.window_built && environment.display) candidates.push_back(BackendKind::WINDOW);
   // Where the terminal cannot be addressed there is nothing to fall back to but the line prompt.
   candidates.push_back(dumbRule(environment).empty() ? BackendKind::TERMINAL : BackendKind::DUMB);

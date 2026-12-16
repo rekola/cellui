@@ -1,5 +1,6 @@
 #include "TestFramework.h"
 
+#include <cellui/Application.h>
 #include <cellui/BackendChoice.h>
 
 #include <cstdlib>
@@ -160,4 +161,59 @@ TEST(line_is_only_ever_asked_for_and_is_dumb_where_the_terminal_cannot_be_addres
   pipe.stdin_tty = false;
   CHECK(selectPlatform(BackendKind::LINE, pipe).kind == BackendKind::DUMB);
   CHECK((backendCandidates(BackendKind::LINE, pipe) == std::vector{BackendKind::DUMB}));
+}
+
+TEST(backend_vulkan_is_named_and_parsed) {
+  BackendKind kind = BackendKind::TERMINAL;
+  CHECK(parseBackendKind("vulkan", kind) && kind == BackendKind::VULKAN);
+  CHECK(std::string(backendName(BackendKind::VULKAN)) == "vulkan");
+}
+
+TEST(backend_auto_does_not_pick_vulkan_until_the_policy_says_so) {
+  BackendEnvironment environment;
+  environment.window_built = true;
+  environment.display = true;
+  environment.vulkan_built = true;
+  environment.vulkan_device = true;
+  CHECK((backendCandidates(BackendKind::AUTO, environment) == std::vector{BackendKind::WINDOW, BackendKind::TERMINAL}));
+  CHECK(selectPlatform(BackendKind::AUTO, environment).kind == BackendKind::WINDOW);
+}
+
+TEST(backend_auto_tries_vulkan_first_where_allowed_a_display_and_a_hardware_device_are_there) {
+  BackendEnvironment environment;
+  environment.window_built = true;
+  environment.display = true;
+  environment.vulkan_built = true;
+  environment.vulkan_device = true;
+  environment.auto_vulkan = true;
+  CHECK((backendCandidates(BackendKind::AUTO, environment) == std::vector{BackendKind::VULKAN, BackendKind::WINDOW, BackendKind::TERMINAL}));
+  CHECK(selectPlatform(BackendKind::AUTO, environment).kind == BackendKind::VULKAN);
+  // No display: nothing to show it on.
+  BackendEnvironment headless = environment;
+  headless.display = false;
+  CHECK((backendCandidates(BackendKind::AUTO, headless) == std::vector{BackendKind::TERMINAL}));
+  // No hardware device (a CPU rasteriser, a driver on the known-bad list, none): the window as before.
+  BackendEnvironment no_device = environment;
+  no_device.vulkan_device = false;
+  CHECK((backendCandidates(BackendKind::AUTO, no_device) == std::vector{BackendKind::WINDOW, BackendKind::TERMINAL}));
+  // A build without it.
+  BackendEnvironment not_built = environment;
+  not_built.vulkan_built = false;
+  CHECK((backendCandidates(BackendKind::AUTO, not_built) == std::vector{BackendKind::WINDOW, BackendKind::TERMINAL}));
+}
+
+TEST(backend_a_named_vulkan_is_the_only_candidate_even_without_a_device) {
+  BackendEnvironment environment;
+  CHECK((backendCandidates(BackendKind::VULKAN, environment) == std::vector{BackendKind::VULKAN}));
+  CHECK(selectPlatform(BackendKind::VULKAN, environment).kind == BackendKind::VULKAN);
+}
+
+TEST(backend_asking_for_vulkan_where_it_cannot_start_is_an_error_that_says_why) {
+  ApplicationOptions options;
+  options.ui = BackendKind::VULKAN;
+  std::string error;
+  auto app = Application::open(options, &error);
+  // A machine with no hardware device, or one with no window host yet: either way an error, never another backend.
+  CHECK(app == nullptr);
+  CHECK(error.find("ulkan") != std::string::npos);
 }

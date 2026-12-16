@@ -90,7 +90,7 @@ struct ApplicationOptions {
 // one); while the palette is open it has every key and pointer event, Escape
 // included at once.
 //
-// The command line: `--ui auto|terminal|window|dumb|headless` (or `--ui=...`) picks the
+// The command line: `--ui auto|terminal|window|vulkan|dumb|line|headless` (or `--ui=...`) picks the
 // platform, `auto` (the default) being a window where the build has one and a
 // display is there, the terminal otherwise, and the dumb platform where the terminal cannot be
 // addressed (BackendChoice.h). CELLUI_PLATFORM names one the same way where the command line and

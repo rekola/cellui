@@ -276,13 +276,16 @@ if(CELLUI_ENABLE_VULKAN)
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
   target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
   # Every Vulkan function comes from volk; VMA asks it for them at run time.
   target_compile_definitions(cellui_vulkan PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
   target_link_libraries(cellui_vulkan PUBLIC cellui PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(cellui_vulkan PUBLIC CELLUI_HAS_VULKAN)
+  # cellui opens and probes it (`--ui vulkan`, the probe `auto` uses); the two static libraries need each other.
+  target_link_libraries(cellui PRIVATE cellui_vulkan)
+  target_compile_definitions(cellui PRIVATE CELLUI_HAS_VULKAN)
   if(CELLUI_BUILD_TESTS)
     # What the machine's Vulkan offers, for a person to run on real hardware.
     add_executable(cellui_vulkan_probe tools/vulkan_probe.cpp)

@@ -7,6 +7,9 @@
 #include <cellui/term/Sgr.h>
 #include <cellui/Version.h>
 #include <cellui/NoScreenBackend.h>
+#ifdef CELLUI_HAS_VULKAN
+#include <cellui/vulkan/Open.h>
+#endif
 #ifndef _WIN32
 #include <cellui/LineBackend.h>
 #endif
@@ -77,6 +80,18 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
         if (auto bg = window->display().default_bg) light = bg->luminance() > 0.2f;
       }
       return window;
+#endif
+    }
+    case BackendKind::VULKAN: {
+#ifdef CELLUI_HAS_VULKAN
+      auto backend = vulkan::openBackend(options.title, error);
+      if (backend) {
+        if (auto bg = backend->display().default_bg) light = bg->luminance() > 0.2f;
+      }
+      return backend;
+#else
+      if (error) *error = "this build has no Vulkan backend";
+      return nullptr;
 #endif
     }
     case BackendKind::TERMINAL: {
@@ -181,7 +196,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, dumb, line or headless";
+      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, dumb, line or headless";
       return nullptr;
     }
   }
@@ -198,7 +213,7 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool understood = true;
     requested = platformFromEnvironment(&understood);
     if (!understood) {
-      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, dumb, line or headless";
+      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, dumb, line or headless";
       return nullptr;
     }
     source = "requested by CELLUI_PLATFORM";
@@ -215,7 +230,7 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     if (error) *error = "--log-file and --pid-file need --daemon";
     return nullptr;
   }
-  BackendEnvironment environment = probeBackendEnvironment();
+  BackendEnvironment environment = probeBackendEnvironment(requested);
   std::vector<BackendKind> candidates = backendCandidates(requested, environment);
   // Detached before any thread or descriptor of the program exists; the launching process waits for run() to say it is up.
   if (options.daemon && !daemonize(options.log_file, options.pid_file, error)) return nullptr;
