@@ -172,6 +172,13 @@ encoded sRGB, so light above white under a blend is clamped) and its border (str
 pieces as quads, round corners as arcs of the border ring). A blended plane is drawn
 on its own and laid over a copy of what is below the same way, with its alpha; its
 band is not drawn, as in the window. The band's `lift` is not used.
+Bloom (`FrameParams::bloom`, on by default, looks from `kCpuBloom`) runs last, in
+linear light, over the whole frame, only when a cell colour or a float picture is past
+white: each pixel's excess is its hue times how far its strongest channel is over
+white, in units of the glow range; that is blurred tight and wide (sigma is the radius
+in cell heights over two, nothing beyond the screen edge) and added back times the
+two gains, so the glow spills past the source and is the source's colour. The
+window's encoded-space glow is not reproduced; the terminal's model is.
 Elevation passes work on the frame's own cells; the planes of lower layers and areas a backdrop covers are not handled yet.
 Not done yet: areas a backdrop covers, a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a

@@ -10,6 +10,7 @@
 
 #include <cellui/CellBuffer.h>
 #include <cellui/Color.h>
+#include <cellui/HdrBloom.h>
 #include <cellui/PlaneInfo.h>
 
 namespace cellui::vulkan {
@@ -23,6 +24,9 @@ struct FrameParams {
   double display_scale = 1.0;
   // The font of the cells' text ("monospace": the system's own).
   std::string family = "monospace";
+  // Light past white blooms (what the terminal does to a float picture, over the whole frame), with this look.
+  bool bloom = true;
+  BloomLook bloom_look = kCpuBloom;
 };
 
 struct RendererOptions {

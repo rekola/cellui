@@ -94,6 +94,7 @@ TEST(vulkan_render_cell_backgrounds_are_linear_light_and_fill_the_cell) {
   Fixture f;
   if (!f) return;
   FrameParams params;
+  params.bloom = false;
   params.cell_w = 4;
   params.cell_h = 6;
   params.default_bg = Color(10, 20, 30);
@@ -200,6 +201,7 @@ TEST(vulkan_render_a_full_block_is_the_foreground_over_the_whole_cell) {
   Fixture f;
   if (!f) return;
   FrameParams params;
+  params.bloom = false;
   params.cell_w = 6;
   params.cell_h = 10;
   CellBuffer frame(1, 2);
@@ -445,6 +447,7 @@ TEST(vulkan_render_a_float_picture_keeps_light_above_white_and_its_scale) {
   Fixture f;
   if (!f) return;
   FrameParams params;
+  params.bloom = false;
   params.cell_w = 2;
   params.cell_h = 2;
   CellBuffer frame(1, 1);
@@ -843,6 +846,7 @@ TEST(vulkan_render_a_blur_keeps_light_above_white_and_the_frame_over_it_stays_sh
   Fixture f;
   if (!f) return;
   FrameParams params;
+  params.bloom = false;
   params.cell_w = 8;
   params.cell_h = 8;
   CellBuffer below(8, 8);
@@ -1036,4 +1040,66 @@ TEST(vulkan_render_a_band_border_is_drawn_inside_its_strip) {
   CHECK(is(p.at(16, 9), Color::linear(1, 1, 0)));
   CHECK(is(p.at(16, 10), Color::linear(0, 0, 0)));  // inside
   CHECK(is(p.at(16, 7), Color::linear(0, 0, 0)));   // outside
+}
+
+TEST(vulkan_render_light_past_white_blooms_into_its_neighbours_and_adds_to_them) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 16;
+  params.cell_h = 16;
+  CellBuffer frame(5, 5);
+  frame.put(2, 2, {.text = " ", .bg = Color::linear(5, 5, 5)});
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  params.bloom = false;
+  CHECK(f.renderer->render(frame, params, {}, cellui::FrameInfo{}, target, &error));
+  Picture plain;
+  CHECK(read(f, target, plain));
+  params.bloom = true;
+  CHECK(f.renderer->render(frame, params, {}, cellui::FrameInfo{}, target, &error));
+  Picture lit;
+  CHECK(read(f, target, lit));
+  CHECK(is(plain.at(30, 40), Color::linear(0, 0, 0)));  // without it, a dark neighbour is dark
+  CHECK(lit.at(30, 40)[0] > 0.05f);  // with it, the glow reaches the next cell
+  CHECK(lit.at(40, 40)[0] > plain.at(40, 40)[0]);       // and adds to the source
+  CHECK(lit.at(2, 2)[0] < 0.2f);                        // far away it is faint
+  CHECK(lit.at(2, 2)[0] >= 0.0f);
+}
+
+TEST(vulkan_render_nothing_past_white_leaves_the_frame_as_it_was) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  CellBuffer frame(3, 3);
+  frame.put(1, 1, {.text = " ", .bg = Color::linear(1, 1, 1)});
+  std::string error;
+  Image target = f.renderer->makeTarget(3, 3, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, cellui::FrameInfo{}, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(4, 4), Color::linear(0, 0, 0)));
+  CHECK(is(p.at(12, 12), Color::linear(1, 1, 1)));
+}
+
+TEST(vulkan_render_the_glow_is_the_colour_of_its_source) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 16;
+  params.cell_h = 16;
+  CellBuffer frame(5, 5);
+  frame.put(2, 2, {.text = " ", .bg = Color::linear(6, 0, 0)});
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, cellui::FrameInfo{}, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(p.at(30, 40)[0] > 0.05f);
+  CHECK_NEAR(p.at(30, 40)[1], 0.0f, 0.001f);  // a red source glows red
 }

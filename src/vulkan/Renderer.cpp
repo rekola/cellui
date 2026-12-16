@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "bloom_composite.frag.h"
+#include "bloom_extract.frag.h"
 #include "blend.frag.h"
 #include "blur.frag.h"
 #include "blur.vert.h"
@@ -13,6 +15,8 @@
 #include "shadow.vert.h"
 #include "shape.frag.h"
 #include "shape.vert.h"
+
+#include <cellui/HdrBloom.h>
 
 #include <algorithm>
 #include <cmath>
@@ -80,7 +84,7 @@ static_assert(sizeof(ShapeQuad) == 64);
 struct BlurPush {
   float target[2];
   float dir[2];
-  float sigma, step, dim, unused;
+  float sigma, step, dim, mirror;
   float tint[4];
 };
 static_assert(sizeof(BlurPush) == 48);
@@ -191,6 +195,10 @@ struct Renderer::Impl {
   VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
   cellui::vulkan::Image scratch;
   Pipeline blend;
+  Pipeline bloom_extract, bloom_composite;
+  SamplerSets pair_sets;
+  VkDescriptorSet pair_set = VK_NULL_HANDLE, blur_from_excess = VK_NULL_HANDLE;
+  cellui::vulkan::Image excess, core_blur, halo_blur;  // the light past white, and its two blurs
   SamplerSets blend_sets;
   VkDescriptorSet blend_set = VK_NULL_HANDLE;
   cellui::vulkan::Image snapshot, plane_layer;  // a copy of what is below, and a plane drawn on its own
@@ -416,11 +424,12 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.shapes = Pipeline::create(device, shadow, error);
   if (!s.shapes) return nullptr;
 
-  s.blur_sets = SamplerSets::create(device, 1, 2, error);
+  s.blur_sets = SamplerSets::create(device, 1, 3, error);
   if (!s.blur_sets) return nullptr;
   s.blur_from_target = s.blur_sets.allocate(error);
   s.blur_from_scratch = s.blur_sets.allocate(error);
-  if (!s.blur_from_target || !s.blur_from_scratch) return nullptr;
+  s.blur_from_excess = s.blur_sets.allocate(error);
+  if (!s.blur_from_target || !s.blur_from_scratch || !s.blur_from_excess) return nullptr;
   PipelineDesc blur;
   blur.vert = blur_vert_spv;
   blur.vert_bytes = sizeof blur_vert_spv;
@@ -434,6 +443,25 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   blur.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
   s.blur = Pipeline::create(device, blur, error);
   if (!s.blur) return nullptr;
+
+  s.pair_sets = SamplerSets::create(device, 2, 1, error);
+  if (!s.pair_sets) return nullptr;
+  s.pair_set = s.pair_sets.allocate(error);
+  if (!s.pair_set) return nullptr;
+  PipelineDesc extract = blur;
+  extract.frag = bloom_extract_frag_spv;
+  extract.frag_bytes = sizeof bloom_extract_frag_spv;
+  extract.push_bytes = sizeof(float) * 2;
+  s.bloom_extract = Pipeline::create(device, extract, error);
+  if (!s.bloom_extract) return nullptr;
+  PipelineDesc composite = blur;
+  composite.frag = bloom_composite_frag_spv;
+  composite.frag_bytes = sizeof bloom_composite_frag_spv;
+  composite.blend = PipelineDesc::Blend::ADDITIVE;
+  composite.push_bytes = sizeof(float) * 4;
+  composite.set_layout = s.pair_sets.layout();
+  s.bloom_composite = Pipeline::create(device, composite, error);
+  if (!s.bloom_composite) return nullptr;
 
   s.blend_sets = SamplerSets::create(device, 2, 1, error);
   if (!s.blend_sets) return nullptr;
@@ -788,7 +816,30 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   }
   Buffer dim_buffer;
   if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
-  if (any_blur) {
+  // Light past white blooms where the frame has any: a cell's colour or a float picture over white.
+  bool bloom_on = false;
+  if (params.bloom) {
+    auto over = [](const std::optional<Color> & c) { return c && std::max({c->r(), c->g(), c->b()}) > 1.0f; };
+    auto lit = [&](const CellBuffer & cells) {
+      for (int r = 0; r < cells.rows() && !bloom_on; r++) {
+        for (int c = 0; c < cells.cols(); c++) {
+          const CellBuffer::Cell & cell = cells.at(r, c);
+          if (over(cell.fg) || over(cell.bg)) return true;
+        }
+      }
+      return false;
+    };
+    bloom_on = lit(frame);
+    for (const BackdropLayer & layer : layers) {
+      if (!bloom_on) bloom_on = lit(layer.cells);
+      if (!bloom_on && layer.scroll) bloom_on = lit(layer.scroll->cells);
+    }
+    for (const cellui::ImagePlacement & place : images) {
+      if (bloom_on) break;
+      if (place.image && place.image->isHdr() && !(place.image->hdr_peak > 0.0f && place.image->hdr_peak <= 1.0f)) bloom_on = true;
+    }
+  }
+  if (any_blur || bloom_on) {
     if (!s.scratch || s.scratch.width() != target.width() || s.scratch.height() != target.height()) {
       ImageDesc desc;
       desc.width = target.width();
@@ -800,6 +851,21 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     }
     s.blur_sets.write(s.blur_from_target, 0, target, s.linear);
     s.blur_sets.write(s.blur_from_scratch, 0, s.scratch, s.linear);
+  }
+  if (bloom_on) {
+    for (Image * image : {&s.excess, &s.core_blur, &s.halo_blur}) {
+      if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      *image = Image::create(*s.device, desc, error);
+      if (!*image) return false;
+    }
+    s.blur_sets.write(s.blur_from_excess, 0, s.excess, s.linear);
+    s.pair_sets.write(s.pair_set, 0, s.core_blur, s.linear);
+    s.pair_sets.write(s.pair_set, 1, s.halo_blur, s.linear);
   }
 
   const bool ok = s.device->submitAndWait(
@@ -894,6 +960,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           BlurPush blur{};
           blur.target[0] = size[0];
           blur.target[1] = size[1];
+          blur.mirror = 1.0f;
           blur.sigma = op.sigma;
           blur.step = op.step;
           blur.tint[0] = op.tint[0];
@@ -1018,6 +1085,53 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             drawCells();
           }
           vkCmdSetScissor(commands, 0, 1, &whole);
+        }
+        if (bloom_on) {
+          // The light past white, blurred tight and wide, added back to the scene.
+          const BloomLook & look = params.bloom_look;
+          const float sigma_core = look.core_radius * static_cast<float>(params.cell_h) / 2.0f;
+          const float sigma_halo = look.halo_radius * static_cast<float>(params.cell_h) / 2.0f;
+          Image::endRendering(commands);
+          target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          s.excess.beginRendering(commands, false);
+          s.bloom_extract.bind(commands);
+          s.bloom_extract.bindSet(commands, s.blur_from_target);
+          s.bloom_extract.push(commands, size, sizeof size);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          s.excess.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          auto blurInto = [&](Image & out, float sigma) {
+            BlurPush blur{};
+            blur.target[0] = size[0];
+            blur.target[1] = size[1];
+            blur.sigma = sigma;
+            blur.step = std::max(1.0f, sigma / 4.0f);
+            s.scratch.beginRendering(commands, false);
+            s.blur.bind(commands);
+            s.blur.bindSet(commands, s.blur_from_excess);
+            blur.dir[0] = 1.0f;
+            s.blur.push(commands, &blur, sizeof blur);
+            vkCmdDraw(commands, 4, 1, 0, 0);
+            Image::endRendering(commands);
+            s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            out.beginRendering(commands, false);
+            s.blur.bind(commands);
+            s.blur.bindSet(commands, s.blur_from_scratch);
+            blur.dir[0] = 0.0f;
+            blur.dir[1] = 1.0f;
+            s.blur.push(commands, &blur, sizeof blur);
+            vkCmdDraw(commands, 4, 1, 0, 0);
+            Image::endRendering(commands);
+            out.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          };
+          blurInto(s.core_blur, sigma_core);
+          blurInto(s.halo_blur, sigma_halo);
+          target.beginRendering(commands, false);
+          const float gains[4] = {size[0], size[1], look.core_gain, look.halo_gain};
+          s.bloom_composite.bind(commands);
+          s.bloom_composite.bindSet(commands, s.pair_set);
+          s.bloom_composite.push(commands, gains, sizeof gains);
+          vkCmdDraw(commands, 4, 1, 0, 0);
         }
         Image::endRendering(commands);
       },
