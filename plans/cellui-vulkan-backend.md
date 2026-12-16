@@ -1,0 +1,270 @@
+# The `vulkan` backend
+
+Plan for step 7 of `plans/cellui-hdr.md` and what it needs from steps 6, 8 and 9.
+That plan says what the backend is for (float framebuffer, lighting, HDR out)
+and why Vulkan; this one says in what order to build it, and how the host is
+chosen.
+
+Status: not started. `cellui/vulkan/` has the capability query and a device
+context that draws one FP16 target through SPIR-V and reads it back
+(`cellui_vulkan_tests`, on a CPU device). No window, no swap chain, no
+`cellui::Backend`.
+
+## What "host" means
+
+The backend itself is a renderer: it takes the composed frame (`CellBuffer`
+plus `FrameInfo`) and produces an image. Everything else a window program
+needs is the *host's* job:
+
+- creating the window and its Vulkan surface or handing a finished image to
+  something that has one (presenting);
+- the event loop and the events (keys, pointer, wheel, resize, focus, close,
+  drag and drop, the display changing), the clipboard, cursors;
+- text input with an input method, and the candidate-window position;
+- file dialogs, message boxes, a menu bar;
+- the frame clock (vsync) that drives `requestFrame()`;
+- what the display says about itself (scale, HDR on, SDR white level).
+
+The passes, shaders, glyph atlas and tone mapping are identical whichever host
+carries them. So the host is a seam, not a rewrite, and `--ui` does not name it
+(`--ui vulkan` is the same switch either way).
+
+Two candidates (details in `plans/cellui-hdr.md`):
+
+| | GTK arm (Linux only) | SDL3 arm (Linux and Windows) |
+|---|---|---|
+| Presenting | Render offscreen, export the image as a dma-buf, wrap in `GdkDmabufTexture` (GTK 4.14+) | Our own Vulkan swap chain on an SDL window |
+| HDR | Only if GTK and the compositor pass an FP16/PQ texture through as HDR: unknown, GTK's colour support is young | We pick the swap chain format and colour space ourselves; Wayland colour management in SDL and Mesa's WSI is recent, so versions matter |
+| Keeps | Native menus, file dialogs, IME, native text fields, AT-SPI accessibility | Native file dialogs (SDL3's portal-based ones), IME events |
+| Loses | Nothing GTK has; but effects do not reach GTK's own popups | Native menus (cellui draws the bar), the accessibility tree (ours to write), and an extra vendored dependency (SDL3; Ubuntu 24.04 has only SDL2) |
+| Windows | None (GTK on Windows was rejected) | Same code as Linux |
+
+**Recommendation: SDL3 first, GTK as a bounded experiment.**
+
+1. HDR is the reason this backend exists, and only the SDL3 arm gives us
+   control of the swap chain's format and colour space. The GTK arm's HDR path
+   depends on two projects' roadmaps.
+2. SDL3 is one host for Linux and Windows. The GTK arm still leaves Windows
+   needing SDL3 or raw Win32, so choosing GTK means maintaining two hosts.
+3. What SDL3 gives up (native menus, accessibility) is already what the
+   `window` backend keeps: `auto` can keep preferring `window` for people who
+   want native chrome and no effects until the accessibility step catches up.
+   That is an open question in the HDR plan and stays one; it is the user's
+   call, not an implementation detail.
+4. The GTK arm is cheap to *probe* once the offscreen renderer exists, because
+   it needs only the exported image, so it is a half-day experiment after
+   phase 3, not a parallel build.
+
+The plan below keeps the host behind one interface so this stays reversible.
+
+## The host interface
+
+A small abstract class in `cellui/vulkan/` (`Host`), implemented by the SDL3
+host and, later, a GTK one and a test one:
+
+- `createSurfaceTarget(Context &)`: returns what the renderer draws into each
+  frame: a swap chain image, or an exportable image from a ring.
+- `present(image, fence)`; `outputFormats()` (what the surface can take and in
+  which colour space: SDR sRGB8, HDR10, scRGB); `recreate(size, hdr)`.
+- Events as `BackendEvent`s; the descriptor or handle the application's loop
+  waits on (`Backend::inputFd()`/`wakeFd()`/`inputHandles()`); frame clock;
+  clipboard; cursor shape; `setFullscreen()`; native selection (no-op: the
+  host cannot select, cellui draws its own selection if the display needs it,
+  see open questions).
+- `displayInfo()`: scale, cell size from the font, `HdrInfo`.
+
+`vulkan::Backend` implements `cellui::Backend` over a `Host` and the renderer.
+The offscreen host (no window, reads back to the CPU) is the first host and
+is what CI uses.
+
+## Phases
+
+Each phase ends with something that builds and a test or probe that runs on a
+CPU device (lavapipe), apart from the ones that say they need hardware.
+Phases 1 to 4 need no window at all.
+
+### 0. Decisions and setup
+
+- Confirm the host recommendation above with the user.
+- Dependencies: volk (loader at run time, so nothing links `libvulkan`) and VMA
+  (memory allocator) vendored under `third_party/` with licences; SDL3
+  vendored for phase 6. glslang is already a build-time tool.
+- Test machinery: a way to force the CPU device past the probe (a test-only
+  flag, as the HDR plan says), and CI with `mesa-vulkan-drivers` (lavapipe).
+- Fix the floor of required features once the passes exist (the probe's
+  `usable` today is Vulkan 1.3, dynamic rendering, a graphics queue, blendable
+  FP16 targets and read-back).
+
+### 1. Thin layer, grown to what the renderer needs
+
+Extend `Context` past the single `renderAdditive()` call: images and views,
+buffers, staging uploads, a descriptor setup, pipeline creation from the
+embedded SPIR-V, command recording helpers, frames in flight (fences and
+semaphores), timestamp queries for `StageStats`. Every call that can fail says
+why (as today). Device loss is an error, never a fallback.
+
+Test: upload, draw, read back, compare floats with a tolerance.
+
+### 2. Frame description and the passes, offscreen
+
+The renderer consumes exactly what `Backend::present()` already gets: the
+`CellBuffer`, `ImagePlacement`s, and `FrameInfo` (`backdrops`, `elevations`,
+`text_runs`, `borders`). It never sees widgets. Passes, in order, into one FP16
+target in linear Rec.2020 (`Color`'s own space, 1.0 = SDR white):
+
+1. **Cell backgrounds**: one instanced quad per cell run, colours as the
+   floats `Color` holds. Cell lift, zoom and the fractional shift of a scrolled
+   plane (`ElevatedArea::shift_row`/`shift_col`) as per-instance data.
+2. **Glyphs**: an atlas filled on demand; see "Text" below. A glyph lit past
+   white just has a colour above 1 here, and the bloom pass does the rest.
+3. **Pictures**: `ImagePlacement` and `drawSharedImageAt()` images as sRGB
+   textures (8-bit, canvas), float images (`Image::hdr`, `hdr_scale`) sampled
+   directly, with `hdr_pictures` set. Stretched pictures through the sampler.
+4. **Elevation**: shadows (the two-light model the GTK window uses, as SDF or
+   blurred rounded rectangles), border and corner radius from `ElevatedArea`,
+   then the cells of each area drawn again over their shadows by height, as
+   `see_through` and `scrim` ask.
+5. **Backdrops**: each `BackdropLayer` is the stack so far, blurred
+   (separable, on float textures, the same pass bloom uses) and dimmed inside
+   its rectangle, then the layers above. Cache the stack when its print is
+   unchanged for two frames, as the GTK window does.
+6. **Bands and blend modes**: translucent strips at fractional rows, inside
+   borders, `BlendMode` (`blendColors()` is the reference, ported to GLSL),
+   `Plane::setBlend()`.
+7. **Bloom**: threshold at 1.0, a downsample chain, a tight core and a wide
+   halo added back, in linear light: the terminal's `kCpuBloom` model
+   (`HdrBloom.h`), not the GTK window's encoded-space one, so a picture looks
+   the same here and in a kitty terminal.
+8. **Output stage**: the tone map (`Color::toSrgbFloat()`'s gamut mapping and
+   neutral tone map, ported), sRGB encode, and the ordered dither of
+   `ditherNoise()` for 8-bit outputs. HDR outputs: PQ or scRGB encode (phase 8).
+
+Test for each pass: a small scene rendered on lavapipe, values read back and
+checked in the gallery's golden style (floats with tolerance), plus invariants
+that don't restate the code (a colour above 1 is above 1 after the
+background pass; a backdrop keeps highlights a clipped blur would lose).
+No style tests (colours, sizes); the repository forbids them.
+
+### 3. Text
+
+The largest unknown, so it gets its own phase and an early decision:
+
+- Monospace cells and proportional `TextRun`s (`Plane::putText()`, weight,
+  italic, zoom, emphasis ranges) must both work, because dialogs, tables and
+  tooltips use proportional runs and `DisplayInfo::proportional_text` is how a
+  widget knows.
+- Proposal: shape and rasterise through what we already link (Pango/Cairo via
+  canvas, as the GTK window's text goes through Pango), cache each glyph or
+  run as a coverage mask in an atlas keyed by font, face, size and glyph, and
+  composite coloured in the glyph pass. Not SDF at first. Colour fonts and
+  fallback fonts (the 31/53-EDO accidentals) come from the same cache.
+- `Backend::textWidth()` must agree with what the renderer lays out.
+- Windows needs DirectWrite or canvas' GDI+/Direct2D backend; decide when
+  phase 7 starts, not now.
+
+Spike first: render the command palette and a table off the golden frames and
+compare against `CellRasterizer`'s output by eye.
+
+### 4. `vulkan::Backend` over the offscreen host
+
+Implements `cellui::Backend`: `present()`/`presentTaking()` run the passes
+for the frame; `requestFrame()`/`setFrameHandler()` with a timer-driven clock;
+`display()` with `hdr` set, `hdr_pictures`, `smooth_scroll`, `cell_borders`,
+`proportional_text`, `frosted_popups` all true; `textWidth()`; `redraw()`;
+`linkStatus()` from a `FrameRateMeter` as the GTK window does.
+`wantsFrameInfo()` true.
+
+The gallery (`Gallery.h`) gets a `vulkan` mode that renders its pages through
+this backend on a CPU device and compares floats with a tolerance. This is the
+main regression net for everything that follows; it runs in CI.
+
+### 5. Choosing it
+
+- `BackendKind::VULKAN`; `--ui vulkan`, `CELLUI_PLATFORM=vulkan`, in
+  `parseBackendKind()`, `backendName()` and usage text (and synth's
+  `printUsage()` when synth bumps the pin).
+- `BackendEnvironment` gains what the probe needs (a hardware usable device,
+  the host can present, a display). `auto` tries `vulkan`, then `window`, then
+  terminal, as the HDR plan lays out; a CPU device fails the probe; a
+  known-bad-driver list starts empty and is a data file.
+- An explicit `--ui vulkan` that cannot start is an error. Tests: the probe's
+  cases (no display, CPU device, bad driver), which step 5 of the HDR plan
+  lists as waiting on this.
+- Until the backend is good enough, `auto` does not pick it (a switch in
+  `selectPlatform()`), so landing it is not a behaviour change.
+
+### 6. SDL3 host, SDR output (needs a display; hardware for the full check)
+
+- Window, surface, swap chain (8-bit sRGB), event translation to
+  `BackendEvent`s (keys with press/repeat/release, text input and IME area,
+  pointer with sub-cell positions, wheel, drag and drop, resize, focus, close,
+  clipboard, cursors), the frame clock, fullscreen, HiDPI scale.
+- The event loop: SDL's events behind a descriptor on Linux (an eventfd
+  pushed from an event watch) and a handle on Windows, so `Application` and
+  synth's own sources keep working; `wake()` from other threads.
+- Native selection: the toolkit windows hand it to the toolkit; here cellui has
+  to implement selecting by mouse itself, or the dialogs that want it
+  (`wantsNativeSelection()`) fall back to copy buttons. Decide when reached.
+- File dialogs and message boxes through SDL3's asynchronous ones, which the
+  existing dialog code has to be shaped for (a callback, not a return value).
+- Check on real hardware (Mesa on Wayland and X11, NVIDIA): resize without
+  tearing, frames in flight, idle UI presents nothing.
+
+### 7. Windows host
+
+The same SDL3 host with a Win32 message loop (`inputHandles()`), DirectWrite
+or canvas text (phase 3), a build in CI that compiles and never runs, as the
+Win32 window is today. Needs real hardware; no one can verify it here.
+
+### 8. HDR output (needs a real HDR display)
+
+- Linux: SDL3 and Mesa's colour management on Wayland HDR; if the versions
+  or the compositor do not give an HDR swap chain, stay SDR on Linux, as the
+  HDR plan says. X11 has no HDR.
+- Windows: HDR10 (`A2B10G10R10` + `HDR10_ST2084`) first, scRGB if it bands;
+  `IDXGIOutput6::GetDesc1` and the SDR white level for `HdrInfo`; rebuild the
+  swap chain on a display change event between frames, or "restart to apply"
+  in the first version.
+- `DisplayInfo::hdr` updated and `BackendEvent::Type::DISPLAY` sent on change.
+
+### 9. The GTK arm, as an experiment
+
+Run it after phase 4, on the exported-image path only: allocate the target with
+`VK_EXT_external_memory_dma_buf` and a modifier from
+`gdk_display_get_dmabuf_formats()`, wrap in `GdkDmabufTexture`, and look at
+what a Wayland HDR session does with an FP16 texture. If the answer is "passes
+through as HDR", a `GtkHost` is worth writing, since it keeps native menus,
+dialogs and AT-SPI. If not, drop it and record the result in the HDR plan.
+
+### 10. Later
+
+`Image::gain` for scopes, float canvas images, canvas float colours: steps 10
+and 11 of the HDR plan, unchanged.
+
+## Risks and open questions
+
+- **Text** (phase 3) is where a Vulkan backend most often stalls: shaping,
+  fallback fonts and proportional layout must match `textWidth()`.
+- **No hardware here.** Everything verified on lavapipe shows values, not
+  looks, frame pacing, HDR or driver quirks. Phases 6 to 8 are accepted only
+  after someone runs them on real displays; say so in each PR instead of
+  claiming them done.
+- **Native chrome and accessibility** on the SDL3 path: whether `auto` should
+  prefer `vulkan` over `window` for users who value them stays the open
+  question in the HDR plan. Until accessibility is written, `auto` may well
+  keep `window` first on Linux.
+- **Native selection** on a host that does not provide it (above).
+- **Two blur and bloom looks**: the toolkit windows' and the terminal's stay
+  as they are, `vulkan`'s is its own (the HDR plan accepts this).
+- **Driver reliability on Windows** (Intel in particular): the Direct3D 12
+  contingency goes behind the thin layer of phase 1; keep that layer free of
+  anything but Vulkan concepts the contingency could implement.
+- **Build footprint**: SDL3, volk and VMA are vendored and optional
+  (`CELLUI_ENABLE_VULKAN`, as now); a build without them must stay green and
+  synth must not need them.
+
+## Order of work, short
+
+1 thin layer → 2 passes offscreen → 3 text → 4 backend and gallery → 5 `--ui
+vulkan` (not picked by `auto` yet) → 6 SDL3 host SDR → 9 GTK experiment →
+7 Windows → 8 HDR → `auto` starts preferring it.
