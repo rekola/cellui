@@ -367,8 +367,12 @@ buffer, acquire semaphore and fence; the copy waits on the acquire and the prese
 the copy (a semaphore for each swap chain image), so the CPU waits only when a slot comes
 round again. The renderer's own submits still wait for the GPU (`toSdr()` included), so
 the next step towards overlap is the renderer, not the host.
-Not done in this slice: pointer shapes, setting
-the clipboard, fullscreen, native selection, file dialogs and message boxes,
+Pointer shapes: the shape asked for over the pointer's cell (`FrameInfo::mouse_cursors`) is
+shown with SDL's system cursors (the closed hand is SDL's move cursor, which has none),
+updated on each frame and on motion. Fullscreen is `SDL_SetWindowFullscreen()`; the size
+follows as a resize event. `Backend` has no call for setting the clipboard (the GTK window
+sets it only for its native selection), so there is none here either.
+Not done in this slice: native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
 link status from the frame rate, and a way to find the connection where the display is neither X11 nor
 Wayland. Unverified: under xvfb with lavapipe the window's pixels come out
