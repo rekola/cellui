@@ -23,6 +23,7 @@ class SdlHost final : public Host {
   HostMetrics metrics() const override;
   const SurfaceProvider * surface() const override;
   bool attach(Device & device, std::string * error) override;
+  void setTextCursor(bool visible, int row, int col) override;
   EventLoop & eventLoop() override { return loop_; }
   int inputFd() const override;
   int wakeFd() const override { return wake_.fd(); }

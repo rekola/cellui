@@ -352,8 +352,17 @@ descriptor's back. SDL's signal handlers are off so a signal does what the progr
 says. `--ui vulkan` opens it (`vulkan::openBackend()`); `cellui_gallery --vulkan`
 shows the gallery page in it through the real loop. Window tests run under xvfb on
 the CPU device (`CELLUI_VULKAN_ALLOW_CPU` lets `openBackend()` use one for tests).
-Not done in this slice: text input (dead keys, IME: `SDL_StartTextInput()` is on, but
-`TEXT_INPUT` is not read, so a dead key makes nothing yet), pointer shapes, setting
+Text input: it is on only while a frame asks for the cursor (`Host::setTextCursor()`), and
+the input method's windows are put by the cursor cell. A key that types a character is
+followed by its text: the same character is the key (press, repeat, release kept), none
+at all is a dead key or a sequence in progress (nothing is reported, as the window
+does), another is the result of a sequence, an input method's choice or a layout the
+keycode does not match (reported as a press and release of the text), and text with no
+key is an input method's commit. Not done: the preedit drawn in the field (an input
+method shows its own), and keys of a non-Latin layout being keys rather than text.
+Tested with injected events only; a real dead key and a real input method need a
+desktop.
+Not done in this slice: pointer shapes, setting
 the clipboard, fullscreen, native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
 link status from the frame rate, frames in flight (`show()` waits for the copy, then

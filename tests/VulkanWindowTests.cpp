@@ -87,6 +87,73 @@ TEST(sdl_window_reports_keys_as_the_application_reads_them) {
   CHECK(events[5].input.getId() == cellui::Key::F5 && events[5].input.hasCtrl());
 }
 
+namespace {
+void pushText(const char * text) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_TEXT_INPUT;
+  e.text.text = text;
+  SDL_PushEvent(&e);
+}
+// Tells the window a text field has the cursor, as the next frame would.
+void editing(Window & w) {
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame, cellui::CursorRequest{true, 1, 1});
+  w.events();
+}
+}  // namespace
+
+TEST(sdl_window_text_that_comes_with_a_key_is_the_key) {
+  Window w;
+  if (!w) return;
+  editing(w);
+  pushKey(SDLK_A, SDL_SCANCODE_A, true);
+  pushText("a");
+  pushKey(SDLK_A, SDL_SCANCODE_A, false);
+  auto events = w.events();
+  CHECK(events.size() == 2);
+  if (events.size() != 2) return;
+  CHECK(events[0].input.getId() == 'a' && events[0].input.getKind() == cellui::Input::Kind::PRESS);
+  CHECK(events[1].input.getKind() == cellui::Input::Kind::RELEASE);
+}
+
+TEST(sdl_window_a_dead_key_makes_nothing_and_the_next_key_makes_the_character) {
+  Window w;
+  if (!w) return;
+  editing(w);
+  // The dead key: no text. Then 'e' with the sequence's result.
+  pushKey(SDLK_APOSTROPHE, SDL_SCANCODE_APOSTROPHE, true);
+  pushKey(SDLK_APOSTROPHE, SDL_SCANCODE_APOSTROPHE, false);
+  pushKey(SDLK_E, SDL_SCANCODE_E, true);
+  pushText("\xC3\xA9");
+  pushKey(SDLK_E, SDL_SCANCODE_E, false);
+  auto events = w.events();
+  CHECK(events.size() == 2);
+  if (events.size() != 2) return;
+  CHECK(events[0].input.getId() == 0xE9 && events[0].input.getKind() == cellui::Input::Kind::PRESS);
+  CHECK(events[1].input.getId() == 0xE9 && events[1].input.getKind() == cellui::Input::Kind::RELEASE);
+}
+
+TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
+  Window w;
+  if (!w) return;
+  editing(w);
+  pushText("\xC3\xB6k");
+  auto events = w.events();
+  CHECK(events.size() == 4);
+  if (events.size() != 4) return;
+  CHECK(events[0].input.getId() == 0xF6 && events[2].input.getId() == 'k');
+}
+
+TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
+  Window w;
+  if (!w) return;
+  w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()));
+  w.events();
+  pushKey(SDLK_APOSTROPHE, SDL_SCANCODE_APOSTROPHE, true);
+  auto events = w.events();
+  CHECK(events.size() == 1);
+}
+
 TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   Window w;
   if (!w) return;

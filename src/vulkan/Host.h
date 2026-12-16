@@ -34,6 +34,10 @@ class Host {
   virtual const SurfaceProvider * surface() const { return nullptr; }
   virtual bool attach(Device &, std::string *) { return true; }
 
+  // Where text is being typed (a cell, in the frame just drawn), or that none is: the host turns the keyboard's
+  // text input on there (dead keys, input methods) and puts an input method's windows by it.
+  virtual void setTextCursor(bool /*visible*/, int /*row*/, int /*col*/) { }
+
   // The loop the application runs on, and what wakes it.
   virtual EventLoop & eventLoop() = 0;
   virtual int inputFd() const = 0;

@@ -120,6 +120,13 @@ struct SdlHost::Impl {
   void setSize(int pixel_w, int pixel_h);
   void translate(const SDL_Event & event);
   void key(const SDL_KeyboardEvent & e);
+  // A key that types a character (not a shortcut, not the keypad), which text input then reports as text too.
+  bool makesText(const SDL_KeyboardEvent & e) const;
+  // A press of such a key with the text the input method made of it (null: none came, a dead key or a sequence
+  // in progress), and text that came with no key (an input method's commit).
+  void textKey(const SDL_KeyboardEvent & e, const char * text);
+  void commit(const char * text);
+  bool text_input = false;
   void button(const SDL_MouseButtonEvent & e);
   void motion(const SDL_MouseMotionEvent & e);
   void wheel(const SDL_MouseWheelEvent & e);
@@ -194,6 +201,54 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
     }
   }
   push(BackendEvent::makeInput(input));
+}
+
+bool SdlHost::Impl::makesText(const SDL_KeyboardEvent & e) const {
+  if (!e.down || !text_input) return false;
+  if (e.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+  if ((e.scancode >= SDL_SCANCODE_KP_DIVIDE && e.scancode <= SDL_SCANCODE_KP_PERIOD) || e.scancode == SDL_SCANCODE_KP_EQUALS) return false;
+  const int id = keyFor(e.key);
+  return id >= 0x20 && id < Key::First;
+}
+
+// The characters of UTF-8 text.
+static std::vector<int> codepoints(const char * text) {
+  std::vector<int> out;
+  const auto * p = reinterpret_cast<const unsigned char *>(text);
+  while (*p) {
+    int c = *p, extra = 0;
+    if (c >= 0xF0) { c &= 0x07; extra = 3; }
+    else if (c >= 0xE0) { c &= 0x0F; extra = 2; }
+    else if (c >= 0xC0) { c &= 0x1F; extra = 1; }
+    p++;
+    for (; extra && (*p & 0xC0) == 0x80; extra--, p++) c = (c << 6) | (*p & 0x3F);
+    out.push_back(c);
+  }
+  return out;
+}
+
+void SdlHost::Impl::commit(const char * text) {
+  // Each character as a key pressed and released, as the window's input method does.
+  for (int c : codepoints(text)) {
+    if (c < 0x20 || c == 0x7f) continue;
+    push(BackendEvent::makeInput(keyInput(c, 0, Input::Kind::PRESS)));
+    push(BackendEvent::makeInput(keyInput(c, 0, Input::Kind::RELEASE)));
+  }
+}
+
+void SdlHost::Impl::textKey(const SDL_KeyboardEvent & e, const char * text) {
+  // Nothing came with the key: a dead key, or one that goes into a sequence. It makes no character of its own.
+  if (!text) return;
+  const std::vector<int> made = codepoints(text);
+  const SDL_Keycode typed = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+  // The text is what the key types: it is the key, and its release and repeats are the key's.
+  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key))) {
+    key(e);
+    return;
+  }
+  // The key made something else (the second key of a sequence, an input method's choice): the press is the text.
+  held.erase(e.scancode);
+  commit(text);
 }
 
 void SdlHost::Impl::button(const SDL_MouseButtonEvent & e) {
@@ -425,7 +480,6 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
     return surface;
   };
   s.provider.destroy = [keep](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
-  SDL_StartTextInput(window);
   return host;
 }
 
@@ -445,13 +499,42 @@ bool SdlHost::attach(Device & device, std::string * error) {
   return true;
 }
 
+void SdlHost::setTextCursor(bool visible, int row, int col) {
+  Impl & s = *impl_;
+  if (visible != s.text_input) {
+    s.text_input = visible;
+    if (visible) SDL_StartTextInput(s.window);
+    else SDL_StopTextInput(s.window);
+  }
+  if (!visible) return;
+  // An input method's windows go by the cursor, in the window's points.
+  const float d = static_cast<float>(s.density);
+  const SDL_Rect area{static_cast<int>(static_cast<float>(col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(row * s.m.cell_h) / d),
+                      static_cast<int>(static_cast<float>(s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.m.cell_h) / d)};
+  SDL_SetTextInputArea(s.window, &area, 0);
+}
+
 int SdlHost::inputFd() const { return impl_->display_fd >= 0 ? impl_->display_fd : input_.fd(); }
 
 std::vector<BackendEvent> SdlHost::poll() {
   input_.drain();
   wake_.drain();
+  std::vector<SDL_Event> raw;
   SDL_Event event;
-  while (SDL_PollEvent(&event)) impl_->translate(event);
+  while (SDL_PollEvent(&event)) raw.push_back(event);
+  for (size_t i = 0; i < raw.size(); i++) {
+    const SDL_Event & e = raw[i];
+    if (e.type == SDL_EVENT_KEY_DOWN && impl_->makesText(e.key)) {
+      // The text of a key comes right behind it.
+      const bool followed = i + 1 < raw.size() && raw[i + 1].type == SDL_EVENT_TEXT_INPUT;
+      impl_->textKey(e.key, followed ? raw[i + 1].text.text : nullptr);
+      if (followed) i++;
+    } else if (e.type == SDL_EVENT_TEXT_INPUT) {
+      impl_->commit(e.text.text);
+    } else {
+      impl_->translate(e);
+    }
+  }
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;
