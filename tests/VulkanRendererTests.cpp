@@ -337,3 +337,199 @@ TEST(vulkan_render_a_frame_with_more_glyphs_than_the_atlas_holds_says_so) {
   CHECK(!renderer->render(frame, params, target, &error));
   CHECK(!error.empty());
 }
+
+namespace {
+
+std::shared_ptr<cellui::Image> pictureOf(int w, int h, const std::vector<uint32_t> & pixels) {
+  auto image = std::make_shared<cellui::Image>();
+  image->width = w;
+  image->height = h;
+  image->pixels = pixels;
+  image->version = cellui::nextImageVersion();
+  return image;
+}
+
+// A placement of `image` at (row, col) as the `index`th, and the cells it
+// covers (as many as its size reaches) marked in `frame`.
+cellui::ImagePlacement place(CellBuffer & frame, std::shared_ptr<cellui::Image> image, int row, int col, int cell_w, int cell_h, int index = 0) {
+  cellui::ImagePlacement p;
+  p.image = image;
+  p.row = row;
+  p.col = col;
+  p.index = index;
+  const int rows = image->coveredRows(cell_h), cols = image->coveredCols(cell_w);
+  for (int r = row; r < row + rows && r < frame.rows(); r++)
+    for (int c = col; c < col + cols && c < frame.cols(); c++) {
+      CellBuffer::Cell cell = frame.at(r, c);
+      cell.image = index + 1;
+      frame.put(r, c, cell);
+    }
+  return p;
+}
+
+uint32_t px(int r, int g, int b, int a = 255) { return cellui::Image::pack(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), static_cast<uint8_t>(a)); }
+
+}  // namespace
+
+TEST(vulkan_render_a_picture_shows_its_pixels_in_linear_rec2020) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 4;
+  params.cell_h = 6;
+  params.default_bg = Color(0, 0, 0);
+  CellBuffer frame(1, 3);
+  // Two cells wide: red, then a colour that is none of the primaries.
+  std::vector<uint32_t> pixels;
+  for (int y = 0; y < 6; y++)
+    for (int x = 0; x < 8; x++) pixels.push_back(x < 4 ? px(255, 0, 0) : px(128, 64, 200));
+  auto image = pictureOf(8, 6, pixels);
+  std::vector<cellui::ImagePlacement> images{place(frame, image, 0, 0, 4, 6)};
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 3, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, images, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(0, 0), Color(255, 0, 0)));
+  CHECK(is(p.at(3, 5), Color(255, 0, 0)));
+  CHECK(is(p.at(4, 0), Color(128, 64, 200)));
+  CHECK(is(p.at(7, 5), Color(128, 64, 200)));
+  CHECK(is(p.at(8, 0), params.default_bg));  // the third cell is not marked
+  CHECK(f.renderer->pictureTextures() == 1);
+}
+
+TEST(vulkan_render_a_translucent_picture_blends_with_the_background_in_linear_light) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 2;
+  params.cell_h = 2;
+  CellBuffer frame(1, 1);
+  const Color bg(0, 0, 255), top(255, 0, 0);
+  frame.put(0, 0, glyph(" ", Color(255, 255, 255), bg));
+  auto image = pictureOf(2, 2, std::vector<uint32_t>(4, px(255, 0, 0, 128)));
+  std::vector<cellui::ImagePlacement> images{place(frame, image, 0, 0, 2, 2)};
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 1, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, images, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const float a = 128.0f / 255.0f;
+  const float * pixel = p.at(1, 1);
+  CHECK_NEAR(pixel[0], top.r() * a + bg.r() * (1 - a), 3e-3f);
+  CHECK_NEAR(pixel[1], top.g() * a + bg.g() * (1 - a), 3e-3f);
+  CHECK_NEAR(pixel[2], top.b() * a + bg.b() * (1 - a), 3e-3f);
+}
+
+TEST(vulkan_render_a_float_picture_keeps_light_above_white_and_its_scale) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 2;
+  params.cell_h = 2;
+  CellBuffer frame(1, 1);
+  auto image = std::make_shared<cellui::Image>();
+  image->width = image->height = 2;
+  image->hdr.assign(2 * 2 * 4, 0.0f);
+  for (int i = 0; i < 4; i++) {
+    image->hdr[static_cast<size_t>(i) * 4 + 0] = 4.0f;
+    image->hdr[static_cast<size_t>(i) * 4 + 1] = 0.25f;
+    image->hdr[static_cast<size_t>(i) * 4 + 3] = 1.0f;
+  }
+  image->hdr_scale = 2.0f;  // the light is the colour channels times this
+  image->hdr_peak = 8.0f;
+  image->version = cellui::nextImageVersion();
+  std::vector<cellui::ImagePlacement> images{place(frame, image, 0, 0, 2, 2)};
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 1, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, images, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(0, 0), Color::linear(8.0f, 0.5f, 0.0f)));
+}
+
+TEST(vulkan_render_a_picture_is_cut_where_cells_are_not_marked_or_it_ends) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 4;
+  params.cell_h = 4;
+  params.default_bg = Color(10, 10, 10);
+  CellBuffer frame(1, 3);
+  // Six pixels wide in cells four wide: the second cell is half the picture.
+  auto image = pictureOf(6, 4, std::vector<uint32_t>(24, px(0, 255, 0)));
+  std::vector<cellui::ImagePlacement> images{place(frame, image, 0, 0, 4, 4)};
+  CHECK(frame.at(0, 0).image == 1);
+  CHECK(frame.at(0, 1).image == 1);
+  // Another plane covers the first cell.
+  CellBuffer::Cell covered = frame.at(0, 0);
+  covered.image = 0;
+  frame.put(0, 0, covered);
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 3, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, images, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(1, 1), params.default_bg));            // covered: none of it
+  CHECK(is(p.at(4, 1), Color(0, 255, 0)));             // its first pixel
+  CHECK(is(p.at(5, 3), Color(0, 255, 0)));             // its last
+  CHECK(is(p.at(6, 1), params.default_bg));            // past the picture
+  CHECK(is(p.at(11, 3), params.default_bg));
+}
+
+TEST(vulkan_render_a_stretched_picture_fills_its_cells) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 4;
+  params.cell_h = 4;
+  CellBuffer frame(1, 3);
+  auto image = pictureOf(2, 2, std::vector<uint32_t>(4, px(40, 90, 250)));
+  image->cols = 2;  // two cells wide and one tall, however few pixels
+  image->rows = 1;
+  std::vector<cellui::ImagePlacement> images{place(frame, image, 0, 0, 4, 4)};
+  CHECK(frame.at(0, 1).image == 1);
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 3, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, images, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  for (int x : {0, 3, 4, 7}) CHECK(is(p.at(x, 2), Color(40, 90, 250)));
+  CHECK(is(p.at(8, 2), params.default_bg));
+}
+
+TEST(vulkan_render_pictures_are_kept_while_shown_and_dropped_when_not) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 2;
+  params.cell_h = 2;
+  std::string error;
+  Image target = f.renderer->makeTarget(1, 2, params, &error);
+  if (!target) return;
+  auto a = pictureOf(2, 2, std::vector<uint32_t>(4, px(255, 0, 0)));
+  auto b = pictureOf(2, 2, std::vector<uint32_t>(4, px(0, 0, 255)));
+  CellBuffer both(1, 2);
+  std::vector<cellui::ImagePlacement> two{place(both, a, 0, 0, 2, 2, 0), place(both, b, 0, 1, 2, 2, 1)};
+  CHECK(f.renderer->render(both, params, two, target, &error));
+  CHECK(f.renderer->pictureTextures() == 2);
+  CHECK(f.renderer->render(both, params, two, target, &error));
+  CHECK(f.renderer->pictureTextures() == 2);
+  // Only b now: a's texture goes, and its slot is used again by the next picture.
+  CellBuffer only_b(1, 2);
+  std::vector<cellui::ImagePlacement> one{place(only_b, b, 0, 1, 2, 2, 0)};
+  CHECK(f.renderer->render(only_b, params, one, target, &error));
+  CHECK(f.renderer->pictureTextures() == 1);
+  auto c = pictureOf(2, 2, std::vector<uint32_t>(4, px(0, 255, 0)));
+  CellBuffer with_c(1, 2);
+  std::vector<cellui::ImagePlacement> again{place(with_c, c, 0, 0, 2, 2, 0)};
+  CHECK(f.renderer->render(with_c, params, again, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(0, 0), Color(0, 255, 0)));
+}

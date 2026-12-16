@@ -4,8 +4,13 @@
 #include "cells.vert.h"
 #include "glyphs.frag.h"
 #include "glyphs.vert.h"
+#include "pictures.frag.h"
+#include "pictures.vert.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <map>
 
 namespace cellui::vulkan {
 
@@ -27,6 +32,45 @@ struct GlyphQuad {
   float r, g, b, a;
 };
 static_assert(sizeof(GlyphQuad) == 48);
+
+// A piece of a picture: the rectangle it covers, the texels it shows and how to read them.
+struct PictureQuad {
+  float x, y, w, h;
+  float sx, sy, sw, sh;
+  float hdr, scale, unused0, unused1;
+};
+static_assert(sizeof(PictureQuad) == 48);
+
+// What the picture pipeline needs besides the quads: the target's size and the
+// matrix from linear Rec.709 (what an sRGB texture decodes to) to Rec.2020.
+struct PicturePush {
+  float target[2];
+  float unused[2];
+  float to2020[3][4];
+};
+static_assert(sizeof(PicturePush) == 64);
+
+uint16_t floatToHalf(float f) {
+  if (!(f == f)) return 0x7e00;
+  f = std::clamp(f, -65504.0f, 65504.0f);
+  uint32_t bits;
+  std::memcpy(&bits, &f, sizeof bits);
+  const uint32_t sign = (bits >> 16) & 0x8000u;
+  int exponent = static_cast<int>((bits >> 23) & 0xffu) - 127 + 15;
+  uint32_t mantissa = bits & 0x7fffffu;
+  if (exponent >= 31) return static_cast<uint16_t>(sign | 0x7bffu);
+  if (exponent <= 0) {
+    if (exponent < -10) return static_cast<uint16_t>(sign);
+    mantissa |= 0x800000u;
+    const int shift = 14 - exponent;
+    uint32_t half = mantissa >> shift;
+    if ((mantissa >> (shift - 1)) & 1u) half++;
+    return static_cast<uint16_t>(sign | half);
+  }
+  uint32_t half = sign | (static_cast<uint32_t>(exponent) << 10) | (mantissa >> 13);
+  if (mantissa & 0x1000u) half++;  // rounds up into the exponent when it must
+  return static_cast<uint16_t>(half);
+}
 
 bool sameColour(const Color & a, const Color & b) { return a.r() == b.r() && a.g() == b.g() && a.b() == b.b(); }
 
@@ -70,6 +114,116 @@ struct Renderer::Impl {
   std::unique_ptr<GlyphAtlas> atlas;
   std::string atlas_family;
 
+  // A picture on the GPU, found by its version (a new picture has a new one).
+  struct Texture {
+    cellui::vulkan::Image image;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    bool stretched = false;
+    bool used = false;
+  };
+  Pipeline pictures;
+  SamplerSets picture_sets;
+  Sampler linear;
+  std::vector<VkDescriptorSet> free_sets;
+  std::map<uint64_t, Texture> textures;
+
+  // The picture's texture, made and filled if it is new. Null for a picture with
+  // nothing to show (no pixels), or with why in `error`.
+  Texture * texture(const cellui::Image & picture, std::string * error) {
+    auto found = textures.find(picture.version);
+    if (found != textures.end()) {
+      found->second.used = true;
+      return &found->second;
+    }
+    const bool floats = picture.isHdr();
+    if (picture.width <= 0 || picture.height <= 0) return nullptr;
+    const size_t count = static_cast<size_t>(picture.width) * static_cast<size_t>(picture.height);
+    if (floats ? picture.hdr.size() != count * 4 : picture.pixels.size() != count) return nullptr;
+    ImageDesc desc;
+    desc.width = static_cast<uint32_t>(picture.width);
+    desc.height = static_cast<uint32_t>(picture.height);
+    desc.format = floats ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_SRGB;
+    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    Texture t;
+    t.image = cellui::vulkan::Image::create(*device, desc, error);
+    if (!t.image) return nullptr;
+    if (floats) {
+      std::vector<uint16_t> halves(count * 4);
+      for (size_t i = 0; i < halves.size(); i++) halves[i] = floatToHalf(picture.hdr[i]);
+      if (!device->upload(t.image, halves.data(), halves.size() * sizeof(uint16_t), error)) return nullptr;
+    } else if (!device->upload(t.image, picture.pixels.data(), picture.pixels.size() * sizeof(uint32_t), error)) {
+      return nullptr;
+    }
+    if (!free_sets.empty()) {
+      t.set = free_sets.back();
+      free_sets.pop_back();
+    } else {
+      t.set = picture_sets.allocate(error);
+      if (!t.set) return nullptr;
+    }
+    t.stretched = picture.stretched();
+    picture_sets.write(t.set, 0, t.image, t.stretched ? linear : sampler);
+    t.used = true;
+    return &textures.emplace(picture.version, std::move(t)).first->second;
+  }
+
+  // Forgets the pictures this frame did not use, keeping their descriptor sets for the next.
+  void dropUnused() {
+    for (auto it = textures.begin(); it != textures.end();) {
+      if (it->second.used) {
+        it->second.used = false;
+        ++it;
+      } else {
+        free_sets.push_back(it->second.set);
+        it = textures.erase(it);
+      }
+    }
+  }
+
+  // The quads that show the pictures: along each row, a run of cells with one
+  // mark is one quad of that picture. Grouped by picture, in a batch each.
+  struct Batch {
+    Texture * texture;
+    uint32_t first, count;
+  };
+  bool pictureQuads(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images,
+                    std::vector<PictureQuad> & quads, std::vector<Batch> & batches, std::string * error) {
+    std::map<int, std::vector<PictureQuad>> by_mark;
+    for (int row = 0; row < frame.rows(); row++) {
+      int col = 0;
+      while (col < frame.cols()) {
+        const int mark = frame.at(row, col).image;
+        int end = col + 1;
+        while (end < frame.cols() && frame.at(row, end).image == mark) end++;
+        if (mark > 0 && static_cast<size_t>(mark) <= images.size() && images[static_cast<size_t>(mark - 1)].image) {
+          const cellui::ImagePlacement & place = images[static_cast<size_t>(mark - 1)];
+          const cellui::Image & picture = *place.image;
+          int x0, x1, y0, y1;
+          picture.pixelSpan(col - place.col, end - col, params.cell_w, true, x0, x1);
+          picture.pixelSpan(row - place.row, 1, params.cell_h, false, y0, y1);
+          if (x1 > x0 && y1 > y0) {
+            const float dest_w = picture.stretched() ? static_cast<float>((end - col) * params.cell_w) : static_cast<float>(x1 - x0);
+            const float dest_h = picture.stretched() ? static_cast<float>(params.cell_h) : static_cast<float>(y1 - y0);
+            by_mark[mark].push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), dest_w, dest_h,
+                                     static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0),
+                                     picture.isHdr() ? 1.0f : 0.0f, picture.isHdr() ? picture.hdr_scale : 1.0f, 0.0f, 0.0f});
+          }
+        }
+        col = end;
+      }
+    }
+    for (auto & [mark, list] : by_mark) {
+      Texture * t = texture(*images[static_cast<size_t>(mark - 1)].image, error);
+      if (!t) {
+        if (error && !error->empty()) return false;
+        continue;  // nothing to show
+      }
+      batches.push_back({t, static_cast<uint32_t>(quads.size()), static_cast<uint32_t>(list.size())});
+      quads.insert(quads.end(), list.begin(), list.end());
+    }
+    return true;
+  }
+
   // The glyph quads of the frame, drawing what the atlas lacks. The atlas is
   // emptied and the frame tried again once if it filled up part way.
   bool glyphQuads(const CellBuffer & frame, const FrameParams & params, std::vector<GlyphQuad> & quads, std::string * error) {
@@ -110,6 +264,8 @@ struct Renderer::Impl {
 Renderer::Renderer() : impl_(new Impl) { }
 Renderer::~Renderer() = default;
 
+size_t Renderer::pictureTextures() const { return impl_->textures.size(); }
+
 size_t Renderer::atlasGlyphs() const { return impl_->atlas ? impl_->atlas->glyphs() : 0; }
 
 std::unique_ptr<Renderer> Renderer::create(const Device & device, const RendererOptions & options, std::string * error) {
@@ -146,6 +302,21 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
   s.glyphs = Pipeline::create(device, desc, error);
   if (!s.glyphs) return nullptr;
+
+  s.picture_sets = SamplerSets::create(device, 1, 512, error);
+  s.linear = Sampler::create(device, true, error);
+  if (!s.picture_sets || !s.linear) return nullptr;
+  desc.vert = pictures_vert_spv;
+  desc.vert_bytes = sizeof pictures_vert_spv;
+  desc.frag = pictures_frag_spv;
+  desc.frag_bytes = sizeof pictures_frag_spv;
+  desc.set_layout = s.picture_sets.layout();
+  desc.push_bytes = sizeof(PicturePush);
+  desc.push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+  desc.bindings = {{0, sizeof(PictureQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
+  s.pictures = Pipeline::create(device, desc, error);
+  if (!s.pictures) return nullptr;
   return renderer;
 }
 
@@ -162,7 +333,8 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
   return Image::create(*impl_->device, desc, error);
 }
 
-bool Renderer::render(const CellBuffer & frame, const FrameParams & params, Image & target, std::string * error) {
+bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, Image & target,
+                      std::string * error) {
   Impl & s = *impl_;
   if (target.width() != static_cast<uint32_t>(frame.cols() * params.cell_w) || target.height() != static_cast<uint32_t>(frame.rows() * params.cell_h)) {
     if (error) *error = "the target is not the size of the frame";
@@ -170,6 +342,9 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, Imag
   }
   std::vector<Quad> quads;
   backgrounds(frame, params, quads);
+  std::vector<PictureQuad> pieces;
+  std::vector<Impl::Batch> batches;
+  if (!s.pictureQuads(frame, params, images, pieces, batches, error)) return false;
   std::vector<GlyphQuad> glyphs;
   if (!s.glyphQuads(frame, params, glyphs, error)) return false;
   if (!s.atlas->flush(error)) return false;
@@ -182,11 +357,24 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, Imag
     std::memcpy(out.data(), data, bytes);
     return out.flush(error);
   };
-  Buffer quad_buffer, glyph_buffer;
+  Buffer quad_buffer, glyph_buffer, piece_buffer;
+  if (!upload(pieces.data(), pieces.size() * sizeof(PictureQuad), piece_buffer)) return false;
   if (!upload(quads.data(), quads.size() * sizeof(Quad), quad_buffer)) return false;
   if (!upload(glyphs.data(), glyphs.size() * sizeof(GlyphQuad), glyph_buffer)) return false;
   const float size[2] = {static_cast<float>(target.width()), static_cast<float>(target.height())};
-  return s.device->submitAndWait(
+  PicturePush push{};
+  push.target[0] = size[0];
+  push.target[1] = size[1];
+  {
+    // Where Rec.709's red, green and blue are in Rec.2020: the matrix's columns.
+    const Color primaries[3] = {Color::fromLinearSrgb(1, 0, 0), Color::fromLinearSrgb(0, 1, 0), Color::fromLinearSrgb(0, 0, 1)};
+    for (int c = 0; c < 3; c++) {
+      push.to2020[c][0] = primaries[c].r();
+      push.to2020[c][1] = primaries[c].g();
+      push.to2020[c][2] = primaries[c].b();
+    }
+  }
+  const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
         target.beginRendering(commands, true);
         auto draw = [&](const Pipeline & pipeline, const Buffer & buffer, size_t count) {
@@ -199,11 +387,24 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, Imag
           vkCmdDraw(commands, 4, static_cast<uint32_t>(count), 0, 0);
         };
         draw(s.cells, quad_buffer, quads.size());
+        if (!batches.empty()) {
+          s.pictures.bind(commands);
+          s.pictures.push(commands, &push, sizeof push);
+          VkBuffer vk = piece_buffer.vk();
+          VkDeviceSize offset = 0;
+          vkCmdBindVertexBuffers(commands, 0, 1, &vk, &offset);
+          for (const Impl::Batch & batch : batches) {
+            s.pictures.bindSet(commands, batch.texture->set);
+            vkCmdDraw(commands, 4, batch.count, 0, batch.first);
+          }
+        }
         if (!glyphs.empty()) s.glyphs.bindSet(commands, s.glyph_set);
         draw(s.glyphs, glyph_buffer, glyphs.size());
         Image::endRendering(commands);
       },
       error);
+  s.dropUnused();
+  return ok;
 }
 
 }  // namespace cellui::vulkan

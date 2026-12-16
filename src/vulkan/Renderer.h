@@ -37,10 +37,17 @@ class Renderer {
   Image makeTarget(int rows, int cols, const FrameParams & params, std::string * error) const;
 
   // Draws `frame` into `target` (cleared first) and waits for it.
-  bool render(const CellBuffer & frame, const FrameParams & params, Image & target, std::string * error);
+  bool render(const CellBuffer & frame, const FrameParams & params, Image & target, std::string * error) { return render(frame, params, {}, target, error); }
+  // With the pictures the cells' `image` marks refer to (index + 1): each marked
+  // cell shows its part of the picture over its background, and a cell no mark
+  // reaches (another plane covers it) shows none of it.
+  bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, Image & target,
+              std::string * error);
 
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;
+  // How many pictures are on the GPU now (for a test).
+  size_t pictureTextures() const;
 
  private:
   Renderer();

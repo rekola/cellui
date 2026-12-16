@@ -122,7 +122,7 @@ multi-queue use.
 
 ### 2. Frame description and the passes, offscreen
 
-Progress: passes 1 and 2 (cell backgrounds, then monospace glyphs) are built, `src/vulkan/Renderer.{h,cpp}`:
+Progress: passes 1 to 3 (cell backgrounds, monospace glyphs, pictures) are built, `src/vulkan/Renderer.{h,cpp}`:
 `Renderer::render()` draws a `CellBuffer` into an FP16 linear-Rec.2020 target
 through instanced quads (a run of one colour is one quad; a see-through cell
 has none), tested by reading the floats back, light above white included. The
@@ -134,6 +134,15 @@ retried once when full); a second instanced pass tints it with the cell's
 colour, so light above white works for text too. Cells in a proportional run
 (`text_run`), zoom, and the glyph's gamma are not done yet (coverage is
 blended in linear light, so text may look a little thinner than the window's).
+Pictures: a placement's image becomes a texture found by its version
+(8-bit pixels as sRGB textures, converted from Rec.709 to Rec.2020 in the
+shader by the matrix `Color` itself gives; float pictures as FP16, times their
+`hdr_scale`), and each run of cells with one `image` mark is one quad, so a
+cell another plane covers shows none of the picture and a picture that ends
+inside a cell leaves the rest of it. A stretched picture (`cols`/`rows`) is
+sampled linearly over its cells. Textures not used in a frame are dropped and
+their descriptor sets reused. Not done: `encoded` pictures (Sixel only), the
+gain of `Image::gain`-style scope images, and uploading only changed regions.
 The other passes follow in the order below.
 
 The renderer consumes exactly what `Backend::present()` already gets: the
