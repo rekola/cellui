@@ -4,6 +4,7 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -112,9 +113,21 @@ struct SdlHost::Impl {
   VkFormat swap_format = VK_FORMAT_UNDEFINED;
   VkExtent2D extent{};
   std::vector<VkImage> swap_images;
-  VkFence acquired = VK_NULL_HANDLE;
   bool dirty = true;
-  Image sdr;
+  // Frames in flight: each owns what the GPU is still using for it (the 8-bit picture, a command buffer, the
+  // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
+  // when it comes round again.
+  static constexpr size_t kSlots = 2;
+  struct Slot {
+    VkSemaphore acquired = VK_NULL_HANDLE;
+    VkFence done = VK_NULL_HANDLE;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    Image sdr;
+  };
+  std::array<Slot, kSlots> slots;
+  size_t next_slot = 0;
+  // One for each swap chain image: what the present waits for.
+  std::vector<VkSemaphore> finished;
 
   void measure();
   void setSize(int pixel_w, int pixel_h);
@@ -133,6 +146,8 @@ struct SdlHost::Impl {
   void cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const;
   bool makeSwapchain(std::string * error);
   void dropSwapchain();
+  void destroyFinished();
+  bool makeFinished(std::string * error);
   void push(BackendEvent e) { queue.push_back(std::move(e)); }
 };
 
@@ -336,9 +351,30 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
 void SdlHost::Impl::dropSwapchain() {
   if (!device || !swapchain) return;
   vkDeviceWaitIdle(device->vk());
+  destroyFinished();
   vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
   swapchain = VK_NULL_HANDLE;
   swap_images.clear();
+}
+
+void SdlHost::Impl::destroyFinished() {
+  for (VkSemaphore semaphore : finished) vkDestroySemaphore(device->vk(), semaphore, nullptr);
+  finished.clear();
+}
+
+bool SdlHost::Impl::makeFinished(std::string * error) {
+  VkSemaphoreCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+  for (size_t i = 0; i < swap_images.size(); i++) {
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    const VkResult r = vkCreateSemaphore(device->vk(), &info, nullptr, &semaphore);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkCreateSemaphore", r);
+      return false;
+    }
+    finished.push_back(semaphore);
+  }
+  return true;
 }
 
 bool SdlHost::Impl::makeSwapchain(std::string * error) {
@@ -409,6 +445,7 @@ bool SdlHost::Impl::makeSwapchain(std::string * error) {
   r = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
   if (swapchain) {
     vkDeviceWaitIdle(device->vk());
+    destroyFinished();
     vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
     swapchain = VK_NULL_HANDLE;
     swap_images.clear();
@@ -425,7 +462,7 @@ bool SdlHost::Impl::makeSwapchain(std::string * error) {
   swap_images.resize(n);
   vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, swap_images.data());
   dirty = false;
-  return true;
+  return makeFinished(error);
 }
 
 // ------------------------------------------------------------------------ SdlHost
@@ -435,8 +472,12 @@ SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
 SdlHost::~SdlHost() {
   if (impl_->device) {
     impl_->device->waitIdle(nullptr);
-    impl_->sdr = Image();
-    if (impl_->acquired) vkDestroyFence(impl_->device->vk(), impl_->acquired, nullptr);
+    for (Impl::Slot & slot : impl_->slots) {
+      slot.sdr = Image();
+      if (slot.acquired) vkDestroySemaphore(impl_->device->vk(), slot.acquired, nullptr);
+      if (slot.done) vkDestroyFence(impl_->device->vk(), slot.done, nullptr);
+      if (slot.commands) vkFreeCommandBuffers(impl_->device->vk(), impl_->device->commandPool(), 1, &slot.commands);
+    }
     impl_->dropSwapchain();
   }
   // The surface goes with the device, and the window after it.
@@ -489,12 +530,25 @@ const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
 
 bool SdlHost::attach(Device & device, std::string * error) {
   impl_->device = &device;
-  VkFenceCreateInfo fence{};
-  fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  const VkResult r = vkCreateFence(device.vk(), &fence, nullptr, &impl_->acquired);
-  if (r != VK_SUCCESS) {
-    if (error) *error = failure("vkCreateFence", r);
-    return false;
+  for (Impl::Slot & slot : impl_->slots) {
+    VkSemaphoreCreateInfo semaphore{};
+    semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    // Signalled at the start: a slot never used has nothing to wait for.
+    VkFenceCreateInfo fence{};
+    fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VkCommandBufferAllocateInfo commands{};
+    commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    commands.commandPool = device.commandPool();
+    commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commands.commandBufferCount = 1;
+    VkResult r = vkCreateSemaphore(device.vk(), &semaphore, nullptr, &slot.acquired);
+    if (r == VK_SUCCESS) r = vkCreateFence(device.vk(), &fence, nullptr, &slot.done);
+    if (r == VK_SUCCESS) r = vkAllocateCommandBuffers(device.vk(), &commands, &slot.commands);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("creating a frame's synchronisation", r);
+      return false;
+    }
   }
   return true;
 }
@@ -542,17 +596,20 @@ std::vector<BackendEvent> SdlHost::poll() {
 
 bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
   Impl & s = *impl_;
-  if (!s.sdr || s.sdr.width() != scene.width() || s.sdr.height() != scene.height()) {
-    s.sdr = renderer.makeSdrTarget(scene, error);
-    if (!s.sdr) return false;
+  Impl::Slot & slot = s.slots[s.next_slot];
+  // The slot's last frame has to be over before its picture is drawn again.
+  vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
+  if (!slot.sdr || slot.sdr.width() != scene.width() || slot.sdr.height() != scene.height()) {
+    slot.sdr = renderer.makeSdrTarget(scene, error);
+    if (!slot.sdr) return false;
   }
-  if (!renderer.toSdr(scene, s.sdr, error)) return false;
+  if (!renderer.toSdr(scene, slot.sdr, error)) return false;
 
   for (int attempt = 0; attempt < 2; attempt++) {
     if (s.dirty && !s.makeSwapchain(error)) return false;
     if (!s.swapchain) return true;  // minimised
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, VK_NULL_HANDLE, s.acquired, &index);
+    VkResult r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
       s.dirty = true;
       continue;
@@ -561,60 +618,92 @@ bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
       if (error) *error = failure("vkAcquireNextImageKHR", r);
       return false;
     }
-    vkWaitForFences(s.device->vk(), 1, &s.acquired, VK_TRUE, UINT64_MAX);
-    vkResetFences(s.device->vk(), 1, &s.acquired);
+    if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     const VkImage target = s.swap_images[index];
     const uint32_t w = std::min(s.extent.width, scene.width()), h = std::min(s.extent.height, scene.height());
     const Color bg = s.m.default_bg;
-    const bool ok = s.device->submitAndWait(
-        [&](VkCommandBuffer commands) {
-          auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags2 access) {
-            VkImageMemoryBarrier2 b{};
-            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-            b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-            b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            b.dstAccessMask = access;
-            b.oldLayout = from;
-            b.newLayout = to;
-            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = target;
-            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            VkDependencyInfo dep{};
-            dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-            dep.imageMemoryBarrierCount = 1;
-            dep.pImageMemoryBarriers = &b;
-            vkCmdPipelineBarrier2(commands, &dep);
-          };
-          s.sdr.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-          barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-          // What the scene does not reach (a window not a whole number of cells) is the background.
-          const auto srgb = bg.toSrgb8();
-          VkClearColorValue clear;
-          clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
-          clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
-          clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
-          clear.float32[3] = 1.0f;
-          const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-          vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
-          // The blit writes what the clear did.
-          barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-          VkImageBlit blit{};
-          blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-          blit.dstSubresource = blit.srcSubresource;
-          blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-          blit.dstOffsets[1] = blit.srcOffsets[1];
-          vkCmdBlitImage(commands, s.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
-          barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
-        },
-        error);
-    if (!ok) return false;
+    VkCommandBuffer commands = slot.commands;
+    vkResetCommandBuffer(commands, 0);
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, &begin);
+    auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags2 access) {
+      VkImageMemoryBarrier2 b{};
+      b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+      b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+      b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      b.dstAccessMask = access;
+      b.oldLayout = from;
+      b.newLayout = to;
+      b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      b.image = target;
+      b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      VkDependencyInfo dep{};
+      dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+      dep.imageMemoryBarrierCount = 1;
+      dep.pImageMemoryBarriers = &b;
+      vkCmdPipelineBarrier2(commands, &dep);
+    };
+    slot.sdr.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    // What the scene does not reach (a window not a whole number of cells) is the background.
+    const auto srgb = bg.toSrgb8();
+    VkClearColorValue clear;
+    clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
+    clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
+    clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
+    clear.float32[3] = 1.0f;
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+    // The blit writes what the clear did.
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstSubresource = blit.srcSubresource;
+    blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+    blit.dstOffsets[1] = blit.srcOffsets[1];
+    vkCmdBlitImage(commands, slot.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
+    vkEndCommandBuffer(commands);
+
+    // The copy waits for the image the screen has let go of, and the present for the copy; nothing here waits for
+    // the GPU.
+    VkSemaphoreSubmitInfo wait{};
+    wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    wait.semaphore = slot.acquired;
+    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSemaphoreSubmitInfo signal{};
+    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    signal.semaphore = s.finished[index];
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo command{};
+    command.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    command.commandBuffer = commands;
+    VkSubmitInfo2 submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit.waitSemaphoreInfoCount = 1;
+    submit.pWaitSemaphoreInfos = &wait;
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &command;
+    submit.signalSemaphoreInfoCount = 1;
+    submit.pSignalSemaphoreInfos = &signal;
+    vkResetFences(s.device->vk(), 1, &slot.done);
+    r = vkQueueSubmit2(s.device->queue(), 1, &submit, slot.done);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkQueueSubmit2", r);
+      return false;
+    }
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &s.finished[index];
     present.swapchainCount = 1;
     present.pSwapchains = &s.swapchain;
     present.pImageIndices = &index;
     r = vkQueuePresentKHR(s.device->queue(), &present);
+    s.next_slot = (s.next_slot + 1) % Impl::kSlots;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     else if (r != VK_SUCCESS) {
       if (error) *error = failure("vkQueuePresentKHR", r);

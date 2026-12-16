@@ -62,6 +62,32 @@ TEST(sdl_window_shows_frames_and_knows_its_size) {
   CHECK(w.backend->frameCount() == 2);
 }
 
+TEST(sdl_window_shows_many_frames_in_flight_and_survives_a_resize) {
+  Window w;
+  if (!w) return;
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  for (int i = 0; i < 12; i++) {
+    frame.put(0, i % frame.cols(), "x");
+    w.backend->present(frame);
+    CHECK(w.backend->lastError().empty());
+  }
+  CHECK(w.backend->frameCount() == 12);
+  int n = 0;
+  SDL_Window ** windows = SDL_GetWindows(&n);
+  if (n) SDL_SetWindowSize(windows[0], 500, 300);
+  SDL_free(windows);
+  // The resize arrives as an event; the frame after it is drawn at the new size.
+  for (int i = 0; i < 50 && w.backend->cols() == frame.cols(); i++) {
+    SDL_Delay(20);
+    w.events();
+  }
+  CHECK(w.backend->cols() != frame.cols());
+  CellBuffer smaller(w.backend->rows(), w.backend->cols());
+  for (int i = 0; i < 4; i++) w.backend->present(smaller);
+  CHECK(w.backend->lastError().empty());
+  CHECK(w.backend->frameCount() == 16);
+}
+
 TEST(sdl_window_reports_keys_as_the_application_reads_them) {
   Window w;
   if (!w) return;

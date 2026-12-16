@@ -362,11 +362,15 @@ key is an input method's commit. Not done: the preedit drawn in the field (an in
 method shows its own), and keys of a non-Latin layout being keys rather than text.
 Tested with injected events only; a real dead key and a real input method need a
 desktop.
+Frames in flight: `show()` keeps two slots, each with its own 8-bit picture, command
+buffer, acquire semaphore and fence; the copy waits on the acquire and the present on
+the copy (a semaphore for each swap chain image), so the CPU waits only when a slot comes
+round again. The renderer's own submits still wait for the GPU (`toSdr()` included), so
+the next step towards overlap is the renderer, not the host.
 Not done in this slice: pointer shapes, setting
 the clipboard, fullscreen, native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
-link status from the frame rate, frames in flight (`show()` waits for the copy, then
-presents), and a way to find the connection where the display is neither X11 nor
+link status from the frame rate, and a way to find the connection where the display is neither X11 nor
 Wayland. Unverified: under xvfb with lavapipe the window's pixels come out
 as 3-byte rows (a clear alone shows it, so it is the software presentation path and
 not the copy); real hardware has to confirm.
