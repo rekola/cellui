@@ -39,7 +39,7 @@ Two candidates (details in `plans/cellui-hdr.md`):
 | Loses | Nothing GTK has; but effects do not reach GTK's own popups | Native menus (cellui draws the bar), the accessibility tree (ours to write), and an extra vendored dependency (SDL3; Ubuntu 24.04 has only SDL2) |
 | Windows | None (GTK on Windows was rejected) | Same code as Linux |
 
-**Recommendation: SDL3 first, GTK as a bounded experiment.**
+**Decided: SDL3 first, GTK as a bounded experiment.** (Recommended and confirmed with the user.)
 
 1. HDR is the reason this backend exists, and only the SDL3 arm gives us
    control of the swap chain's format and colour space. The GTK arm's HDR path
@@ -85,7 +85,7 @@ Phases 1 to 4 need no window at all.
 
 ### 0. Decisions and setup
 
-- Confirm the host recommendation above with the user.
+- Host: SDL3, decided.
 - Dependencies: volk (loader at run time, so nothing links `libvulkan`) and VMA
   (memory allocator) vendored under `third_party/` with licences; SDL3
   vendored for phase 6. glslang is already a build-time tool.

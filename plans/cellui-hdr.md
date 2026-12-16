@@ -330,6 +330,8 @@ code on both.
   Direct2D `window` backend (native menus, UI Automation) is built as well is a
   priority call in `plans/cellui-window.md`.
 
+**Decided (see `plans/cellui-vulkan-backend.md`): SDL3 hosts `vulkan` first; the GTK arm is a later experiment.** The reasoning below is kept.
+
 **Deciding.** After the Vulkan spike: if the GTK texture reaches the compositor
 as HDR, GTK hosts `vulkan` on Linux and the menus, dialogs and accessibility
 stay native; if it does not, or the dma-buf handover proves fragile, SDL3 does,
