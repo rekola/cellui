@@ -249,8 +249,19 @@ The largest unknown, so it gets its own phase and an early decision:
 - Windows needs DirectWrite or canvas' GDI+/Direct2D backend; decide when
   phase 7 starts, not now.
 
-Spike first: render the command palette and a table off the golden frames and
-compare against `CellRasterizer`'s output by eye.
+Done (the decision): proportional and monospace `TextRun`s are drawn through
+canvas into a second atlas (`RunAtlas`, RGBA8: red is the run's own text, green its
+emphasised parts, so one shader colours both), one mask for each distinct run and box
+of cells, then composited in the glyph pass over the cells that mark them. Alignment,
+ellipsis (cut at a codepoint) and underline are done in the mask; emphasis pieces are
+set one after the other (no kerning across a boundary). `Renderer::textWidth()`
+measures with the same canvas font, in cells, for `Backend::textWidth()`. Known
+differences from the window: weights are only normal and bold, the proportional size
+is 0.72 of the cell height (the window matches the cell font's capital height) and
+the baseline is the box's middle, runs have no fallback font for glyphs the family
+lacks (cells do), and zoom is not drawn (the feature may be dropped).
+Spike still to do: render the command palette and a table off the golden frames and
+compare against the window by eye.
 
 ### 4. `vulkan::Backend` over the offscreen host
 

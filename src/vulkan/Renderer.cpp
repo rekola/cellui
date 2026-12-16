@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "RunAtlas.h"
+
 #include "bloom_composite.frag.h"
 #include "bloom_extract.frag.h"
 #include "blend.frag.h"
@@ -12,6 +14,8 @@
 #include "pictures.frag.h"
 #include "pictures.vert.h"
 #include "output.frag.h"
+#include "runs.frag.h"
+#include "runs.vert.h"
 #include "shadow.frag.h"
 #include "shadow.vert.h"
 #include "shape.frag.h"
@@ -44,6 +48,15 @@ struct GlyphQuad {
   float r, g, b, a;
 };
 static_assert(sizeof(GlyphQuad) == 48);
+
+// One run of text: where its box is, where its masks are, and the colours of its two masks.
+struct RunQuad {
+  float x, y, w, h;
+  float ax, ay, aw, ah;
+  float r, g, b, a;
+  float er, eg, eb, ea;
+};
+static_assert(sizeof(RunQuad) == 64);
 
 // A piece of a picture: the rectangle it covers, the texels it shows and how to read them.
 struct PictureQuad {
@@ -180,6 +193,58 @@ struct Renderer::Impl {
   VkDescriptorSet glyph_set = VK_NULL_HANDLE;
   std::unique_ptr<GlyphAtlas> atlas;
   std::string atlas_family;
+  Pipeline runs;
+  std::unique_ptr<RunAtlas> run_atlas;
+  std::string run_families;
+  VkDescriptorSet run_set = VK_NULL_HANDLE;
+
+  // The run atlas for these cells and families, made if it is new.
+  bool runAtlasFor(const FrameParams & params, std::string * error) {
+    const std::string families = params.family + '\n' + params.proportional_family;
+    if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families) return true;
+    run_atlas = RunAtlas::create(*device, params.cell_w, params.cell_h, params.proportional_family, params.family, options.atlas, error);
+    run_families = families;
+    return run_atlas != nullptr;
+  }
+
+  // The quads of the text runs the cells mark (each row's boxes on their own).
+  bool runQuads(const CellBuffer & marked, const FrameParams & params, const std::vector<TextRun> & text_runs, std::vector<RunQuad> & quads, bool & cleared,
+                std::string * error) {
+    if (text_runs.empty()) return true;
+    if (!runAtlasFor(params, error)) return false;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      quads.clear();
+      bool full = false;
+      for (int row = 0; row < marked.rows() && !full; row++) {
+        for (int col = 0; col < marked.cols() && !full;) {
+          const int mark = marked.at(row, col).text_run;
+          int end = col + 1;
+          while (end < marked.cols() && marked.at(row, end).text_run == mark) end++;
+          if (mark > 0 && static_cast<size_t>(mark) <= text_runs.size()) {
+            const TextRun & run = text_runs[static_cast<size_t>(mark - 1)];
+            GlyphSlot slot;
+            GlyphAtlas::Result r = run_atlas->slot(run, 1, end - col, slot, error);
+            if (r == GlyphAtlas::Result::FAILED) return false;
+            if (r == GlyphAtlas::Result::FULL) {
+              full = true;
+              break;
+            }
+            const Color fg = run.fg.value_or(params.default_fg), emphasis = run.emphasis_fg.value_or(fg);
+            quads.push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), static_cast<float>(slot.w),
+                             static_cast<float>(slot.h), static_cast<float>(slot.x), static_cast<float>(slot.y), static_cast<float>(slot.w),
+                             static_cast<float>(slot.h), fg.r(), fg.g(), fg.b(), 1.0f, emphasis.r(), emphasis.g(), emphasis.b(), 1.0f});
+          }
+          col = end;
+        }
+      }
+      if (!full) return true;
+      if (attempt == 1) break;
+      run_atlas->clear();
+      cleared = true;
+    }
+    if (error) *error = "the frame has more distinct runs of text than the atlas can hold";
+    return false;
+  }
 
   // A picture on the GPU, found by its version (a new picture has a new one).
   struct Texture {
@@ -374,7 +439,7 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.cells = Pipeline::create(device, desc, error);
   if (!s.cells) return nullptr;
 
-  s.sets = SamplerSets::create(device, 1, 1, error);
+  s.sets = SamplerSets::create(device, 1, 2, error);
   s.sampler = Sampler::create(device, false, error);
   if (!s.sets || !s.sampler) return nullptr;
   s.glyph_set = s.sets.allocate(error);
@@ -388,6 +453,19 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
   s.glyphs = Pipeline::create(device, desc, error);
   if (!s.glyphs) return nullptr;
+  s.run_set = s.sets.allocate(error);
+  if (!s.run_set) return nullptr;
+  desc.vert = runs_vert_spv;
+  desc.vert_bytes = sizeof runs_vert_spv;
+  desc.frag = runs_frag_spv;
+  desc.frag_bytes = sizeof runs_frag_spv;
+  desc.bindings = {{0, sizeof(RunQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+                     {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+                     {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+                     {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
+  s.runs = Pipeline::create(device, desc, error);
+  if (!s.runs) return nullptr;
 
   s.picture_sets = SamplerSets::create(device, 1, 512, error);
   s.linear = Sampler::create(device, true, error);
@@ -507,6 +585,11 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
   return Image::create(*impl_->device, desc, error);
 }
 
+double Renderer::textWidth(const std::string & text, const FrameParams & params, int weight, bool italic, TextFont font, std::string * error) {
+  if (!impl_->runAtlasFor(params, error)) return -1.0;
+  return impl_->run_atlas->width(text, weight, italic, font);
+}
+
 Image Renderer::makeSdrTarget(const Image & scene, std::string * error) const {
   ImageDesc desc;
   desc.width = scene.width();
@@ -548,7 +631,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     std::vector<PictureQuad> pieces;
     std::vector<Impl::Batch> batches;
     std::vector<GlyphQuad> glyphs;
-    Buffer quad_buffer, piece_buffer, glyph_buffer;
+    std::vector<RunQuad> runs;
+    Buffer quad_buffer, piece_buffer, glyph_buffer, run_buffer;
   };
   const std::vector<BackdropLayer> & layers = info.backdrops;
   for (const BackdropLayer & layer : layers) {
@@ -575,6 +659,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       if (!scrolled && !s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
       bool cleared = false;
       if (!s.glyphQuads(cells, params, pass.glyphs, cleared, error)) return false;
+      if (!s.runQuads(cells, params, info.text_runs, pass.runs, cleared, error)) return false;
       if (scrolled) {
         const float dx = static_cast<float>((content->col - content->shift_cols) * params.cell_w);
         const float dy = static_cast<float>((content->row - content->shift_rows) * params.cell_h);
@@ -583,6 +668,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           q.y += dy;
         }
         for (GlyphQuad & q : pass.glyphs) {
+          q.x += dx;
+          q.y += dy;
+        }
+        for (RunQuad & q : pass.runs) {
           q.x += dx;
           q.y += dy;
         }
@@ -598,6 +687,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   }
   if (!s.atlas->flush(error)) return false;
   s.sets.write(s.glyph_set, 0, s.atlas->image(), s.sampler);
+  if (s.run_atlas) {
+    if (!s.run_atlas->flush(error)) return false;
+    s.sets.write(s.run_set, 0, s.run_atlas->image(), s.sampler);
+  }
 
   auto upload = [&](const void * data, size_t bytes, Buffer & out) {
     if (bytes == 0) return true;
@@ -612,6 +705,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     if (!upload(pass.pieces.data(), pass.pieces.size() * sizeof(PictureQuad), pass.piece_buffer)) return false;
     if (!upload(pass.quads.data(), pass.quads.size() * sizeof(Quad), pass.quad_buffer)) return false;
     if (!upload(pass.glyphs.data(), pass.glyphs.size() * sizeof(GlyphQuad), pass.glyph_buffer)) return false;
+    if (!upload(pass.runs.data(), pass.runs.size() * sizeof(RunQuad), pass.run_buffer)) return false;
   }
   const float size[2] = {static_cast<float>(target.width()), static_cast<float>(target.height())};
   PicturePush push{};
@@ -879,6 +973,9 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       if (!bloom_on) bloom_on = lit(layer.cells);
       if (!bloom_on && layer.scroll) bloom_on = lit(layer.scroll->cells);
     }
+    for (const TextRun & run : info.text_runs) {
+      if (over(run.fg) || over(run.emphasis_fg)) bloom_on = true;
+    }
     for (const cellui::ImagePlacement & place : images) {
       if (bloom_on) break;
       if (place.image && place.image->isHdr() && !(place.image->hdr_peak > 0.0f && place.image->hdr_peak <= 1.0f)) bloom_on = true;
@@ -942,6 +1039,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             s.glyphs.bindSet(commands, s.glyph_set);
             bindQuads(s.glyphs, pass.glyph_buffer, size, sizeof size);
             vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.glyphs.size()), 0, 0);
+          }
+          if (!pass.runs.empty()) {
+            s.runs.bindSet(commands, s.run_set);
+            bindQuads(s.runs, pass.run_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.runs.size()), 0, 0);
           }
         };
         // The frame's own cells, which the elevation passes draw again.

@@ -1211,3 +1211,140 @@ TEST(vulkan_output_the_dither_is_a_function_of_the_place_and_never_a_full_level_
   }
   CHECK(low > 0 && high > 0);  // both levels appear: that is what a dither is
 }
+
+namespace {
+
+// A frame of `cols` cells in one row, cells [from, to) a text run of `run`, over black.
+struct RunFrame {
+  CellBuffer cells;
+  cellui::FrameInfo info;
+  RunFrame(int cols, int from, int to, const cellui::TextRun & run) : cells(2, cols) {
+    info.text_runs.push_back(run);
+    for (int c = 0; c < cols; c++) {
+      CellBuffer::Cell cell{.text = " ", .bg = Color(0, 0, 0)};
+      if (c >= from && c < to) cell.text_run = 1;
+      cells.put(0, c, cell);
+    }
+  }
+};
+
+// How much light is in the pixel columns [x0, x1) of the frame's first row of cells (red, and green).
+void lightIn(const Picture & p, int x0, int x1, int rows, float & red, float & green) {
+  red = green = 0.0f;
+  for (int y = 0; y < rows; y++) {
+    for (int x = x0; x < x1; x++) {
+      red += p.at(x, y)[0];
+      green += p.at(x, y)[1];
+    }
+  }
+}
+
+}  // namespace
+
+TEST(vulkan_render_a_text_run_draws_its_text_inside_its_box_only) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  cellui::TextRun run;
+  run.text = "Hello";
+  run.fg = Color(255, 255, 255);
+  RunFrame frame(12, 2, 8, run);
+  std::string error;
+  Image target = f.renderer->makeTarget(2, 12, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame.cells, params, {}, frame.info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  float inside, outside, unused;
+  lightIn(p, 16, 64, 16, inside, unused);
+  lightIn(p, 64, 96, 16, outside, unused);
+  CHECK(inside > 5.0f);
+  CHECK_NEAR(outside, 0.0f, 0.0001f);
+  lightIn(p, 0, 16, 16, outside, unused);
+  CHECK_NEAR(outside, 0.0f, 0.0001f);
+}
+
+TEST(vulkan_render_a_text_run_follows_its_alignment_and_is_cut_at_an_ellipsis) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  std::string error;
+  Image target = f.renderer->makeTarget(2, 20, params, &error);
+  if (!target) return;
+  Picture p;
+  float left, right, unused;
+  cellui::TextRun run;
+  run.text = "ab";
+  run.fg = Color(255, 255, 255);
+  run.align = cellui::TextAlign::RIGHT;
+  {
+    RunFrame frame(20, 0, 20, run);
+    CHECK(f.renderer->render(frame.cells, params, {}, frame.info, target, &error));
+    CHECK(read(f, target, p));
+    lightIn(p, 0, 80, 16, left, unused);
+    lightIn(p, 80, 160, 16, right, unused);
+    CHECK_NEAR(left, 0.0f, 0.0001f);
+    CHECK(right > 1.0f);
+  }
+  run.align = cellui::TextAlign::LEFT;
+  run.text = "a very long line of text that cannot fit in its box at all";
+  run.overflow = cellui::TextOverflow::ELLIPSIS;
+  {
+    RunFrame frame(20, 0, 6, run);
+    CHECK(f.renderer->render(frame.cells, params, {}, frame.info, target, &error));
+    CHECK(read(f, target, p));
+    lightIn(p, 36, 48, 16, left, unused);   // the last cell holds the end of the line: the ellipsis
+    lightIn(p, 48, 160, 16, right, unused);
+    CHECK(left > 0.2f);
+    CHECK_NEAR(right, 0.0f, 0.0001f);
+  }
+}
+
+TEST(vulkan_render_the_emphasised_part_of_a_run_has_its_own_colour_and_is_wider) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  cellui::TextRun run;
+  run.text = "WWWW";
+  run.fg = Color::linear(0, 1, 0);
+  run.emphasis_fg = Color::linear(1, 0, 0);
+  run.emphasis = {{2, 4}};
+  RunFrame frame(10, 0, 10, run);
+  std::string error;
+  Image target = f.renderer->makeTarget(2, 10, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame.cells, params, {}, frame.info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  float red_a, green_a, red_b, green_b;
+  lightIn(p, 0, 8, 16, red_a, green_a);    // the first letter: the run's own colour
+  lightIn(p, 32, 80, 16, red_b, green_b);  // the last: the emphasis colour
+  CHECK(green_a > 0.5f && red_a < 0.01f);
+  CHECK(red_b > 0.5f && green_b < 0.01f);
+}
+
+TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  std::string error;
+  const double wide = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
+  const double narrow = f.renderer->textWidth("iiii", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
+  const double bold = f.renderer->textWidth("MMMM", params, 700, false, cellui::TextFont::PROPORTIONAL, &error);
+  CHECK(narrow > 0.0 && wide > narrow);
+  CHECK(bold >= wide);
+  // A monospace run is as wide as its characters are numerous.
+  const double mono = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::MONOSPACE, &error);
+  CHECK_NEAR(mono, 4.0, 0.3);
+}

@@ -24,6 +24,8 @@ struct FrameParams {
   double display_scale = 1.0;
   // The font of the cells' text ("monospace": the system's own).
   std::string family = "monospace";
+  // The font of text the display lays out itself (a `TextRun` that is not monospace).
+  std::string proportional_family = "sans-serif";
   // Light past white blooms (what the terminal does to a float picture, over the whole frame), with this look.
   bool bloom = true;
   BloomLook bloom_look = kCpuBloom;
@@ -57,6 +59,10 @@ class Renderer {
   // over them, so a shadow falls only on what is lower.
   bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
               Image & target, std::string * error);
+
+  // How wide `text` is set in a text run's face, in cells (not whole ones), at the size the cells in `params` give;
+  // -1 with why in `error` if there is no font to measure with. What `Backend::textWidth()` answers.
+  double textWidth(const std::string & text, const FrameParams & params, int weight, bool italic, TextFont font, std::string * error);
 
   // The 8-bit image `toSdr()` fills, the scene's size.
   Image makeSdrTarget(const Image & scene, std::string * error) const;
