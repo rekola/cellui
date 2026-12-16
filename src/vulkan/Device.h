@@ -284,10 +284,19 @@ class FrameRing {
   uint32_t next_ = 0;
 };
 
+// What a window gives the device so frames can be shown: the instance extensions its surface needs, and how to make
+// and free the surface on the instance the device makes.
+struct SurfaceProvider {
+  std::vector<std::string> instance_extensions;
+  std::function<VkSurfaceKHR(VkInstance, std::string *)> create;
+  std::function<void(VkInstance, VkSurfaceKHR)> destroy;
+};
+
 class Device {
  public:
   ~Device();
-  static std::unique_ptr<Device> create(bool allow_cpu, std::string * error);
+  // With a `surface`, the device is one that can present to it (a queue that draws and presents, and swap chains).
+  static std::unique_ptr<Device> create(bool allow_cpu, std::string * error, const SurfaceProvider * surface = nullptr);
 
   const DeviceInfo & info() const { return info_; }
   VkInstance instance() const { return instance_; }
@@ -295,6 +304,8 @@ class Device {
   VkDevice vk() const { return device_; }
   VmaAllocator allocator() const { return allocator_; }
   VkQueue queue() const { return queue_; }
+  // The window's surface, null where there is none.
+  VkSurfaceKHR surface() const { return surface_; }
   VkCommandPool commandPool() const { return pool_; }
   uint32_t queueFamily() const { return queue_family_; }
   // Nanoseconds a timestamp tick is, and how many of its bits mean something;
@@ -318,6 +329,8 @@ class Device {
  private:
   Device() = default;
   VkInstance instance_ = VK_NULL_HANDLE;
+  VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+  std::function<void(VkInstance, VkSurfaceKHR)> destroy_surface_;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
   VmaAllocator allocator_ = VK_NULL_HANDLE;

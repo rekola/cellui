@@ -261,6 +261,28 @@ if(CELLUI_ENABLE_VULKAN)
     GIT_TAG 009ecd192c1289c7529bff248a16cfe896254816  # v3.1.0
     SOURCE_SUBDIR cellui_no_add_subdirectory)
   FetchContent_MakeAvailable(volk vma)
+  # The window the Vulkan backend opens: SDL3, fetched at a pinned commit and built static with only what a
+  # window needs. CELLUI_ENABLE_SDL=OFF leaves the backend with no window host (the offscreen one still works).
+  option(CELLUI_ENABLE_SDL "Build the SDL3 window host of the Vulkan backend" ON)
+  if(CELLUI_ENABLE_SDL AND (WIN32 OR APPLE))
+    set(CELLUI_ENABLE_SDL OFF)  # the host is Linux only until its phases
+  endif()
+  if(CELLUI_ENABLE_SDL)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    foreach(feature AUDIO RENDER GPU CAMERA JOYSTICK HAPTIC HIDAPI SENSOR POWER OPENGL OPENGLES)
+      set(SDL_${feature} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    FetchContent_Declare(sdl3
+      GIT_REPOSITORY https://github.com/libsdl-org/SDL
+      GIT_TAG a96677bdf6b4acb84af4ec294e5f60a4e8cbbe03  # release-3.2.22
+      EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(sdl3)
+  endif()
   set_source_files_properties(${volk_SOURCE_DIR}/volk.c PROPERTIES COMPILE_OPTIONS "-w")
   set_source_files_properties(src/vulkan/VmaImpl.cpp PROPERTIES COMPILE_OPTIONS "-w")
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
@@ -283,9 +305,17 @@ if(CELLUI_ENABLE_VULKAN)
   target_compile_definitions(cellui_vulkan PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
   target_link_libraries(cellui_vulkan PUBLIC cellui PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(cellui_vulkan PUBLIC CELLUI_HAS_VULKAN)
+  if(CELLUI_ENABLE_SDL)
+    target_sources(cellui_vulkan PRIVATE src/vulkan/SdlHost.cpp)
+    target_include_directories(cellui_vulkan SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/include)
+    target_link_libraries(cellui_vulkan PRIVATE SDL3::SDL3-static)
+    target_compile_definitions(cellui_vulkan PRIVATE CELLUI_HAS_SDL)
+  endif()
   # cellui opens and probes it (`--ui vulkan`, the probe `auto` uses); the two static libraries need each other.
   target_link_libraries(cellui PRIVATE cellui_vulkan)
   target_compile_definitions(cellui PRIVATE CELLUI_HAS_VULKAN)
+  # What the gallery (and a program) may ask for: the backend opens through cellui/vulkan/Open.h.
+  target_compile_definitions(cellui PUBLIC CELLUI_VULKAN_BACKEND)
   if(CELLUI_BUILD_TESTS)
     # What the machine's Vulkan offers, for a person to run on real hardware.
     add_executable(cellui_vulkan_probe tools/vulkan_probe.cpp)
@@ -296,7 +326,18 @@ if(CELLUI_ENABLE_VULKAN)
     target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
     target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
     target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
-    add_test(NAME cellui_vulkan_tests COMMAND cellui_vulkan_tests)
+    if(CELLUI_ENABLE_SDL)
+      # A window needs a display: where there is none the tests say so and pass.
+      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp)
+      target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/include)
+    endif()
+    # The window tests need a display; xvfb gives one, and without either they say so and pass.
+    find_program(CELLUI_XVFB_RUN xvfb-run)
+    if(CELLUI_ENABLE_SDL AND CELLUI_XVFB_RUN)
+      add_test(NAME cellui_vulkan_tests COMMAND ${CELLUI_XVFB_RUN} -a $<TARGET_FILE:cellui_vulkan_tests>)
+    else()
+      add_test(NAME cellui_vulkan_tests COMMAND cellui_vulkan_tests)
+    endif()
     # With the Khronos validation layer installed it checks every call (and the
     # barriers), and anything it reports fails the test; without it, nothing changes.
     set_tests_properties(cellui_vulkan_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no Vulkan"

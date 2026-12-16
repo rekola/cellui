@@ -58,7 +58,7 @@ bool loadLoader(std::string * error) {
   return result == VK_SUCCESS;
 }
 
-bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace, std::string * error) {
+bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace, std::string * error, const std::vector<std::string> & wanted = {}) {
   if (!loadLoader(error)) return false;
   version = VK_API_VERSION_1_0;
   if (auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion")))
@@ -72,9 +72,14 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
   app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
   app.pApplicationName = "cellui";
   app.apiVersion = std::min(version, VK_API_VERSION_1_3);
+  std::vector<const char *> names;
+  for (const std::string & name : wanted) names.push_back(name.c_str());
+  if (colorspace && !wanted.empty()) names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
+  info.enabledExtensionCount = static_cast<uint32_t>(names.size());
+  info.ppEnabledExtensionNames = names.data();
   VkResult r = vkCreateInstance(&info, nullptr, &instance);
   if (r != VK_SUCCESS) {
     if (error) *error = failure("vkCreateInstance", r);
@@ -84,7 +89,7 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
   return true;
 }
 
-std::vector<Candidate> gather(VkInstance instance) {
+std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NULL_HANDLE) {
   std::vector<Candidate> out;
   uint32_t count = 0;
   vkEnumeratePhysicalDevices(instance, &count, nullptr);
@@ -127,16 +132,19 @@ std::vector<Candidate> gather(VkInstance instance) {
       vkGetPhysicalDeviceQueueFamilyProperties(pd, &families, queues.data());
       bool found = false;
       for (uint32_t i = 0; i < families && !found; i++) {
-        if (queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+        VkBool32 presents = VK_TRUE;
+        if (surface) vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface, &presents);
+        if ((queues[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents) {
           c.queue_family = i;
           c.timestamp_bits = queues[i].timestampValidBits;
           found = true;
         }
       }
-      if (!f13.dynamicRendering) c.info.reason = "no dynamic rendering";
+      if (surface && !hasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) c.info.reason = "no swap chains";
+      else if (!f13.dynamicRendering) c.info.reason = "no dynamic rendering";
       else if (!f13.synchronization2) c.info.reason = "no synchronization2";
       else if ((format.optimalTilingFeatures & need) != need) c.info.reason = "FP16 colour targets cannot be blended into, sampled and read back";
-      else if (!found) c.info.reason = "no graphics queue";
+      else if (!found) c.info.reason = surface ? "no queue that draws and presents to the window" : "no graphics queue";
       else c.info.usable = true;
     }
     out.push_back(std::move(c));
@@ -212,16 +220,22 @@ Device::~Device() {
     if (allocator_) vmaDestroyAllocator(allocator_);
     vkDestroyDevice(device_, nullptr);
   }
+  if (surface_ && destroy_surface_) destroy_surface_(instance_, surface_);
   if (instance_) vkDestroyInstance(instance_, nullptr);
 }
 
-std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error) {
+std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, const SurfaceProvider * provider) {
   std::unique_ptr<Device> device(new Device);
   Device & s = *device;
   uint32_t version = 0;
   bool colorspace = false;
-  if (!createInstance(s.instance_, version, colorspace, error)) return nullptr;
-  auto candidates = gather(s.instance_);
+  if (!createInstance(s.instance_, version, colorspace, error, provider ? provider->instance_extensions : std::vector<std::string>{})) return nullptr;
+  if (provider) {
+    s.surface_ = provider->create(s.instance_, error);
+    if (!s.surface_) return nullptr;
+    s.destroy_surface_ = provider->destroy;
+  }
+  auto candidates = gather(s.instance_, s.surface_);
   const Candidate * chosen = pick(candidates, allow_cpu);
   if (!chosen) {
     if (error) {
@@ -246,9 +260,12 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error) {
   f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
   f13.dynamicRendering = VK_TRUE;
   f13.synchronization2 = VK_TRUE;
+  const char * swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
   VkDeviceCreateInfo device_info{};
   device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   device_info.pNext = &f13;
+  device_info.enabledExtensionCount = s.surface_ ? 1 : 0;
+  device_info.ppEnabledExtensionNames = &swapchain;
   device_info.queueCreateInfoCount = 1;
   device_info.pQueueCreateInfos = &queue_info;
   VkResult r = vkCreateDevice(s.physical_, &device_info, nullptr, &s.device_);

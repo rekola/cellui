@@ -1,0 +1,548 @@
+#include "SdlHost.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <set>
+
+#include <dlfcn.h>
+
+namespace cellui::vulkan {
+
+namespace {
+
+// One cell in points at scale 1: the renderer fits its glyphs to whatever cell it is given.
+constexpr int kCellW = 9, kCellH = 18;
+constexpr int kStartCols = 100, kStartRows = 32;
+
+unsigned modsFrom(SDL_Keymod state) {
+  unsigned mods = 0;
+  if (state & SDL_KMOD_SHIFT) mods |= kModShift;
+  if (state & SDL_KMOD_ALT) mods |= kModAlt;
+  if (state & SDL_KMOD_CTRL) mods |= kModCtrl;
+  if (state & SDL_KMOD_GUI) mods |= kModSuper;
+  return mods;
+}
+
+// The key id for an SDL keycode: a codepoint for a key that makes a character, a Key:: id for the others, 0 for one
+// that is ignored (a modifier on its own).
+int keyFor(SDL_Keycode key) {
+  if (key >= SDLK_F1 && key <= SDLK_F12) return Key::F1 + static_cast<int>(key - SDLK_F1);
+  if (key >= SDLK_F13 && key <= SDLK_F24) return Key::F13 + static_cast<int>(key - SDLK_F13);
+  if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return '1' + static_cast<int>(key - SDLK_KP_1);
+  switch (key) {
+    case SDLK_KP_0: return '0';
+    case SDLK_UP: return Key::Up;
+    case SDLK_DOWN: return Key::Down;
+    case SDLK_LEFT: return Key::Left;
+    case SDLK_RIGHT: return Key::Right;
+    case SDLK_HOME: return Key::Home;
+    case SDLK_END: return Key::End;
+    case SDLK_PAGEUP: return Key::PageUp;
+    case SDLK_PAGEDOWN: return Key::PageDown;
+    case SDLK_INSERT: return Key::Insert;
+    case SDLK_DELETE: return Key::Delete;
+    case SDLK_BACKSPACE: return Key::Backspace;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER: return Key::Enter;
+    case SDLK_TAB: return Key::Tab;
+    case SDLK_ESCAPE: return Key::Escape;
+    case SDLK_MENU: return Key::Menu;
+    case SDLK_KP_DIVIDE: return Key::KpDivide;
+    case SDLK_KP_MULTIPLY: return Key::KpMultiply;
+    case SDLK_KP_PLUS: return '+';
+    case SDLK_KP_MINUS: return '-';
+    case SDLK_KP_PERIOD: return '.';
+    case SDLK_CAPSLOCK: return Key::CapsLock;
+    case SDLK_PRINTSCREEN: return Key::PrintScreen;
+    case SDLK_PAUSE: return Key::Pause;
+    default: break;
+  }
+  // Modifiers, locks and the other keys that make no character have the extended bit.
+  if ((key & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) || key < 0x20 || key == 0x7f) return 0;
+  return static_cast<int>(key);
+}
+
+// The fd the display server's connection is on, so the loop wakes for its events: -1 where it is not one SDL shows.
+int displayFd(SDL_Window * window) {
+  const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+  if (void * x = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
+    void * lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_NOLOAD);
+    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "XConnectionNumber")) : nullptr) return fn(x);
+  }
+  if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
+    void * lib = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "wl_display_get_fd")) : nullptr) return fn(w);
+  }
+  return -1;
+}
+
+}  // namespace
+
+// SDL and its window, which outlive the host: the Vulkan surface is destroyed with the device, after the host has gone.
+struct Sdl {
+  SDL_Window * window = nullptr;
+  ~Sdl() {
+    if (window) SDL_DestroyWindow(window);
+    SDL_Quit();
+  }
+};
+
+struct SdlHost::Impl {
+  SdlHost * owner = nullptr;
+  std::shared_ptr<Sdl> sdl;
+  SDL_Window * window = nullptr;
+  SurfaceProvider provider;
+  int display_fd = -1;
+  HostMetrics m;
+  double density = 1.0;  // pixels to a point
+  std::deque<BackendEvent> queue;
+  std::set<SDL_Scancode> held;
+  double scroll_x = 0, scroll_y = 0;
+  float last_fy = 0, last_fx = 0;
+  int last_row = 0, last_col = 0;
+
+  // Presenting.
+  Device * device = nullptr;
+  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+  VkFormat swap_format = VK_FORMAT_UNDEFINED;
+  VkExtent2D extent{};
+  std::vector<VkImage> swap_images;
+  VkFence acquired = VK_NULL_HANDLE;
+  bool dirty = true;
+  Image sdr;
+
+  void measure();
+  void setSize(int pixel_w, int pixel_h);
+  void translate(const SDL_Event & event);
+  void key(const SDL_KeyboardEvent & e);
+  void button(const SDL_MouseButtonEvent & e);
+  void motion(const SDL_MouseMotionEvent & e);
+  void wheel(const SDL_MouseWheelEvent & e);
+  void cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const;
+  bool makeSwapchain(std::string * error);
+  void dropSwapchain();
+  void push(BackendEvent e) { queue.push_back(std::move(e)); }
+};
+
+void SdlHost::Impl::measure() {
+  const float scale = SDL_GetWindowDisplayScale(window);
+  m.scale = scale > 0.1f ? static_cast<double>(scale) : 1.0;
+  density = static_cast<double>(std::max(SDL_GetWindowPixelDensity(window), 0.1f));
+  m.cell_w = std::max(static_cast<int>(std::lround(kCellW * m.scale)), 4);
+  m.cell_h = std::max(static_cast<int>(std::lround(kCellH * m.scale)), 8);
+  if (SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT) {
+    m.default_fg = Color(30, 30, 30);
+    m.default_bg = Color(250, 250, 250);
+  } else {
+    m.default_fg = Color(230, 230, 230);
+    m.default_bg = Color(30, 30, 30);
+  }
+  int w = 0, h = 0;
+  SDL_GetWindowSizeInPixels(window, &w, &h);
+  setSize(w, h);
+}
+
+void SdlHost::Impl::setSize(int pixel_w, int pixel_h) {
+  m.cols = std::max(pixel_w / m.cell_w, 1);
+  m.rows = std::max(pixel_h / m.cell_h, 1);
+}
+
+void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const {
+  // Window points to pixels to cells.
+  const float px = x * static_cast<float>(density), py = y * static_cast<float>(density);
+  const float max_x = std::max(0.0f, static_cast<float>(m.cols) - 0.001f), max_y = std::max(0.0f, static_cast<float>(m.rows) - 0.001f);
+  fx = std::clamp(px / static_cast<float>(m.cell_w), 0.0f, max_x);
+  fy = std::clamp(py / static_cast<float>(m.cell_h), 0.0f, max_y);
+  col = static_cast<int>(fx);
+  row = static_cast<int>(fy);
+}
+
+void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
+  const bool pressed = e.down;
+  unsigned mods = modsFrom(e.mod);
+  if (!pressed && !held.erase(e.scancode)) return;
+  // Paste, as the window does.
+  if (pressed && ((e.key == SDLK_INSERT && (mods & kModShift)) || (e.key == SDLK_V && (mods & kModCtrl) && !(mods & kModAlt)))) {
+    if (char * text = SDL_GetClipboardText()) {
+      if (*text) push(BackendEvent::makePaste(text));
+      SDL_free(text);
+    }
+    return;
+  }
+  int key = keyFor(e.key);
+  if (key == 0) return;
+  Input::Kind kind;
+  if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
+  else kind = Input::Kind::RELEASE;
+  // What the key types with the modifiers that change it, when it is a character: Shift+2 is '"' on a Finnish
+  // layout, and a latched Caps Lock changes a letter's case but not which key it is.
+  const SDL_Keycode typed_code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+  const int typed = (typed_code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(typed_code);
+  Input input = keyInput(key, mods, kind);
+  if ((e.mod & SDL_KMOD_CAPS) && key < 0x80 && std::isalpha(key) && !(mods & kModCtrl) && typed) {
+    input = Input(std::tolower(key), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
+  } else if ((mods & kModShift) && !(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < 0x7f && !std::isalpha(key)) {
+    // The key makes another character with Shift: the id is that, and the base id the one without.
+    if (typed >= 0x20 && typed < 0x7f && typed != key) {
+      input = keyInput(typed, mods, kind);
+      input.withBaseId(key);
+    }
+  }
+  push(BackendEvent::makeInput(input));
+}
+
+void SdlHost::Impl::button(const SDL_MouseButtonEvent & e) {
+  if (e.button < 1 || e.button > 3) return;
+  int row, col;
+  float fy, fx;
+  cellPosition(e.x, e.y, row, col, fy, fx);
+  last_row = row;
+  last_col = col;
+  last_fy = fy;
+  last_fx = fx;
+  const unsigned mods = modsFrom(SDL_GetModState());
+  Input input(Key::Button1 + e.button - 1, row, col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper),
+              e.down ? Input::Kind::PRESS : Input::Kind::RELEASE);
+  push(BackendEvent::makeInput(input.withPosition(fy, fx)));
+}
+
+void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
+  int row, col;
+  float fy, fx;
+  cellPosition(e.x, e.y, row, col, fy, fx);
+  if (fy == last_fy && fx == last_fx) return;
+  last_row = row;
+  last_col = col;
+  last_fy = fy;
+  last_fx = fx;
+  const unsigned mods = modsFrom(SDL_GetModState());
+  Input input(Key::Motion, row, col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::RELEASE);
+  push(BackendEvent::makeInput(input.withPosition(fy, fx)));
+}
+
+void SdlHost::Impl::wheel(const SDL_MouseWheelEvent & e) {
+  // SDL counts notches, positive away from the person; the application's Button5 is down.
+  const float flip = e.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+  scroll_y -= static_cast<double>(e.y * flip);
+  scroll_x += static_cast<double>(e.x * flip);
+  const unsigned mods = modsFrom(SDL_GetModState());
+  auto emit = [&](int button) {
+    push(BackendEvent::makeInput(Input(button, last_row, last_col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::PRESS)
+                                     .withPosition(last_fy, last_fx)));
+  };
+  while (scroll_y >= 0.5) { emit(Key::Button5); scroll_y -= 1.0; }
+  while (scroll_y <= -0.5) { emit(Key::Button4); scroll_y += 1.0; }
+  while (scroll_x >= 0.5) { emit(Key::Button7); scroll_x -= 1.0; }
+  while (scroll_x <= -0.5) { emit(Key::Button6); scroll_x += 1.0; }
+}
+
+void SdlHost::Impl::translate(const SDL_Event & event) {
+  switch (event.type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+      dirty = true;
+      const int rows = m.rows, cols = m.cols;
+      setSize(event.window.data1, event.window.data2);
+      if (rows != m.rows || cols != m.cols) push(BackendEvent::makeResize(m.rows, m.cols));
+      break;
+    }
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
+      measure();
+      push(BackendEvent::makeDisplay());
+      push(BackendEvent::makeResize(m.rows, m.cols));
+      break;
+    }
+    case SDL_EVENT_SYSTEM_THEME_CHANGED: measure(); push(BackendEvent::makeDisplay()); break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: push(BackendEvent::makeFocus(true)); break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      // Keys held when the focus goes would never be released.
+      held.clear();
+      push(BackendEvent::makeFocus(false));
+      break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: key(event.key); break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: button(event.button); break;
+    case SDL_EVENT_MOUSE_MOTION: motion(event.motion); break;
+    case SDL_EVENT_MOUSE_WHEEL: wheel(event.wheel); break;
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------- the swap chain
+
+void SdlHost::Impl::dropSwapchain() {
+  if (!device || !swapchain) return;
+  vkDeviceWaitIdle(device->vk());
+  vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
+  swapchain = VK_NULL_HANDLE;
+  swap_images.clear();
+}
+
+bool SdlHost::Impl::makeSwapchain(std::string * error) {
+  VkSurfaceCapabilitiesKHR caps;
+  VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    return false;
+  }
+  int pw = 0, ph = 0;
+  SDL_GetWindowSizeInPixels(window, &pw, &ph);
+  VkExtent2D want = caps.currentExtent;
+  if (want.width == 0xFFFFFFFFu) {
+    want.width = std::clamp(static_cast<uint32_t>(std::max(pw, 1)), caps.minImageExtent.width, caps.maxImageExtent.width);
+    want.height = std::clamp(static_cast<uint32_t>(std::max(ph, 1)), caps.minImageExtent.height, caps.maxImageExtent.height);
+  }
+  if (want.width == 0 || want.height == 0) {
+    // Minimised: nothing to show into until the window has a size.
+    dropSwapchain();
+    extent = want;
+    dirty = false;
+    return true;
+  }
+  if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+    if (error) *error = "the surface cannot be copied into";
+    return false;
+  }
+  uint32_t count = 0;
+  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, nullptr);
+  std::vector<VkSurfaceFormatKHR> formats(count);
+  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, formats.data());
+  // The output stage has encoded the colours already, so a format that encodes again would wash them out.
+  VkSurfaceFormatKHR chosen{};
+  bool found = false;
+  for (VkFormat wanted : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+    for (const VkSurfaceFormatKHR & f : formats) {
+      if (f.format == wanted && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        chosen = f;
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  if (!found) {
+    if (error) *error = "the surface has no 8-bit format for sRGB";
+    return false;
+  }
+  VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  if (!(caps.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(alpha))) alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+  VkSwapchainCreateInfoKHR info{};
+  info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+  info.surface = device->surface();
+  info.minImageCount = std::max(caps.minImageCount + 1, 3u);
+  if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+  info.imageFormat = chosen.format;
+  info.imageColorSpace = chosen.colorSpace;
+  info.imageExtent = want;
+  info.imageArrayLayers = 1;
+  info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  info.preTransform = caps.currentTransform;
+  info.compositeAlpha = alpha;
+  info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+  info.clipped = VK_TRUE;
+  info.oldSwapchain = swapchain;
+  VkSwapchainKHR made = VK_NULL_HANDLE;
+  r = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
+  if (swapchain) {
+    vkDeviceWaitIdle(device->vk());
+    vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
+    swapchain = VK_NULL_HANDLE;
+    swap_images.clear();
+  }
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkCreateSwapchainKHR", r);
+    return false;
+  }
+  swapchain = made;
+  swap_format = chosen.format;
+  extent = want;
+  uint32_t n = 0;
+  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, nullptr);
+  swap_images.resize(n);
+  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, swap_images.data());
+  dirty = false;
+  return true;
+}
+
+// ------------------------------------------------------------------------ SdlHost
+
+SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
+
+SdlHost::~SdlHost() {
+  if (impl_->device) {
+    impl_->device->waitIdle(nullptr);
+    impl_->sdr = Image();
+    if (impl_->acquired) vkDestroyFence(impl_->device->vk(), impl_->acquired, nullptr);
+    impl_->dropSwapchain();
+  }
+  // The surface goes with the device, and the window after it.
+  impl_.reset();
+}
+
+std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error) {
+  // The program decides what a signal does: SDL's handler would only post an event nobody is woken for.
+  SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+    if (error) *error = std::string("SDL cannot start its video: ") + SDL_GetError();
+    return nullptr;
+  }
+  std::unique_ptr<SdlHost> host(new SdlHost);
+  Impl & s = *host->impl_;
+  s.sdl = std::make_shared<Sdl>();
+  s.window = SDL_CreateWindow(title.c_str(), static_cast<int>(kStartCols * kCellW), static_cast<int>(kStartRows * kCellH),
+                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  s.sdl->window = s.window;
+  if (!s.window) {
+    if (error) *error = std::string("SDL cannot open a window: ") + SDL_GetError();
+    return nullptr;
+  }
+  s.measure();
+  s.display_fd = displayFd(s.window);
+  uint32_t count = 0;
+  const char * const * names = SDL_Vulkan_GetInstanceExtensions(&count);
+  if (!names) {
+    if (error) *error = std::string("SDL has no Vulkan surface for this display: ") + SDL_GetError();
+    return nullptr;
+  }
+  for (uint32_t i = 0; i < count; i++) s.provider.instance_extensions.emplace_back(names[i]);
+  SDL_Window * window = s.window;
+  std::shared_ptr<Sdl> keep = s.sdl;
+  s.provider.create = [window](VkInstance instance, std::string * why) -> VkSurfaceKHR {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) {
+      if (why) *why = std::string("SDL cannot make a Vulkan surface: ") + SDL_GetError();
+      return VK_NULL_HANDLE;
+    }
+    return surface;
+  };
+  s.provider.destroy = [keep](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
+  SDL_StartTextInput(window);
+  return host;
+}
+
+HostMetrics SdlHost::metrics() const { return impl_->m; }
+
+const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
+
+bool SdlHost::attach(Device & device, std::string * error) {
+  impl_->device = &device;
+  VkFenceCreateInfo fence{};
+  fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+  const VkResult r = vkCreateFence(device.vk(), &fence, nullptr, &impl_->acquired);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkCreateFence", r);
+    return false;
+  }
+  return true;
+}
+
+int SdlHost::inputFd() const { return impl_->display_fd >= 0 ? impl_->display_fd : input_.fd(); }
+
+std::vector<BackendEvent> SdlHost::poll() {
+  input_.drain();
+  wake_.drain();
+  SDL_Event event;
+  while (SDL_PollEvent(&event)) impl_->translate(event);
+  std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
+  impl_->queue.clear();
+  return out;
+}
+
+bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
+  Impl & s = *impl_;
+  if (!s.sdr || s.sdr.width() != scene.width() || s.sdr.height() != scene.height()) {
+    s.sdr = renderer.makeSdrTarget(scene, error);
+    if (!s.sdr) return false;
+  }
+  if (!renderer.toSdr(scene, s.sdr, error)) return false;
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (s.dirty && !s.makeSwapchain(error)) return false;
+    if (!s.swapchain) return true;  // minimised
+    uint32_t index = 0;
+    VkResult r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, VK_NULL_HANDLE, s.acquired, &index);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+      s.dirty = true;
+      continue;
+    }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+      if (error) *error = failure("vkAcquireNextImageKHR", r);
+      return false;
+    }
+    vkWaitForFences(s.device->vk(), 1, &s.acquired, VK_TRUE, UINT64_MAX);
+    vkResetFences(s.device->vk(), 1, &s.acquired);
+    const VkImage target = s.swap_images[index];
+    const uint32_t w = std::min(s.extent.width, scene.width()), h = std::min(s.extent.height, scene.height());
+    const Color bg = s.m.default_bg;
+    const bool ok = s.device->submitAndWait(
+        [&](VkCommandBuffer commands) {
+          auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags2 access) {
+            VkImageMemoryBarrier2 b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+            b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            b.dstAccessMask = access;
+            b.oldLayout = from;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = target;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            VkDependencyInfo dep{};
+            dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dep.imageMemoryBarrierCount = 1;
+            dep.pImageMemoryBarriers = &b;
+            vkCmdPipelineBarrier2(commands, &dep);
+          };
+          s.sdr.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+          // What the scene does not reach (a window not a whole number of cells) is the background.
+          const auto srgb = bg.toSrgb8();
+          VkClearColorValue clear;
+          clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
+          clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
+          clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
+          clear.float32[3] = 1.0f;
+          const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+          vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+          // The blit writes what the clear did.
+          barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+          VkImageBlit blit{};
+          blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          blit.dstSubresource = blit.srcSubresource;
+          blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+          blit.dstOffsets[1] = blit.srcOffsets[1];
+          vkCmdBlitImage(commands, s.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+          barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
+        },
+        error);
+    if (!ok) return false;
+    VkPresentInfoKHR present{};
+    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.swapchainCount = 1;
+    present.pSwapchains = &s.swapchain;
+    present.pImageIndices = &index;
+    r = vkQueuePresentKHR(s.device->queue(), &present);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s.dirty = true;
+    else if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkQueuePresentKHR", r);
+      return false;
+    }
+    break;
+  }
+  // The display's events may have come in while this was waiting for the screen, behind the descriptor's back.
+  SDL_PumpEvents();
+  if (SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) wake_.signal();
+  return true;
+}
+
+}  // namespace cellui::vulkan

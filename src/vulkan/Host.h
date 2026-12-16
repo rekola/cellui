@@ -29,6 +29,11 @@ class Host {
   // What the display says of its colour: unset when the host shows nothing beyond SDR white and says so.
   virtual std::optional<HdrInfo> hdr() const { return HdrInfo{}; }
 
+  // A host with a window gives the device its surface (null: it shows its frames some other way), and is told
+  // when the device exists, before the first frame; the device outlives the host.
+  virtual const SurfaceProvider * surface() const { return nullptr; }
+  virtual bool attach(Device &, std::string *) { return true; }
+
   // The loop the application runs on, and what wakes it.
   virtual EventLoop & eventLoop() = 0;
   virtual int inputFd() const = 0;

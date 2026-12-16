@@ -5,8 +5,9 @@ namespace cellui::vulkan {
 std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error) {
   std::unique_ptr<Backend> backend(new Backend);
   backend->host_ = std::move(host);
-  backend->device_ = Device::create(allow_cpu, error);
+  backend->device_ = Device::create(allow_cpu, error, backend->host_->surface());
   if (!backend->device_) return nullptr;
+  if (!backend->host_->attach(*backend->device_, error)) return nullptr;
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
   Backend * self = backend.get();

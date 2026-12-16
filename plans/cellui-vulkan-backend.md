@@ -334,6 +334,34 @@ Still to do: the usage line in synth's `printUsage()` when synth bumps the pin.
 - Check on real hardware (Mesa on Wayland and X11, NVIDIA): resize without
   tearing, frames in flight, idle UI presents nothing.
 
+Done so far (first slice, Linux): `SdlHost` (`src/vulkan/SdlHost.{h,cpp}`) over SDL3,
+fetched at a pinned commit and built static with only the window parts
+(`CELLUI_ENABLE_SDL`, on by default where Vulkan is; off on Windows and macOS until
+their phases). The window gives the device its surface (`Host::surface()`,
+`Device::create(..., SurfaceProvider)`: the instance extensions SDL names, a queue
+that draws and presents, `VK_KHR_swapchain`), `attach()` is told when the device
+exists. `show()` maps the scene to 8-bit sRGB and blits it into a UNORM swap chain
+image (FIFO), rebuilt on resize and when the surface is out of date; a minimised
+window shows nothing. SDL's events become `BackendEvent`s as the GTK window's do:
+keys with press, repeat and release (Caps Lock and the Shift symbol carried as
+there), paste, the pointer in cells with the fraction, buttons 1 to 3, the wheel as
+buttons 4 to 7, resize, focus, close, display scale and theme changes. The loop waits on the display
+server's connection (X11 and Wayland, found through the window's properties), plus
+a wakeup the host raises after a present, since events can be read behind the
+descriptor's back. SDL's signal handlers are off so a signal does what the program
+says. `--ui vulkan` opens it (`vulkan::openBackend()`); `cellui_gallery --vulkan`
+shows the gallery page in it through the real loop. Window tests run under xvfb on
+the CPU device (`CELLUI_VULKAN_ALLOW_CPU` lets `openBackend()` use one for tests).
+Not done in this slice: text input (dead keys, IME: `SDL_StartTextInput()` is on, but
+`TEXT_INPUT` is not read, so a dead key makes nothing yet), pointer shapes, setting
+the clipboard, fullscreen, native selection, file dialogs and message boxes,
+drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
+link status from the frame rate, frames in flight (`show()` waits for the copy, then
+presents), and a way to find the connection where the display is neither X11 nor
+Wayland. Unverified: under xvfb with lavapipe the window's pixels come out
+as 3-byte rows (a clear alone shows it, so it is the software presentation path and
+not the copy); real hardware has to confirm.
+
 ### 7. Windows host
 
 The same SDL3 host with a Win32 message loop (`inputHandles()`), DirectWrite

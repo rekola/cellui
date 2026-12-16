@@ -2,23 +2,39 @@
 
 #include <cellui/vulkan/Context.h>
 
+#include "Backend.h"
+
+#include <cstdlib>
+#ifdef CELLUI_HAS_SDL
+#include "SdlHost.h"
+#endif
+
 namespace cellui::vulkan {
 
 bool knownBadDriver(const DeviceInfo &) { return false; }
 
-std::unique_ptr<cellui::Backend> openBackend(const std::string &, std::string * error) {
+std::unique_ptr<cellui::Backend> openBackend(const std::string & title, std::string * error) {
   const Capabilities caps = query();
   if (!caps.loader) {
     if (error) *error = "no Vulkan loader or instance (" + caps.error + ")";
     return nullptr;
   }
-  if (!caps.best(false)) {
+  // A software rasteriser is too slow to be what a person gets; CELLUI_VULKAN_ALLOW_CPU lets a test run on one.
+  const char * cpu = std::getenv("CELLUI_VULKAN_ALLOW_CPU");
+  const bool allow_cpu = cpu && *cpu && *cpu != '0';
+  if (!caps.best(allow_cpu)) {
     if (error) *error = "no hardware Vulkan device that can run the renderer";
     return nullptr;
   }
-  // The device is there; what shows its frames is not written yet.
-  if (error) *error = "this build has no window host for the Vulkan backend yet";
+#ifdef CELLUI_HAS_SDL
+  std::unique_ptr<SdlHost> host = SdlHost::create(title, error);
+  if (!host) return nullptr;
+  return Backend::create(std::move(host), allow_cpu, error);
+#else
+  (void)title;
+  if (error) *error = "this build has no window host for the Vulkan backend";
   return nullptr;
+#endif
 }
 
 }  // namespace cellui::vulkan
