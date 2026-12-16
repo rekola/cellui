@@ -272,7 +272,23 @@ for the frame; `requestFrame()`/`setFrameHandler()` with a timer-driven clock;
 `linkStatus()` from a `FrameRateMeter` as the GTK window does.
 `wantsFrameInfo()` true.
 
-The gallery (`Gallery.h`) gets a `vulkan` mode that renders its pages through
+Done, in `src/vulkan/` (private to the library until phase 5 makes it choosable):
+`Host.h` is what a host gives (metrics: rows, columns, cell size, scale, default
+colours; the event loop, its descriptors and `poll()`; `show(renderer, scene)`),
+`OffscreenHost` is the one with no window (input pushed by the caller, the scene
+mapped to 8-bit sRGB and kept for reading), and `Backend` is `cellui::Backend` over a
+device, the renderer and a host: `present()` draws into the FP16 scene and hands it to
+the host, `requestFrame()` is a `FrameGate` run from the loop's frame hook,
+`display()` says pictures, float pictures, smooth scroll, cell borders, proportional
+text and frosted popups, `textWidth()` is the renderer's. The link is always FULL
+(no `FrameRateMeter` until there is a window to measure). The tests run the gallery
+page through it, as the window shows it (pictures, text runs, borders): finite floats,
+real colour in it, the same bytes each time, and `CELLUI_VULKAN_DUMP` writes it as a
+picture. There is no golden float comparison: text depends on the machine's fonts, so
+a golden would fail on every other machine; the renderer's own tests carry the exact
+values instead.
+
+The gallery (`Gallery.h`) was to get a `vulkan` mode that renders its pages through
 this backend on a CPU device and compares floats with a tolerance. This is the
 main regression net for everything that follows; it runs in CI.
 

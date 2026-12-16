@@ -1,0 +1,70 @@
+#pragma once
+
+// cellui::Backend over the Vulkan renderer and a Host: a frame presented is drawn into an FP16 scene and handed to
+// the host to show. The events, the loop and the frame clock are the host's and the gate's.
+
+#include "Host.h"
+
+#include <cellui/Backend.h>
+#include <cellui/FrameGate.h>
+
+namespace cellui::vulkan {
+
+class Backend : public cellui::Backend {
+ public:
+  // Null, with why in `error`, when there is no usable Vulkan device (`allow_cpu`: a software one counts).
+  static std::unique_ptr<Backend> create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error);
+  ~Backend() override;
+
+  const DisplayInfo & display() const override { return display_; }
+  int rows() const override { return host_->metrics().rows; }
+  int cols() const override { return host_->metrics().cols; }
+  EventLoop & eventLoop() override { return host_->eventLoop(); }
+  int inputFd() const override { return host_->inputFd(); }
+  int wakeFd() const override { return host_->wakeFd(); }
+  std::vector<void *> inputHandles() const override { return host_->inputHandles(); }
+  std::optional<TimePoint> nextDeadline() const override { return gate_.deadline(); }
+  std::vector<BackendEvent> poll() override;
+  void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
+               const FrameInfo * info = nullptr) override;
+  bool wantsFrameInfo() const override { return true; }
+  void redraw() override { redraws_++; }
+  void requestFrame() override { gate_.request(); }
+  void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
+  LinkStatus linkStatus() const override { return link_.status(); }
+  void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
+  void setLinkPin(std::optional<LinkClass> pin) override { link_.pin(pin); }
+  double textWidth(const std::string & text, const TextFace & face) const override;
+
+  // The pieces, for the host's owner and for tests.
+  Host & host() { return *host_; }
+  Device & device() { return *device_; }
+  Renderer & renderer() { return *renderer_; }
+  // The last scene drawn (FP16 linear Rec.2020), null before the first frame.
+  Image & scene() { return scene_; }
+  // How the frame is drawn: the cell size and colours come from the host, the rest can be changed.
+  FrameParams & params() { return params_; }
+  size_t frameCount() const { return frames_; }
+  size_t redrawCount() const { return redraws_; }
+  // Why the last frame was not drawn, empty if it was.
+  const std::string & lastError() const { return error_; }
+
+ private:
+  Backend() = default;
+  void refresh();
+
+  // Declared in the order they are made: they go the other way round, the host's images before the device.
+  std::unique_ptr<Device> device_;
+  std::unique_ptr<Renderer> renderer_;
+  std::unique_ptr<Host> host_;
+  FrameGate gate_;
+  LinkMonitor link_;
+  Connection frames_hook_;
+  DisplayInfo display_;
+  FrameParams params_;
+  Image scene_;
+  size_t frames_ = 0, redraws_ = 0;
+  std::string error_;
+};
+
+}  // namespace cellui::vulkan
