@@ -159,7 +159,7 @@ end of stdin too.
 - **Styled output** (`StyledText.h`, `term/Sgr.h`): a line is a `StyledLine` of `StyledSpan`s, each a text with a `TextRole` (plain,
   strong, quiet, emphasis) and an optional colour of its own. `flowColumns(cells, width, columns, gap, ellipsis)` sets cells in
   columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
-  `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
+  `wrapStyled()` sets a line in rows of a width (at its newlines and where a row is full, each span keeping its look) and `putStyledLine()` writes one in cells on a widget, each span in its colour or its role's. `StatusLine::setMessage(StyledLine)` shows a message with styling in cells (the monospace face, since a display that lays text out itself cannot colour parts of it); one with none is the plain message. `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
   `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
   headless get the plain text, so a program never asks which. `alignColumns(rows, width, gap, ellipsis, right)` sets rows of cells as a
   table (each column as wide as its widest cell, a column may be set against its right edge, the last takes the rest of the line and is cut): `help` is one, the

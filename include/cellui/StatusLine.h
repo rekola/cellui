@@ -2,11 +2,13 @@
 
 #include <cellui/Completion.h>
 #include <cellui/InputEvents.h>
+#include <cellui/StyledText.h>
 #include <cellui/Widget.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -43,10 +45,34 @@ class StatusLine : public Widget {
   void setMessage(std::string s) {
     if (getPlane().readerActive()) {
       pending_message_ = std::move(s);
+      pending_line_.reset();
     } else {
       erase();
       putText(0, 0, getDim().second, s, TextStyle{font_, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
     }
+  }
+
+  // A message with styling: the spans' own colours, or their roles'. It is set in cells, in the monospace face,
+  // since a display that lays text out itself has no way to colour parts of it; a line with no styling is the
+  // plain message above.
+  void setMessage(const StyledLine & line) {
+    bool styled = false;
+    for (const StyledSpan & span : line.spans) styled = styled || span.role != TextRole::PLAIN || span.color;
+    if (!styled) {
+      setMessage(line.plain());
+      return;
+    }
+    if (getPlane().readerActive()) {
+      pending_message_ = line.plain();
+      pending_line_ = line;
+      return;
+    }
+    erase();
+    // One row: a newline is a space.
+    StyledLine one = line;
+    for (StyledSpan & span : one.spans) std::replace(span.text.begin(), span.text.end(), '\n', ' ');
+    const auto & styles = getPlane().getStyles();
+    putStyledLine(*this, 0, 0, one, getDim().second, styles);
   }
 
   // The face a message is set in: the display's proportional one by default (a display that lays text out
@@ -118,6 +144,11 @@ class StatusLine : public Widget {
     auto text = getPlane().closeReader();
     if (pending_message_.empty()) {
       setMessage("");
+    } else if (pending_line_) {
+      auto line = std::move(*pending_line_);
+      pending_line_.reset();
+      pending_message_.clear();
+      setMessage(line);
     } else {
       setMessage(std::move(pending_message_));
       pending_message_.clear();
@@ -212,6 +243,7 @@ class StatusLine : public Widget {
   bool indicator_shown_ = false;
   TextFont font_ = TextFont::PROPORTIONAL;
   std::string pending_message_;
+  std::optional<StyledLine> pending_line_;
   std::function<void(const std::string &)> on_submit_;
   std::function<void()> before_show_prompt_;
   std::function<void()> open_command_palette_;

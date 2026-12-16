@@ -88,3 +88,15 @@ TEST(align_columns_sets_a_right_column_against_its_edge_and_leaves_no_trailing_b
   CHECK(lines[1] == "BB  120.25");
   CHECK(alignColumns({}, 40).empty());
 }
+
+TEST(wrap_styled_breaks_at_newlines_and_at_the_width_and_keeps_each_look) {
+  Color red("#ff0000");
+  StyledLine line;
+  line.add("ab", TextRole::PLAIN).add("cdef\ng", TextRole::PLAIN, red);
+  auto rows = wrapStyled(line, 4);
+  CHECK((plain(rows) == std::vector<std::string>{"abcd", "ef", "g"}));
+  CHECK(rows[0].spans.size() == 2);  // "ab" plain, "cd" red
+  CHECK(rows[0].spans[1].color.has_value());
+  CHECK(rows[1].spans.size() == 1);
+  CHECK(wrapStyled(StyledLine(), 4).size() == 1);  // an empty line is one empty row
+}
