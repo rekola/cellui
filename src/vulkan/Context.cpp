@@ -210,11 +210,11 @@ struct Context::Impl {
   }
 
   bool shader(const uint32_t * code, size_t bytes, VkShaderModule & module, std::string * error) {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = bytes;
-    info.pCode = code;
-    VkResult r = vkCreateShaderModule(device, &info, nullptr, &module);
+    VkShaderModuleCreateInfo module_info{};
+    module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    module_info.codeSize = bytes;
+    module_info.pCode = code;
+    VkResult r = vkCreateShaderModule(device, &module_info, nullptr, &module);
     if (r != VK_SUCCESS) {
       if (error) *error = failure("vkCreateShaderModule", r);
       return false;
