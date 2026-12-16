@@ -99,13 +99,26 @@ Phases 1 to 4 need no window at all.
 
 ### 1. Thin layer, grown to what the renderer needs
 
-Extend `Context` past the single `renderAdditive()` call: images and views,
-buffers, staging uploads, a descriptor setup, pipeline creation from the
-embedded SPIR-V, command recording helpers, frames in flight (fences and
-semaphores), timestamp queries for `StageStats`. Every call that can fail says
-why (as today). Device loss is an error, never a fallback.
+Done, in `src/vulkan/Device.{h,cpp}` (private to the library; `Context` is built
+on it): `Device` (instance, device, allocator, queue, one-time submit, staged
+`upload()`/`download()`), `Buffer` (device, upload and readback memory),
+`Image` (view, tracked layout, `transition()`, dynamic rendering), `Sampler`,
+`SamplerSets` (combined-image-sampler sets), `Pipeline` (from SPIR-V; none,
+additive or premultiplied-over blend; push constants; vertex input),
+`FrameRing` (frames in flight with a fence each and `keepAlive()` for staging
+buffers) and `Timestamps` (GPU time between two points). Synchronisation2 is
+required and barriers are deliberately broad (all stages, all memory): correct
+first, narrowed by measurement. Every call that can fail says why; device loss
+is an error, never a fallback.
 
-Test: upload, draw, read back, compare floats with a tolerance.
+Tested on lavapipe (`VulkanDeviceTests.cpp`: buffers, image upload and
+download, a sampled texture through descriptors and a pipeline, the frame ring,
+timestamps). With the validation layer installed the ctest runs under it,
+synchronisation checks included, and any validation error fails it.
+
+Not in this phase: a swap chain or a dma-buf export (the hosts' part), a
+descriptor allocator that grows (a fixed pool per `SamplerSets`), and
+multi-queue use.
 
 ### 2. Frame description and the passes, offscreen
 

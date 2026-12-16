@@ -266,7 +266,7 @@ if(CELLUI_ENABLE_VULKAN)
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag)
+  foreach(shader solid.vert solid.frag sample.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
     add_custom_command(OUTPUT ${header}
@@ -276,7 +276,7 @@ if(CELLUI_ENABLE_VULKAN)
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
   target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR})
   target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
   # Every Vulkan function comes from volk; VMA asks it for them at run time.
@@ -287,10 +287,18 @@ if(CELLUI_ENABLE_VULKAN)
     # What the machine's Vulkan offers, for a person to run on real hardware.
     add_executable(cellui_vulkan_probe tools/vulkan_probe.cpp)
     target_link_libraries(cellui_vulkan_probe PRIVATE cellui_vulkan)
-    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp)
+    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
+    # The tests use the layer below Context.
+    target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
+    target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
+    target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
     add_test(NAME cellui_vulkan_tests COMMAND cellui_vulkan_tests)
-    set_tests_properties(cellui_vulkan_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no Vulkan")
+    # With the Khronos validation layer installed it checks every call (and the
+    # barriers), and anything it reports fails the test; without it, nothing changes.
+    set_tests_properties(cellui_vulkan_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no Vulkan"
+      FAIL_REGULAR_EXPRESSION "Validation Error"
+      ENVIRONMENT "VK_LOADER_LAYERS_ENABLE=*validation*;VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
   endif()
 endif()
 # The Windows window backend (cellui/win32/): a Win32 window drawn with
