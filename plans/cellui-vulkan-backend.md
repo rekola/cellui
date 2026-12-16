@@ -164,8 +164,15 @@ separable and Gaussian (sigma from the blur rows as the window's is, taps spaced
 sigma/4 apart and read with linear filtering, mirrored at the screen's edge), in
 FP16 linear light through a scratch image, so light above white is spread, not
 clipped; the dim is in the second pass, or one quad when there is no blur.
-Elevation passes work on the frame's own cells; the planes of lower layers, scrolled
-content (`ScrollContent`) and areas a backdrop covers are not handled yet.
+A layer's scrolled plane (`ScrollContent`) is drawn shifted by its fraction of a
+cell and cut to its rectangle (its pictures are not drawn yet). Its band goes over it
+unshifted: a fill (normal: one premultiplied quad; any other mode: laid over a copy
+of what is below, with the blend modes' formulas ported to the shader and run on
+encoded sRGB, so light above white under a blend is clamped) and its border (straight
+pieces as quads, round corners as arcs of the border ring). A blended plane is drawn
+on its own and laid over a copy of what is below the same way, with its alpha; its
+band is not drawn, as in the window. The band's `lift` is not used.
+Elevation passes work on the frame's own cells; the planes of lower layers and areas a backdrop covers are not handled yet.
 Not done yet: areas a backdrop covers, a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
 little brighter than the window's), and drawing an area's own instances only

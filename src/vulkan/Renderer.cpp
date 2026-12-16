@@ -1,5 +1,6 @@
 #include "Renderer.h"
 
+#include "blend.frag.h"
 #include "blur.frag.h"
 #include "blur.vert.h"
 #include "cells.frag.h"
@@ -84,6 +85,32 @@ struct BlurPush {
 };
 static_assert(sizeof(BlurPush) == 48);
 
+// A colour, or the layer drawn on its own, laid over a copy of what is below with `mode`, `alpha` of the way.
+struct BlendPush {
+  float target[2];
+  float mode, alpha, use_layer, unused[3];
+  float colour[4];
+};
+static_assert(sizeof(BlendPush) == 48);
+
+int blendIndex(BlendMode mode) {
+  switch (mode) {
+    case BlendMode::NORMAL: return 0;
+    case BlendMode::MULTIPLY: return 1;
+    case BlendMode::SCREEN: return 2;
+    case BlendMode::OVERLAY: return 3;
+    case BlendMode::DARKEN: return 4;
+    case BlendMode::LIGHTEN: return 5;
+    case BlendMode::DIFFERENCE: return 6;
+    case BlendMode::EXCLUSION: return 7;
+    case BlendMode::HUE: return 8;
+    case BlendMode::SATURATION: return 9;
+    case BlendMode::COLOR: return 10;
+    case BlendMode::LUMINOSITY: return 11;
+  }
+  return 0;
+}
+
 uint16_t floatToHalf(float f) {
   if (!(f == f)) return 0x7e00;
   f = std::clamp(f, -65504.0f, 65504.0f);
@@ -163,6 +190,10 @@ struct Renderer::Impl {
   SamplerSets blur_sets;
   VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
   cellui::vulkan::Image scratch;
+  Pipeline blend;
+  SamplerSets blend_sets;
+  VkDescriptorSet blend_set = VK_NULL_HANDLE;
+  cellui::vulkan::Image snapshot, plane_layer;  // a copy of what is below, and a plane drawn on its own
   SamplerSets picture_sets;
   Sampler linear;
   std::vector<VkDescriptorSet> free_sets;
@@ -403,6 +434,18 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   blur.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
   s.blur = Pipeline::create(device, blur, error);
   if (!s.blur) return nullptr;
+
+  s.blend_sets = SamplerSets::create(device, 2, 1, error);
+  if (!s.blend_sets) return nullptr;
+  s.blend_set = s.blend_sets.allocate(error);
+  if (!s.blend_set) return nullptr;
+  PipelineDesc blend = blur;
+  blend.frag = blend_frag_spv;
+  blend.frag_bytes = sizeof blend_frag_spv;
+  blend.push_bytes = sizeof(BlendPush);
+  blend.set_layout = s.blend_sets.layout();
+  s.blend = Pipeline::create(device, blend, error);
+  if (!s.blend) return nullptr;
   return renderer;
 }
 
@@ -441,18 +484,36 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       return false;
     }
   }
+  // The layers, then the frame, then the scrolled planes of the layers (the shifted cells of a plane).
   std::vector<CellPass> passes(layers.size() + 1);
+  std::vector<CellPass> scrolls(layers.size());
   for (int attempt = 0;; attempt++) {
     bool again = false;
-    for (size_t k = 0; k < passes.size() && !again; k++) {
-      const CellBuffer & cells = k < layers.size() ? layers[k].cells : frame;
-      CellPass & pass = passes[k];
+    for (size_t k = 0; k < passes.size() + scrolls.size() && !again; k++) {
+      const bool scrolled = k >= passes.size();
+      const ScrollContent * content = scrolled ? (layers[k - passes.size()].scroll ? &*layers[k - passes.size()].scroll : nullptr) : nullptr;
+      if (scrolled && !content) continue;
+      const CellBuffer & cells = scrolled ? content->cells : k < layers.size() ? layers[k].cells : frame;
+      CellPass & pass = scrolled ? scrolls[k - passes.size()] : passes[k];
       pass = CellPass{};
       // The first buffer is the ground; each later one is laid over what is below.
       backgrounds(cells, params, k > 0, pass.quads);
-      if (!s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
+      // A plane's pictures are placed in screen cells, which a plane's own cells are not.
+      if (!scrolled && !s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
       bool cleared = false;
       if (!s.glyphQuads(cells, params, pass.glyphs, cleared, error)) return false;
+      if (scrolled) {
+        const float dx = static_cast<float>((content->col - content->shift_cols) * params.cell_w);
+        const float dy = static_cast<float>((content->row - content->shift_rows) * params.cell_h);
+        for (Quad & q : pass.quads) {
+          q.x += dx;
+          q.y += dy;
+        }
+        for (GlyphQuad & q : pass.glyphs) {
+          q.x += dx;
+          q.y += dy;
+        }
+      }
       // An emptied atlas leaves the earlier buffers' glyphs without their slots: all again.
       again = cleared && k > 0;
     }
@@ -472,6 +533,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     std::memcpy(out.data(), data, bytes);
     return out.flush(error);
   };
+  for (CellPass & pass : scrolls) passes.push_back(std::move(pass));
+  const size_t scroll_base = layers.size() + 1;
   for (CellPass & pass : passes) {
     if (!upload(pass.pieces.data(), pass.pieces.size() * sizeof(PictureQuad), pass.piece_buffer)) return false;
     if (!upload(pass.quads.data(), pass.quads.size() * sizeof(Quad), pass.quad_buffer)) return false;
@@ -591,9 +654,6 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     shape(ops[k].rect, ops[k].rect, ops[k].radius, 1.0f, std::max(1.0f, std::round(static_cast<float>(a.border_px * params.display_scale))), a.border_color,
           a.border_alpha);
   }
-  Buffer shadow_buffer, shape_buffer;
-  if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
-  if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
 
   // The backdrops: where each blurs and dims what is below it.
   struct LayerOp {
@@ -637,6 +697,95 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       dim_quads.push_back({x0, y0, x1 - x0, y1 - y0, tint.r() * op.dim, tint.g() * op.dim, tint.b() * op.dim, op.dim});
     }
   }
+  // The scrolled planes: where each is, and its band, if any.
+  struct BandOp {
+    std::array<float, 4> plane{};  // the plane's rectangle in pixels: all that is drawn of it
+    bool blended = false;          // the plane is laid over what is below with a blend
+    bool has_band = false;
+    std::array<float, 4> strip{};
+    int32_t fill_quad = -1;        // a band of the normal mode is one quad
+    BlendPush fill{};              // another mode is a blend over a copy of what is below
+    int32_t border_first = -1, border_count = 0;
+    struct Corner {
+      std::array<float, 4> square;
+      int32_t shape;
+    };
+    std::vector<Corner> corners;
+  };
+  std::vector<BandOp> band_ops(layers.size());
+  bool any_blend = false;
+  for (size_t k = 0; k < layers.size(); k++) {
+    if (!layers[k].scroll) continue;
+    const ScrollContent & c = *layers[k].scroll;
+    BandOp & op = band_ops[k];
+    const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
+    op.plane = {static_cast<float>(c.col) * cw, static_cast<float>(c.row) * ch, static_cast<float>(c.cols) * cw, static_cast<float>(c.rows) * ch};
+    op.blended = c.blended();
+    any_blend |= op.blended;
+    if (op.blended || !c.band) continue;
+    const Band & b = *c.band;
+    const double bx = (c.col + b.col) * params.cell_w, by = (c.row + b.row) * params.cell_h;
+    op.has_band = true;
+    op.strip = {static_cast<float>(bx), static_cast<float>(by), static_cast<float>(b.cols * params.cell_w), static_cast<float>(b.rows * params.cell_h)};
+    if (b.blend == BlendMode::NORMAL) {
+      op.fill_quad = static_cast<int32_t>(dim_quads.size());
+      dim_quads.push_back({op.strip[0], op.strip[1], op.strip[2], op.strip[3], b.color.r() * b.alpha, b.color.g() * b.alpha, b.color.b() * b.alpha, b.alpha});
+    } else {
+      op.fill.target[0] = size[0];
+      op.fill.target[1] = size[1];
+      op.fill.mode = static_cast<float>(blendIndex(b.blend));
+      op.fill.alpha = b.alpha;
+      op.fill.colour[0] = b.color.r();
+      op.fill.colour[1] = b.color.g();
+      op.fill.colour[2] = b.color.b();
+      any_blend = true;
+    }
+    if (b.border_px > 0) {
+      const BandBorderShape border =
+          bandBorder(b, bx, by, (c.col + b.border_skip_col) * params.cell_w, static_cast<double>(params.cell_w), static_cast<double>(params.cell_h));
+      op.border_first = static_cast<int32_t>(dim_quads.size());
+      const float a = b.border_alpha;
+      for (const BandBorderRect & r : border.rects) {
+        dim_quads.push_back({static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.w), static_cast<float>(r.h), b.border_color.r() * a,
+                             b.border_color.g() * a, b.border_color.b() * a, a});
+        op.border_count++;
+      }
+      // A round corner is the arc of a ring along the band's outline, cut to the square it fills.
+      for (const BandBorderCorner & corner : border.corners) {
+        ShapeQuad q{};
+        const std::array<float, 4> square{static_cast<float>(corner.x), static_cast<float>(corner.y), static_cast<float>(corner.size),
+                                          static_cast<float>(corner.size)};
+        std::memcpy(q.region, square.data(), sizeof q.region);
+        std::memcpy(q.outline, op.strip.data(), sizeof q.outline);
+        q.params[0] = static_cast<float>(corner.size);
+        q.params[1] = 1.0f;
+        q.params[2] = static_cast<float>(border.thickness);
+        q.colour[0] = b.border_color.r();
+        q.colour[1] = b.border_color.g();
+        q.colour[2] = b.border_color.b();
+        q.colour[3] = a;
+        op.corners.push_back({square, static_cast<int32_t>(shape_quads.size())});
+        shape_quads.push_back(q);
+      }
+    }
+  }
+  Buffer shadow_buffer, shape_buffer;
+  if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
+  if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
+  if (any_blend) {
+    for (Image * image : {&s.snapshot, &s.plane_layer}) {
+      if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+      *image = Image::create(*s.device, desc, error);
+      if (!*image) return false;
+    }
+    s.blend_sets.write(s.blend_set, 0, s.snapshot, s.sampler);
+    s.blend_sets.write(s.blend_set, 1, s.plane_layer, s.sampler);
+  }
   Buffer dim_buffer;
   if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
   if (any_blur) {
@@ -655,6 +804,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
 
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
+        // What a blend reads must be in its layout whether or not the shader gets to it.
+        if (any_blend) s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         target.beginRendering(commands, true);
         auto bindQuads = [&](const Pipeline & pipeline, const Buffer & buffer, const void * push_data, uint32_t push_bytes) {
           pipeline.bind(commands);
@@ -683,16 +834,47 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           }
         };
         // The frame's own cells, which the elevation passes draw again.
-        auto drawCells = [&] { drawPass(passes.back()); };
+        auto drawCells = [&] { drawPass(passes[layers.size()]); };
         const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
-        auto scissorTo = [&](const std::array<float, 4> & r) {
+        auto scissorTo = [&](const std::array<float, 4> & r, VkRect2D * out = nullptr) {
           const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
           const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
           const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
           if (x1 <= x0 || y1 <= y0) return false;
           const VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
           vkCmdSetScissor(commands, 0, 1, &scissor);
+          if (out) *out = scissor;
           return true;
+        };
+        // `push` laid over a copy of what the target holds inside `r`, with its mode; ends with the target
+        // being drawn into, the scissor over `r`. Rendering must be closed.
+        auto blendOver = [&](const std::array<float, 4> & r, const BlendPush & push_data) {
+          VkRect2D area;
+          if (!scissorTo(r, &area)) {
+            target.beginRendering(commands, false);
+            return;
+          }
+          target.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          s.snapshot.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          VkImageCopy copy{};
+          copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          copy.dstSubresource = copy.srcSubresource;
+          copy.srcOffset = {area.offset.x, area.offset.y, 0};
+          copy.dstOffset = copy.srcOffset;
+          copy.extent = {area.extent.width, area.extent.height, 1};
+          vkCmdCopyImage(commands, target.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.snapshot.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+          s.snapshot.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          target.beginRendering(commands, false);
+          vkCmdSetScissor(commands, 0, 1, &area);
+          s.blend.bind(commands);
+          s.blend.bindSet(commands, s.blend_set);
+          s.blend.push(commands, &push_data, sizeof push_data);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+        };
+        auto intersect = [](const std::array<float, 4> & a, const std::array<float, 4> & b) {
+          const float x0 = std::max(a[0], b[0]), y0 = std::max(a[1], b[1]);
+          const float x1 = std::min(a[0] + a[2], b[0] + b[2]), y1 = std::min(a[1] + a[3], b[1] + b[3]);
+          return std::array<float, 4>{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
         };
         auto drawShadow = [&](int32_t first) {
           bindQuads(s.shadows, shadow_buffer, size, sizeof size);
@@ -743,6 +925,51 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         };
         for (size_t k = 0; k < layers.size(); k++) {
           drawPass(passes[k]);
+          if (layers[k].scroll) {
+            const BandOp & op = band_ops[k];
+            if (op.blended) {
+              // The plane drawn on its own, then laid over what is below with its blend.
+              Image::endRendering(commands);
+              s.plane_layer.beginRendering(commands, true);
+              scissorTo(op.plane);
+              drawPass(passes[scroll_base + k]);
+              Image::endRendering(commands);
+              s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+              BlendPush blend{};
+              blend.target[0] = size[0];
+              blend.target[1] = size[1];
+              blend.mode = static_cast<float>(blendIndex(layers[k].scroll->blend));
+              blend.alpha = layers[k].scroll->blend_alpha;
+              blend.use_layer = 1.0f;
+              blendOver(op.plane, blend);
+              vkCmdSetScissor(commands, 0, 1, &whole);
+            } else {
+              if (scissorTo(op.plane)) {
+                drawPass(passes[scroll_base + k]);
+                if (op.has_band) {
+                  if (op.fill_quad >= 0) {
+                    if (scissorTo(intersect(op.plane, op.strip))) {
+                      bindQuads(s.cells, dim_buffer, size, sizeof size);
+                      vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.fill_quad));
+                    }
+                  } else {
+                    Image::endRendering(commands);
+                    blendOver(intersect(op.plane, op.strip), op.fill);
+                  }
+                  scissorTo(op.plane);
+                  if (op.border_count > 0) {
+                    bindQuads(s.cells, dim_buffer, size, sizeof size);
+                    vkCmdDraw(commands, 4, static_cast<uint32_t>(op.border_count), 0, static_cast<uint32_t>(op.border_first));
+                  }
+                  for (const BandOp::Corner & corner : op.corners) {
+                    if (!scissorTo(intersect(op.plane, corner.square))) continue;
+                    drawShapes(corner.shape, 1);
+                  }
+                }
+              }
+              vkCmdSetScissor(commands, 0, 1, &whole);
+            }
+          }
           if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
         }
         drawCells();

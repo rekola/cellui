@@ -864,3 +864,176 @@ TEST(vulkan_render_a_blur_keeps_light_above_white_and_the_frame_over_it_stays_sh
   CHECK(beside > 0.0f);                   // it reached the next cell
   CHECK(is(p.at(3, 3), Color::linear(1, 0, 0)));
 }
+
+namespace {
+
+// A layer of `rows` x `cols` cells all of `bg`, with a plane scrolled over (row, col, rows, cols).
+cellui::BackdropLayer scrolledLayer(int rows, int cols, const Color & bg, int row, int col, int prows, int pcols, cellui::ScrollContent content) {
+  CellBuffer cells(rows, cols);
+  for (int r = 0; r < rows; r++) {
+    for (int c = 0; c < cols; c++) cells.put(r, c, {.text = " ", .bg = bg});
+  }
+  content.row = row;
+  content.col = col;
+  content.rows = prows;
+  content.cols = pcols;
+  return cellui::BackdropLayer{std::move(cells), cellui::Backdrop{}, 0, 0, rows, cols, std::move(content)};
+}
+
+}  // namespace
+
+TEST(vulkan_render_a_scrolled_plane_is_shifted_by_a_part_of_a_cell_and_cut_to_its_rectangle) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(5, 5);
+  const Color a(255, 0, 0), b(0, 255, 0);
+  for (int c = 0; c < 5; c++) {
+    content.cells.put(0, c, {.text = " ", .bg = a});
+    content.cells.put(1, c, {.text = " ", .bg = b});
+    content.cells.put(2, c, {.text = " ", .bg = a});
+  }
+  content.shift_rows = 0.5;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(5, 5, Color(0, 0, 0), 1, 1, 2, 3, content));
+  CellBuffer frame(5, 5);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(10, 8), a));                               // the plane's first rows show the first row's lower half
+  CHECK(is(p.at(10, 11), a));
+  CHECK(is(p.at(10, 12), b));                              // then the next row
+  CHECK(is(p.at(10, 19), b));
+  CHECK(is(p.at(10, 6), Color(0, 0, 0)));                  // left of the plane
+  CHECK(is(p.at(10, 24 + 8), Color(0, 0, 0)));             // right of it
+  CHECK(is(p.at(10, 3), Color(0, 0, 0)));                  // above it: the shifted part is cut
+}
+
+TEST(vulkan_render_a_band_is_laid_over_the_plane_not_shifted_with_it) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(5, 5);
+  content.shift_rows = 0.5;
+  cellui::Band band;
+  band.row = 1;
+  band.rows = 1;
+  band.col = 0;
+  band.cols = 2;
+  band.color = Color::linear(1, 1, 1);
+  band.alpha = 0.5f;
+  content.band = band;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(5, 5, Color::linear(0, 0, 0), 1, 1, 3, 3, content));
+  CellBuffer frame(5, 5);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(18, 20), Color::linear(0.5f, 0.5f, 0.5f)));  // inside the strip
+  CHECK(is(p.at(28, 20), Color::linear(0, 0, 0)));           // right of it
+  CHECK(is(p.at(18, 12), Color::linear(0, 0, 0)));           // above it
+}
+
+TEST(vulkan_render_a_multiply_band_multiplies_the_encoded_colours) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(4, 4);
+  cellui::Band band;
+  band.row = 1;
+  band.rows = 1;
+  band.cols = 2;
+  band.color = Color(128, 128, 128);
+  band.alpha = 1.0f;
+  band.blend = cellui::BlendMode::MULTIPLY;
+  content.band = band;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(4, 4, Color(128, 128, 128), 0, 0, 3, 3, content));
+  CellBuffer frame(4, 4);
+  std::string error;
+  Image target = f.renderer->makeTarget(4, 4, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const cellui::Color expected = cellui::blendColors(cellui::BlendMode::MULTIPLY, Color(128, 128, 128), Color(128, 128, 128), 1.0f);
+  CHECK_NEAR(p.at(4, 12)[0], expected.r(), 0.01f);
+  CHECK_NEAR(p.at(4, 12)[1], expected.g(), 0.01f);
+  CHECK(is(p.at(20, 12), Color(128, 128, 128)));  // outside the strip
+}
+
+TEST(vulkan_render_a_blended_plane_is_laid_over_what_is_below_with_its_mode_and_alpha) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(4, 4);
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 4; c++) content.cells.put(r, c, {.text = " ", .bg = Color(128, 128, 128)});
+  }
+  content.blend = cellui::BlendMode::MULTIPLY;
+  content.blend_alpha = 1.0f;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(4, 4, Color(128, 128, 128), 1, 1, 2, 2, content));
+  CellBuffer frame(4, 4);
+  std::string error;
+  Image target = f.renderer->makeTarget(4, 4, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const cellui::Color expected = cellui::blendColors(cellui::BlendMode::MULTIPLY, Color(128, 128, 128), Color(128, 128, 128), 1.0f);
+  CHECK_NEAR(p.at(12, 12)[0], expected.r(), 0.01f);
+  CHECK(is(p.at(4, 4), Color(128, 128, 128)));    // outside the plane
+  CHECK(is(p.at(28, 28), Color(128, 128, 128)));
+}
+
+TEST(vulkan_render_a_band_border_is_drawn_inside_its_strip) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(5, 5);
+  cellui::Band band;
+  band.row = 1;
+  band.rows = 2;
+  band.col = 1;
+  band.cols = 3;
+  band.color = Color::linear(0, 0, 0);
+  band.alpha = 0.0f;
+  band.border_px = 2.0;
+  band.border_color = Color::linear(1, 1, 0);
+  content.band = band;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(5, 5, Color::linear(0, 0, 0), 0, 0, 5, 5, content));
+  CellBuffer frame(5, 5);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(16, 8), Color::linear(1, 1, 0)));   // the strip's top row of pixels
+  CHECK(is(p.at(16, 9), Color::linear(1, 1, 0)));
+  CHECK(is(p.at(16, 10), Color::linear(0, 0, 0)));  // inside
+  CHECK(is(p.at(16, 7), Color::linear(0, 0, 0)));   // outside
+}
