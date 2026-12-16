@@ -18,9 +18,12 @@ These come from a review of the notes and override them where they differ.
 - A pixel layer is a separate handle attached to a plane's rectangle, not a new
   kind of `Plane`. `Plane`'s API and all widgets stay unchanged.
 - One writer thread per slot.
-- Cells stay UI-thread-only, permanently as far as this work is concerned.
-  Displays without pictures, and the headless mode, keep today's path: results
-  through `ThreadInbox` and cell charts drawn on the UI thread.
+- A plane's own cells stay UI-thread-only, permanently as far as this work is
+  concerned; a writer may publish a complete grid of cells through a slot (under
+  investigation, not built: "Text scopes from the writer thread" below).
+  Until it is built, displays without pictures keep today's path: results through
+  `ThreadInbox` and cell charts drawn on the UI thread. The headless mode stays
+  on that path for good: it needs the values and draws nothing.
 - Each publish is a complete new image for now. Retained content, tiles, triple
   buffering and damage rectangles are postponed; the meter is small and redrawn
   in full. The writer-facing calls are shaped so that a later change of handover
@@ -493,3 +496,43 @@ Steps 1 and 2 change no behaviour and can be tested with what exists.
   displays with no pictures (the terminal without a graphics protocol)? Those
   displays have the cell versions in `term/CellCharts.h`, which are text. That
   case may force the cell question after all.
+
+## Text scopes from the writer thread (investigation, not built)
+
+The cell versions of the meter and the scopes (`term/CellCharts.h`) draw through
+the `Plane` API, on the UI thread. Wanted: the writer draws them into a private
+grid and publishes the whole grid as an immutable value through a slot; the
+compositor loads it once a frame and composes it into the plane's rectangle,
+with the writer snapshot, pausing and consumption unchanged.
+
+What the cell charts use of a plane: `setFgColor()`, `setBgColor()`, `putstr()`
+and `getStyles()` (the sparkline, the trace, the waveform row), and for the
+heatmap a `HeatmapChart` widget (a child plane, `getDim()`, the same four calls).
+Nothing else: no images, text runs, bands, lifts or backdrops.
+
+- **(a) A detached `BufferPlane` as the scratch surface**: works today with no
+  change to cellui. Nothing it touches on this path is shared: the pen is a
+  member, `putstr()` writes the plane's own `CellBuffer`, the only static in the
+  plane code is `nextKey()` (non-atomic, used only by slot and image placement),
+  the shared-image registry, stage statistics and the widget registry are per
+  root or never reached. Style resolution is `getStyles()`, a reference bound at
+  construction: a scratch plane built with `*snapshot->style` can only see the
+  snapshot, so it is rebuilt when the generation changes (3 us to 164 us for 180
+  to 2880 cells). The charts' own `Charts` object holds two flags and is const.
+- **(b) A cell surface extracted from `BufferPlane`**: the charts take
+  `Plane &`, so the surface must be a `Plane` (14 pure virtuals, reader and
+  `createChild()` among them) or every chart signature, `LineChart` and
+  `HeatmapChart` change; the extraction itself moves the pen, `putstr()` and the
+  buffer out of a 1061-line `BufferPlane.cpp` and is the scene split in small.
+  It buys a compile-time guarantee that a writer cannot reach tree or compositor
+  state.
+
+Composition: the grid is a layer of its plane, over the plane's own cells in the
+slot's rectangle (as a placed image is), a blank cell of the grid transparent;
+`compose()` reads a slot's cell where it reads `local_`'s, in the scroll path
+over the copy it makes. Not allowed shows the plane's own cells again, so the
+UI-thread cell path is the fallback under it. A grid carries no `image`,
+`text_run`, `lift` or `backdrop` (the slot refuses a grid that has any); a
+proportional text run cannot be in it, since the scratch root says the display
+has none. The slot's geometry needs rows and columns, since a display with no
+pictures has no pixel size and `has_pixels` is false there today.
