@@ -1,10 +1,12 @@
 #include <cellui/vulkan/Context.h>
 
-#include <vulkan/vulkan.h>
+#include <volk.h>
+#include <vk_mem_alloc.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 // SPIR-V compiled from shaders/ at build time (glslang's C header form).
 #include "solid.frag.h"
@@ -52,7 +54,17 @@ struct Candidate {
   DeviceInfo info;
 };
 
+// Loads the Vulkan loader once; false, with why, where the machine has none.
+bool loadLoader(std::string * error) {
+  static std::once_flag once;
+  static VkResult result = VK_ERROR_INITIALIZATION_FAILED;
+  std::call_once(once, [] { result = volkInitialize(); });
+  if (result != VK_SUCCESS && error) *error = "no Vulkan loader";
+  return result == VK_SUCCESS;
+}
+
 bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace, std::string * error) {
+  if (!loadLoader(error)) return false;
   version = VK_API_VERSION_1_0;
   if (auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion")))
     enumerate(&version);
@@ -73,6 +85,7 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
     if (error) *error = failure("vkCreateInstance", r);
     return false;
   }
+  volkLoadInstanceOnly(instance);
   return true;
 }
 
@@ -176,6 +189,7 @@ struct Context::Impl {
   VkInstance instance = VK_NULL_HANDLE;
   VkDevice device = VK_NULL_HANDLE;
   VkPhysicalDevice physical = VK_NULL_HANDLE;
+  VmaAllocator allocator = VK_NULL_HANDLE;
   VkQueue queue = VK_NULL_HANDLE;
   VkCommandPool pool = VK_NULL_HANDLE;
   VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -192,21 +206,10 @@ struct Context::Impl {
       if (vert) vkDestroyShaderModule(device, vert, nullptr);
       if (frag) vkDestroyShaderModule(device, frag, nullptr);
       if (pool) vkDestroyCommandPool(device, pool, nullptr);
+      if (allocator) vmaDestroyAllocator(allocator);
       vkDestroyDevice(device, nullptr);
     }
     if (instance) vkDestroyInstance(instance, nullptr);
-  }
-
-  bool memoryType(uint32_t bits, VkMemoryPropertyFlags want, uint32_t & index) const {
-    VkPhysicalDeviceMemoryProperties memory;
-    vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-    for (uint32_t i = 0; i < memory.memoryTypeCount; i++) {
-      if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & want) == want) {
-        index = i;
-        return true;
-      }
-    }
-    return false;
   }
 
   bool shader(const uint32_t * code, size_t bytes, VkShaderModule & module, std::string * error) {
@@ -343,6 +346,21 @@ std::unique_ptr<Context> Context::create(bool allow_cpu, std::string * error) {
     if (error) *error = failure("vkCreateDevice", r);
     return nullptr;
   }
+  volkLoadDevice(s.device);
+  VmaVulkanFunctions functions{};
+  functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+  functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+  VmaAllocatorCreateInfo allocator_info{};
+  allocator_info.physicalDevice = s.physical;
+  allocator_info.device = s.device;
+  allocator_info.instance = s.instance;
+  allocator_info.vulkanApiVersion = VK_API_VERSION_1_3;
+  allocator_info.pVulkanFunctions = &functions;
+  r = vmaCreateAllocator(&allocator_info, &s.allocator);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vmaCreateAllocator", r);
+    return nullptr;
+  }
   vkGetDeviceQueue(s.device, s.queue_family, 0, &s.queue);
   VkCommandPoolCreateInfo pool_info{};
   pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -370,10 +388,10 @@ bool Context::renderAdditive(int width, int height, const std::vector<std::array
 
   // The target, its view, and a host-visible buffer to read it back into.
   VkImage image = VK_NULL_HANDLE;
-  VkDeviceMemory image_memory = VK_NULL_HANDLE;
+  VmaAllocation image_allocation = VK_NULL_HANDLE;
   VkImageView view = VK_NULL_HANDLE;
   VkBuffer buffer = VK_NULL_HANDLE;
-  VkDeviceMemory buffer_memory = VK_NULL_HANDLE;
+  VmaAllocation buffer_allocation = VK_NULL_HANDLE;
   VkFence fence = VK_NULL_HANDLE;
   VkCommandBuffer commands = VK_NULL_HANDLE;
   bool ok = false;
@@ -389,18 +407,10 @@ bool Context::renderAdditive(int width, int height, const std::vector<std::array
     image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
     image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkResult r = vkCreateImage(s.device, &image_info, nullptr, &image);
-    if (r != VK_SUCCESS) { why = failure("vkCreateImage", r); break; }
-    VkMemoryRequirements need;
-    vkGetImageMemoryRequirements(s.device, image, &need);
-    VkMemoryAllocateInfo alloc{};
-    alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    alloc.allocationSize = need.size;
-    if (!s.memoryType(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, alloc.memoryTypeIndex) &&
-        !s.memoryType(need.memoryTypeBits, 0, alloc.memoryTypeIndex)) { why = "no memory for the target"; break; }
-    r = vkAllocateMemory(s.device, &alloc, nullptr, &image_memory);
-    if (r != VK_SUCCESS) { why = failure("vkAllocateMemory", r); break; }
-    vkBindImageMemory(s.device, image, image_memory, 0);
+    VmaAllocationCreateInfo target_memory{};
+    target_memory.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    VkResult r = vmaCreateImage(s.allocator, &image_info, &target_memory, &image, &image_allocation, nullptr);
+    if (r != VK_SUCCESS) { why = failure("vmaCreateImage", r); break; }
     VkImageViewCreateInfo view_info{};
     view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view_info.image = image;
@@ -414,17 +424,12 @@ bool Context::renderAdditive(int width, int height, const std::vector<std::array
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     buffer_info.size = bytes;
     buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    r = vkCreateBuffer(s.device, &buffer_info, nullptr, &buffer);
-    if (r != VK_SUCCESS) { why = failure("vkCreateBuffer", r); break; }
-    vkGetBufferMemoryRequirements(s.device, buffer, &need);
-    alloc.allocationSize = need.size;
-    if (!s.memoryType(need.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, alloc.memoryTypeIndex)) {
-      why = "no host-visible memory";
-      break;
-    }
-    r = vkAllocateMemory(s.device, &alloc, nullptr, &buffer_memory);
-    if (r != VK_SUCCESS) { why = failure("vkAllocateMemory", r); break; }
-    vkBindBufferMemory(s.device, buffer, buffer_memory, 0);
+    VmaAllocationCreateInfo readback_memory{};
+    readback_memory.usage = VMA_MEMORY_USAGE_AUTO;
+    readback_memory.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo readback_info{};
+    r = vmaCreateBuffer(s.allocator, &buffer_info, &readback_memory, &buffer, &buffer_allocation, &readback_info);
+    if (r != VK_SUCCESS) { why = failure("vmaCreateBuffer", r); break; }
 
     VkCommandBufferAllocateInfo command_info{};
     command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -501,23 +506,19 @@ bool Context::renderAdditive(int width, int height, const std::vector<std::array
     r = vkWaitForFences(s.device, 1, &fence, VK_TRUE, UINT64_MAX);
     if (r != VK_SUCCESS) { why = failure("vkWaitForFences", r); break; }
 
-    void * mapped = nullptr;
-    r = vkMapMemory(s.device, buffer_memory, 0, bytes, 0, &mapped);
-    if (r != VK_SUCCESS) { why = failure("vkMapMemory", r); break; }
-    const auto * halves = static_cast<const uint16_t *>(mapped);
+    r = vmaInvalidateAllocation(s.allocator, buffer_allocation, 0, VK_WHOLE_SIZE);
+    if (r != VK_SUCCESS) { why = failure("vmaInvalidateAllocation", r); break; }
+    const auto * halves = static_cast<const uint16_t *>(readback_info.pMappedData);
     rgba.resize(static_cast<size_t>(pixels) * 4);
     for (size_t i = 0; i < rgba.size(); i++) rgba[i] = halfToFloat(halves[i]);
-    vkUnmapMemory(s.device, buffer_memory);
     ok = true;
   } while (false);
 
   if (fence) vkDestroyFence(s.device, fence, nullptr);
   if (commands) vkFreeCommandBuffers(s.device, s.pool, 1, &commands);
-  if (buffer) vkDestroyBuffer(s.device, buffer, nullptr);
-  if (buffer_memory) vkFreeMemory(s.device, buffer_memory, nullptr);
+  if (buffer) vmaDestroyBuffer(s.allocator, buffer, buffer_allocation);
   if (view) vkDestroyImageView(s.device, view, nullptr);
-  if (image) vkDestroyImage(s.device, image, nullptr);
-  if (image_memory) vkFreeMemory(s.device, image_memory, nullptr);
+  if (image) vmaDestroyImage(s.allocator, image, image_allocation);
   if (!ok) return fail(why);
   return true;
 }

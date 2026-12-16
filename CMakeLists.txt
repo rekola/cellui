@@ -10,13 +10,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
   endif()
-  add_compile_options(-Wall -Wextra
+  # C++ only: volk, a C file, is built without them.
+  string(REPLACE "\n" " " cellui_warning_flags "-Wall -Wextra
     -Werror=return-local-addr -Werror=multichar -Werror=enum-compare -Werror=return-type
     -Werror=conversion-null -Werror=parentheses -Werror=switch -Werror=address -Werror=trigraphs
     -Werror=pointer-arith -Werror=cast-qual -Werror=non-virtual-dtor -Werror=write-strings
     -Werror=sign-conversion -Werror=sign-compare -Werror=sign-promo -Werror=duplicated-cond
     -Werror=duplicated-branches -Werror=logical-op -Werror=redundant-decls -Werror=cast-align
-    -Wformat=2 -Werror=format -Werror=shadow -Werror=missing-declarations)
+    -Wformat=2 -Werror=format -Werror=shadow -Werror=missing-declarations")
+  separate_arguments(cellui_warning_flags)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${cellui_warning_flags}>")
   enable_testing()
   set(CELLUI_STANDALONE ON)
 endif()
@@ -243,6 +246,23 @@ endif()
 if(CELLUI_ENABLE_VULKAN)
   find_package(Vulkan REQUIRED)
   find_program(CELLUI_GLSLANG glslangValidator REQUIRED)
+  # volk loads the Vulkan loader at run time, so a machine with no driver
+  # reports "no device" and nothing links libvulkan; VMA allocates the memory.
+  # Both are fetched at pinned commits, as canvas is, and compiled here
+  # without our warning flags.
+  enable_language(C)
+  include(FetchContent)
+  FetchContent_Declare(volk
+    GIT_REPOSITORY https://github.com/zeux/volk
+    GIT_TAG f2a16e3e19c2349b873343b2dc38a1d4c25af23a  # vulkan-sdk-1.3.275.0
+    SOURCE_SUBDIR cellui_no_add_subdirectory)
+  FetchContent_Declare(vma
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+    GIT_TAG 009ecd192c1289c7529bff248a16cfe896254816  # v3.1.0
+    SOURCE_SUBDIR cellui_no_add_subdirectory)
+  FetchContent_MakeAvailable(volk vma)
+  set_source_files_properties(${volk_SOURCE_DIR}/volk.c PROPERTIES COMPILE_OPTIONS "-w")
+  set_source_files_properties(src/vulkan/VmaImpl.cpp PROPERTIES COMPILE_OPTIONS "-w")
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
@@ -256,9 +276,12 @@ if(CELLUI_ENABLE_VULKAN)
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp ${CELLUI_SHADER_HEADERS})
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
   target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR})
-  target_link_libraries(cellui_vulkan PRIVATE Vulkan::Vulkan)
+  target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
+  # Every Vulkan function comes from volk; VMA asks it for them at run time.
+  target_compile_definitions(cellui_vulkan PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+  target_link_libraries(cellui_vulkan PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(cellui_vulkan PUBLIC CELLUI_HAS_VULKAN)
   if(CELLUI_BUILD_TESTS)
     # What the machine's Vulkan offers, for a person to run on real hardware.

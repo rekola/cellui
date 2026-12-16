@@ -86,11 +86,13 @@ Phases 1 to 4 need no window at all.
 ### 0. Decisions and setup
 
 - Host: SDL3, decided.
-- Dependencies: volk (loader at run time, so nothing links `libvulkan`) and VMA
-  (memory allocator) vendored under `third_party/` with licences; SDL3
-  vendored for phase 6. glslang is already a build-time tool.
-- Test machinery: a way to force the CPU device past the probe (a test-only
-  flag, as the HDR plan says), and CI with `mesa-vulkan-drivers` (lavapipe).
+- Dependencies, done: volk (the loader at run time: nothing links `libvulkan`,
+  and a machine with no driver reports "no loader") and VMA (the allocator),
+  fetched at pinned commits by `CMakeLists.txt` as canvas is, not vendored in
+  the tree, and built without our warning flags (`volk.c`, `src/vulkan/VmaImpl.cpp`).
+  The warning flags are now C++ only. SDL3 follows in phase 6.
+- Test machinery, done: `Context::create(allow_cpu)` is the way past the probe's
+  hardware rule, and CI installs glslang and lavapipe (`mesa-vulkan-drivers`).
 - Fix the floor of required features once the passes exist (the probe's
   `usable` today is Vulkan 1.3, dynamic rendering, a graphics queue, blendable
   FP16 targets and read-back).
