@@ -6,6 +6,7 @@
 // a time; what a pass does not know of is not drawn yet.
 
 #include "Device.h"
+#include "GlyphAtlas.h"
 
 #include <cellui/CellBuffer.h>
 #include <cellui/Color.h>
@@ -17,12 +18,19 @@ struct FrameParams {
   int cell_w = 8, cell_h = 16;
   // What a cell with no colour of its own is drawn in.
   Color default_fg = Color(255, 255, 255), default_bg = Color(0, 0, 0);
+  // The font of the cells' text ("monospace": the system's own).
+  std::string family = "monospace";
+};
+
+struct RendererOptions {
+  AtlasSize atlas;
 };
 
 class Renderer {
  public:
   ~Renderer();
-  static std::unique_ptr<Renderer> create(const Device & device, std::string * error);
+  static std::unique_ptr<Renderer> create(const Device & device, const RendererOptions & options, std::string * error);
+  static std::unique_ptr<Renderer> create(const Device & device, std::string * error) { return create(device, RendererOptions{}, error); }
 
   // The target a frame of `rows` x `cols` cells needs: the right size, FP16,
   // drawable, readable and sampleable.
@@ -30,6 +38,9 @@ class Renderer {
 
   // Draws `frame` into `target` (cleared first) and waits for it.
   bool render(const CellBuffer & frame, const FrameParams & params, Image & target, std::string * error);
+
+  // How many glyphs the atlas holds now (for a test).
+  size_t atlasGlyphs() const;
 
  private:
   Renderer();

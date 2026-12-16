@@ -122,11 +122,19 @@ multi-queue use.
 
 ### 2. Frame description and the passes, offscreen
 
-Progress: pass 1 (cell backgrounds) is built, `src/vulkan/Renderer.{h,cpp}`:
+Progress: passes 1 and 2 (cell backgrounds, then monospace glyphs) are built, `src/vulkan/Renderer.{h,cpp}`:
 `Renderer::render()` draws a `CellBuffer` into an FP16 linear-Rec.2020 target
 through instanced quads (a run of one colour is one quad; a see-through cell
 has none), tested by reading the floats back, light above white included. The
-other passes follow in the order below.
+Glyphs: each distinct (text, weight, slant, underline) is drawn once through
+`canvasRasterizer()` (the window's own fonts, fallback and exact block and
+braille shapes), white on black, and its red channel kept as coverage in an R8
+atlas (`GlyphAtlas`, shelf-packed, grows to a limit, emptied and the frame
+retried once when full); a second instanced pass tints it with the cell's
+colour, so light above white works for text too. Cells in a proportional run
+(`text_run`), zoom, and the glyph's gamma are not done yet (coverage is
+blended in linear light, so text may look a little thinner than the window's).
+The other passes follow in the order below.
 
 The renderer consumes exactly what `Backend::present()` already gets: the
 `CellBuffer`, `ImagePlacement`s, and `FrameInfo` (`backdrops`, `elevations`,
@@ -261,6 +269,18 @@ dialogs and AT-SPI. If not, drop it and record the result in the HDR plan.
 
 `Image::gain` for scopes, float canvas images, canvas float colours: steps 10
 and 11 of the HDR plan, unchanged.
+
+## The GTK window as the fallback
+
+Once this backend works, `--ui window` (the GTK window) becomes the fallback
+for machines `auto`'s probe turns `vulkan` away from: old GPUs, no Vulkan 1.3,
+a CPU rasteriser. It then has to be cheap there, so features that cost too much
+on such a machine are taken out of it rather than kept for parity, the text
+glow (bloom of lit glyphs) first among them, and any other that a measurement
+(`CELLUI_WINDOW_STATS`, `FrameStats`) shows to be slow. Which go is decided
+from those measurements on old hardware, not guessed; `vulkan` keeps the
+effects. This is a step after phase 5, and `plans/cellui-hdr.md` says the same
+of `auto`'s order.
 
 ## Risks and open questions
 
