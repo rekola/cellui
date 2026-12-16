@@ -67,7 +67,9 @@ TEST(sdl_window_shows_many_frames_in_flight_and_survives_a_resize) {
   if (!w) return;
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   for (int i = 0; i < 12; i++) {
-    frame.put(0, i % frame.cols(), "x");
+    CellBuffer::Cell cell;
+    cell.text = "x";
+    frame.put(0, i % frame.cols(), cell);
     w.backend->present(frame);
     CHECK(w.backend->lastError().empty());
   }

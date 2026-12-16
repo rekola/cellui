@@ -212,7 +212,7 @@ TEST(backend_asking_for_vulkan_where_it_cannot_start_is_an_error_that_says_why) 
   ApplicationOptions options;
   options.ui = BackendKind::VULKAN;
   std::string error;
-  auto app = Application::open(options, &error);
+  auto app = Application::open(std::move(options), &error);
   // A machine with no hardware device, or one with no window host yet: either way an error, never another backend.
   CHECK(app == nullptr);
   CHECK(error.find("ulkan") != std::string::npos);
