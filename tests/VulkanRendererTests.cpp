@@ -2,8 +2,10 @@
 
 #include "Renderer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using cellui::CellBuffer;
@@ -54,6 +56,22 @@ bool read(Fixture & f, Image & image, Picture & out) {
     uint16_t h;
     std::memcpy(&h, &bytes[i * 2], sizeof h);
     out.rgba[i] = halfToFloat(h);
+  }
+  // CELLUI_VULKAN_DUMP=dir writes each frame read as a PPM there, tone-mapped by
+  // the one thing a person needs to look at it: a clamp and the sRGB curve.
+  if (const char * dir = std::getenv("CELLUI_VULKAN_DUMP")) {
+    static int count = 0;
+    std::string path = std::string(dir) + "/frame" + std::to_string(count++) + ".ppm";
+    if (FILE * file = std::fopen(path.c_str(), "wb")) {
+      std::fprintf(file, "P6\n%u %u\n255\n", out.width, out.height);
+      for (size_t i = 0; i < out.rgba.size(); i += 4)
+        for (size_t c = 0; c < 3; c++) {
+          const float v = std::clamp(out.rgba[i + c], 0.0f, 1.0f);
+          const float e = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;  // Rec.2020 shown as sRGB: only to look at
+          std::fputc(static_cast<int>(e * 255.0f + 0.5f), file);
+        }
+      std::fclose(file);
+    }
   }
   return true;
 }
@@ -630,4 +648,124 @@ TEST(vulkan_render_a_shadow_falls_on_what_is_lower_and_not_on_what_is_as_high) {
   CHECK(is(p.at(24, 16), high_colour));
   CHECK(is(p.at(24, 25), high_colour));
   CHECK(is(p.at(47, 16), high_colour));
+}
+
+TEST(vulkan_render_a_rounded_area_shows_what_was_under_its_corners) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(5, 6);
+  const Color body(200, 50, 50), under(10, 200, 10);
+  cellui::FrameInfo info;
+  cellui::ElevatedArea a = areaOf(frame, 1, 1, 3, 4, 2.0f, body, false);  // no shadow: the colours stay exact
+  a.radius = 8.0;
+  a.corner_bg[0] = under;  // only the top left corner has a colour of its own
+  info.elevations.push_back(a);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 6, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(8, 8), under));                     // the corner pixel: what lay under it
+  CHECK(is(p.at(9, 9), under));
+  CHECK(is(p.at(40, 8), params.default_bg));        // another corner: no colour of its own, the display's
+  CHECK(is(p.at(39, 31), params.default_bg));       // bottom right
+  CHECK(is(p.at(8 + 4, 8 + 4), body));              // inside the arc (5.7 px from the centre of a radius 8)
+  CHECK(is(p.at(8 + 8, 8), body));                  // along the top edge, past the arc
+  CHECK(is(p.at(20, 20), body));                    // the middle
+}
+
+TEST(vulkan_render_a_border_is_inside_the_rim_and_as_wide_as_asked) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(5, 6);
+  const Color body(200, 50, 50), line(250, 230, 20);
+  cellui::FrameInfo info;
+  cellui::ElevatedArea a = areaOf(frame, 1, 1, 3, 4, 0.0f, body, false);
+  a.border_px = 2.0;
+  a.border_color = line;
+  info.elevations.push_back(a);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 6, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(8, 16), line));
+  CHECK(is(p.at(9, 16), line));
+  CHECK(is(p.at(10, 16), body));
+  CHECK(is(p.at(39, 16), line));
+  CHECK(is(p.at(38, 16), line));
+  CHECK(is(p.at(37, 16), body));
+  CHECK(is(p.at(20, 8), line));
+  CHECK(is(p.at(20, 9), line));
+  CHECK(is(p.at(20, 10), body));
+  CHECK(is(p.at(20, 31), line));
+  CHECK(is(p.at(7, 16), params.default_bg));  // outside the rim
+  // A display twice as dense makes it twice as wide.
+  params.display_scale = 2.0;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(11, 16), line));
+  CHECK(is(p.at(12, 16), body));
+}
+
+TEST(vulkan_render_a_raised_area_has_a_light_top_edge_and_a_dark_bottom_one) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(5, 6);
+  const Color body(120, 120, 120);
+  cellui::FrameInfo info;
+  info.elevations.push_back(areaOf(frame, 1, 1, 3, 4, 1.0f, body));
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 6, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const float plain = lightOf(p.at(20, 16));
+  CHECK(is(p.at(20, 16), body));
+  CHECK(lightOf(p.at(20, 8)) > plain * 1.1f);   // the top row is lighter
+  CHECK(is(p.at(20, 9), body));                 // and only the one row
+  CHECK(lightOf(p.at(20, 31)) < plain * 0.95f); // the bottom row is darker
+  CHECK(is(p.at(20, 30), body));
+  CHECK(is(p.at(8, 16), body));                 // none on the sides
+  CHECK(is(p.at(39, 16), body));
+}
+
+TEST(vulkan_render_a_border_of_its_own_replaces_the_edges) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(5, 6);
+  const Color body(120, 120, 120), line(0, 0, 255);
+  cellui::FrameInfo info;
+  cellui::ElevatedArea a = areaOf(frame, 1, 1, 3, 4, 1.0f, body);
+  a.border_px = 1.0;
+  a.border_color = line;
+  info.elevations.push_back(a);
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 6, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(20, 8), line));
+  CHECK(is(p.at(20, 31), line));
+  CHECK(is(p.at(20, 9), body));
 }

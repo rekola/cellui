@@ -8,6 +8,8 @@
 #include "pictures.vert.h"
 #include "shadow.frag.h"
 #include "shadow.vert.h"
+#include "shape.frag.h"
+#include "shape.vert.h"
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +62,15 @@ struct ShadowQuad {
   float params[4];   // sigma in pixels, alpha
 };
 static_assert(sizeof(ShadowQuad) == 64);
+
+// A piece of an area's outline in a colour (shape.frag): an ear, a border, an edge.
+struct ShapeQuad {
+  float region[4];
+  float outline[4];
+  float params[4];  // corner radius, kind (0 ear, 1 border, 2 light top edge, 3 dark bottom edge), width
+  float colour[4];  // linear Rec.2020, alpha
+};
+static_assert(sizeof(ShapeQuad) == 64);
 
 uint16_t floatToHalf(float f) {
   if (!(f == f)) return 0x7e00;
@@ -134,6 +145,7 @@ struct Renderer::Impl {
   };
   Pipeline pictures;
   Pipeline shadows;
+  Pipeline shapes;
   SamplerSets picture_sets;
   Sampler linear;
   std::vector<VkDescriptorSet> free_sets;
@@ -345,6 +357,14 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
                        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
   s.shadows = Pipeline::create(device, shadow, error);
   if (!s.shadows) return nullptr;
+
+  shadow.vert = shape_vert_spv;
+  shadow.vert_bytes = sizeof shape_vert_spv;
+  shadow.frag = shape_frag_spv;
+  shadow.frag_bytes = sizeof shape_frag_spv;
+  shadow.bindings = {{0, sizeof(ShapeQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  s.shapes = Pipeline::create(device, shadow, error);
+  if (!s.shapes) return nullptr;
   return renderer;
 }
 
@@ -402,57 +422,110 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       push.to2020[c][2] = primaries[c].b();
     }
   }
-  // The areas above the base, a level at a time: what is at one height, and the
-  // shadows it casts. A scrim has no body of its own to cast from, and an area of
-  // see-through cells would draw its text twice (a backdrop pass will handle it).
+  // The areas above the base, a level at a time. A scrim has no body of its own
+  // to cast from, and an area of see-through cells would draw its text twice (a
+  // backdrop pass will handle it).
   struct Level {
-    size_t first, last;                  // the areas of this height: [first, last) of `info.elevations`
-    uint32_t shadow_first, shadow_count;  // its shadows in the shadow buffer
+    size_t first, last;  // the areas of this height: [first, last) of `info.elevations`
+  };
+  struct AreaOps {
+    std::array<float, 4> rect{};
+    float radius = 0.0f;
+    int32_t shadow = -1;  // its two shadow instances (ambient, key), or none
+    int32_t ears = -1;    // its four ear instances, or none
+    int32_t edges = -1;   // its light top and dark bottom edge, or none
+    int32_t border = -1;  // its border, or none
   };
   std::vector<Level> levels;
   std::vector<ShadowQuad> shadow_quads;
+  std::vector<ShapeQuad> shape_quads;
   const bool dark = params.default_bg.luminance() < 0.21f;
   const float key_alpha = dark ? 0.65f : 0.18f, ambient_alpha = dark ? 0.4f : 0.12f;
+  const float highlight_alpha = dark ? 0.14f : 0.55f, edge_alpha = dark ? 0.3f : 0.1f;
+  const auto & areas = info.elevations;
+  std::vector<AreaOps> ops(areas.size());
   auto rectOf = [&](const ElevatedArea & a) {
     return std::array<float, 4>{static_cast<float>((a.col - a.shift_col) * params.cell_w), static_cast<float>((a.row - a.shift_row) * params.cell_h),
                                 static_cast<float>(a.cols * params.cell_w), static_cast<float>(a.rows * params.cell_h)};
   };
-  const auto & areas = info.elevations;
+  auto shape = [&](const std::array<float, 4> & region, const std::array<float, 4> & outline, float radius, float kind, float width, const Color & colour,
+                   float alpha) {
+    ShapeQuad q{};
+    std::memcpy(q.region, region.data(), sizeof q.region);
+    std::memcpy(q.outline, outline.data(), sizeof q.outline);
+    q.params[0] = radius;
+    q.params[1] = kind;
+    q.params[2] = width;
+    q.colour[0] = colour.r();
+    q.colour[1] = colour.g();
+    q.colour[2] = colour.b();
+    q.colour[3] = alpha;
+    shape_quads.push_back(q);
+  };
+  // Black laid over sRGB-encoded colours darkens linear light by (1 - alpha)^2.2.
+  auto linearBlack = [](float alpha) { return 1.0f - std::pow(1.0f - alpha, 2.2f); };
   for (size_t i = 0; i < areas.size();) {
     size_t end = i;
     while (end < areas.size() && areas[end].elevation == areas[i].elevation) end++;
-    Level level{i, end, static_cast<uint32_t>(shadow_quads.size()), 0};
+    levels.push_back({i, end});
     const float px = areas[i].elevation * static_cast<float>(params.cell_w);
     const float dx = 0.3f * px, dy = 0.5f * px, blur = px, ambient_blur = std::max(2.0f, 0.25f * px);
     for (size_t k = i; k < end; k++) {
       const ElevatedArea & a = areas[k];
-      if (!a.shadow || a.scrim || px <= 0.0f) continue;
-      const std::array<float, 4> r = rectOf(a);
-      auto add = [&](float offset_x, float offset_y, float sigma, float alpha) {
-        ShadowQuad q{};
-        const float reach = 3.0f * sigma;
-        q.region[0] = r[0] + std::min(0.0f, offset_x) - reach;
-        q.region[1] = r[1] + std::min(0.0f, offset_y) - reach;
-        q.region[2] = r[2] + std::fabs(offset_x) + 2 * reach;
-        q.region[3] = r[3] + std::fabs(offset_y) + 2 * reach;
-        q.caster[0] = r[0] + offset_x;
-        q.caster[1] = r[1] + offset_y;
-        q.caster[2] = r[2];
-        q.caster[3] = r[3];
-        std::memcpy(q.outline, r.data(), sizeof q.outline);
-        q.params[0] = sigma;
-        q.params[1] = alpha;
-        shadow_quads.push_back(q);
-      };
-      add(0, 0, ambient_blur / 2, ambient_alpha);
-      add(dx, dy, blur / 2, key_alpha);
+      AreaOps & op = ops[k];
+      op.rect = rectOf(a);
+      const std::array<float, 4> & r = op.rect;
+      op.radius = std::clamp(static_cast<float>(a.radius * params.display_scale), 0.0f, 0.5f * std::min(r[2], r[3]));
+      if (a.scrim) continue;
+      if (a.shadow && px > 0.0f) {
+        op.shadow = static_cast<int32_t>(shadow_quads.size());
+        auto add = [&](float offset_x, float offset_y, float sigma, float alpha) {
+          ShadowQuad q{};
+          const float reach = 3.0f * sigma;
+          q.region[0] = r[0] + std::min(0.0f, offset_x) - reach;
+          q.region[1] = r[1] + std::min(0.0f, offset_y) - reach;
+          q.region[2] = r[2] + std::fabs(offset_x) + 2 * reach;
+          q.region[3] = r[3] + std::fabs(offset_y) + 2 * reach;
+          q.caster[0] = r[0] + offset_x;
+          q.caster[1] = r[1] + offset_y;
+          q.caster[2] = r[2];
+          q.caster[3] = r[3];
+          std::memcpy(q.outline, r.data(), sizeof q.outline);
+          q.params[0] = sigma;
+          q.params[1] = alpha;
+          q.params[2] = op.radius;
+          shadow_quads.push_back(q);
+        };
+        add(0, 0, ambient_blur / 2, ambient_alpha);
+        add(dx, dy, blur / 2, key_alpha);
+      }
+      if (op.radius > 0.0f) {
+        // The four corners, as squares of the radius: what lies outside the arc shows what was under the area.
+        op.ears = static_cast<int32_t>(shape_quads.size());
+        for (int c = 0; c < 4; c++) {
+          const std::array<float, 4> ear{c % 2 ? r[0] + r[2] - op.radius : r[0], c / 2 ? r[1] + r[3] - op.radius : r[1], op.radius, op.radius};
+          shape(ear, r, op.radius, 0.0f, 0.0f, a.corner_bg[static_cast<size_t>(c)].value_or(params.default_bg), 1.0f);
+        }
+      }
+      if (a.shadow && a.border_px <= 0) {
+        op.edges = static_cast<int32_t>(shape_quads.size());
+        shape(r, r, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
+        shape(r, r, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
+      }
     }
-    level.shadow_count = static_cast<uint32_t>(shadow_quads.size()) - level.shadow_first;
-    levels.push_back(level);
     i = end;
   }
-  Buffer shadow_buffer;
+  // Borders go over everything composed, last.
+  for (size_t k = 0; k < areas.size(); k++) {
+    const ElevatedArea & a = areas[k];
+    if (a.border_px <= 0 || a.border_alpha <= 0.0f) continue;
+    ops[k].border = static_cast<int32_t>(shape_quads.size());
+    shape(ops[k].rect, ops[k].rect, ops[k].radius, 1.0f, std::max(1.0f, std::round(static_cast<float>(a.border_px * params.display_scale))), a.border_color,
+          a.border_alpha);
+  }
+  Buffer shadow_buffer, shape_buffer;
   if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
+  if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
 
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
@@ -483,28 +556,70 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             vkCmdDraw(commands, 4, static_cast<uint32_t>(glyphs.size()), 0, 0);
           }
         };
-        drawCells();
         const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
+        auto scissorTo = [&](const std::array<float, 4> & r) {
+          const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+          const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+          const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+          if (x1 <= x0 || y1 <= y0) return false;
+          const VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+          vkCmdSetScissor(commands, 0, 1, &scissor);
+          return true;
+        };
+        auto drawShadow = [&](int32_t first) {
+          bindQuads(s.shadows, shadow_buffer, size, sizeof size);
+          vkCmdDraw(commands, 4, 2, 0, static_cast<uint32_t>(first));
+        };
+        auto drawShapes = [&](int32_t first, uint32_t count) {
+          bindQuads(s.shapes, shape_buffer, size, sizeof size);
+          vkCmdDraw(commands, 4, count, 0, static_cast<uint32_t>(first));
+        };
+        drawCells();
         for (const Level & level : levels) {
-          if (level.shadow_count) {
-            bindQuads(s.shadows, shadow_buffer, size, sizeof size);
-            vkCmdDraw(commands, 4, level.shadow_count, 0, level.shadow_first);
+          bool any_shadow = false;
+          for (size_t k = level.first; k < level.last; k++) {
+            if (ops[k].shadow < 0) continue;
+            drawShadow(ops[k].shadow);
+            any_shadow = true;
           }
           // Each area at this height or above again, so a shadow falls only on what is lower.
-          if (level.shadow_count) {
+          if (any_shadow) {
             for (size_t j = level.first; j < areas.size(); j++) {
               if (areas[j].scrim || areas[j].see_through) continue;
-              const std::array<float, 4> r = rectOf(areas[j]);
-              const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
-              const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
-              const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
-              if (x1 <= x0 || y1 <= y0) continue;
-              const VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
-              vkCmdSetScissor(commands, 0, 1, &scissor);
+              if (!scissorTo(ops[j].rect)) continue;
               drawCells();
             }
             vkCmdSetScissor(commands, 0, 1, &whole);
           }
+          for (size_t k = level.first; k < level.last; k++) {
+            const AreaOps & op = ops[k];
+            if (op.ears >= 0) {
+              // What lay under the corners the radius cuts away, and the area's own shadow over it.
+              drawShapes(op.ears, 4);
+              if (op.shadow >= 0) {
+                for (int c = 0; c < 4; c++) {
+                  const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
+                                                 op.radius, op.radius};
+                  if (!scissorTo(ear)) continue;
+                  drawShadow(op.shadow);
+                }
+                vkCmdSetScissor(commands, 0, 1, &whole);
+              }
+            }
+            if (op.edges >= 0) drawShapes(op.edges, 2);
+          }
+        }
+        for (size_t k = 0; k < areas.size(); k++) {
+          if (ops[k].border < 0) continue;
+          drawShapes(ops[k].border, 1);
+          // What a plane painted after this one shows over the border goes back over it.
+          for (const std::array<int, 4> & cover : areas[k].covers) {
+            const std::array<float, 4> r{static_cast<float>(cover[1] * params.cell_w), static_cast<float>(cover[0] * params.cell_h),
+                                         static_cast<float>(cover[3] * params.cell_w), static_cast<float>(cover[2] * params.cell_h)};
+            if (!scissorTo(r)) continue;
+            drawCells();
+          }
+          vkCmdSetScissor(commands, 0, 1, &whole);
         }
         Image::endRendering(commands);
       },

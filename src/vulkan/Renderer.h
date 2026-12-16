@@ -19,6 +19,8 @@ struct FrameParams {
   int cell_w = 8, cell_h = 16;
   // What a cell with no colour of its own is drawn in.
   Color default_fg = Color(255, 255, 255), default_bg = Color(0, 0, 0);
+  // The display's scale (1 for 96 dpi): what a radius or a border in logical pixels comes to.
+  double display_scale = 1.0;
   // The font of the cells' text ("monospace": the system's own).
   std::string family = "monospace";
 };

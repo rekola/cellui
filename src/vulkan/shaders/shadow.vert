@@ -7,7 +7,7 @@
 layout(location = 0) in vec4 region;
 layout(location = 1) in vec4 caster;
 layout(location = 2) in vec4 outline;
-layout(location = 3) in vec4 params;  // x: sigma in pixels, y: alpha
+layout(location = 3) in vec4 params;  // x: sigma in pixels, y: alpha, z: the outline's corner radius
 
 layout(push_constant) uniform Push {
   vec2 target;

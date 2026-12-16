@@ -150,10 +150,19 @@ blurred rectangles outside the area (an error-function box blur in the
 fragment shader), and every area at that height or above is drawn again over
 them under a scissor, so a shadow falls only on what is lower. A shadow is black
 over sRGB-encoded colours in the window, so its alpha is converted to darken
-linear light the same way. Not done yet: rounded corners (and the ears they
-leave), the light top and dark bottom edge, `border_px` borders, areas a
-backdrop covers, a fractional scroll shift in the scissor, and drawing an
-area's own instances only rather than every instance under a scissor.
+linear light the same way. A corner radius is a rounded-box distance in the
+shadow and shape shaders; the corners it cuts away (the "ears") are filled with
+what lay under them (`corner_bg`, else the display's colour) and the area's
+shadow drawn over them again; the light top and dark bottom edge are a one pixel
+border weighted by how much the outline faces up or down, so it thins to
+nothing round a corner; `border_px` borders (times the display scale) go over
+everything composed, with the `covers` of later planes drawn back over them.
+Not done yet: areas a backdrop covers, a fractional scroll shift in the
+scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
+little brighter than the window's), and drawing an area's own instances only
+rather than every instance under a scissor.
+`CELLUI_VULKAN_DUMP=dir ./cellui_vulkan_tests` writes every frame a test reads as
+a PPM, for looking at.
 The other passes follow in the order below.
 
 The renderer consumes exactly what `Backend::present()` already gets: the
