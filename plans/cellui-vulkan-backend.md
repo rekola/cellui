@@ -122,7 +122,7 @@ multi-queue use.
 
 ### 2. Frame description and the passes, offscreen
 
-Progress: passes 1 to 3 (cell backgrounds, monospace glyphs, pictures) are built, `src/vulkan/Renderer.{h,cpp}`:
+Progress: passes 1 to 3 (cell backgrounds, monospace glyphs, pictures) and the shadows of pass 4 are built, `src/vulkan/Renderer.{h,cpp}`:
 `Renderer::render()` draws a `CellBuffer` into an FP16 linear-Rec.2020 target
 through instanced quads (a run of one colour is one quad; a see-through cell
 has none), tested by reading the floats back, light above white included. The
@@ -143,6 +143,17 @@ inside a cell leaves the rest of it. A stretched picture (`cols`/`rows`) is
 sampled linearly over its cells. Textures not used in a frame are dropped and
 their descriptor sets reused. Not done: `encoded` pictures (Sixel only), the
 gain of `Image::gain`-style scope images, and uploading only changed regions.
+Shadows: the composed frame is drawn once, then height by height (lowest
+first, `FrameInfo::elevations`) each area's key shadow (offset 0.3 and 0.5
+cell widths of its height, blurred by all of it) and ambient one are drawn as
+blurred rectangles outside the area (an error-function box blur in the
+fragment shader), and every area at that height or above is drawn again over
+them under a scissor, so a shadow falls only on what is lower. A shadow is black
+over sRGB-encoded colours in the window, so its alpha is converted to darken
+linear light the same way. Not done yet: rounded corners (and the ears they
+leave), the light top and dark bottom edge, `border_px` borders, areas a
+backdrop covers, a fractional scroll shift in the scissor, and drawing an
+area's own instances only rather than every instance under a scissor.
 The other passes follow in the order below.
 
 The renderer consumes exactly what `Backend::present()` already gets: the

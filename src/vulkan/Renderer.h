@@ -10,6 +10,7 @@
 
 #include <cellui/CellBuffer.h>
 #include <cellui/Color.h>
+#include <cellui/PlaneInfo.h>
 
 namespace cellui::vulkan {
 
@@ -42,7 +43,14 @@ class Renderer {
   // cell shows its part of the picture over its background, and a cell no mark
   // reaches (another plane covers it) shows none of it.
   bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, Image & target,
-              std::string * error);
+              std::string * error) {
+    return render(frame, params, images, FrameInfo{}, target, error);
+  }
+  // And what the frame says of the planes above the base (`info.elevations`):
+  // each height's shadows, with the areas at that height and above drawn again
+  // over them, so a shadow falls only on what is lower.
+  bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
+              Image & target, std::string * error);
 
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;

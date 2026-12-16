@@ -6,6 +6,8 @@
 #include "glyphs.vert.h"
 #include "pictures.frag.h"
 #include "pictures.vert.h"
+#include "shadow.frag.h"
+#include "shadow.vert.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +51,15 @@ struct PicturePush {
   float to2020[3][4];
 };
 static_assert(sizeof(PicturePush) == 64);
+
+// The shadow of one area, as the shadow pipeline reads it.
+struct ShadowQuad {
+  float region[4];   // where it is drawn
+  float caster[4];   // the rectangle that casts it, moved by the light's offset
+  float outline[4];  // the area itself: no shadow inside it
+  float params[4];   // sigma in pixels, alpha
+};
+static_assert(sizeof(ShadowQuad) == 64);
 
 uint16_t floatToHalf(float f) {
   if (!(f == f)) return 0x7e00;
@@ -122,6 +133,7 @@ struct Renderer::Impl {
     bool used = false;
   };
   Pipeline pictures;
+  Pipeline shadows;
   SamplerSets picture_sets;
   Sampler linear;
   std::vector<VkDescriptorSet> free_sets;
@@ -317,6 +329,22 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
   s.pictures = Pipeline::create(device, desc, error);
   if (!s.pictures) return nullptr;
+
+  PipelineDesc shadow;
+  shadow.vert = shadow_vert_spv;
+  shadow.vert_bytes = sizeof shadow_vert_spv;
+  shadow.frag = shadow_frag_spv;
+  shadow.frag_bytes = sizeof shadow_frag_spv;
+  shadow.color_format = kTargetFormat;
+  shadow.blend = PipelineDesc::Blend::OVER;
+  shadow.push_bytes = sizeof(float) * 2;
+  shadow.push_stages = VK_SHADER_STAGE_VERTEX_BIT;
+  shadow.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  shadow.bindings = {{0, sizeof(ShadowQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  shadow.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+                       {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
+  s.shadows = Pipeline::create(device, shadow, error);
+  if (!s.shadows) return nullptr;
   return renderer;
 }
 
@@ -333,8 +361,8 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
   return Image::create(*impl_->device, desc, error);
 }
 
-bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, Image & target,
-                      std::string * error) {
+bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
+                      Image & target, std::string * error) {
   Impl & s = *impl_;
   if (target.width() != static_cast<uint32_t>(frame.cols() * params.cell_w) || target.height() != static_cast<uint32_t>(frame.rows() * params.cell_h)) {
     if (error) *error = "the target is not the size of the frame";
@@ -374,32 +402,110 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       push.to2020[c][2] = primaries[c].b();
     }
   }
+  // The areas above the base, a level at a time: what is at one height, and the
+  // shadows it casts. A scrim has no body of its own to cast from, and an area of
+  // see-through cells would draw its text twice (a backdrop pass will handle it).
+  struct Level {
+    size_t first, last;                  // the areas of this height: [first, last) of `info.elevations`
+    uint32_t shadow_first, shadow_count;  // its shadows in the shadow buffer
+  };
+  std::vector<Level> levels;
+  std::vector<ShadowQuad> shadow_quads;
+  const bool dark = params.default_bg.luminance() < 0.21f;
+  const float key_alpha = dark ? 0.65f : 0.18f, ambient_alpha = dark ? 0.4f : 0.12f;
+  auto rectOf = [&](const ElevatedArea & a) {
+    return std::array<float, 4>{static_cast<float>((a.col - a.shift_col) * params.cell_w), static_cast<float>((a.row - a.shift_row) * params.cell_h),
+                                static_cast<float>(a.cols * params.cell_w), static_cast<float>(a.rows * params.cell_h)};
+  };
+  const auto & areas = info.elevations;
+  for (size_t i = 0; i < areas.size();) {
+    size_t end = i;
+    while (end < areas.size() && areas[end].elevation == areas[i].elevation) end++;
+    Level level{i, end, static_cast<uint32_t>(shadow_quads.size()), 0};
+    const float px = areas[i].elevation * static_cast<float>(params.cell_w);
+    const float dx = 0.3f * px, dy = 0.5f * px, blur = px, ambient_blur = std::max(2.0f, 0.25f * px);
+    for (size_t k = i; k < end; k++) {
+      const ElevatedArea & a = areas[k];
+      if (!a.shadow || a.scrim || px <= 0.0f) continue;
+      const std::array<float, 4> r = rectOf(a);
+      auto add = [&](float offset_x, float offset_y, float sigma, float alpha) {
+        ShadowQuad q{};
+        const float reach = 3.0f * sigma;
+        q.region[0] = r[0] + std::min(0.0f, offset_x) - reach;
+        q.region[1] = r[1] + std::min(0.0f, offset_y) - reach;
+        q.region[2] = r[2] + std::fabs(offset_x) + 2 * reach;
+        q.region[3] = r[3] + std::fabs(offset_y) + 2 * reach;
+        q.caster[0] = r[0] + offset_x;
+        q.caster[1] = r[1] + offset_y;
+        q.caster[2] = r[2];
+        q.caster[3] = r[3];
+        std::memcpy(q.outline, r.data(), sizeof q.outline);
+        q.params[0] = sigma;
+        q.params[1] = alpha;
+        shadow_quads.push_back(q);
+      };
+      add(0, 0, ambient_blur / 2, ambient_alpha);
+      add(dx, dy, blur / 2, key_alpha);
+    }
+    level.shadow_count = static_cast<uint32_t>(shadow_quads.size()) - level.shadow_first;
+    levels.push_back(level);
+    i = end;
+  }
+  Buffer shadow_buffer;
+  if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
+
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
         target.beginRendering(commands, true);
-        auto draw = [&](const Pipeline & pipeline, const Buffer & buffer, size_t count) {
-          if (count == 0) return;
+        auto bindQuads = [&](const Pipeline & pipeline, const Buffer & buffer, const void * push_data, uint32_t push_bytes) {
           pipeline.bind(commands);
-          pipeline.push(commands, size, sizeof size);
+          pipeline.push(commands, push_data, push_bytes);
           VkBuffer vk = buffer.vk();
           VkDeviceSize offset = 0;
           vkCmdBindVertexBuffers(commands, 0, 1, &vk, &offset);
-          vkCmdDraw(commands, 4, static_cast<uint32_t>(count), 0, 0);
         };
-        draw(s.cells, quad_buffer, quads.size());
-        if (!batches.empty()) {
-          s.pictures.bind(commands);
-          s.pictures.push(commands, &push, sizeof push);
-          VkBuffer vk = piece_buffer.vk();
-          VkDeviceSize offset = 0;
-          vkCmdBindVertexBuffers(commands, 0, 1, &vk, &offset);
-          for (const Impl::Batch & batch : batches) {
-            s.pictures.bindSet(commands, batch.texture->set);
-            vkCmdDraw(commands, 4, batch.count, 0, batch.first);
+        // Every cell of the frame, under whatever scissor is set.
+        auto drawCells = [&] {
+          if (!quads.empty()) {
+            bindQuads(s.cells, quad_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(quads.size()), 0, 0);
+          }
+          if (!batches.empty()) {
+            bindQuads(s.pictures, piece_buffer, &push, sizeof push);
+            for (const Impl::Batch & batch : batches) {
+              s.pictures.bindSet(commands, batch.texture->set);
+              vkCmdDraw(commands, 4, batch.count, 0, batch.first);
+            }
+          }
+          if (!glyphs.empty()) {
+            s.glyphs.bindSet(commands, s.glyph_set);
+            bindQuads(s.glyphs, glyph_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(glyphs.size()), 0, 0);
+          }
+        };
+        drawCells();
+        const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
+        for (const Level & level : levels) {
+          if (level.shadow_count) {
+            bindQuads(s.shadows, shadow_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, level.shadow_count, 0, level.shadow_first);
+          }
+          // Each area at this height or above again, so a shadow falls only on what is lower.
+          if (level.shadow_count) {
+            for (size_t j = level.first; j < areas.size(); j++) {
+              if (areas[j].scrim || areas[j].see_through) continue;
+              const std::array<float, 4> r = rectOf(areas[j]);
+              const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+              const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+              const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+              if (x1 <= x0 || y1 <= y0) continue;
+              const VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+              vkCmdSetScissor(commands, 0, 1, &scissor);
+              drawCells();
+            }
+            vkCmdSetScissor(commands, 0, 1, &whole);
           }
         }
-        if (!glyphs.empty()) s.glyphs.bindSet(commands, s.glyph_set);
-        draw(s.glyphs, glyph_buffer, glyphs.size());
         Image::endRendering(commands);
       },
       error);

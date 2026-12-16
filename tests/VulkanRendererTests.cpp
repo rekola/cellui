@@ -533,3 +533,101 @@ TEST(vulkan_render_pictures_are_kept_while_shown_and_dropped_when_not) {
   CHECK(read(f, target, p));
   CHECK(is(p.at(0, 0), Color(0, 255, 0)));
 }
+
+namespace {
+
+// An area of `rows` x `cols` cells at (row, col), `height` cell widths up, its cells filled with `colour`.
+cellui::ElevatedArea areaOf(CellBuffer & frame, int row, int col, int rows, int cols, float height, const Color & colour, bool shadow = true) {
+  cellui::ElevatedArea a;
+  a.row = row;
+  a.col = col;
+  a.rows = rows;
+  a.cols = cols;
+  a.elevation = height;
+  a.shadow = shadow;
+  for (int r = row; r < row + rows; r++)
+    for (int c = col; c < col + cols; c++) frame.put(r, c, cellWithBg(colour));
+  return a;
+}
+
+float lightOf(const float * px) { return px[0] + px[1] + px[2]; }
+
+}  // namespace
+
+TEST(vulkan_render_a_raised_area_casts_a_shadow_that_falls_down_and_to_the_right) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(6, 8);
+  const Color body(200, 50, 50);
+  cellui::FrameInfo info;
+  info.elevations.push_back(areaOf(frame, 1, 2, 3, 4, 2.0f, body));
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const float white = lightOf(p.at(63, 0));
+  CHECK(lightOf(p.at(0, 0)) > white * 0.999f);     // far from it: untouched
+  CHECK(is(p.at(20, 12), body));                   // the area itself, exactly
+  const float below = lightOf(p.at(32, 33)), above = lightOf(p.at(32, 7)), right = lightOf(p.at(49, 20)), left = lightOf(p.at(14, 20));
+  CHECK(below < white * 0.93f);                    // darkened under it
+  CHECK(right < white * 0.97f);                    // and beside it
+  CHECK(below < above);                            // more below than above
+  CHECK(right < left);                             // more to the right than the left
+  // Fading with distance.
+  CHECK(lightOf(p.at(32, 33)) < lightOf(p.at(32, 41)));
+  CHECK(lightOf(p.at(32, 41)) < lightOf(p.at(32, 47)) + 1e-4f);
+}
+
+TEST(vulkan_render_an_area_that_casts_no_shadow_leaves_what_is_around_it) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(6, 8);
+  cellui::FrameInfo info;
+  info.elevations.push_back(areaOf(frame, 1, 2, 3, 4, 2.0f, Color(200, 50, 50), false));
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(32, 33), params.default_bg));
+  CHECK(is(p.at(49, 20), params.default_bg));
+}
+
+TEST(vulkan_render_a_shadow_falls_on_what_is_lower_and_not_on_what_is_as_high) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  CellBuffer frame(6, 8);
+  const Color low_colour(230, 230, 60), high_colour(40, 200, 120);
+  cellui::FrameInfo info;
+  info.elevations.push_back(areaOf(frame, 1, 0, 3, 3, 1.0f, low_colour));   // lowest first
+  info.elevations.push_back(areaOf(frame, 1, 3, 3, 3, 3.0f, high_colour));  // next to it, higher
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  // The high area's shadow darkens the low one beside it, more near the join than away from it.
+  const float near_join = lightOf(p.at(23, 16)), far_from_it = lightOf(p.at(2, 16)), unshaded = low_colour.r() + low_colour.g() + low_colour.b();
+  CHECK(near_join < unshaded * 0.97f);
+  CHECK(near_join < far_from_it);
+  // The low area's shadow does not fall on the high one: its first column is exactly its own.
+  CHECK(is(p.at(24, 16), high_colour));
+  CHECK(is(p.at(24, 25), high_colour));
+  CHECK(is(p.at(47, 16), high_colour));
+}
