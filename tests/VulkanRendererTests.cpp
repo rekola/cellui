@@ -769,3 +769,98 @@ TEST(vulkan_render_a_border_of_its_own_replaces_the_edges) {
   CHECK(is(p.at(20, 31), line));
   CHECK(is(p.at(20, 9), body));
 }
+
+namespace {
+
+// A layer under a backdrop: `cells` as they are, the backdrop over the rectangle.
+cellui::BackdropLayer layerOf(CellBuffer cells, const cellui::Backdrop & backdrop, int row, int col, int rows, int cols) {
+  cellui::BackdropLayer layer{std::move(cells), backdrop, row, col, rows, cols, std::nullopt};
+  return layer;
+}
+
+}  // namespace
+
+TEST(vulkan_render_a_dim_pulls_what_is_below_toward_the_tint_inside_its_rectangle) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  CellBuffer below(4, 6);
+  for (int r = 0; r < 4; r++) {
+    for (int c = 0; c < 6; c++) below.put(r, c, {.text = " ", .bg = Color::linear(1, 1, 1)});
+  }
+  cellui::Backdrop dim;
+  dim.dim = 0.5f;
+  dim.tint = Color::linear(0, 0, 0);
+  cellui::FrameInfo info;
+  info.backdrops.push_back(layerOf(below, dim, 1, 1, 2, 3));
+  CellBuffer frame(4, 6);
+  frame.put(1, 1, {.text = " ", .bg = Color::linear(0, 0, 1)});  // a plane above the backdrop
+  std::string error;
+  Image target = f.renderer->makeTarget(4, 6, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(20, 20), Color::linear(0.5f, 0.5f, 0.5f)));  // dimmed
+  CHECK(is(p.at(4, 4), Color::linear(1, 1, 1)));              // outside the rectangle
+  CHECK(is(p.at(12, 12), Color::linear(0, 0, 1)));            // the frame is not dimmed
+}
+
+TEST(vulkan_render_a_blur_spreads_an_edge_and_leaves_the_far_side_and_the_screen_edge_alone) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  CellBuffer below(6, 16);
+  for (int r = 0; r < 6; r++) {
+    for (int c = 0; c < 16; c++) below.put(r, c, {.text = " ", .bg = c < 8 ? Color::linear(1, 1, 1) : Color::linear(0, 0, 0)});
+  }
+  cellui::Backdrop blur;
+  blur.blur = 1;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(layerOf(below, blur, 0, 0, 6, 16));
+  CellBuffer frame(6, 16);
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 16, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const float left = p.at(63, 24)[0], right = p.at(64, 24)[0];
+  CHECK(left < 0.9f && left > 0.3f);   // the edge is soft
+  CHECK(right > 0.1f && right < 0.7f);
+  CHECK(left > right);
+  CHECK_NEAR(p.at(63, 24)[0] + p.at(64, 24)[0], 1.0f, 0.02f);  // a blur keeps the light
+  CHECK(is(p.at(8, 24), Color::linear(1, 1, 1)));              // far from the edge, and the screen's own edge, unchanged
+  CHECK(is(p.at(0, 0), Color::linear(1, 1, 1)));
+  CHECK(is(p.at(120, 40), Color::linear(0, 0, 0)));
+}
+
+TEST(vulkan_render_a_blur_keeps_light_above_white_and_the_frame_over_it_stays_sharp) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  CellBuffer below(8, 8);
+  below.put(4, 4, {.text = " ", .bg = Color::linear(4, 4, 4)});
+  cellui::Backdrop blur;
+  blur.blur = 1;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(layerOf(below, blur, 0, 0, 8, 8));
+  CellBuffer frame(8, 8);
+  frame.put(0, 0, {.text = " ", .bg = Color::linear(1, 0, 0)});
+  std::string error;
+  Image target = f.renderer->makeTarget(8, 8, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  const float centre = p.at(35, 35)[0], beside = p.at(35, 28)[0];
+  CHECK(centre > 0.2f && centre < 4.0f);  // spread, not clipped to white
+  CHECK(beside > 0.0f);                   // it reached the next cell
+  CHECK(is(p.at(3, 3), Color::linear(1, 0, 0)));
+}

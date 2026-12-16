@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "blur.frag.h"
+#include "blur.vert.h"
 #include "cells.frag.h"
 #include "cells.vert.h"
 #include "glyphs.frag.h"
@@ -72,6 +74,16 @@ struct ShapeQuad {
 };
 static_assert(sizeof(ShapeQuad) == 64);
 
+// One pass of a blur: along `dir`, taps `step` pixels apart out to three sigma, mirrored at the target's
+// edge, then pulled `dim` of the way to `tint`.
+struct BlurPush {
+  float target[2];
+  float dir[2];
+  float sigma, step, dim, unused;
+  float tint[4];
+};
+static_assert(sizeof(BlurPush) == 48);
+
 uint16_t floatToHalf(float f) {
   if (!(f == f)) return 0x7e00;
   f = std::clamp(f, -65504.0f, 65504.0f);
@@ -98,14 +110,15 @@ bool sameColour(const Color & a, const Color & b) { return a.r() == b.r() && a.g
 
 // The backgrounds: a run of cells of one colour along a row is one quad. A cell
 // that is see-through has none (what lies below it shows), and is never merged
-// into a run.
-void backgrounds(const CellBuffer & frame, const FrameParams & params, std::vector<Quad> & quads) {
+// into a run. With `transparent_blank` a cell nothing was written to has none
+// either: the frame is laid over what lies below it.
+void backgrounds(const CellBuffer & frame, const FrameParams & params, bool transparent_blank, std::vector<Quad> & quads) {
   const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
   for (int row = 0; row < frame.rows(); row++) {
     int col = 0;
     while (col < frame.cols()) {
       const CellBuffer::Cell & first = frame.at(row, col);
-      if (first.see_through) {
+      if (first.see_through || (transparent_blank && CellBuffer::isBlank(first))) {
         col++;
         continue;
       }
@@ -113,7 +126,7 @@ void backgrounds(const CellBuffer & frame, const FrameParams & params, std::vect
       int end = col + 1;
       while (end < frame.cols()) {
         const CellBuffer::Cell & next = frame.at(row, end);
-        if (next.see_through || !sameColour(next.bg.value_or(params.default_bg), colour)) break;
+        if (next.see_through || (transparent_blank && CellBuffer::isBlank(next)) || !sameColour(next.bg.value_or(params.default_bg), colour)) break;
         end++;
       }
       quads.push_back({static_cast<float>(col) * cw, static_cast<float>(row) * ch, static_cast<float>(end - col) * cw, ch, colour.r(), colour.g(),
@@ -146,6 +159,10 @@ struct Renderer::Impl {
   Pipeline pictures;
   Pipeline shadows;
   Pipeline shapes;
+  Pipeline blur;
+  SamplerSets blur_sets;
+  VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
+  cellui::vulkan::Image scratch;
   SamplerSets picture_sets;
   Sampler linear;
   std::vector<VkDescriptorSet> free_sets;
@@ -250,7 +267,8 @@ struct Renderer::Impl {
 
   // The glyph quads of the frame, drawing what the atlas lacks. The atlas is
   // emptied and the frame tried again once if it filled up part way.
-  bool glyphQuads(const CellBuffer & frame, const FrameParams & params, std::vector<GlyphQuad> & quads, std::string * error) {
+  // `cleared` says the atlas was emptied, which leaves the slots of earlier frames' quads stale.
+  bool glyphQuads(const CellBuffer & frame, const FrameParams & params, std::vector<GlyphQuad> & quads, bool & cleared, std::string * error) {
     if (!atlas || atlas->cellWidth() != params.cell_w || atlas->cellHeight() != params.cell_h || atlas_family != params.family) {
       atlas = GlyphAtlas::create(*device, params.cell_w, params.cell_h, params.family, options.atlas, error);
       if (!atlas) return false;
@@ -279,6 +297,7 @@ struct Renderer::Impl {
       if (!full) return true;
       if (attempt == 1) break;
       atlas->clear();
+      cleared = true;
     }
     if (error) *error = "the frame has more distinct glyphs than the atlas can hold";
     return false;
@@ -365,6 +384,25 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   shadow.bindings = {{0, sizeof(ShapeQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
   s.shapes = Pipeline::create(device, shadow, error);
   if (!s.shapes) return nullptr;
+
+  s.blur_sets = SamplerSets::create(device, 1, 2, error);
+  if (!s.blur_sets) return nullptr;
+  s.blur_from_target = s.blur_sets.allocate(error);
+  s.blur_from_scratch = s.blur_sets.allocate(error);
+  if (!s.blur_from_target || !s.blur_from_scratch) return nullptr;
+  PipelineDesc blur;
+  blur.vert = blur_vert_spv;
+  blur.vert_bytes = sizeof blur_vert_spv;
+  blur.frag = blur_frag_spv;
+  blur.frag_bytes = sizeof blur_frag_spv;
+  blur.color_format = kTargetFormat;
+  blur.blend = PipelineDesc::Blend::NONE;
+  blur.push_bytes = sizeof(BlurPush);
+  blur.push_stages = VK_SHADER_STAGE_FRAGMENT_BIT;
+  blur.set_layout = s.blur_sets.layout();
+  blur.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  s.blur = Pipeline::create(device, blur, error);
+  if (!s.blur) return nullptr;
   return renderer;
 }
 
@@ -388,13 +426,42 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     if (error) *error = "the target is not the size of the frame";
     return false;
   }
-  std::vector<Quad> quads;
-  backgrounds(frame, params, quads);
-  std::vector<PictureQuad> pieces;
-  std::vector<Impl::Batch> batches;
-  if (!s.pictureQuads(frame, params, images, pieces, batches, error)) return false;
-  std::vector<GlyphQuad> glyphs;
-  if (!s.glyphQuads(frame, params, glyphs, error)) return false;
+  // What is drawn from one buffer of cells: the layers below the backdrops, bottom first, then the frame.
+  struct CellPass {
+    std::vector<Quad> quads;
+    std::vector<PictureQuad> pieces;
+    std::vector<Impl::Batch> batches;
+    std::vector<GlyphQuad> glyphs;
+    Buffer quad_buffer, piece_buffer, glyph_buffer;
+  };
+  const std::vector<BackdropLayer> & layers = info.backdrops;
+  for (const BackdropLayer & layer : layers) {
+    if (layer.cells.rows() != frame.rows() || layer.cells.cols() != frame.cols()) {
+      if (error) *error = "a backdrop's layer is not the size of the frame";
+      return false;
+    }
+  }
+  std::vector<CellPass> passes(layers.size() + 1);
+  for (int attempt = 0;; attempt++) {
+    bool again = false;
+    for (size_t k = 0; k < passes.size() && !again; k++) {
+      const CellBuffer & cells = k < layers.size() ? layers[k].cells : frame;
+      CellPass & pass = passes[k];
+      pass = CellPass{};
+      // The first buffer is the ground; each later one is laid over what is below.
+      backgrounds(cells, params, k > 0, pass.quads);
+      if (!s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
+      bool cleared = false;
+      if (!s.glyphQuads(cells, params, pass.glyphs, cleared, error)) return false;
+      // An emptied atlas leaves the earlier buffers' glyphs without their slots: all again.
+      again = cleared && k > 0;
+    }
+    if (!again) break;
+    if (attempt == 1) {
+      if (error) *error = "the frame has more distinct glyphs than the atlas can hold";
+      return false;
+    }
+  }
   if (!s.atlas->flush(error)) return false;
   s.sets.write(s.glyph_set, 0, s.atlas->image(), s.sampler);
 
@@ -405,10 +472,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     std::memcpy(out.data(), data, bytes);
     return out.flush(error);
   };
-  Buffer quad_buffer, glyph_buffer, piece_buffer;
-  if (!upload(pieces.data(), pieces.size() * sizeof(PictureQuad), piece_buffer)) return false;
-  if (!upload(quads.data(), quads.size() * sizeof(Quad), quad_buffer)) return false;
-  if (!upload(glyphs.data(), glyphs.size() * sizeof(GlyphQuad), glyph_buffer)) return false;
+  for (CellPass & pass : passes) {
+    if (!upload(pass.pieces.data(), pass.pieces.size() * sizeof(PictureQuad), pass.piece_buffer)) return false;
+    if (!upload(pass.quads.data(), pass.quads.size() * sizeof(Quad), pass.quad_buffer)) return false;
+    if (!upload(pass.glyphs.data(), pass.glyphs.size() * sizeof(GlyphQuad), pass.glyph_buffer)) return false;
+  }
   const float size[2] = {static_cast<float>(target.width()), static_cast<float>(target.height())};
   PicturePush push{};
   push.target[0] = size[0];
@@ -527,6 +595,64 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
   if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
 
+  // The backdrops: where each blurs and dims what is below it.
+  struct LayerOp {
+    bool active = false;
+    std::array<float, 4> region{};    // in pixels
+    std::array<float, 4> reach{};     // the region and what a vertical pass reads above and below it
+    float sigma = 0.0f, step = 1.0f;  // the blur, in pixels
+    float dim = 0.0f;
+    std::array<float, 3> tint{};
+    int32_t dim_quad = -1;            // a dim with no blur is one quad laid over
+  };
+  std::vector<LayerOp> layer_ops(layers.size());
+  std::vector<Quad> dim_quads;
+  bool any_blur = false;
+  for (size_t k = 0; k < layers.size(); k++) {
+    const Backdrop & b = layers[k].backdrop;
+    if (!b.active()) continue;
+    LayerOp & op = layer_ops[k];
+    const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
+    const float x0 = std::clamp(static_cast<float>(layers[k].col) * cw, 0.0f, size[0]);
+    const float y0 = std::clamp(static_cast<float>(layers[k].row) * ch, 0.0f, size[1]);
+    const float x1 = std::clamp(static_cast<float>(layers[k].col + layers[k].cols) * cw, 0.0f, size[0]);
+    const float y1 = std::clamp(static_cast<float>(layers[k].row + layers[k].rows) * ch, 0.0f, size[1]);
+    if (x1 <= x0 || y1 <= y0) continue;
+    op.active = true;
+    op.region = {x0, y0, x1 - x0, y1 - y0};
+    op.dim = std::clamp(b.dim, 0.0f, 1.0f);
+    const Color tint = b.tint.value_or(params.default_bg);
+    op.tint = {tint.r(), tint.g(), tint.b()};
+    if (b.blur > 0) {
+      // A Gaussian whose spread grows with the blur: as two passes of half a row per step would.
+      const float half_row = static_cast<float>(std::min(b.blur, Backdrop::kMaxBlur)) * ch / 2.0f;
+      op.sigma = std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f);
+      op.step = std::max(1.0f, op.sigma / 4.0f);
+      const float reach = std::ceil(3.0f * op.sigma);
+      const float ry0 = std::max(0.0f, y0 - reach), ry1 = std::min(size[1], y1 + reach);
+      op.reach = {x0, ry0, x1 - x0, ry1 - ry0};
+      any_blur = true;
+    } else {
+      op.dim_quad = static_cast<int32_t>(dim_quads.size());
+      dim_quads.push_back({x0, y0, x1 - x0, y1 - y0, tint.r() * op.dim, tint.g() * op.dim, tint.b() * op.dim, op.dim});
+    }
+  }
+  Buffer dim_buffer;
+  if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
+  if (any_blur) {
+    if (!s.scratch || s.scratch.width() != target.width() || s.scratch.height() != target.height()) {
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      s.scratch = Image::create(*s.device, desc, error);
+      if (!s.scratch) return false;
+    }
+    s.blur_sets.write(s.blur_from_target, 0, target, s.linear);
+    s.blur_sets.write(s.blur_from_scratch, 0, s.scratch, s.linear);
+  }
+
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
         target.beginRendering(commands, true);
@@ -538,24 +664,26 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdBindVertexBuffers(commands, 0, 1, &vk, &offset);
         };
         // Every cell of the frame, under whatever scissor is set.
-        auto drawCells = [&] {
-          if (!quads.empty()) {
-            bindQuads(s.cells, quad_buffer, size, sizeof size);
-            vkCmdDraw(commands, 4, static_cast<uint32_t>(quads.size()), 0, 0);
+        auto drawPass = [&](const CellPass & pass) {
+          if (!pass.quads.empty()) {
+            bindQuads(s.cells, pass.quad_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.quads.size()), 0, 0);
           }
-          if (!batches.empty()) {
-            bindQuads(s.pictures, piece_buffer, &push, sizeof push);
-            for (const Impl::Batch & batch : batches) {
+          if (!pass.batches.empty()) {
+            bindQuads(s.pictures, pass.piece_buffer, &push, sizeof push);
+            for (const Impl::Batch & batch : pass.batches) {
               s.pictures.bindSet(commands, batch.texture->set);
               vkCmdDraw(commands, 4, batch.count, 0, batch.first);
             }
           }
-          if (!glyphs.empty()) {
+          if (!pass.glyphs.empty()) {
             s.glyphs.bindSet(commands, s.glyph_set);
-            bindQuads(s.glyphs, glyph_buffer, size, sizeof size);
-            vkCmdDraw(commands, 4, static_cast<uint32_t>(glyphs.size()), 0, 0);
+            bindQuads(s.glyphs, pass.glyph_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.glyphs.size()), 0, 0);
           }
         };
+        // The frame's own cells, which the elevation passes draw again.
+        auto drawCells = [&] { drawPass(passes.back()); };
         const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
         auto scissorTo = [&](const std::array<float, 4> & r) {
           const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
@@ -574,6 +702,49 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           bindQuads(s.shapes, shape_buffer, size, sizeof size);
           vkCmdDraw(commands, 4, count, 0, static_cast<uint32_t>(first));
         };
+        // What is composed so far, blurred and dimmed inside the layer's rectangle.
+        auto applyBackdrop = [&](const LayerOp & op) {
+          if (op.dim_quad >= 0) {
+            bindQuads(s.cells, dim_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.dim_quad));
+            return;
+          }
+          BlurPush blur{};
+          blur.target[0] = size[0];
+          blur.target[1] = size[1];
+          blur.sigma = op.sigma;
+          blur.step = op.step;
+          blur.tint[0] = op.tint[0];
+          blur.tint[1] = op.tint[1];
+          blur.tint[2] = op.tint[2];
+          // Along the rows into the scratch image, over the rows the next pass reads...
+          Image::endRendering(commands);
+          target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          s.scratch.beginRendering(commands, false);
+          scissorTo(op.reach);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, s.blur_from_target);
+          blur.dir[0] = 1.0f;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          // ...then down the columns back into the target, which is dimmed in the same pass.
+          s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          target.beginRendering(commands, false);
+          scissorTo(op.region);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, s.blur_from_scratch);
+          blur.dir[0] = 0.0f;
+          blur.dir[1] = 1.0f;
+          blur.dim = op.dim;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          vkCmdSetScissor(commands, 0, 1, &whole);
+        };
+        for (size_t k = 0; k < layers.size(); k++) {
+          drawPass(passes[k]);
+          if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
+        }
         drawCells();
         for (const Level & level : levels) {
           bool any_shadow = false;

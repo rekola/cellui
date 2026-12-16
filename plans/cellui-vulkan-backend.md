@@ -157,6 +157,15 @@ shadow drawn over them again; the light top and dark bottom edge are a one pixel
 border weighted by how much the outline faces up or down, so it thins to
 nothing round a corner; `border_px` borders (times the display scale) go over
 everything composed, with the `covers` of later planes drawn back over them.
+Backdrops: each `FrameInfo::backdrops` layer is drawn over the stack so far
+(blank cells transparent), then what is composed is blurred and dimmed inside the
+layer's rectangle, and the frame's cells go over the last one. The blur is
+separable and Gaussian (sigma from the blur rows as the window's is, taps spaced
+sigma/4 apart and read with linear filtering, mirrored at the screen's edge), in
+FP16 linear light through a scratch image, so light above white is spread, not
+clipped; the dim is in the second pass, or one quad when there is no blur.
+Elevation passes work on the frame's own cells; the planes of lower layers, scrolled
+content (`ScrollContent`) and areas a backdrop covers are not handled yet.
 Not done yet: areas a backdrop covers, a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
 little brighter than the window's), and drawing an area's own instances only
