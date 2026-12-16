@@ -105,3 +105,24 @@ TEST(statusline_message_is_a_proportional_text_run_where_the_display_lays_text_o
   root.refresh();
   CHECK(buffer.toPlainText().find("Other") != std::string::npos);  // the cells' own face
 }
+
+TEST(statusline_shows_a_styled_message_in_its_colours_and_a_plain_one_as_a_message) {
+  Fixture f;
+  Color red("#ff0000");
+  f.line.setMessage(StyledLine().add("Key ").add("C", TextRole::PLAIN, red));
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText().find("Key C") != std::string::npos);
+  const auto & cell = f.buffer.at(2, 4);  // the C
+  CHECK(cell.fg.has_value());
+  CHECK(cell.fg->getRed() == 255 && cell.fg->getGreen() == 0);
+  // No styling at all is the plain message.
+  f.line.setMessage(StyledLine("Saved"));
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText().find("Saved") != std::string::npos);
+  // One set while the prompt is open waits for it, styled too.
+  f.line.showPrompt("Name: ", [](const std::string &) { });
+  f.line.setMessage(StyledLine().add("Later", TextRole::STRONG));
+  f.line.cancelReader();
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText().find("Later") != std::string::npos);
+}

@@ -10,6 +10,7 @@
 namespace cellui {
 
 class StyleProvider;
+class Widget;
 
 // What a stretch of a program's text output is, so a display that has colour can show it and one that has none
 // shows it plain. The roles are the theme's, never colours: a program that needs a colour of its own (a trend's
@@ -60,5 +61,13 @@ std::vector<StyledLine> alignColumns(const std::vector<std::vector<StyledLine>> 
 
 // How a role is shown, from the theme.
 LineLook roleLook(TextRole role, const StyleProvider & styles);
+
+// The line as rows of at most `columns` columns: a new row at each newline in the text, and where a row is full
+// (cut between characters, never in one). Every row keeps its spans' roles and colours; an empty line is one empty row.
+std::vector<StyledLine> wrapStyled(const StyledLine & line, int columns);
+
+// Writes the line in cells on `into` at (y, x), each span in its colour or its role's, cut at `columns` columns.
+// Returns the columns it took. The pen (colours, face) is left as the last span had it, so set what follows.
+int putStyledLine(Widget & into, int y, int x, const StyledLine & line, int columns, const StyleProvider & styles);
 
 }  // namespace cellui

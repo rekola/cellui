@@ -2,6 +2,7 @@
 
 #include <cellui/StyleProvider.h>
 #include <cellui/Utf8.h>
+#include <cellui/Widget.h>
 
 #include <algorithm>
 
@@ -40,6 +41,58 @@ StyledLine truncateLine(const StyledLine & line, int columns, const std::string 
   const StyledSpan * last = out.spans.empty() ? nullptr : &out.spans.back();
   out.spans.push_back({utf8::truncateToWidth(ellipsis, columns), last ? last->role : TextRole::PLAIN, last ? last->color : std::nullopt});
   return out;
+}
+
+std::vector<StyledLine> wrapStyled(const StyledLine & line, int columns) {
+  columns = std::max(1, columns);
+  std::vector<StyledLine> rows(1);
+  int used = 0;
+  auto append = [&](const std::string & text, const StyledSpan & from) {
+    if (text.empty()) return;
+    // Spans of one look that follow one another are one span.
+    auto & spans = rows.back().spans;
+    if (!spans.empty() && spans.back().role == from.role && spans.back().color == from.color) spans.back().text += text;
+    else spans.push_back({text, from.role, from.color});
+  };
+  for (const StyledSpan & span : line.spans) {
+    std::string piece;
+    for (const std::string & cluster : utf8::clusters(span.text)) {
+      if (cluster == "\n") {
+        append(piece, span);
+        piece.clear();
+        rows.emplace_back();
+        used = 0;
+        continue;
+      }
+      const int w = utf8::displayWidth(cluster);
+      // A character wider than a whole row is let overflow it, so the loop always moves on.
+      if (used > 0 && used + w > columns) {
+        append(piece, span);
+        piece.clear();
+        rows.emplace_back();
+        used = 0;
+      }
+      piece += cluster;
+      used += w;
+    }
+    append(piece, span);
+  }
+  return rows;
+}
+
+int putStyledLine(Widget & into, int y, int x, const StyledLine & line, int columns, const StyleProvider & styles) {
+  const StyledLine shown = truncateLine(line, columns);
+  int col = x;
+  for (const StyledSpan & span : shown.spans) {
+    const LineLook look = roleLook(span.role, styles);
+    if (span.color) into.setFgColor(*span.color);
+    else if (look.has_fg) into.setFgColor(look.fg);
+    else into.setFgColor(styles.window_fg_color);
+    into.setUnderline(look.underline);
+    into.putstr(y, col, span.text, look.bold ? kBoldFace : TextFace{});
+    col += utf8::displayWidth(span.text);
+  }
+  return col - x;
 }
 
 std::vector<StyledLine> flowColumns(const std::vector<StyledLine> & cells, int width, int columns, int gap, const std::string & ellipsis) {
