@@ -8,6 +8,17 @@ from the facts. Spans cellui, `rekola/canvas` and synth.
 
 These come from a review of the notes and override them where they differ.
 
+- **Superseded** (see `concurrent-scene-proposal.md`): the goal is a scene tree
+  that is concurrent by construction, with a very small API, that no caller on
+  any thread can put in a broken state. So the section "Rule for who may do
+  what" no longer holds: structure changes (create, destroy, reparent, place,
+  resize, show, order, effects, content) are not UI-thread-only; they are
+  commands in transactions that the compositor applies. And the scene/content
+  split is no longer postponed: it is the design. The slot, writer snapshot,
+  pausing, consumption and any-thread frame request were its prototype and carry
+  over. The decisions below that say a plane's cells stay UI-thread-only
+  describe the widget layer's private surface, not the scene.
+
 - Prove the design with one end-to-end case before any large refactor. The
   scene/content split inside `BufferPlane` is postponed until the meter works
   and has shown what the simple approach cannot do.
@@ -236,6 +247,8 @@ scene, not the widgets' planes. The split is also what a later compositor
 thread would need, but that is not a goal here.
 
 ### Rule for who may do what
+
+*Superseded: see the first entry under Decisions.*
 
 - UI thread: create and destroy layers, reparent, resize, change content kind,
   change anything that affects hit testing or focus.
