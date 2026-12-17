@@ -25,9 +25,11 @@ The starting position holds with these changes:
 4. **Node size is explicit**, set by `resize()`; content carries its own size and
    is clipped to the node (padded blank if smaller). A layout change is a
    `resize()`, never a side effect of content.
-5. **The text cursor is an `Effects` field**, not an operation; the display
-   settings and the style snapshot are one root-only operation `display()`. So
-   the API is the sketch's ten operations plus `display()`.
+5. **Caret and scroll offset are operations of their own** (they change with
+   typing and every frame of a smooth scroll, and `Effects` holds a vector of
+   bands). The display settings and the style snapshot are a root-only
+   operation `display()` that only the application's `Owner` has. So the API is
+   the sketch's ten operations plus `scroll`, `caret` and `display`.
 6. **Compositor calls no client code.** Today the shared-image registry's
    `render` closure runs inside compose; it moves to the client side (below).
 7. **Commit order is the one source of truth** (a sequence number assigned in
@@ -41,7 +43,8 @@ namespace cellui::scene {
 struct Position { int row = 0, col = 0; };     // cells, relative to the parent
 struct Size { int rows = 0, cols = 0; };
 
-// Everything a node can look like besides its content; replaced whole.
+// Everything a node can look like besides its content, scroll and caret;
+// replaced whole. Changes rarely.
 struct Effects {
   int elevation = 0;                    // height above the parent, in steps
   int corner_radius_px = 0;
@@ -51,11 +54,11 @@ struct Effects {
   std::optional<Backdrop> backdrop;     // blur, dim, tint over what is below
   std::vector<Band> bands;              // translucent strips, fractional rows
   std::optional<Blend> blend;           // mode, alpha over what is below
-  double scroll_row = 0, scroll_col = 0; // fraction of a cell the node is shifted
   MouseCursor mouse_cursor = MouseCursor::INHERIT;
-  std::optional<Caret> caret;           // text cursor: row, col, shape
   bool hit = false;                     // appears in the frame's hit areas
 };
+struct Scroll { double rows = 0, cols = 0; };        // fraction of a cell the node is shifted
+struct Caret { int row = 0, col = 0; CaretShape shape = CaretShape::BAR; };
 
 // One immutable value. Colours are resolved; positions are in the grid's own cells.
 class CellGrid;                          // rows, cols, cells, text runs, pictures
@@ -63,20 +66,20 @@ using Content = std::variant<std::monostate,
                              std::shared_ptr<const CellGrid>,
                              std::shared_ptr<const Image>>;
 
-struct NodeSnapshot {                    // immutable; what a writer draws with
+class StyleProvider;                     // forward-declared: the scene carries it, never reads it
+struct NodeSnapshot {                    // immutable; allocated only when something in it changes
   uint64_t generation;
   Size size;                             // the node's own, in cells
   SlotGeometry geometry;                 // scale, cell px, float or not
-  std::shared_ptr<const void> style;     // opaque to the scene: the client's own
-  bool wanted;                           // drawing is worth it now
+  std::shared_ptr<const StyleProvider> style;
 };
 
 class Publisher {                        // capability: content and snapshot only
  public:
   bool alive() const;                    // advisory
-  std::shared_ptr<const NodeSnapshot> snapshot() const;
-  bool wanted() const;                   // snapshot()->wanted, without the copy
-  void publish(Content);                 // a one-operation commit
+  std::shared_ptr<const NodeSnapshot> snapshot() const;   // null until the create is applied
+  bool wanted() const;                   // reads the handle's own atomics, see below
+  bool publish(Content);                 // false: refused now (not ready, dead, not allowed, paused)
 };
 
 class Node {
@@ -85,98 +88,173 @@ class Node {
   std::shared_ptr<const NodeSnapshot> snapshot() const;
   Publisher publisher() const;
   uint64_t id() const;                   // never reused
+  Transaction begin() const;             // a transaction can only name nodes of this node's scene
 };
 
 class Transaction {                      // move-only; one thread
  public:
-  Node create(Node parent);              // handle usable at once, in this transaction
-  void destroy(Node);                    // the node and its subtree
+  Node create(Node parent);              // handle usable at once; its snapshot is empty until applied
+  void destroy(Node);                    // the node and its subtree; destroying a gone node is no drop
   void reparent(Node, Node parent);
   void place(Node, Position);
   void resize(Node, Size);
   void show(Node, bool);
-  void order(Node, int);                 // among siblings of equal height
+  void order(Node, int);                 // explicit override among siblings of equal height
   void effects(Node, const Effects &);
+  void scroll(Node, Scroll);             // changes every frame while scrolling
+  void caret(Node, std::optional<Caret>);// changes with typing
   void tag(Node, uint64_t);              // opaque owner tag
   void content(Node, Content);
-  void display(const Display &);         // root only: settings and style snapshot
   uint64_t commit();                     // the commit's sequence number
 };                                       // dropped uncommitted: nothing happens
 
-class Scene {
+// The application's own: a move-only token made with the scene, held by nobody else.
+class Owner {
  public:
   Node root() const;
-  Transaction begin();                   // any thread
-  FrameRequester & frames();             // existing: any-thread request()
+  OwnerTransaction begin();              // a Transaction that also has:
 };
+class OwnerTransaction : public Transaction {
+ public:
+  void display(const Display &);         // settings and the style snapshot
+};
+std::pair<Owner, FrameRequester &> makeScene(uint64_t max_nodes);
 
 }  // namespace cellui::scene
 ```
 
-No operation returns an error, a pointer or a reference into the tree. The only
-getters are on a handle: `alive()` and `snapshot()`.
+There is no global `Scene::begin()`: a transaction is begun from a handle
+(`Node::begin()`), so a thread that holds no handle cannot change anything, and
+`display()` exists only on the transaction of the `Owner`, which only the
+application holds. No operation returns an error, a pointer or a reference into
+the tree. The only getters are on a handle: `alive()`, `snapshot()`, `wanted()`.
 
 ### Semantics
 
-- `commit()` takes a sequence number and appends the whole commit to one queue
-  (a mutex held for a vector append, never while anything is applied; never waits
-  for the compositor). It requests a frame. The compositor drains the queue at
-  the start of a frame and applies commits in sequence order, each whole. Nobody
-  else touches the tree, so there is no lock order to get wrong and a frame never
-  sees half a commit.
-- Last commit wins per property. Nothing is reported back (counters per reason
-  for tests: `Scene::dropped()`).
-- Ids come from an atomic counter in the scene, so `create()` needs no round
-  trip. An operation naming a node whose `create` has not yet been applied (a
-  handle passed on before its creator committed) is dropped: the creator's
-  commit is ordered before any commit made after the handle was handed over.
-- `content()` replaces the previous content. A commit holding `resize()` and
-  `content()` for one node shows both in the same frame.
-- Pure-content commits (a `Publisher`) coalesce in the queue: a second one for
-  the same node, with no other commit for the node between, replaces the first
-  in place. So a writer that ignores `wanted()` costs memory for one grid, not
-  for a backlog. Structural operations are not coalesced.
-- `Node` of a destroyed scene: every operation is dropped.
+- `commit()` takes the queue mutex once and, inside that one critical section,
+  takes the next sequence number and appends the commit, so queue order is
+  sequence order. The mutex is held for a counter increment and a vector append,
+  never while anything is applied, and never waits for the compositor.
+- The compositor drains the queue and applies commits in order, each whole. It
+  does this at the start of every loop turn that finds the queue non-empty, **not
+  only when a frame is shown**: a pacer holding frames back therefore cannot let
+  the queue grow. Applying changes the tree; showing a frame is separate.
+- Coalescing: a pure-content commit (a `Publisher`'s) replaces an earlier
+  *queued* pure-content commit for the same node if no queued commit that touches
+  that node lies between them: the old entry is removed and the new one appended
+  at the tail with its own sequence number, so the queue stays in sequence order.
+  A writer that ignores `wanted()` costs memory for one grid per node.
+- **No cap on the queue.** The cap is on live nodes: `makeScene(max_nodes)`; a
+  `create` past it is dropped and counted (its handle is dead).
+- Last commit wins per property. Nothing is reported back; counters per reason
+  (`Owner::dropped()`).
+- Ids come from an atomic counter, so `create()` needs no round trip.
+- A commit that holds `resize()` and `content()` for one node shows both in the
+  same frame.
+
+### Rate limiting and refused publishes
+
+The handle's state block (`NodeState`, shared by every handle to the node and the
+compositor) holds atomics, as `ImageSlotState` does today: `ready`, `closed`,
+`allowed`, `paused`, `pause_under_backdrop`, `unconsumed`, `has_content`, plus
+counters. `wanted()` is `ready && !closed && allowed && !paused && has_content-ok
+&& !unconsumed`: the same expression as `ImageSlotWriter::wanted()`, read from
+those atomics, **not from the snapshot** (which no longer holds `wanted`).
+
+1. **Rate limiting.** `publish()` sets `unconsumed` in the calling thread before it
+   appends the commit, so the writer's next `wanted()` is already false and a
+   writer cannot render again until the compositor has *consumed* the content.
+   Consumed is when the content is composed into a frame, not when it is applied
+   at a drain: `compose()` clears `unconsumed` for each node whose content it
+   stamped, exactly where `load()` clears it today. A drain with no frame shown
+   leaves the flag set, so a pacer that holds frames back still holds the
+   writers back, as in the real-loop test (about one render per writer per frame
+   at 15 Hz). The test is written against `ImageSlot`, which wraps this, and
+   passes unchanged or the step is not done.
+2. **Refused publishes.** I choose neither of the two options as stated, because
+   today's rule is neither and the stale-meter tests assert it: a publish to a
+   closed, not-allowed or paused slot is refused **at the call**, from the state
+   block's atomics, and the writer is told (`publish()` returns false; the slot's
+   `dropped` counter counts it). Holding content back while paused would show a
+   stale reading after the resume, which is what the stale-meter tests exist to
+   prevent; and a sequence to compare is needed only for what remains: a publish
+   accepted and then dropped at apply because the node died in between, where the
+   reading is moot (the writer's next `wanted()` is false for good). That race is
+   counted (`dropped_at_apply`). If you prefer a sequence anyway, `NodeState`
+   gets `applied_seq` and `Publisher::applied()` returns it; it costs nothing,
+   but nothing needs it.
+3. **A `Publisher` before its create is applied.** `create()` returns a node
+   whose state block has `ready == false`. The rule: `snapshot()` is null,
+   `wanted()` is false and `publish()` returns false until the compositor has
+   applied the create and written the first snapshot (then `ready` is set, last).
+   Callers tolerate a null snapshot: a writer's loop is `if (!p.wanted()) idle;`
+   and so never touches it. What a `Publisher` handed out mid-turn sees, given
+   the UI flushes one commit per turn: the UI hands it out, the writer thread
+   sees nothing to do until the turn's commit has been applied (at the next
+   drain, in the turn's frame at the latest), then the first snapshot appears and
+   `wanted()` turns true. A widget that creates a node commits that create at
+   once (a one-operation commit; its drain is the same turn), so the delay is one
+   drain, not one turn. The destroyed-before-ready case is the same as destroyed.
+4. **`display()` needs a capability.** As above: no global `begin()`, and
+   `display()` only on `OwnerTransaction`.
+5. **Drops from the widget layer are bugs.** Counters stay. Strict mode: a
+   transaction begun from a thread with a `StrictScope` (or, in debug builds and
+   tests, the UI thread by default) is marked strict; when the compositor applies
+   a strict commit and an operation is dropped, it calls the scene's failure
+   handler, by default `std::abort()` after writing the reason, the node id, the
+   commit's sequence and operation index, and (debug builds) the source location
+   captured in `begin()`. A test replaces the handler to record or throw.
+   `destroy` of a node already gone (its parent was destroyed first, which a
+   widget teardown does) is not a drop; anything else on a dead node is.
+7. **`NodeSnapshot::style` is typed**: `shared_ptr<const StyleProvider>`,
+   forward-declared. There is no layering reason for `void`: `StyleProvider` is in
+   the same library. Corrected.
+8. **Snapshots are allocated only on change.** The compositor keeps each node's
+   current `shared_ptr<const NodeSnapshot>` and builds a new one only when its
+   generation changes (size, geometry, scale, style, a resume from pause, allowed
+   again). The flags are atomics written only when their value differs. A frame
+   with nothing changed allocates no snapshot.
+9. **Sequence and queue.** The same lock; queue order is sequence order (see
+   Semantics). **The log records commits after coalescing and at apply time**, in
+   apply order, so a replay sees what was applied; sequence numbers in it have
+   gaps where a commit was superseded.
 
 ### What a caller could attempt, and why it is harmless
 
 | Attempt | Result |
 |---|---|
-| Operation on a destroyed node | Dropped; counted. |
-| Operation on a node whose create is not yet applied | Dropped; counted. |
-| Operation on the root (`destroy`, `reparent`, `place`) | Dropped. Root keeps its size from `display()`. |
-| `reparent` that makes a cycle (under itself or a descendant) | That operation dropped; the rest of the commit applies. |
-| `reparent`/`create` under a dead node | Dropped (a create under a dead parent leaves the new node dead). |
+| Operation on a destroyed node | Dropped; counted (strict: fails loudly). |
+| Operation on a node whose create is not yet applied | Applies in commit order: a node created in the same or an earlier commit is live. A handle passed on before its creator committed: dropped. |
+| `Publisher` before its create is applied | `snapshot()` null, `wanted()` false, `publish()` false. |
+| `destroy`, `reparent`, `place` of the root | Dropped. Root size comes from `display()`. |
+| `reparent` that makes a cycle | That operation dropped; the rest of the commit applies. |
+| `create`/`reparent` under a dead node | Dropped; the new node is dead. |
+| Create past the node limit | Dropped; counted; the handle is dead. |
 | Two threads reparent the same node | Commit order decides; both whole. |
-| One thread destroys a node another thread is publishing to | The publish is dropped when applied (`alive()` goes false; `wanted()` false). |
-| `place`/`resize` with negative, zero or huge values | Clamped on apply (size to the screen's reach, place to a sane range); clipped when composed. |
+| Destroy while another thread publishes | The publish is dropped at apply; `alive()` false; `wanted()` false. |
+| `place`/`resize` with negative, zero or huge values | Clamped on apply; clipped when composed. |
 | Content of a different size than the node | Clipped, or padded blank. |
-| A grid with `rows*cols != cells.size()`, a text run or picture outside it | Rejected when a `CellGrid` is built (its constructor is the only way to make one); never reaches the scene. |
-| Null or empty content | Node shows nothing. |
-| A commit dropped uncommitted | Nothing. Handles it created are marked dead. |
-| Commit from a thread that outlives the scene | Dropped; the handle holds the scene weakly. |
-| Publishing 10 000 times a second | Coalesced; `wanted()` is false while the last is unconsumed. |
-| Handing a `Node` to a thread that should only publish | It gets `publisher()`; that is all it can call. |
-| A caller keeps a `Node` for ever | A few words: the state block. The tree node is gone with `destroy`. |
-| Reading a node's geometry or content | Not possible; `snapshot()` is the only read, and it is an immutable value. |
+| A malformed grid | Cannot be built: `CellGrid`'s constructor is the only way to make one. |
+| Null or empty content | The node shows nothing. |
+| A commit dropped uncommitted | Nothing; nodes it created are dead. |
+| A transaction begun by a thread with no handle | Cannot be: `begin()` is on `Node`. |
+| `display()` from any thread | Not callable: only the `Owner`'s transaction has it. |
+| Commit after the scene is gone | Dropped; handles hold the scene weakly. |
+| Publishing flat out | Coalesced; `wanted()` false while unconsumed. |
+| Reading a node's geometry or content | Not possible; `snapshot()` is an immutable value. |
 
 ### Honest list of what looks like a red flag
 
-- `Node::alive()` reads an atomic in the handle's own state block, which the
-  compositor sets. It reads no tree; it is advisory and racy by nature (the node
-  may die a moment later), and every operation tolerates that. The one getter
-  of "current state".
+- `Node::alive()` and `wanted()` read atomics in the handle's own state block,
+  written by the compositor and `publish()`. They read no tree; advisory and racy
+  by nature, and every operation tolerates a stale answer.
 - The shared-picture store (`drawSharedImageAt`'s registry) is a second shared
-  object: a mutex-protected map `key -> shared_ptr<const Image>`, outside the
-  tree. The client asks it, renders if the answer is empty, and puts the picture
-  in; the grid then holds `shared_ptr<const Image>` plus the key (for the kitty
-  encoder's deduplication). The compositor never runs the render function. This
-  is how the one place the compositor called client code goes away.
-- `NodeSnapshot::style` is `shared_ptr<const void>`: the scene stores it and
-  hands it out; it never reads it. The client casts it to its own
-  `StyleProvider` snapshot (as writers do today).
-- Not present: a pointer or reference into the tree, a UI-thread-only scene
-  call, a pen or `putstr()` on a node, the compositor calling client code.
+  object: a mutex-protected map `key -> shared_ptr<const Image>` outside the
+  tree. The client asks it, renders if empty, puts the picture in; the grid then
+  holds the `shared_ptr<const Image>` plus the key. The compositor never runs the
+  render function: the one place it called client code goes away.
+- Not present: a pointer or reference into the tree, a UI-thread-only scene call,
+  a pen or `putstr()` on a node, the compositor calling client code.
 
 ## 2. Where today's `BufferPlane` goes
 
@@ -188,11 +266,12 @@ Using the four groups in the notes' "The planes".
 |---|---|
 | parent/children | scene: `create`, `reparent`. Widget layer keeps its own parent/child bookkeeping as plain UI-thread data (never read by the compositor). |
 | position, size | scene `place`/`resize`; the `Plane` keeps the values it set (`getPosition()`, `getDim()` return them). |
-| visible, elevation, mouse cursor, corner radius, border, scrim/backdrop, band, blend, frost, shadow, covers-borders, scroll fraction, caret | scene `Effects` (+ `show`) |
+| visible, elevation, mouse cursor, corner radius, border, scrim/backdrop, band, blend, frost, shadow, covers-borders | scene `Effects` (+ `show`) |
+| scroll fraction, caret | scene `scroll`, `caret` operations |
 | owner widget (`owner()`, hit areas) | scene `tag` + `Effects::hit`; frame's `HitArea` is `{row, col, rows, cols, tag}`; the widget layer maps tag to widget (a table keyed by tag, `weak` entries; the listener model in `events-without-a-widget-tree.md` can map the same tag to a listener id instead) |
 | name | widget layer (debug; `describe()` is built from the frame plus a tag-to-name lookup in the widget layer) |
 | tooltip | widget layer: the service finds the widget under the pointer through the hit tag and asks it |
-| reader (`showReader` etc.) | widget layer (`InlineEditor`'s own state, its text); the visible text cursor is `Effects::caret` of the node it is in |
+| reader (`showReader` etc.) | **not moved yet**: see "The reader" below. Its text, key handling and indicator are widget-layer in the end; the visible text cursor is the node's `caret` |
 | `offerKey()` | widget layer |
 
 **2. Drawing state** (the pen `style_`, `putstr`, `putText`, `fill`, base colours)
@@ -316,26 +395,36 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
 1. **Pull compositor state out of `BufferPlane`** into a `Compositor` and a
    `Frame`; `BufferPlane::refresh()` calls it. A pure refactor; every test the
    same, the gallery golden file unchanged.
-2. **Add `scene::` types** (`Scene`, `Node`, `Publisher`, `Transaction`,
-   `Content`, `CellGrid`) with the queue and a tree owned by a
-   `SceneCompositor`, unused by anything. Unit tests for every operation and every
+2. **Add `scene::` types** (`Owner`, `Node`, `Publisher`, `Transaction`,
+   `Content`, `CellGrid`) with the queue, the state blocks and a tree owned by a
+   scene compositor, used by nothing. Unit tests for every operation and every
    row of the table above.
-3. **Fold the image slots into nodes.** `ImageSlotState` becomes `NodeState`
-   (`closed`/`allowed`/`paused`/`unconsumed` become derived and applied flags),
-   `ImageSlot`/`ImageSlotWriter` wrap `Node`/`Publisher`. Every existing slot,
-   consumption, pause and real-loop test passes unchanged.
-4. **Shadow mode:** every `BufferPlane` also keeps a node and mirrors each
-   setter into a transaction. The old path still composes; the scene composes
-   too, and a debug check (on in CI) asserts the two frames are equal on every
-   frame of every UI test, the gallery included. Nothing is switched.
+3. **Shadow mode first.** Every `BufferPlane` keeps a node and mirrors each setter
+   into a transaction; each slot becomes a child node with image content next to
+   its old `SlotAttachment`. The old path still composes and is what the backends
+   get; the scene compositor composes too, and a check (on in tests and CI, off in
+   release) asserts the two frames equal on every frame of every UI test, the
+   gallery included. Nothing is switched.
+4. **Fold the image slots into nodes.** `ImageSlotState` becomes `NodeState`;
+   `ImageSlot`/`ImageSlotWriter` wrap `Node`/`Publisher`. The old compositor reads
+   a slot's picture from the node (`loadSlots()` asks the scene compositor), and
+   shadow mode checks it. Every slot, consumption, pause and real-loop test
+   passes unchanged.
 5. **Switch composition to the scene.** Backends get the scene's frame. The
    plane's old fields are removed; `BufferPlane` becomes `SurfacePlane`, keeping
    the pen and its buffer, publishing when dirty. The hit area carries a tag.
-6. **Move reader, tooltip and name out of `Plane`** into the widget layer; shrink
-   `HeadlessPlane`.
-7. **Open the scene to other threads** for plain nodes (a `Publisher` on a text
-   scope: the "option (a)" case becomes a node with a grid, not a scratch plane).
+6. **Move the reader, tooltip and name out of `Plane`** into the widget layer;
+   shrink `HeadlessPlane`.
+7. **Open the scene to other threads** for plain nodes (a text scope: the
+   "option (a)" case becomes a node with a grid, not a scratch plane).
 8. (Not planned) A compositor thread.
+
+**Why shadow mode comes before the slots.** Folding the slots first leaves a gap:
+between that step and the switch nothing composes nodes, so the slot nodes would
+be flat (no place, no parent) with the old compositor asking the scene for a
+picture, and nothing would check that the scene composes anything correctly.
+With shadow mode first, the scene composes every plane and slot from step 3 on,
+and every later step is compared against the old path frame by frame.
 
 ## 11. A commit stream that can be logged and replayed
 
@@ -377,6 +466,18 @@ A `SceneFuzz` test, under TSan and under ASan/UBSan, repeated on many seeds:
   outliving their nodes; a thread ending with an open transaction.
 - Counters: every dropped operation has a reason, and the test checks the sum of
   applied and dropped equals the operations committed.
+- A `Publisher` used before its create is applied: a thread takes it from
+  `create()` and calls `snapshot()`, `wanted()`, `publish()` in a loop while the
+  compositor is held back; asserts a null snapshot, `wanted()` false, `publish()`
+  false, no crash, and that after the apply it works.
+- A writer that ignores `wanted()` while frames are capped (a 15 Hz pacer, the
+  real loop on `TestBackend`): it publishes flat out. Asserts shown frames at
+  most the cap, applied contents of that node at most one per shown frame plus
+  one, live grids bounded by a small constant (instances counted), memory not
+  growing, and the other nodes' writers, which do respect `wanted()`, still
+  render about once per frame shown.
+- Strict mode: the same random operations from a strict thread must call the
+  failure handler exactly for the dropped operations, with reason and node id.
 
 ## Not part of this work
 
@@ -384,11 +485,41 @@ Replacing unconsumed pictures, retained content, moving planes from other thread
 beyond nodes as above, the listener model (the owner tag does not rule it out:
 the tag is an opaque `uint64_t` the widget layer, or a listener table, maps back).
 
+## Decisions on the open questions
+
+- No cap on the commit queue (dropping whole commits makes failures silent and
+  order-dependent). The cap is on live nodes; commits are applied at every drain
+  whether or not a frame is shown.
+- `order` is an explicit override among siblings of equal height; tree order is
+  the default.
+- Scroll offset and caret are their own operations, not in `Effects`.
+
+## The reader: what each backend does with it today
+
+The reader is not a backend feature. It is a one-line field `BufferPlane`
+implements itself (a `LineEditor`, a child plane for the field, the "ESC-"
+indicator) and the only thing a backend is told is `CursorRequest {visible, y,
+x}`, which `Application` fills from the open reader (`cursorPosition()`: the
+field's screen position plus its cursor column).
+
+| Backend | Does today | Not done |
+|---|---|---|
+| Terminal | `FrameEncoder` shows the hardware cursor (`?25h`) and moves it to `y, x`; hides it when `visible` is false. The terminal's own input method sees that cursor, so its composition appears there. | Cursor shape |
+| GTK window | Draws a 2 px bar in the text colour at the cell. A `GtkIMContext` simple context handles dead keys and compose sequences only: its `commit` becomes key events. | No `gtk_im_context_set_cursor_location`, no preedit string shown, so a real input method has no position and shows nothing |
+| Win32 window | Draws a caret at the cell (`Window.cpp`). | No IME handling at all |
+| `TestBackend` | Records `cursor()`. | |
+
+So the `caret` operation (a position in the node's cells, a shape, translated by
+the compositor to the screen cell of `CursorRequest`) can replace exactly what
+exists: position and visibility for all backends, and a shape where a backend
+wants one. It cannot replace what no backend has yet and a future IME needs:
+the preedit text and its attributes, and the surrounding text for the input
+method. That would be a second per-node value (`preedit`, shown at the caret by
+the compositor) and is not designed here. The editing itself (text, selection,
+completion, the indicator) is widget-layer state either way.
+
 ## Open questions
 
-- Hard cap on the commit queue (a thread that creates nodes without end): drop
-  and count past a limit, or let `commit()` fail? The first keeps the API small.
-- Whether `order` should also be applied inside one height, or only used when
-  creation order is not what is wanted. Today it is tree order.
-- Whether effects deserve being split so a change of only a caret does not copy
-  the whole `Effects` (a few dozen bytes; probably not).
+- Node limit: a fixed default (for example 100 000) or set by the application.
+- Whether a `Publisher`'s refused publish should also say why (`PublishResult`)
+  rather than a bool.
