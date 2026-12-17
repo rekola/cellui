@@ -54,7 +54,14 @@ class Host {
   virtual std::vector<BackendEvent> poll() = 0;
 
   // Shows the scene (FP16, linear Rec.2020, 1.0 SDR white) the renderer drew: the host maps it to what it presents.
-  virtual bool show(Renderer & renderer, Image & scene, std::string * error) = 0;
+  // SKIPPED is a frame that could not be shown for now (a minimised window, a surface that keeps going out of date)
+  // and is no failure: `retry` says it is worth asking again soon. FAILED is one that was lost; LOST is a host that
+  // can show nothing more.
+  enum class Shown { SHOWN, SKIPPED, FAILED, LOST };
+  virtual Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry = nullptr) = 0;
+  // True once after something happened that leaves the screen not showing the last scene (a resize, a restore,
+  // an expose): the backend shows it again without the application.
+  virtual bool takeRepaint() { return false; }
 };
 
 }  // namespace cellui::vulkan

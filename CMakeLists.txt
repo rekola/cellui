@@ -329,7 +329,7 @@ if(CELLUI_ENABLE_VULKAN)
     target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
     if(CELLUI_ENABLE_SDL)
       # A window needs a display: where there is none the tests say so and pass.
-      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp)
+      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp tests/VulkanPresentTests.cpp)
       target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/include)
     endif()
     # The window tests need a display; xvfb gives one, and without either they say so and pass.

@@ -275,6 +275,14 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   configurePlane();
   makeTooltipService();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
+  // A window that cannot show frames says so once on stderr (it has no screen of ours to say it on), and where it
+  // cannot go on the program ends with a failure status.
+  if (kind_ == BackendKind::VULKAN) {
+    backend_->setFailureHandler([this](const std::string & text, bool fatal) {
+      std::fprintf(stderr, "%s: %s%s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), text.c_str(), fatal ? " (giving up)" : "");
+      if (fatal) quit(1);
+    });
+  }
   // A bare Escape waits for the key after it, in case it was an Alt prefix,
   // unless what has the focus wants it at once, or the palette or a modal dialog is up.
   key_reader_.takeEscape = [this](const Input & escape) {

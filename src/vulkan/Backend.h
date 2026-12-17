@@ -23,7 +23,7 @@ class Backend : public cellui::Backend {
   int inputFd() const override { return host_->inputFd(); }
   int wakeFd() const override { return host_->wakeFd(); }
   std::vector<void *> inputHandles() const override { return host_->inputHandles(); }
-  std::optional<TimePoint> nextDeadline() const override { return gate_.deadline(); }
+  std::optional<TimePoint> nextDeadline() const override;
   std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
@@ -37,6 +37,7 @@ class Backend : public cellui::Backend {
   double textWidth(const std::string & text, const TextFace & face) const override;
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }
+  void setFailureHandler(FailureHandler handler) override { failure_handler_ = std::move(handler); }
 
   // The pieces, for the host's owner and for tests.
   Host & host() { return *host_; }
@@ -48,12 +49,18 @@ class Backend : public cellui::Backend {
   FrameParams & params() { return params_; }
   size_t frameCount() const { return frames_; }
   size_t redrawCount() const { return redraws_; }
+  // The frame was lost for good: nothing more is drawn.
+  bool dead() const { return dead_; }
   // Why the last frame was not drawn, empty if it was.
   const std::string & lastError() const { return error_; }
 
  private:
   Backend() = default;
   void refresh();
+  // Shows the scene again, or for the first time; says whether it reached the screen.
+  bool showScene();
+  void retryShow(FrameGate::TimePoint now);
+  void fail(bool fatal);
 
   // Declared in the order they are made: they go the other way round, the host's images before the device.
   std::unique_ptr<Device> device_;
@@ -67,6 +74,14 @@ class Backend : public cellui::Backend {
   Image scene_;
   size_t frames_ = 0, redraws_ = 0;
   std::string error_;
+  // A frame the host could not show for now is asked for again a few times, a frame apart.
+  static constexpr int kMaxRetries = 5;
+  static constexpr int kMaxFailures = 5;
+  int retries_ = 0, failures_ = 0;
+  std::optional<FrameGate::TimePoint> retry_at_;
+  FailureHandler failure_handler_;
+  std::string reported_;
+  bool dead_ = false, reported_fatal_ = false;
 };
 
 }  // namespace cellui::vulkan

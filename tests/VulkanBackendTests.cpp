@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include "VulkanFixtureSkip.h"
 
 #include "Backend.h"
 #include "OffscreenHost.h"
@@ -10,7 +11,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 using cellui::CellBuffer;
 using cellui::Color;
@@ -31,7 +34,7 @@ struct Fixture {
     host = owned.get();
     std::string error;
     backend = Backend::create(std::move(owned), true, &error);
-    if (!backend) std::printf("SKIP: no Vulkan device (%s)\n", error.c_str());
+    if (!backend) vulkanFixtureUnavailable("no Vulkan device", error.c_str());
   }
   explicit operator bool() const { return backend != nullptr; }
   // The 8-bit pixels last shown, RGBA, row 0 first.
@@ -159,4 +162,157 @@ TEST(vulkan_backend_shows_the_gallery_page_and_draws_it_the_same_every_time) {
   CHECK(finite);
   f.backend->present(buffer, {}, plane.images(), &info);
   CHECK(f.shown() == first);
+}
+
+namespace {
+
+// A host whose frames end as the test says, and which can ask for a repaint.
+class ScriptedHost : public OffscreenHost {
+ public:
+  using OffscreenHost::OffscreenHost;
+  Shown next = Shown::SHOWN;
+  bool want_retry = false, repaint = false;
+  std::string why = "scripted";
+  int shows = 0;
+  Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override {
+    shows++;
+    if (next == Shown::SHOWN) return OffscreenHost::show(renderer, scene, error, retry);
+    if (error) *error = why;
+    if (retry) *retry = want_retry;
+    return next;
+  }
+  bool takeRepaint() override {
+    const bool was = repaint;
+    repaint = false;
+    return was;
+  }
+};
+
+struct ScriptedFixture {
+  std::unique_ptr<Backend> backend;
+  ScriptedHost * host = nullptr;
+  ScriptedFixture() {
+    HostMetrics m;
+    m.rows = 4;
+    m.cols = 6;
+    auto owned = std::make_unique<ScriptedHost>(m);
+    host = owned.get();
+    std::string error;
+    backend = Backend::create(std::move(owned), true, &error);
+    if (!backend) vulkanFixtureUnavailable("no Vulkan device", error.c_str());
+  }
+  explicit operator bool() const { return backend != nullptr; }
+};
+
+}  // namespace
+
+TEST(vulkan_backend_says_a_failure_once_however_often_it_recurs_and_gives_up_on_a_run_of_them) {
+  ScriptedFixture f;
+  if (!f) return;
+  std::vector<std::pair<std::string, bool>> said;
+  f.backend->setFailureHandler([&](const std::string & message, bool fatal) { said.emplace_back(message, fatal); });
+  CellBuffer frame(4, 6);
+  f.backend->present(frame);
+  CHECK(f.backend->frameCount() == 1 && said.empty());
+  f.host->next = Host::Shown::FAILED;
+  for (int i = 0; i < 3; i++) f.backend->present(frame);
+  CHECK(said.size() == 1 && !said[0].second && said[0].first == "scripted");
+  CHECK(!f.backend->dead());
+  // A frame that gets through starts the count again.
+  f.host->next = Host::Shown::SHOWN;
+  f.backend->present(frame);
+  CHECK(f.backend->frameCount() == 2);
+  f.host->next = Host::Shown::FAILED;
+  for (int i = 0; i < 10 && !f.backend->dead(); i++) f.backend->present(frame);
+  CHECK(f.backend->dead());
+  CHECK(said.size() >= 2 && said.back().second);
+  const size_t reported = said.size();
+  const int shows = f.host->shows;
+  f.backend->present(frame);
+  CHECK(said.size() == reported && f.host->shows == shows);  // nothing more is drawn or said
+  CHECK(!f.backend->lastError().empty());
+}
+
+TEST(vulkan_backend_a_lost_host_is_fatal_at_once) {
+  ScriptedFixture f;
+  if (!f) return;
+  std::vector<bool> fatal;
+  f.backend->setFailureHandler([&](const std::string &, bool is_fatal) { fatal.push_back(is_fatal); });
+  f.host->next = Host::Shown::LOST;
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(f.backend->dead());
+  CHECK(fatal.size() == 1 && fatal[0]);
+}
+
+TEST(vulkan_backend_a_skipped_frame_is_no_failure_and_is_asked_for_again_a_bounded_number_of_times) {
+  ScriptedFixture f;
+  if (!f) return;
+  int said = 0;
+  f.backend->setFailureHandler([&](const std::string &, bool) { said++; });
+  f.host->next = Host::Shown::SKIPPED;
+  f.host->want_retry = true;
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(said == 0 && !f.backend->dead() && f.backend->frameCount() == 0);
+  CHECK(f.backend->nextDeadline().has_value());
+  for (int i = 0; i < 40; i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    f.backend->eventLoop().iterate(false);
+  }
+  // The first try and five more, and then it waits for the next resize, expose or frame.
+  CHECK(f.host->shows == 6);
+  CHECK(!f.backend->nextDeadline().has_value());
+  CHECK(said == 0 && !f.backend->dead());
+  // The surface comes back: the next frame is shown and the count starts again.
+  f.host->next = Host::Shown::SHOWN;
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(f.backend->frameCount() == 1);
+}
+
+TEST(vulkan_backend_a_skipped_frame_with_nothing_to_wait_for_is_not_retried) {
+  ScriptedFixture f;
+  if (!f) return;
+  f.host->next = Host::Shown::SKIPPED;
+  f.host->want_retry = false;  // a minimised window
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(!f.backend->nextDeadline().has_value());
+}
+
+TEST(vulkan_backend_shows_the_last_scene_again_when_the_host_asks_without_the_application_drawing) {
+  ScriptedFixture f;
+  if (!f) return;
+  // Nothing to show again before a first frame.
+  f.host->repaint = true;
+  f.backend->poll();
+  CHECK(f.host->shows == 0);
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(f.host->shows == 1);
+  f.host->repaint = true;
+  f.backend->poll();
+  CHECK(f.host->shows == 2);
+  f.backend->poll();
+  CHECK(f.host->shows == 2);  // asked for once
+  // It is the same scene: the application drew nothing.
+  CHECK(f.backend->frameCount() == 1);
+}
+
+TEST(vulkan_backend_draws_the_caret_where_text_is_typed_and_not_on_the_next_frame) {
+  Fixture f;
+  if (!f) return;
+  CellBuffer frame(4, 6);
+  f.backend->present(frame, {true, 1, 2});
+  CHECK(f.backend->lastError().empty());
+  auto pixel = [&](const std::vector<uint8_t> & bytes, int x, int y) { return bytes[(static_cast<size_t>(y) * 48 + static_cast<size_t>(x)) * 4]; };
+  const std::vector<uint8_t> with = f.shown();
+  const int row_mid = 16 + 8;
+  // The bar is at the cell's left edge, in the text colour, the full height of the row.
+  CHECK(pixel(with, 2 * 8, 16) == 230 && pixel(with, 2 * 8 + 1, row_mid) == 230 && pixel(with, 2 * 8, 16 + 15) == 230);
+  // Beside it, above and below, the background.
+  CHECK(pixel(with, 2 * 8 + 2, row_mid) == 30 && pixel(with, 2 * 8 - 1, row_mid) == 30 && pixel(with, 2 * 8, 15) == 30 && pixel(with, 2 * 8, 32) == 30);
+  f.backend->present(frame);
+  const std::vector<uint8_t> without = f.shown();
+  CHECK(pixel(without, 2 * 8, row_mid) == 30 && pixel(without, 2 * 8 + 1, row_mid) == 30);
+  // A cell the frame does not have shows nothing.
+  f.backend->present(frame, {true, 9, 9});
+  CHECK(f.backend->lastError().empty());
+  CHECK(pixel(f.shown(), 2 * 8, row_mid) == 30);
 }

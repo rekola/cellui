@@ -37,11 +37,17 @@ bool parseBackendKind(std::string_view name, BackendKind & kind) {
   return false;
 }
 
+// Whether `auto` may pick the Vulkan renderer: off until it is good enough to be the default.
+[[maybe_unused]] constexpr bool kAutoVulkan = false;
+
 BackendEnvironment probeBackendEnvironment(BackendKind requested) {
   BackendEnvironment environment;
 #ifdef CELLUI_HAS_VULKAN
   environment.vulkan_built = true;
-  if (requested == BackendKind::AUTO || requested == BackendKind::VULKAN) {
+  environment.auto_vulkan = kAutoVulkan;
+  // The loader and the devices are looked at only where `auto` may pick the GPU renderer. A named `vulkan` checks
+  // them when it opens, once.
+  if (kAutoVulkan && requested == BackendKind::AUTO) {
     vulkan::Capabilities caps = vulkan::query();
     // The best usable device that is not a CPU rasteriser, and not one of a driver known to misbehave.
     environment.vulkan_device = caps.best(false) != nullptr && !vulkan::knownBadDriver(*caps.best(false));

@@ -953,6 +953,15 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     s.blend_sets.write(s.blend_set, 0, s.snapshot, s.sampler);
     s.blend_sets.write(s.blend_set, 1, s.plane_layer, s.sampler);
   }
+  // The caret: a bar at the cell's left edge, a hairline at 96 dpi and thicker with the scale.
+  int32_t caret_quad = -1;
+  if (params.caret && params.caret->row >= 0 && params.caret->row < frame.rows() && params.caret->col >= 0 && params.caret->col < frame.cols()) {
+    const float bar = std::max(2.0f, std::round(2.0f * static_cast<float>(params.display_scale)));
+    const Color ink = params.default_fg;
+    caret_quad = static_cast<int32_t>(dim_quads.size());
+    dim_quads.push_back({static_cast<float>(params.caret->col * params.cell_w), static_cast<float>(params.caret->row * params.cell_h), bar,
+                         static_cast<float>(params.cell_h), ink.r(), ink.g(), ink.b(), 1.0f});
+  }
   Buffer dim_buffer;
   if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
   // Light past white blooms where the frame has any: a cell's colour or a float picture over white.
@@ -1232,6 +1241,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             drawCells();
           }
           vkCmdSetScissor(commands, 0, 1, &whole);
+        }
+        if (caret_quad >= 0) {
+          bindQuads(s.cells, dim_buffer, size, sizeof size);
+          vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(caret_quad));
         }
         if (bloom_on) {
           // The light past white, blurred tight and wide, added back to the scene.

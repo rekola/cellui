@@ -25,7 +25,7 @@ class OffscreenHost : public Host {
     return {input_.handle(), wake_.handle()};
   }
   std::vector<BackendEvent> poll() override;
-  bool show(Renderer & renderer, Image & scene, std::string * error) override;
+  Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override;
 
   // Input, as a window would report it.
   void push(const BackendEvent & event);

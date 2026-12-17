@@ -4,6 +4,11 @@
 #include <cellui/BackendChoice.h>
 
 #include <cstdlib>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 using namespace cellui;
 
@@ -208,12 +213,55 @@ TEST(backend_a_named_vulkan_is_the_only_candidate_even_without_a_device) {
   CHECK(selectPlatform(BackendKind::VULKAN, environment).kind == BackendKind::VULKAN);
 }
 
+namespace {
+
+// Sets variables for a scope and puts them back.
+class ScopedEnv {
+ public:
+  ScopedEnv(std::initializer_list<std::pair<const char *, const char *>> values) {
+    for (const auto & [name, value] : values) {
+      const char * old = std::getenv(name);
+      saved_.push_back({name, old ? std::optional<std::string>(old) : std::nullopt});
+      set(name, value);
+    }
+  }
+  ~ScopedEnv() {
+    for (const auto & [name, old] : saved_) set(name.c_str(), old ? old->c_str() : nullptr);
+  }
+
+ private:
+  static void set(const char * name, const char * value) {
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+  }
+  std::vector<std::pair<std::string, std::optional<std::string>>> saved_;
+};
+
+}  // namespace
+
 TEST(backend_asking_for_vulkan_where_it_cannot_start_is_an_error_that_says_why) {
+  // A machine that could open Vulkan must not: no driver is found, and no CPU device is let in.
+  ScopedEnv none({{"VK_DRIVER_FILES", "/nonexistent/cellui-no-driver.json"},
+                  {"VK_ICD_FILENAMES", "/nonexistent/cellui-no-driver.json"},
+                  {"CELLUI_VULKAN_ALLOW_CPU", nullptr}});
   ApplicationOptions options;
   options.ui = BackendKind::VULKAN;
   std::string error;
   auto app = Application::open(std::move(options), &error);
-  // A machine with no hardware device, or one with no window host yet: either way an error, never another backend.
+  // Never another backend in its place; the build with no Vulkan or no window host says so.
   CHECK(app == nullptr);
   CHECK(error.find("ulkan") != std::string::npos);
+}
+
+TEST(backend_the_environment_probe_leaves_vulkan_alone_while_auto_may_not_pick_it) {
+  for (BackendKind kind : {BackendKind::AUTO, BackendKind::VULKAN, BackendKind::TERMINAL, BackendKind::WINDOW}) {
+    BackendEnvironment environment = probeBackendEnvironment(kind);
+    CHECK(!environment.auto_vulkan);
+    // No loader was opened and no device looked at: a named vulkan checks them when it opens.
+    CHECK(!environment.vulkan_device);
+  }
 }

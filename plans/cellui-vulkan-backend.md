@@ -376,9 +376,38 @@ Not done in this slice: native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
 link status from the frame rate. Where the display's connection is neither X11's nor
 Wayland's, a thread wakes the loop every 8 ms (it has run only when forced, on X11).
-`CELLUI_ENABLE_SDL` is on for cellui itself and off for a program that fetches it. Unverified: under xvfb with lavapipe the window's pixels come out
-as 3-byte rows (a clear alone shows it, so it is the software presentation path and
-not the copy); real hardware has to confirm.
+`CELLUI_ENABLE_SDL` is on for cellui itself and off for a program that fetches it.
+
+Follow-up fixes (after the first merge):
+
+- The "3-byte rows" under xvfb were the screen-capture tool, not the presentation. `xwd -root` (and
+  `xwd -id`) of a window that has a colour map of its own comes out with its rows read as 3-byte pixels, the
+  content a quarter narrower and the channels rotated. The same happens with a plain `XPutImage` and no
+  Vulkan, and a standalone swapchain clear on a default-colormap window is right. python-xlib's `GetImage` of the
+  same SDL window gives the exact picture. SDL always gives its windows a colour map, so the test reads the
+  window with `XGetImage` (`tests/VulkanPresentTests.cpp`) and never `xwd`.
+- Startup: `attach()` makes the first swap chain, so a surface that cannot show frames fails `--ui vulkan` with the
+  reason, before the program is up. A window with no pixels yet is a state, not a failure.
+- `Host::show()` says SHOWN, SKIPPED, FAILED or LOST. A skipped frame (minimised; out of date three acquires in
+  a row) is asked for again, a frame apart, five times at most, and each new frame or repaint has its own five.
+  Failures reach `Backend::setFailureHandler()` once for each distinct message; five in a row, or LOST, are
+  fatal (nothing more is drawn). The application prints it on stderr and quits with status 1; the gallery too.
+- Recovery in `SdlHost::show()`: a submit that fails after the acquire takes the acquire's semaphore back with a
+  wait-only submit on the slot's fence (or makes the fence again, signalled), drops the slot's 8-bit picture (its
+  recorded layout never happened) and the swap chain; a present that fails drops the swap chain too. A swap chain
+  is published only with its images and per-image semaphores, and `dirty` stays set until it is.
+- The window shows the last scene again, without the application, on a resize, restore, expose or show
+  (`Host::takeRepaint()`), so a pixel-size change within the same cells, or an application whose frame hook
+  skips unchanged frames, still repaints.
+- The caret (`CursorRequest`) is a bar at the cell's left edge over everything, drawn by the renderer from
+  `FrameParams::caret`; text input and the input method's position are as before.
+- The wheel rounds half away from zero and keeps the remainder, so a half step never comes out as the other
+  direction's button.
+- `probeBackendEnvironment()` no longer loads Vulkan for `auto` while the policy is off, nor for a named `vulkan`
+  (it checks when it opens). `CELLUI_REQUIRE_VULKAN=1` (set by the Linux CI job) turns a Vulkan fixture that
+  cannot start into a failure.
+- Pending: real hardware (a GPU and a desktop session: the gallery, text entry, resize, idle), a Wayland
+  session, and a real input method.
 
 ### 7. Windows host
 

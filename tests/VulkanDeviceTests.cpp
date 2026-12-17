@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include "VulkanFixtureSkip.h"
 
 #include "Device.h"
 #include "sample.frag.h"
@@ -16,7 +17,7 @@ namespace {
 std::unique_ptr<Device> makeDevice() {
   std::string error;
   auto device = Device::create(true, &error);
-  if (!device) std::printf("SKIP: no Vulkan device (%s)\n", error.c_str());
+  if (!device) vulkanFixtureUnavailable("no Vulkan device", error.c_str());
   return device;
 }
 
