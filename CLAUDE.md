@@ -255,7 +255,7 @@ end of stdin too.
 
 - `BufferPlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
   raising and hiding work on the plane, and `refresh()` composes the tree
-  into a cell grid. A plane's elevation (`Plane::setElevation()`) adds to its
+  into a cell grid. The composing is `Compositor` (`src/Compositor.h`), which the root plane makes and calls: it reads planes, writes nothing to them, and holds the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out. A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
   child is over its parent and a raised plane floats over everything below
   wherever it sits. The tree is nested: a plane's position is one value, in its

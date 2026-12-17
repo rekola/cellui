@@ -129,6 +129,7 @@ add_library(cellui STATIC
   src/Terminfo.cpp
   src/Version.cpp
   src/BufferPlane.cpp
+  src/Compositor.cpp
   src/CellBuffer.cpp
   src/BlendMode.cpp
   src/Color.cpp
