@@ -44,6 +44,10 @@ struct Capabilities {
 
 Capabilities query();
 
+// Whether `device` is of a driver known to run the renderer badly, which `auto` must never give a user. The list
+// starts empty: it grows from reports, a driver and version at a time.
+bool knownBadDriver(const DeviceInfo & device);
+
 // A device and what it takes to draw into an FP16 target: the thin layer the
 // renderer is built on. Every call that can fail says why.
 class Context {

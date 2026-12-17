@@ -8,11 +8,15 @@
 //                             The charts are pictures where the terminal
 //                             shows them.
 //   cellui_gallery --gtk      the same in a GTK window (when built with it)
+//   cellui_gallery --vulkan   the same in the Vulkan backend's window (when built with it)
 #include <cellui/Backend.h>
 #include <cellui/BufferPlane.h>
 #include <cellui/Gallery.h>
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
+#endif
+#ifdef CELLUI_VULKAN_BACKEND
+#include <cellui/vulkan/Open.h>
 #endif
 #ifndef _WIN32
 #include <cellui/term/TerminalSession.h>
@@ -153,17 +157,11 @@ int live() {
 }
 #endif
 
-#ifdef CELLUI_HAS_GTK
-int liveWindow() {
-  std::string error;
-  auto window = cellui::gtk::Window::open({}, &error);
-  if (!window) {
-    std::fprintf(stderr, "cellui_gallery: %s\n", error.c_str());
-    return 1;
-  }
+#if defined(CELLUI_HAS_GTK) || defined(CELLUI_VULKAN_BACKEND)
+int liveWindow(cellui::Backend * window, const char * what) {
   Page page(window->display());
   int page_rows = page.gallery->rows();
-  std::string summary = "GTK window, cell " + std::to_string(window->display().cell_px_width) + "x" +
+  std::string summary = std::string(what) + ", cell " + std::to_string(window->display().cell_px_width) + "x" +
                         std::to_string(window->display().cell_px_height) + " px, scale " +
                         std::to_string(window->display().display_scale).substr(0, 4);
   int top = 0;
@@ -196,10 +194,34 @@ int liveWindow() {
 }
 #endif
 
+#ifdef CELLUI_HAS_GTK
+int liveGtk() {
+  std::string error;
+  auto window = cellui::gtk::Window::open({}, &error);
+  if (!window) {
+    std::fprintf(stderr, "cellui_gallery: %s\n", error.c_str());
+    return 1;
+  }
+  return liveWindow(window.get(), "GTK window");
+}
+#endif
+
+#ifdef CELLUI_VULKAN_BACKEND
+int liveVulkan() {
+  std::string error;
+  auto window = cellui::vulkan::openBackend("cellui gallery", &error);
+  if (!window) {
+    std::fprintf(stderr, "cellui_gallery: %s\n", error.c_str());
+    return 1;
+  }
+  return liveWindow(window.get(), "Vulkan window");
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char ** argv) {
-  bool plain = false, full_screen = false, window = false;
+  bool plain = false, full_screen = false, window = false, vulkan = false;
   for (int i = 1; i < argc; i++) {
     if (std::strcmp(argv[i], "--plain") == 0) plain = true;
 #ifndef _WIN32
@@ -208,15 +230,22 @@ int main(int argc, char ** argv) {
 #ifdef CELLUI_HAS_GTK
     else if (std::strcmp(argv[i], "--gtk") == 0) window = true;
 #endif
+#ifdef CELLUI_VULKAN_BACKEND
+    else if (std::strcmp(argv[i], "--vulkan") == 0) vulkan = true;
+#endif
     else {
-      std::fprintf(stderr, "usage: %s [--plain | --live | --gtk]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s [--plain | --live | --gtk | --vulkan]\n", argv[0]);
       return 2;
     }
   }
 #ifdef CELLUI_HAS_GTK
-  if (window) return liveWindow();
+  if (window) return liveGtk();
+#endif
+#ifdef CELLUI_VULKAN_BACKEND
+  if (vulkan) return liveVulkan();
 #endif
   (void)window;
+  (void)vulkan;
 #ifndef _WIN32
   if (full_screen) return live();
 #endif

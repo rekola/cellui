@@ -1,0 +1,60 @@
+#pragma once
+
+// What a Vulkan backend needs of whatever provides the window, the input and the place a frame ends up: the
+// size of the display, the events, and somewhere to show the scene. The renderer knows nothing of any of it.
+
+#include "Renderer.h"
+
+#include <cellui/BackendEvent.h>
+#include <cellui/Color.h>
+#include <cellui/DisplayInfo.h>
+#include <cellui/EventLoop.h>
+#include <cellui/PlaneInfo.h>
+
+namespace cellui::vulkan {
+
+struct HostMetrics {
+  int rows = 24, cols = 80;
+  // One cell in pixels, and the display's scale (1 for 96 dpi).
+  int cell_w = 8, cell_h = 16;
+  double scale = 1.0;
+  // The colours cells without one are drawn in.
+  Color default_fg = Color(230, 230, 230), default_bg = Color(30, 30, 30);
+};
+
+class Host {
+ public:
+  virtual ~Host() = default;
+
+  virtual HostMetrics metrics() const = 0;
+  // What the display says of its colour: unset when the host shows nothing beyond SDR white and says so.
+  virtual std::optional<HdrInfo> hdr() const { return HdrInfo{}; }
+
+  // A host with a window gives the device its surface (null: it shows its frames some other way), and is told
+  // when the device exists, before the first frame; the device outlives the host.
+  virtual const SurfaceProvider * surface() const { return nullptr; }
+  virtual bool attach(Device &, std::string *) { return true; }
+
+  // Where text is being typed (a cell, in the frame just drawn), or that none is: the host turns the keyboard's
+  // text input on there (dead keys, input methods) and puts an input method's windows by it.
+  virtual void setTextCursor(bool /*visible*/, int /*row*/, int /*col*/) { }
+
+  // The areas planes asked a pointer shape for (see mouseCursorAt()), after each frame.
+  virtual void setMouseCursors(const std::vector<CursorArea> &) { }
+  // The window fills the screen, or not; says whether the host can.
+  virtual bool setFullscreen(bool) { return false; }
+  virtual bool fullscreen() const { return false; }
+
+  // The loop the application runs on, and what wakes it.
+  virtual EventLoop & eventLoop() = 0;
+  virtual int inputFd() const = 0;
+  virtual int wakeFd() const = 0;
+  virtual std::vector<void *> inputHandles() const { return {}; }
+  // Every event available now, without blocking.
+  virtual std::vector<BackendEvent> poll() = 0;
+
+  // Shows the scene (FP16, linear Rec.2020, 1.0 SDR white) the renderer drew: the host maps it to what it presents.
+  virtual bool show(Renderer & renderer, Image & scene, std::string * error) = 0;
+};
+
+}  // namespace cellui::vulkan

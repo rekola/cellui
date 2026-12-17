@@ -1,0 +1,1290 @@
+#include "Renderer.h"
+
+#include "RunAtlas.h"
+
+#include "bloom_composite.frag.h"
+#include "bloom_extract.frag.h"
+#include "blend.frag.h"
+#include "blur.frag.h"
+#include "blur.vert.h"
+#include "cells.frag.h"
+#include "cells.vert.h"
+#include "glyphs.frag.h"
+#include "glyphs.vert.h"
+#include "pictures.frag.h"
+#include "pictures.vert.h"
+#include "output.frag.h"
+#include "runs.frag.h"
+#include "runs.vert.h"
+#include "shadow.frag.h"
+#include "shadow.vert.h"
+#include "shape.frag.h"
+#include "shape.vert.h"
+
+#include <cellui/HdrBloom.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+
+namespace cellui::vulkan {
+
+namespace {
+
+constexpr VkFormat kTargetFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+
+// One rectangle of one colour, as the cell pipeline reads it.
+struct Quad {
+  float x, y, w, h;
+  float r, g, b, a;
+};
+static_assert(sizeof(Quad) == 32);
+
+// One glyph: where it goes, where its mask is, and its colour.
+struct GlyphQuad {
+  float x, y, w, h;
+  float ax, ay, aw, ah;
+  float r, g, b, a;
+};
+static_assert(sizeof(GlyphQuad) == 48);
+
+// One run of text: where its box is, where its masks are, and the colours of its two masks.
+struct RunQuad {
+  float x, y, w, h;
+  float ax, ay, aw, ah;
+  float r, g, b, a;
+  float er, eg, eb, ea;
+};
+static_assert(sizeof(RunQuad) == 64);
+
+// A piece of a picture: the rectangle it covers, the texels it shows and how to read them.
+struct PictureQuad {
+  float x, y, w, h;
+  float sx, sy, sw, sh;
+  float hdr, scale, unused0, unused1;
+};
+static_assert(sizeof(PictureQuad) == 48);
+
+// What the picture pipeline needs besides the quads: the target's size and the
+// matrix from linear Rec.709 (what an sRGB texture decodes to) to Rec.2020.
+struct PicturePush {
+  float target[2];
+  float unused[2];
+  float to2020[3][4];
+};
+static_assert(sizeof(PicturePush) == 64);
+
+// The shadow of one area, as the shadow pipeline reads it.
+struct ShadowQuad {
+  float region[4];   // where it is drawn
+  float caster[4];   // the rectangle that casts it, moved by the light's offset
+  float outline[4];  // the area itself: no shadow inside it
+  float params[4];   // sigma in pixels, alpha
+};
+static_assert(sizeof(ShadowQuad) == 64);
+
+// A piece of an area's outline in a colour (shape.frag): an ear, a border, an edge.
+struct ShapeQuad {
+  float region[4];
+  float outline[4];
+  float params[4];  // corner radius, kind (0 ear, 1 border, 2 light top edge, 3 dark bottom edge), width
+  float colour[4];  // linear Rec.2020, alpha
+};
+static_assert(sizeof(ShapeQuad) == 64);
+
+// One pass of a blur: along `dir`, taps `step` pixels apart out to three sigma, mirrored at the target's
+// edge, then pulled `dim` of the way to `tint`.
+struct BlurPush {
+  float target[2];
+  float dir[2];
+  float sigma, step, dim, mirror;
+  float tint[4];
+};
+static_assert(sizeof(BlurPush) == 48);
+
+// A colour, or the layer drawn on its own, laid over a copy of what is below with `mode`, `alpha` of the way.
+struct BlendPush {
+  float target[2];
+  float mode, alpha, use_layer, unused[3];
+  float colour[4];
+};
+static_assert(sizeof(BlendPush) == 48);
+
+int blendIndex(BlendMode mode) {
+  switch (mode) {
+    case BlendMode::NORMAL: return 0;
+    case BlendMode::MULTIPLY: return 1;
+    case BlendMode::SCREEN: return 2;
+    case BlendMode::OVERLAY: return 3;
+    case BlendMode::DARKEN: return 4;
+    case BlendMode::LIGHTEN: return 5;
+    case BlendMode::DIFFERENCE: return 6;
+    case BlendMode::EXCLUSION: return 7;
+    case BlendMode::HUE: return 8;
+    case BlendMode::SATURATION: return 9;
+    case BlendMode::COLOR: return 10;
+    case BlendMode::LUMINOSITY: return 11;
+  }
+  return 0;
+}
+
+uint16_t floatToHalf(float f) {
+  if (!(f == f)) return 0x7e00;
+  f = std::clamp(f, -65504.0f, 65504.0f);
+  uint32_t bits;
+  std::memcpy(&bits, &f, sizeof bits);
+  const uint32_t sign = (bits >> 16) & 0x8000u;
+  int exponent = static_cast<int>((bits >> 23) & 0xffu) - 127 + 15;
+  uint32_t mantissa = bits & 0x7fffffu;
+  if (exponent >= 31) return static_cast<uint16_t>(sign | 0x7bffu);
+  if (exponent <= 0) {
+    if (exponent < -10) return static_cast<uint16_t>(sign);
+    mantissa |= 0x800000u;
+    const int shift = 14 - exponent;
+    uint32_t half = mantissa >> shift;
+    if ((mantissa >> (shift - 1)) & 1u) half++;
+    return static_cast<uint16_t>(sign | half);
+  }
+  uint32_t half = sign | (static_cast<uint32_t>(exponent) << 10) | (mantissa >> 13);
+  if (mantissa & 0x1000u) half++;  // rounds up into the exponent when it must
+  return static_cast<uint16_t>(half);
+}
+
+bool sameColour(const Color & a, const Color & b) { return a.r() == b.r() && a.g() == b.g() && a.b() == b.b(); }
+
+// The backgrounds: a run of cells of one colour along a row is one quad. A cell
+// that is see-through has none (what lies below it shows), and is never merged
+// into a run. With `transparent_blank` a cell nothing was written to has none
+// either: the frame is laid over what lies below it.
+void backgrounds(const CellBuffer & frame, const FrameParams & params, bool transparent_blank, std::vector<Quad> & quads) {
+  const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
+  for (int row = 0; row < frame.rows(); row++) {
+    int col = 0;
+    while (col < frame.cols()) {
+      const CellBuffer::Cell & first = frame.at(row, col);
+      if (first.see_through || (transparent_blank && CellBuffer::isBlank(first))) {
+        col++;
+        continue;
+      }
+      const Color colour = first.bg.value_or(params.default_bg);
+      int end = col + 1;
+      while (end < frame.cols()) {
+        const CellBuffer::Cell & next = frame.at(row, end);
+        if (next.see_through || (transparent_blank && CellBuffer::isBlank(next)) || !sameColour(next.bg.value_or(params.default_bg), colour)) break;
+        end++;
+      }
+      quads.push_back({static_cast<float>(col) * cw, static_cast<float>(row) * ch, static_cast<float>(end - col) * cw, ch, colour.r(), colour.g(),
+                       colour.b(), 1.0f});
+      col = end;
+    }
+  }
+}
+
+}  // namespace
+
+struct Renderer::Impl {
+  const Device * device = nullptr;
+  RendererOptions options;
+  Pipeline cells;
+  Pipeline glyphs;
+  SamplerSets sets;
+  Sampler sampler;
+  VkDescriptorSet glyph_set = VK_NULL_HANDLE;
+  std::unique_ptr<GlyphAtlas> atlas;
+  std::string atlas_family;
+  Pipeline runs;
+  std::unique_ptr<RunAtlas> run_atlas;
+  std::string run_families;
+  VkDescriptorSet run_set = VK_NULL_HANDLE;
+
+  // The run atlas for these cells and families, made if it is new.
+  bool runAtlasFor(const FrameParams & params, std::string * error) {
+    const std::string families = params.family + '\n' + params.proportional_family;
+    if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families) return true;
+    run_atlas = RunAtlas::create(*device, params.cell_w, params.cell_h, params.proportional_family, params.family, options.atlas, error);
+    run_families = families;
+    return run_atlas != nullptr;
+  }
+
+  // The quads of the text runs the cells mark (each row's boxes on their own).
+  bool runQuads(const CellBuffer & marked, const FrameParams & params, const std::vector<TextRun> & text_runs, std::vector<RunQuad> & quads, bool & cleared,
+                std::string * error) {
+    if (text_runs.empty()) return true;
+    if (!runAtlasFor(params, error)) return false;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      quads.clear();
+      bool full = false;
+      for (int row = 0; row < marked.rows() && !full; row++) {
+        for (int col = 0; col < marked.cols() && !full;) {
+          const int mark = marked.at(row, col).text_run;
+          int end = col + 1;
+          while (end < marked.cols() && marked.at(row, end).text_run == mark) end++;
+          if (mark > 0 && static_cast<size_t>(mark) <= text_runs.size()) {
+            const TextRun & run = text_runs[static_cast<size_t>(mark - 1)];
+            GlyphSlot slot;
+            GlyphAtlas::Result r = run_atlas->slot(run, 1, end - col, slot, error);
+            if (r == GlyphAtlas::Result::FAILED) return false;
+            if (r == GlyphAtlas::Result::FULL) {
+              full = true;
+              break;
+            }
+            const Color fg = run.fg.value_or(params.default_fg), emphasis = run.emphasis_fg.value_or(fg);
+            quads.push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), static_cast<float>(slot.w),
+                             static_cast<float>(slot.h), static_cast<float>(slot.x), static_cast<float>(slot.y), static_cast<float>(slot.w),
+                             static_cast<float>(slot.h), fg.r(), fg.g(), fg.b(), 1.0f, emphasis.r(), emphasis.g(), emphasis.b(), 1.0f});
+          }
+          col = end;
+        }
+      }
+      if (!full) return true;
+      if (attempt == 1) break;
+      run_atlas->clear();
+      cleared = true;
+    }
+    if (error) *error = "the frame has more distinct runs of text than the atlas can hold";
+    return false;
+  }
+
+  // A picture on the GPU, found by its version (a new picture has a new one).
+  struct Texture {
+    cellui::vulkan::Image image;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    bool stretched = false;
+    bool used = false;
+  };
+  Pipeline pictures;
+  Pipeline shadows;
+  Pipeline shapes;
+  Pipeline blur;
+  SamplerSets blur_sets;
+  VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
+  cellui::vulkan::Image scratch;
+  Pipeline output;
+  SamplerSets output_sets;
+  VkDescriptorSet output_set = VK_NULL_HANDLE;
+  Pipeline blend;
+  Pipeline bloom_extract, bloom_composite;
+  SamplerSets pair_sets;
+  VkDescriptorSet pair_set = VK_NULL_HANDLE, blur_from_excess = VK_NULL_HANDLE;
+  cellui::vulkan::Image excess, core_blur, halo_blur;  // the light past white, and its two blurs
+  SamplerSets blend_sets;
+  VkDescriptorSet blend_set = VK_NULL_HANDLE;
+  cellui::vulkan::Image snapshot, plane_layer;  // a copy of what is below, and a plane drawn on its own
+  SamplerSets picture_sets;
+  Sampler linear;
+  std::vector<VkDescriptorSet> free_sets;
+  std::map<uint64_t, Texture> textures;
+
+  // The picture's texture, made and filled if it is new. Null for a picture with
+  // nothing to show (no pixels), or with why in `error`.
+  Texture * texture(const cellui::Image & picture, std::string * error) {
+    auto found = textures.find(picture.version);
+    if (found != textures.end()) {
+      found->second.used = true;
+      return &found->second;
+    }
+    const bool floats = picture.isHdr();
+    if (picture.width <= 0 || picture.height <= 0) return nullptr;
+    const size_t count = static_cast<size_t>(picture.width) * static_cast<size_t>(picture.height);
+    if (floats ? picture.hdr.size() != count * 4 : picture.pixels.size() != count) return nullptr;
+    ImageDesc desc;
+    desc.width = static_cast<uint32_t>(picture.width);
+    desc.height = static_cast<uint32_t>(picture.height);
+    desc.format = floats ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_SRGB;
+    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    Texture t;
+    t.image = cellui::vulkan::Image::create(*device, desc, error);
+    if (!t.image) return nullptr;
+    if (floats) {
+      std::vector<uint16_t> halves(count * 4);
+      for (size_t i = 0; i < halves.size(); i++) halves[i] = floatToHalf(picture.hdr[i]);
+      if (!device->upload(t.image, halves.data(), halves.size() * sizeof(uint16_t), error)) return nullptr;
+    } else if (!device->upload(t.image, picture.pixels.data(), picture.pixels.size() * sizeof(uint32_t), error)) {
+      return nullptr;
+    }
+    if (!free_sets.empty()) {
+      t.set = free_sets.back();
+      free_sets.pop_back();
+    } else {
+      t.set = picture_sets.allocate(error);
+      if (!t.set) return nullptr;
+    }
+    t.stretched = picture.stretched();
+    picture_sets.write(t.set, 0, t.image, t.stretched ? linear : sampler);
+    t.used = true;
+    return &textures.emplace(picture.version, std::move(t)).first->second;
+  }
+
+  // Forgets the pictures this frame did not use, keeping their descriptor sets for the next.
+  void dropUnused() {
+    for (auto it = textures.begin(); it != textures.end();) {
+      if (it->second.used) {
+        it->second.used = false;
+        ++it;
+      } else {
+        free_sets.push_back(it->second.set);
+        it = textures.erase(it);
+      }
+    }
+  }
+
+  // The quads that show the pictures: along each row, a run of cells with one
+  // mark is one quad of that picture. Grouped by picture, in a batch each.
+  struct Batch {
+    Texture * texture;
+    uint32_t first, count;
+  };
+  bool pictureQuads(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images,
+                    std::vector<PictureQuad> & quads, std::vector<Batch> & batches, std::string * error) {
+    std::map<int, std::vector<PictureQuad>> by_mark;
+    for (int row = 0; row < frame.rows(); row++) {
+      int col = 0;
+      while (col < frame.cols()) {
+        const int mark = frame.at(row, col).image;
+        int end = col + 1;
+        while (end < frame.cols() && frame.at(row, end).image == mark) end++;
+        if (mark > 0 && static_cast<size_t>(mark) <= images.size() && images[static_cast<size_t>(mark - 1)].image) {
+          const cellui::ImagePlacement & place = images[static_cast<size_t>(mark - 1)];
+          const cellui::Image & picture = *place.image;
+          int x0, x1, y0, y1;
+          picture.pixelSpan(col - place.col, end - col, params.cell_w, true, x0, x1);
+          picture.pixelSpan(row - place.row, 1, params.cell_h, false, y0, y1);
+          if (x1 > x0 && y1 > y0) {
+            const float dest_w = picture.stretched() ? static_cast<float>((end - col) * params.cell_w) : static_cast<float>(x1 - x0);
+            const float dest_h = picture.stretched() ? static_cast<float>(params.cell_h) : static_cast<float>(y1 - y0);
+            by_mark[mark].push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), dest_w, dest_h,
+                                     static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0),
+                                     picture.isHdr() ? 1.0f : 0.0f, picture.isHdr() ? picture.hdr_scale : 1.0f, 0.0f, 0.0f});
+          }
+        }
+        col = end;
+      }
+    }
+    for (auto & [mark, list] : by_mark) {
+      Texture * t = texture(*images[static_cast<size_t>(mark - 1)].image, error);
+      if (!t) {
+        if (error && !error->empty()) return false;
+        continue;  // nothing to show
+      }
+      batches.push_back({t, static_cast<uint32_t>(quads.size()), static_cast<uint32_t>(list.size())});
+      quads.insert(quads.end(), list.begin(), list.end());
+    }
+    return true;
+  }
+
+  // The glyph quads of the frame, drawing what the atlas lacks. The atlas is
+  // emptied and the frame tried again once if it filled up part way.
+  // `cleared` says the atlas was emptied, which leaves the slots of earlier frames' quads stale.
+  bool glyphQuads(const CellBuffer & frame, const FrameParams & params, std::vector<GlyphQuad> & quads, bool & cleared, std::string * error) {
+    if (!atlas || atlas->cellWidth() != params.cell_w || atlas->cellHeight() != params.cell_h || atlas_family != params.family) {
+      atlas = GlyphAtlas::create(*device, params.cell_w, params.cell_h, params.family, options.atlas, error);
+      if (!atlas) return false;
+      atlas_family = params.family;
+    }
+    for (int attempt = 0; attempt < 2; attempt++) {
+      quads.clear();
+      bool full = false;
+      for (int row = 0; row < frame.rows() && !full; row++) {
+        for (int col = 0; col < frame.cols(); col++) {
+          const CellBuffer::Cell & cell = frame.at(row, col);
+          if (!GlyphAtlas::drawn(cell)) continue;
+          GlyphSlot slot;
+          GlyphAtlas::Result r = atlas->slot(cell, slot, error);
+          if (r == GlyphAtlas::Result::FAILED) return false;
+          if (r == GlyphAtlas::Result::FULL) {
+            full = true;
+            break;
+          }
+          const Color fg = cell.fg.value_or(params.default_fg);
+          quads.push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), static_cast<float>(slot.w),
+                           static_cast<float>(slot.h), static_cast<float>(slot.x), static_cast<float>(slot.y), static_cast<float>(slot.w),
+                           static_cast<float>(slot.h), fg.r(), fg.g(), fg.b(), 1.0f});
+        }
+      }
+      if (!full) return true;
+      if (attempt == 1) break;
+      atlas->clear();
+      cleared = true;
+    }
+    if (error) *error = "the frame has more distinct glyphs than the atlas can hold";
+    return false;
+  }
+};
+
+Renderer::Renderer() : impl_(new Impl) { }
+Renderer::~Renderer() = default;
+
+size_t Renderer::pictureTextures() const { return impl_->textures.size(); }
+
+size_t Renderer::atlasGlyphs() const { return impl_->atlas ? impl_->atlas->glyphs() : 0; }
+
+std::unique_ptr<Renderer> Renderer::create(const Device & device, const RendererOptions & options, std::string * error) {
+  std::unique_ptr<Renderer> renderer(new Renderer);
+  Impl & s = *renderer->impl_;
+  s.device = &device;
+  s.options = options;
+  PipelineDesc desc;
+  desc.vert = cells_vert_spv;
+  desc.vert_bytes = sizeof cells_vert_spv;
+  desc.frag = cells_frag_spv;
+  desc.frag_bytes = sizeof cells_frag_spv;
+  desc.color_format = kTargetFormat;
+  desc.blend = PipelineDesc::Blend::OVER;
+  desc.push_bytes = sizeof(float) * 2;
+  desc.push_stages = VK_SHADER_STAGE_VERTEX_BIT;
+  desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  desc.bindings = {{0, sizeof(Quad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}};
+  s.cells = Pipeline::create(device, desc, error);
+  if (!s.cells) return nullptr;
+
+  s.sets = SamplerSets::create(device, 1, 2, error);
+  s.sampler = Sampler::create(device, false, error);
+  if (!s.sets || !s.sampler) return nullptr;
+  s.glyph_set = s.sets.allocate(error);
+  if (!s.glyph_set) return nullptr;
+  desc.vert = glyphs_vert_spv;
+  desc.vert_bytes = sizeof glyphs_vert_spv;
+  desc.frag = glyphs_frag_spv;
+  desc.frag_bytes = sizeof glyphs_frag_spv;
+  desc.set_layout = s.sets.layout();
+  desc.bindings = {{0, sizeof(GlyphQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
+  s.glyphs = Pipeline::create(device, desc, error);
+  if (!s.glyphs) return nullptr;
+  s.run_set = s.sets.allocate(error);
+  if (!s.run_set) return nullptr;
+  desc.vert = runs_vert_spv;
+  desc.vert_bytes = sizeof runs_vert_spv;
+  desc.frag = runs_frag_spv;
+  desc.frag_bytes = sizeof runs_frag_spv;
+  desc.bindings = {{0, sizeof(RunQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0},
+                     {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+                     {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32},
+                     {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
+  s.runs = Pipeline::create(device, desc, error);
+  if (!s.runs) return nullptr;
+
+  s.picture_sets = SamplerSets::create(device, 1, 512, error);
+  s.linear = Sampler::create(device, true, error);
+  if (!s.picture_sets || !s.linear) return nullptr;
+  desc.vert = pictures_vert_spv;
+  desc.vert_bytes = sizeof pictures_vert_spv;
+  desc.frag = pictures_frag_spv;
+  desc.frag_bytes = sizeof pictures_frag_spv;
+  desc.set_layout = s.picture_sets.layout();
+  desc.push_bytes = sizeof(PicturePush);
+  desc.push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+  desc.bindings = {{0, sizeof(PictureQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  desc.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}, {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}};
+  s.pictures = Pipeline::create(device, desc, error);
+  if (!s.pictures) return nullptr;
+
+  PipelineDesc shadow;
+  shadow.vert = shadow_vert_spv;
+  shadow.vert_bytes = sizeof shadow_vert_spv;
+  shadow.frag = shadow_frag_spv;
+  shadow.frag_bytes = sizeof shadow_frag_spv;
+  shadow.color_format = kTargetFormat;
+  shadow.blend = PipelineDesc::Blend::OVER;
+  shadow.push_bytes = sizeof(float) * 2;
+  shadow.push_stages = VK_SHADER_STAGE_VERTEX_BIT;
+  shadow.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  shadow.bindings = {{0, sizeof(ShadowQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  shadow.attributes = {{0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 0}, {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16},
+                       {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}, {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 48}};
+  s.shadows = Pipeline::create(device, shadow, error);
+  if (!s.shadows) return nullptr;
+
+  shadow.vert = shape_vert_spv;
+  shadow.vert_bytes = sizeof shape_vert_spv;
+  shadow.frag = shape_frag_spv;
+  shadow.frag_bytes = sizeof shape_frag_spv;
+  shadow.bindings = {{0, sizeof(ShapeQuad), VK_VERTEX_INPUT_RATE_INSTANCE}};
+  s.shapes = Pipeline::create(device, shadow, error);
+  if (!s.shapes) return nullptr;
+
+  s.blur_sets = SamplerSets::create(device, 1, 3, error);
+  if (!s.blur_sets) return nullptr;
+  s.blur_from_target = s.blur_sets.allocate(error);
+  s.blur_from_scratch = s.blur_sets.allocate(error);
+  s.blur_from_excess = s.blur_sets.allocate(error);
+  if (!s.blur_from_target || !s.blur_from_scratch || !s.blur_from_excess) return nullptr;
+  PipelineDesc blur;
+  blur.vert = blur_vert_spv;
+  blur.vert_bytes = sizeof blur_vert_spv;
+  blur.frag = blur_frag_spv;
+  blur.frag_bytes = sizeof blur_frag_spv;
+  blur.color_format = kTargetFormat;
+  blur.blend = PipelineDesc::Blend::NONE;
+  blur.push_bytes = sizeof(BlurPush);
+  blur.push_stages = VK_SHADER_STAGE_FRAGMENT_BIT;
+  blur.set_layout = s.blur_sets.layout();
+  blur.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+  s.blur = Pipeline::create(device, blur, error);
+  if (!s.blur) return nullptr;
+
+  s.pair_sets = SamplerSets::create(device, 2, 1, error);
+  if (!s.pair_sets) return nullptr;
+  s.pair_set = s.pair_sets.allocate(error);
+  if (!s.pair_set) return nullptr;
+  PipelineDesc extract = blur;
+  extract.frag = bloom_extract_frag_spv;
+  extract.frag_bytes = sizeof bloom_extract_frag_spv;
+  extract.push_bytes = sizeof(float) * 2;
+  s.bloom_extract = Pipeline::create(device, extract, error);
+  if (!s.bloom_extract) return nullptr;
+  PipelineDesc composite = blur;
+  composite.frag = bloom_composite_frag_spv;
+  composite.frag_bytes = sizeof bloom_composite_frag_spv;
+  composite.blend = PipelineDesc::Blend::ADDITIVE;
+  composite.push_bytes = sizeof(float) * 4;
+  composite.set_layout = s.pair_sets.layout();
+  s.bloom_composite = Pipeline::create(device, composite, error);
+  if (!s.bloom_composite) return nullptr;
+
+  s.output_sets = SamplerSets::create(device, 1, 1, error);
+  if (!s.output_sets) return nullptr;
+  s.output_set = s.output_sets.allocate(error);
+  if (!s.output_set) return nullptr;
+  PipelineDesc out = blur;
+  out.frag = output_frag_spv;
+  out.frag_bytes = sizeof output_frag_spv;
+  out.color_format = VK_FORMAT_R8G8B8A8_UNORM;
+  out.push_bytes = 0;
+  out.set_layout = s.output_sets.layout();
+  s.output = Pipeline::create(device, out, error);
+  if (!s.output) return nullptr;
+
+  s.blend_sets = SamplerSets::create(device, 2, 1, error);
+  if (!s.blend_sets) return nullptr;
+  s.blend_set = s.blend_sets.allocate(error);
+  if (!s.blend_set) return nullptr;
+  PipelineDesc blend = blur;
+  blend.frag = blend_frag_spv;
+  blend.frag_bytes = sizeof blend_frag_spv;
+  blend.push_bytes = sizeof(BlendPush);
+  blend.set_layout = s.blend_sets.layout();
+  s.blend = Pipeline::create(device, blend, error);
+  if (!s.blend) return nullptr;
+  return renderer;
+}
+
+Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::string * error) const {
+  ImageDesc desc;
+  if (rows <= 0 || cols <= 0 || params.cell_w <= 0 || params.cell_h <= 0) {
+    if (error) *error = "an empty frame";
+    return {};
+  }
+  desc.width = static_cast<uint32_t>(cols * params.cell_w);
+  desc.height = static_cast<uint32_t>(rows * params.cell_h);
+  desc.format = kTargetFormat;
+  desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  return Image::create(*impl_->device, desc, error);
+}
+
+double Renderer::textWidth(const std::string & text, const FrameParams & params, int weight, bool italic, TextFont font, std::string * error) {
+  if (!impl_->runAtlasFor(params, error)) return -1.0;
+  return impl_->run_atlas->width(text, weight, italic, font);
+}
+
+Image Renderer::makeSdrTarget(const Image & scene, std::string * error) const {
+  ImageDesc desc;
+  desc.width = scene.width();
+  desc.height = scene.height();
+  desc.format = VK_FORMAT_R8G8B8A8_UNORM;
+  desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  return Image::create(*impl_->device, desc, error);
+}
+
+bool Renderer::toSdr(Image & scene, Image & out, std::string * error) {
+  Impl & s = *impl_;
+  if (out.format() != VK_FORMAT_R8G8B8A8_UNORM || out.width() != scene.width() || out.height() != scene.height()) {
+    if (error) *error = "the output is not an 8-bit image of the scene's size";
+    return false;
+  }
+  s.output_sets.write(s.output_set, 0, scene, s.sampler);
+  return s.device->submitAndWait(
+      [&](VkCommandBuffer commands) {
+        scene.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        out.beginRendering(commands, false);
+        s.output.bind(commands);
+        s.output.bindSet(commands, s.output_set);
+        vkCmdDraw(commands, 4, 1, 0, 0);
+        Image::endRendering(commands);
+      },
+      error);
+}
+
+bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
+                      Image & target, std::string * error) {
+  Impl & s = *impl_;
+  if (target.width() != static_cast<uint32_t>(frame.cols() * params.cell_w) || target.height() != static_cast<uint32_t>(frame.rows() * params.cell_h)) {
+    if (error) *error = "the target is not the size of the frame";
+    return false;
+  }
+  // What is drawn from one buffer of cells: the layers below the backdrops, bottom first, then the frame.
+  struct CellPass {
+    std::vector<Quad> quads;
+    std::vector<PictureQuad> pieces;
+    std::vector<Impl::Batch> batches;
+    std::vector<GlyphQuad> glyphs;
+    std::vector<RunQuad> runs;
+    Buffer quad_buffer, piece_buffer, glyph_buffer, run_buffer;
+  };
+  const std::vector<BackdropLayer> & layers = info.backdrops;
+  for (const BackdropLayer & layer : layers) {
+    if (layer.cells.rows() != frame.rows() || layer.cells.cols() != frame.cols()) {
+      if (error) *error = "a backdrop's layer is not the size of the frame";
+      return false;
+    }
+  }
+  // The layers, then the frame, then the scrolled planes of the layers (the shifted cells of a plane).
+  std::vector<CellPass> passes(layers.size() + 1);
+  std::vector<CellPass> scrolls(layers.size());
+  for (int attempt = 0;; attempt++) {
+    bool again = false;
+    for (size_t k = 0; k < passes.size() + scrolls.size() && !again; k++) {
+      const bool scrolled = k >= passes.size();
+      const ScrollContent * content = scrolled ? (layers[k - passes.size()].scroll ? &*layers[k - passes.size()].scroll : nullptr) : nullptr;
+      if (scrolled && !content) continue;
+      const CellBuffer & cells = scrolled ? content->cells : k < layers.size() ? layers[k].cells : frame;
+      CellPass & pass = scrolled ? scrolls[k - passes.size()] : passes[k];
+      pass = CellPass{};
+      // The first buffer is the ground; each later one is laid over what is below.
+      backgrounds(cells, params, k > 0, pass.quads);
+      // A plane's pictures are placed in screen cells, which a plane's own cells are not.
+      if (!scrolled && !s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
+      bool cleared = false;
+      if (!s.glyphQuads(cells, params, pass.glyphs, cleared, error)) return false;
+      if (!s.runQuads(cells, params, info.text_runs, pass.runs, cleared, error)) return false;
+      if (scrolled) {
+        const float dx = static_cast<float>((content->col - content->shift_cols) * params.cell_w);
+        const float dy = static_cast<float>((content->row - content->shift_rows) * params.cell_h);
+        for (Quad & q : pass.quads) {
+          q.x += dx;
+          q.y += dy;
+        }
+        for (GlyphQuad & q : pass.glyphs) {
+          q.x += dx;
+          q.y += dy;
+        }
+        for (RunQuad & q : pass.runs) {
+          q.x += dx;
+          q.y += dy;
+        }
+      }
+      // An emptied atlas leaves the earlier buffers' glyphs without their slots: all again.
+      again = cleared && k > 0;
+    }
+    if (!again) break;
+    if (attempt == 1) {
+      if (error) *error = "the frame has more distinct glyphs than the atlas can hold";
+      return false;
+    }
+  }
+  if (!s.atlas->flush(error)) return false;
+  s.sets.write(s.glyph_set, 0, s.atlas->image(), s.sampler);
+  if (s.run_atlas) {
+    if (!s.run_atlas->flush(error)) return false;
+    s.sets.write(s.run_set, 0, s.run_atlas->image(), s.sampler);
+  }
+
+  auto upload = [&](const void * data, size_t bytes, Buffer & out) {
+    if (bytes == 0) return true;
+    out = Buffer::create(*s.device, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, Access::UPLOAD, error);
+    if (!out) return false;
+    std::memcpy(out.data(), data, bytes);
+    return out.flush(error);
+  };
+  for (CellPass & pass : scrolls) passes.push_back(std::move(pass));
+  const size_t scroll_base = layers.size() + 1;
+  for (CellPass & pass : passes) {
+    if (!upload(pass.pieces.data(), pass.pieces.size() * sizeof(PictureQuad), pass.piece_buffer)) return false;
+    if (!upload(pass.quads.data(), pass.quads.size() * sizeof(Quad), pass.quad_buffer)) return false;
+    if (!upload(pass.glyphs.data(), pass.glyphs.size() * sizeof(GlyphQuad), pass.glyph_buffer)) return false;
+    if (!upload(pass.runs.data(), pass.runs.size() * sizeof(RunQuad), pass.run_buffer)) return false;
+  }
+  const float size[2] = {static_cast<float>(target.width()), static_cast<float>(target.height())};
+  PicturePush push{};
+  push.target[0] = size[0];
+  push.target[1] = size[1];
+  {
+    // Where Rec.709's red, green and blue are in Rec.2020: the matrix's columns.
+    const Color primaries[3] = {Color::fromLinearSrgb(1, 0, 0), Color::fromLinearSrgb(0, 1, 0), Color::fromLinearSrgb(0, 0, 1)};
+    for (int c = 0; c < 3; c++) {
+      push.to2020[c][0] = primaries[c].r();
+      push.to2020[c][1] = primaries[c].g();
+      push.to2020[c][2] = primaries[c].b();
+    }
+  }
+  // The areas above the base, a level at a time. A scrim has no body of its own
+  // to cast from, and an area of see-through cells would draw its text twice (a
+  // backdrop pass will handle it).
+  struct Level {
+    size_t first, last;  // the areas of this height: [first, last) of `info.elevations`
+  };
+  struct AreaOps {
+    std::array<float, 4> rect{};
+    float radius = 0.0f;
+    int32_t shadow = -1;  // its two shadow instances (ambient, key), or none
+    int32_t ears = -1;    // its four ear instances, or none
+    int32_t edges = -1;   // its light top and dark bottom edge, or none
+    int32_t border = -1;  // its border, or none
+  };
+  std::vector<Level> levels;
+  std::vector<ShadowQuad> shadow_quads;
+  std::vector<ShapeQuad> shape_quads;
+  const bool dark = params.default_bg.luminance() < 0.21f;
+  const float key_alpha = dark ? 0.65f : 0.18f, ambient_alpha = dark ? 0.4f : 0.12f;
+  const float highlight_alpha = dark ? 0.14f : 0.55f, edge_alpha = dark ? 0.3f : 0.1f;
+  const auto & areas = info.elevations;
+  std::vector<AreaOps> ops(areas.size());
+  auto rectOf = [&](const ElevatedArea & a) {
+    return std::array<float, 4>{static_cast<float>((a.col - a.shift_col) * params.cell_w), static_cast<float>((a.row - a.shift_row) * params.cell_h),
+                                static_cast<float>(a.cols * params.cell_w), static_cast<float>(a.rows * params.cell_h)};
+  };
+  auto shape = [&](const std::array<float, 4> & region, const std::array<float, 4> & outline, float radius, float kind, float width, const Color & colour,
+                   float alpha) {
+    ShapeQuad q{};
+    std::memcpy(q.region, region.data(), sizeof q.region);
+    std::memcpy(q.outline, outline.data(), sizeof q.outline);
+    q.params[0] = radius;
+    q.params[1] = kind;
+    q.params[2] = width;
+    q.colour[0] = colour.r();
+    q.colour[1] = colour.g();
+    q.colour[2] = colour.b();
+    q.colour[3] = alpha;
+    shape_quads.push_back(q);
+  };
+  // Black laid over sRGB-encoded colours darkens linear light by (1 - alpha)^2.2.
+  auto linearBlack = [](float alpha) { return 1.0f - std::pow(1.0f - alpha, 2.2f); };
+  for (size_t i = 0; i < areas.size();) {
+    size_t end = i;
+    while (end < areas.size() && areas[end].elevation == areas[i].elevation) end++;
+    levels.push_back({i, end});
+    const float px = areas[i].elevation * static_cast<float>(params.cell_w);
+    const float dx = 0.3f * px, dy = 0.5f * px, blur = px, ambient_blur = std::max(2.0f, 0.25f * px);
+    for (size_t k = i; k < end; k++) {
+      const ElevatedArea & a = areas[k];
+      AreaOps & op = ops[k];
+      op.rect = rectOf(a);
+      const std::array<float, 4> & r = op.rect;
+      op.radius = std::clamp(static_cast<float>(a.radius * params.display_scale), 0.0f, 0.5f * std::min(r[2], r[3]));
+      if (a.scrim) continue;
+      if (a.shadow && px > 0.0f) {
+        op.shadow = static_cast<int32_t>(shadow_quads.size());
+        auto add = [&](float offset_x, float offset_y, float sigma, float alpha) {
+          ShadowQuad q{};
+          const float reach = 3.0f * sigma;
+          q.region[0] = r[0] + std::min(0.0f, offset_x) - reach;
+          q.region[1] = r[1] + std::min(0.0f, offset_y) - reach;
+          q.region[2] = r[2] + std::fabs(offset_x) + 2 * reach;
+          q.region[3] = r[3] + std::fabs(offset_y) + 2 * reach;
+          q.caster[0] = r[0] + offset_x;
+          q.caster[1] = r[1] + offset_y;
+          q.caster[2] = r[2];
+          q.caster[3] = r[3];
+          std::memcpy(q.outline, r.data(), sizeof q.outline);
+          q.params[0] = sigma;
+          q.params[1] = alpha;
+          q.params[2] = op.radius;
+          shadow_quads.push_back(q);
+        };
+        add(0, 0, ambient_blur / 2, ambient_alpha);
+        add(dx, dy, blur / 2, key_alpha);
+      }
+      if (op.radius > 0.0f) {
+        // The four corners, as squares of the radius: what lies outside the arc shows what was under the area.
+        op.ears = static_cast<int32_t>(shape_quads.size());
+        for (int c = 0; c < 4; c++) {
+          const std::array<float, 4> ear{c % 2 ? r[0] + r[2] - op.radius : r[0], c / 2 ? r[1] + r[3] - op.radius : r[1], op.radius, op.radius};
+          shape(ear, r, op.radius, 0.0f, 0.0f, a.corner_bg[static_cast<size_t>(c)].value_or(params.default_bg), 1.0f);
+        }
+      }
+      if (a.shadow && a.border_px <= 0) {
+        op.edges = static_cast<int32_t>(shape_quads.size());
+        shape(r, r, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
+        shape(r, r, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
+      }
+    }
+    i = end;
+  }
+  // Borders go over everything composed, last.
+  for (size_t k = 0; k < areas.size(); k++) {
+    const ElevatedArea & a = areas[k];
+    if (a.border_px <= 0 || a.border_alpha <= 0.0f) continue;
+    ops[k].border = static_cast<int32_t>(shape_quads.size());
+    shape(ops[k].rect, ops[k].rect, ops[k].radius, 1.0f, std::max(1.0f, std::round(static_cast<float>(a.border_px * params.display_scale))), a.border_color,
+          a.border_alpha);
+  }
+
+  // The backdrops: where each blurs and dims what is below it.
+  struct LayerOp {
+    bool active = false;
+    std::array<float, 4> region{};    // in pixels
+    std::array<float, 4> reach{};     // the region and what a vertical pass reads above and below it
+    float sigma = 0.0f, step = 1.0f;  // the blur, in pixels
+    float dim = 0.0f;
+    std::array<float, 3> tint{};
+    int32_t dim_quad = -1;            // a dim with no blur is one quad laid over
+  };
+  std::vector<LayerOp> layer_ops(layers.size());
+  std::vector<Quad> dim_quads;
+  bool any_blur = false;
+  for (size_t k = 0; k < layers.size(); k++) {
+    const Backdrop & b = layers[k].backdrop;
+    if (!b.active()) continue;
+    LayerOp & op = layer_ops[k];
+    const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
+    const float x0 = std::clamp(static_cast<float>(layers[k].col) * cw, 0.0f, size[0]);
+    const float y0 = std::clamp(static_cast<float>(layers[k].row) * ch, 0.0f, size[1]);
+    const float x1 = std::clamp(static_cast<float>(layers[k].col + layers[k].cols) * cw, 0.0f, size[0]);
+    const float y1 = std::clamp(static_cast<float>(layers[k].row + layers[k].rows) * ch, 0.0f, size[1]);
+    if (x1 <= x0 || y1 <= y0) continue;
+    op.active = true;
+    op.region = {x0, y0, x1 - x0, y1 - y0};
+    op.dim = std::clamp(b.dim, 0.0f, 1.0f);
+    const Color tint = b.tint.value_or(params.default_bg);
+    op.tint = {tint.r(), tint.g(), tint.b()};
+    if (b.blur > 0) {
+      // A Gaussian whose spread grows with the blur: as two passes of half a row per step would.
+      const float half_row = static_cast<float>(std::min(b.blur, Backdrop::kMaxBlur)) * ch / 2.0f;
+      op.sigma = std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f);
+      op.step = std::max(1.0f, op.sigma / 4.0f);
+      const float reach = std::ceil(3.0f * op.sigma);
+      const float ry0 = std::max(0.0f, y0 - reach), ry1 = std::min(size[1], y1 + reach);
+      op.reach = {x0, ry0, x1 - x0, ry1 - ry0};
+      any_blur = true;
+    } else {
+      op.dim_quad = static_cast<int32_t>(dim_quads.size());
+      dim_quads.push_back({x0, y0, x1 - x0, y1 - y0, tint.r() * op.dim, tint.g() * op.dim, tint.b() * op.dim, op.dim});
+    }
+  }
+  // The scrolled planes: where each is, and its band, if any.
+  struct BandOp {
+    std::array<float, 4> plane{};  // the plane's rectangle in pixels: all that is drawn of it
+    bool blended = false;          // the plane is laid over what is below with a blend
+    bool has_band = false;
+    std::array<float, 4> strip{};
+    int32_t fill_quad = -1;        // a band of the normal mode is one quad
+    BlendPush fill{};              // another mode is a blend over a copy of what is below
+    int32_t border_first = -1, border_count = 0;
+    struct Corner {
+      std::array<float, 4> square;
+      int32_t shape;
+    };
+    std::vector<Corner> corners;
+  };
+  std::vector<BandOp> band_ops(layers.size());
+  bool any_blend = false;
+  for (size_t k = 0; k < layers.size(); k++) {
+    if (!layers[k].scroll) continue;
+    const ScrollContent & c = *layers[k].scroll;
+    BandOp & op = band_ops[k];
+    const float cw = static_cast<float>(params.cell_w), ch = static_cast<float>(params.cell_h);
+    op.plane = {static_cast<float>(c.col) * cw, static_cast<float>(c.row) * ch, static_cast<float>(c.cols) * cw, static_cast<float>(c.rows) * ch};
+    op.blended = c.blended();
+    any_blend |= op.blended;
+    if (op.blended || !c.band) continue;
+    const Band & b = *c.band;
+    const double bx = (c.col + b.col) * params.cell_w, by = (c.row + b.row) * params.cell_h;
+    op.has_band = true;
+    op.strip = {static_cast<float>(bx), static_cast<float>(by), static_cast<float>(b.cols * params.cell_w), static_cast<float>(b.rows * params.cell_h)};
+    if (b.blend == BlendMode::NORMAL) {
+      op.fill_quad = static_cast<int32_t>(dim_quads.size());
+      dim_quads.push_back({op.strip[0], op.strip[1], op.strip[2], op.strip[3], b.color.r() * b.alpha, b.color.g() * b.alpha, b.color.b() * b.alpha, b.alpha});
+    } else {
+      op.fill.target[0] = size[0];
+      op.fill.target[1] = size[1];
+      op.fill.mode = static_cast<float>(blendIndex(b.blend));
+      op.fill.alpha = b.alpha;
+      op.fill.colour[0] = b.color.r();
+      op.fill.colour[1] = b.color.g();
+      op.fill.colour[2] = b.color.b();
+      any_blend = true;
+    }
+    if (b.border_px > 0) {
+      const BandBorderShape border =
+          bandBorder(b, bx, by, (c.col + b.border_skip_col) * params.cell_w, static_cast<double>(params.cell_w), static_cast<double>(params.cell_h));
+      op.border_first = static_cast<int32_t>(dim_quads.size());
+      const float a = b.border_alpha;
+      for (const BandBorderRect & r : border.rects) {
+        dim_quads.push_back({static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.w), static_cast<float>(r.h), b.border_color.r() * a,
+                             b.border_color.g() * a, b.border_color.b() * a, a});
+        op.border_count++;
+      }
+      // A round corner is the arc of a ring along the band's outline, cut to the square it fills.
+      for (const BandBorderCorner & corner : border.corners) {
+        ShapeQuad q{};
+        const std::array<float, 4> square{static_cast<float>(corner.x), static_cast<float>(corner.y), static_cast<float>(corner.size),
+                                          static_cast<float>(corner.size)};
+        std::memcpy(q.region, square.data(), sizeof q.region);
+        std::memcpy(q.outline, op.strip.data(), sizeof q.outline);
+        q.params[0] = static_cast<float>(corner.size);
+        q.params[1] = 1.0f;
+        q.params[2] = static_cast<float>(border.thickness);
+        q.colour[0] = b.border_color.r();
+        q.colour[1] = b.border_color.g();
+        q.colour[2] = b.border_color.b();
+        q.colour[3] = a;
+        op.corners.push_back({square, static_cast<int32_t>(shape_quads.size())});
+        shape_quads.push_back(q);
+      }
+    }
+  }
+  Buffer shadow_buffer, shape_buffer;
+  if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
+  if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
+  if (any_blend) {
+    for (Image * image : {&s.snapshot, &s.plane_layer}) {
+      if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+      *image = Image::create(*s.device, desc, error);
+      if (!*image) return false;
+    }
+    s.blend_sets.write(s.blend_set, 0, s.snapshot, s.sampler);
+    s.blend_sets.write(s.blend_set, 1, s.plane_layer, s.sampler);
+  }
+  Buffer dim_buffer;
+  if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
+  // Light past white blooms where the frame has any: a cell's colour or a float picture over white.
+  bool bloom_on = false;
+  if (params.bloom) {
+    auto over = [](const std::optional<Color> & c) { return c && std::max({c->r(), c->g(), c->b()}) > 1.0f; };
+    auto lit = [&](const CellBuffer & cells) {
+      for (int r = 0; r < cells.rows() && !bloom_on; r++) {
+        for (int c = 0; c < cells.cols(); c++) {
+          const CellBuffer::Cell & cell = cells.at(r, c);
+          if (over(cell.fg) || over(cell.bg)) return true;
+        }
+      }
+      return false;
+    };
+    bloom_on = lit(frame);
+    for (const BackdropLayer & layer : layers) {
+      if (!bloom_on) bloom_on = lit(layer.cells);
+      if (!bloom_on && layer.scroll) bloom_on = lit(layer.scroll->cells);
+    }
+    for (const TextRun & run : info.text_runs) {
+      if (over(run.fg) || over(run.emphasis_fg)) bloom_on = true;
+    }
+    for (const cellui::ImagePlacement & place : images) {
+      if (bloom_on) break;
+      if (place.image && place.image->isHdr() && !(place.image->hdr_peak > 0.0f && place.image->hdr_peak <= 1.0f)) bloom_on = true;
+    }
+  }
+  if (any_blur || bloom_on) {
+    if (!s.scratch || s.scratch.width() != target.width() || s.scratch.height() != target.height()) {
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      s.scratch = Image::create(*s.device, desc, error);
+      if (!s.scratch) return false;
+    }
+    s.blur_sets.write(s.blur_from_target, 0, target, s.linear);
+    s.blur_sets.write(s.blur_from_scratch, 0, s.scratch, s.linear);
+  }
+  if (bloom_on) {
+    for (Image * image : {&s.excess, &s.core_blur, &s.halo_blur}) {
+      if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+      ImageDesc desc;
+      desc.width = target.width();
+      desc.height = target.height();
+      desc.format = kTargetFormat;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      *image = Image::create(*s.device, desc, error);
+      if (!*image) return false;
+    }
+    s.blur_sets.write(s.blur_from_excess, 0, s.excess, s.linear);
+    s.pair_sets.write(s.pair_set, 0, s.core_blur, s.linear);
+    s.pair_sets.write(s.pair_set, 1, s.halo_blur, s.linear);
+  }
+
+  const bool ok = s.device->submitAndWait(
+      [&](VkCommandBuffer commands) {
+        // What a blend reads must be in its layout whether or not the shader gets to it.
+        if (any_blend) s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        target.beginRendering(commands, true);
+        auto bindQuads = [&](const Pipeline & pipeline, const Buffer & buffer, const void * push_data, uint32_t push_bytes) {
+          pipeline.bind(commands);
+          pipeline.push(commands, push_data, push_bytes);
+          VkBuffer vk = buffer.vk();
+          VkDeviceSize offset = 0;
+          vkCmdBindVertexBuffers(commands, 0, 1, &vk, &offset);
+        };
+        // Every cell of the frame, under whatever scissor is set.
+        auto drawPass = [&](const CellPass & pass) {
+          if (!pass.quads.empty()) {
+            bindQuads(s.cells, pass.quad_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.quads.size()), 0, 0);
+          }
+          if (!pass.batches.empty()) {
+            bindQuads(s.pictures, pass.piece_buffer, &push, sizeof push);
+            for (const Impl::Batch & batch : pass.batches) {
+              s.pictures.bindSet(commands, batch.texture->set);
+              vkCmdDraw(commands, 4, batch.count, 0, batch.first);
+            }
+          }
+          if (!pass.glyphs.empty()) {
+            s.glyphs.bindSet(commands, s.glyph_set);
+            bindQuads(s.glyphs, pass.glyph_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.glyphs.size()), 0, 0);
+          }
+          if (!pass.runs.empty()) {
+            s.runs.bindSet(commands, s.run_set);
+            bindQuads(s.runs, pass.run_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, static_cast<uint32_t>(pass.runs.size()), 0, 0);
+          }
+        };
+        // The frame's own cells, which the elevation passes draw again.
+        auto drawCells = [&] { drawPass(passes[layers.size()]); };
+        const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
+        auto scissorTo = [&](const std::array<float, 4> & r, VkRect2D * out = nullptr) {
+          const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+          const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+          const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+          if (x1 <= x0 || y1 <= y0) return false;
+          const VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+          vkCmdSetScissor(commands, 0, 1, &scissor);
+          if (out) *out = scissor;
+          return true;
+        };
+        // `push` laid over a copy of what the target holds inside `r`, with its mode; ends with the target
+        // being drawn into, the scissor over `r`. Rendering must be closed.
+        auto blendOver = [&](const std::array<float, 4> & r, const BlendPush & push_data) {
+          VkRect2D area;
+          if (!scissorTo(r, &area)) {
+            target.beginRendering(commands, false);
+            return;
+          }
+          target.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          s.snapshot.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          VkImageCopy copy{};
+          copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          copy.dstSubresource = copy.srcSubresource;
+          copy.srcOffset = {area.offset.x, area.offset.y, 0};
+          copy.dstOffset = copy.srcOffset;
+          copy.extent = {area.extent.width, area.extent.height, 1};
+          vkCmdCopyImage(commands, target.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.snapshot.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+          s.snapshot.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          target.beginRendering(commands, false);
+          vkCmdSetScissor(commands, 0, 1, &area);
+          s.blend.bind(commands);
+          s.blend.bindSet(commands, s.blend_set);
+          s.blend.push(commands, &push_data, sizeof push_data);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+        };
+        auto intersect = [](const std::array<float, 4> & a, const std::array<float, 4> & b) {
+          const float x0 = std::max(a[0], b[0]), y0 = std::max(a[1], b[1]);
+          const float x1 = std::min(a[0] + a[2], b[0] + b[2]), y1 = std::min(a[1] + a[3], b[1] + b[3]);
+          return std::array<float, 4>{x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+        };
+        auto drawShadow = [&](int32_t first) {
+          bindQuads(s.shadows, shadow_buffer, size, sizeof size);
+          vkCmdDraw(commands, 4, 2, 0, static_cast<uint32_t>(first));
+        };
+        auto drawShapes = [&](int32_t first, uint32_t count) {
+          bindQuads(s.shapes, shape_buffer, size, sizeof size);
+          vkCmdDraw(commands, 4, count, 0, static_cast<uint32_t>(first));
+        };
+        // What is composed so far, blurred and dimmed inside the layer's rectangle.
+        auto applyBackdrop = [&](const LayerOp & op) {
+          if (op.dim_quad >= 0) {
+            bindQuads(s.cells, dim_buffer, size, sizeof size);
+            vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.dim_quad));
+            return;
+          }
+          BlurPush blur{};
+          blur.target[0] = size[0];
+          blur.target[1] = size[1];
+          blur.mirror = 1.0f;
+          blur.sigma = op.sigma;
+          blur.step = op.step;
+          blur.tint[0] = op.tint[0];
+          blur.tint[1] = op.tint[1];
+          blur.tint[2] = op.tint[2];
+          // Along the rows into the scratch image, over the rows the next pass reads...
+          Image::endRendering(commands);
+          target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          s.scratch.beginRendering(commands, false);
+          scissorTo(op.reach);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, s.blur_from_target);
+          blur.dir[0] = 1.0f;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          // ...then down the columns back into the target, which is dimmed in the same pass.
+          s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          target.beginRendering(commands, false);
+          scissorTo(op.region);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, s.blur_from_scratch);
+          blur.dir[0] = 0.0f;
+          blur.dir[1] = 1.0f;
+          blur.dim = op.dim;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          vkCmdSetScissor(commands, 0, 1, &whole);
+        };
+        for (size_t k = 0; k < layers.size(); k++) {
+          drawPass(passes[k]);
+          if (layers[k].scroll) {
+            const BandOp & op = band_ops[k];
+            if (op.blended) {
+              // The plane drawn on its own, then laid over what is below with its blend.
+              Image::endRendering(commands);
+              s.plane_layer.beginRendering(commands, true);
+              scissorTo(op.plane);
+              drawPass(passes[scroll_base + k]);
+              Image::endRendering(commands);
+              s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+              BlendPush blend{};
+              blend.target[0] = size[0];
+              blend.target[1] = size[1];
+              blend.mode = static_cast<float>(blendIndex(layers[k].scroll->blend));
+              blend.alpha = layers[k].scroll->blend_alpha;
+              blend.use_layer = 1.0f;
+              blendOver(op.plane, blend);
+              vkCmdSetScissor(commands, 0, 1, &whole);
+            } else {
+              if (scissorTo(op.plane)) {
+                drawPass(passes[scroll_base + k]);
+                if (op.has_band) {
+                  if (op.fill_quad >= 0) {
+                    if (scissorTo(intersect(op.plane, op.strip))) {
+                      bindQuads(s.cells, dim_buffer, size, sizeof size);
+                      vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.fill_quad));
+                    }
+                  } else {
+                    Image::endRendering(commands);
+                    blendOver(intersect(op.plane, op.strip), op.fill);
+                  }
+                  scissorTo(op.plane);
+                  if (op.border_count > 0) {
+                    bindQuads(s.cells, dim_buffer, size, sizeof size);
+                    vkCmdDraw(commands, 4, static_cast<uint32_t>(op.border_count), 0, static_cast<uint32_t>(op.border_first));
+                  }
+                  for (const BandOp::Corner & corner : op.corners) {
+                    if (!scissorTo(intersect(op.plane, corner.square))) continue;
+                    drawShapes(corner.shape, 1);
+                  }
+                }
+              }
+              vkCmdSetScissor(commands, 0, 1, &whole);
+            }
+          }
+          if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
+        }
+        drawCells();
+        for (const Level & level : levels) {
+          bool any_shadow = false;
+          for (size_t k = level.first; k < level.last; k++) {
+            if (ops[k].shadow < 0) continue;
+            drawShadow(ops[k].shadow);
+            any_shadow = true;
+          }
+          // Each area at this height or above again, so a shadow falls only on what is lower.
+          if (any_shadow) {
+            for (size_t j = level.first; j < areas.size(); j++) {
+              if (areas[j].scrim || areas[j].see_through) continue;
+              if (!scissorTo(ops[j].rect)) continue;
+              drawCells();
+            }
+            vkCmdSetScissor(commands, 0, 1, &whole);
+          }
+          for (size_t k = level.first; k < level.last; k++) {
+            const AreaOps & op = ops[k];
+            if (op.ears >= 0) {
+              // What lay under the corners the radius cuts away, and the area's own shadow over it.
+              drawShapes(op.ears, 4);
+              if (op.shadow >= 0) {
+                for (int c = 0; c < 4; c++) {
+                  const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
+                                                 op.radius, op.radius};
+                  if (!scissorTo(ear)) continue;
+                  drawShadow(op.shadow);
+                }
+                vkCmdSetScissor(commands, 0, 1, &whole);
+              }
+            }
+            if (op.edges >= 0) drawShapes(op.edges, 2);
+          }
+        }
+        for (size_t k = 0; k < areas.size(); k++) {
+          if (ops[k].border < 0) continue;
+          drawShapes(ops[k].border, 1);
+          // What a plane painted after this one shows over the border goes back over it.
+          for (const std::array<int, 4> & cover : areas[k].covers) {
+            const std::array<float, 4> r{static_cast<float>(cover[1] * params.cell_w), static_cast<float>(cover[0] * params.cell_h),
+                                         static_cast<float>(cover[3] * params.cell_w), static_cast<float>(cover[2] * params.cell_h)};
+            if (!scissorTo(r)) continue;
+            drawCells();
+          }
+          vkCmdSetScissor(commands, 0, 1, &whole);
+        }
+        if (bloom_on) {
+          // The light past white, blurred tight and wide, added back to the scene.
+          const BloomLook & look = params.bloom_look;
+          const float sigma_core = look.core_radius * static_cast<float>(params.cell_h) / 2.0f;
+          const float sigma_halo = look.halo_radius * static_cast<float>(params.cell_h) / 2.0f;
+          Image::endRendering(commands);
+          target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          s.excess.beginRendering(commands, false);
+          s.bloom_extract.bind(commands);
+          s.bloom_extract.bindSet(commands, s.blur_from_target);
+          s.bloom_extract.push(commands, size, sizeof size);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          s.excess.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          auto blurInto = [&](Image & out, float sigma) {
+            BlurPush blur{};
+            blur.target[0] = size[0];
+            blur.target[1] = size[1];
+            blur.sigma = sigma;
+            blur.step = std::max(1.0f, sigma / 4.0f);
+            s.scratch.beginRendering(commands, false);
+            s.blur.bind(commands);
+            s.blur.bindSet(commands, s.blur_from_excess);
+            blur.dir[0] = 1.0f;
+            s.blur.push(commands, &blur, sizeof blur);
+            vkCmdDraw(commands, 4, 1, 0, 0);
+            Image::endRendering(commands);
+            s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            out.beginRendering(commands, false);
+            s.blur.bind(commands);
+            s.blur.bindSet(commands, s.blur_from_scratch);
+            blur.dir[0] = 0.0f;
+            blur.dir[1] = 1.0f;
+            s.blur.push(commands, &blur, sizeof blur);
+            vkCmdDraw(commands, 4, 1, 0, 0);
+            Image::endRendering(commands);
+            out.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          };
+          blurInto(s.core_blur, sigma_core);
+          blurInto(s.halo_blur, sigma_halo);
+          target.beginRendering(commands, false);
+          const float gains[4] = {size[0], size[1], look.core_gain, look.halo_gain};
+          s.bloom_composite.bind(commands);
+          s.bloom_composite.bindSet(commands, s.pair_set);
+          s.bloom_composite.push(commands, gains, sizeof gains);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+        }
+        Image::endRendering(commands);
+      },
+      error);
+  s.dropUnused();
+  return ok;
+}
+
+}  // namespace cellui::vulkan

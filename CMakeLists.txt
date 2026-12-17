@@ -10,13 +10,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
   endif()
-  add_compile_options(-Wall -Wextra
+  # C++ only: volk, a C file, is built without them.
+  string(REPLACE "\n" " " cellui_warning_flags "-Wall -Wextra
     -Werror=return-local-addr -Werror=multichar -Werror=enum-compare -Werror=return-type
     -Werror=conversion-null -Werror=parentheses -Werror=switch -Werror=address -Werror=trigraphs
     -Werror=pointer-arith -Werror=cast-qual -Werror=non-virtual-dtor -Werror=write-strings
     -Werror=sign-conversion -Werror=sign-compare -Werror=sign-promo -Werror=duplicated-cond
     -Werror=duplicated-branches -Werror=logical-op -Werror=redundant-decls -Werror=cast-align
-    -Wformat=2 -Werror=format -Werror=shadow -Werror=missing-declarations)
+    -Wformat=2 -Werror=format -Werror=shadow -Werror=missing-declarations")
+  separate_arguments(cellui_warning_flags)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${cellui_warning_flags}>")
   enable_testing()
   set(CELLUI_STANDALONE ON)
 endif()
@@ -243,10 +246,50 @@ endif()
 if(CELLUI_ENABLE_VULKAN)
   find_package(Vulkan REQUIRED)
   find_program(CELLUI_GLSLANG glslangValidator REQUIRED)
+  # volk loads the Vulkan loader at run time, so a machine with no driver
+  # reports "no device" and nothing links libvulkan; VMA allocates the memory.
+  # Both are fetched at pinned commits, as canvas is, and compiled here
+  # without our warning flags.
+  enable_language(C)
+  include(FetchContent)
+  FetchContent_Declare(volk
+    GIT_REPOSITORY https://github.com/zeux/volk
+    GIT_TAG f2a16e3e19c2349b873343b2dc38a1d4c25af23a  # vulkan-sdk-1.3.275.0
+    SOURCE_SUBDIR cellui_no_add_subdirectory)
+  FetchContent_Declare(vma
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+    GIT_TAG 009ecd192c1289c7529bff248a16cfe896254816  # v3.1.0
+    SOURCE_SUBDIR cellui_no_add_subdirectory)
+  FetchContent_MakeAvailable(volk vma)
+  # The window the Vulkan backend opens: SDL3, fetched at a pinned commit and built static with only what a
+  # window needs. CELLUI_ENABLE_SDL=OFF (the default for a program that fetches cellui) leaves the backend with no window host (the offscreen one still works).
+  # On for cellui itself; a program that fetches it asks for it (it builds SDL and needs the X11 and Wayland headers).
+  option(CELLUI_ENABLE_SDL "Build the SDL3 window host of the Vulkan backend" ${CELLUI_STANDALONE})
+  if(CELLUI_ENABLE_SDL AND (WIN32 OR APPLE))
+    set(CELLUI_ENABLE_SDL OFF)  # the host is Linux only until its phases
+  endif()
+  if(CELLUI_ENABLE_SDL)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    foreach(feature AUDIO RENDER GPU CAMERA JOYSTICK HAPTIC HIDAPI SENSOR POWER OPENGL OPENGLES)
+      set(SDL_${feature} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    FetchContent_Declare(sdl3
+      GIT_REPOSITORY https://github.com/libsdl-org/SDL
+      GIT_TAG a96677bdf6b4acb84af4ec294e5f60a4e8cbbe03  # release-3.2.22
+      EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(sdl3)
+  endif()
+  set_source_files_properties(${volk_SOURCE_DIR}/volk.c PROPERTIES COMPILE_OPTIONS "-w")
+  set_source_files_properties(src/vulkan/VmaImpl.cpp PROPERTIES COMPILE_OPTIONS "-w")
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag)
+  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag output.frag runs.vert runs.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
     add_custom_command(OUTPUT ${header}
@@ -256,18 +299,51 @@ if(CELLUI_ENABLE_VULKAN)
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp ${CELLUI_SHADER_HEADERS})
-  target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR})
-  target_link_libraries(cellui_vulkan PRIVATE Vulkan::Vulkan)
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
+  target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
+  # Every Vulkan function comes from volk; VMA asks it for them at run time.
+  target_compile_definitions(cellui_vulkan PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+  target_link_libraries(cellui_vulkan PUBLIC cellui PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(cellui_vulkan PUBLIC CELLUI_HAS_VULKAN)
+  if(CELLUI_ENABLE_SDL)
+    target_sources(cellui_vulkan PRIVATE src/vulkan/SdlHost.cpp)
+    target_include_directories(cellui_vulkan SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/include)
+    target_link_libraries(cellui_vulkan PRIVATE SDL3::SDL3-static)
+    target_compile_definitions(cellui_vulkan PRIVATE CELLUI_HAS_SDL)
+  endif()
+  # cellui opens and probes it (`--ui vulkan`, the probe `auto` uses); the two static libraries need each other.
+  target_link_libraries(cellui PRIVATE cellui_vulkan)
+  target_compile_definitions(cellui PRIVATE CELLUI_HAS_VULKAN)
+  # What the gallery (and a program) may ask for: the backend opens through cellui/vulkan/Open.h.
+  target_compile_definitions(cellui PUBLIC CELLUI_VULKAN_BACKEND)
   if(CELLUI_BUILD_TESTS)
     # What the machine's Vulkan offers, for a person to run on real hardware.
     add_executable(cellui_vulkan_probe tools/vulkan_probe.cpp)
     target_link_libraries(cellui_vulkan_probe PRIVATE cellui_vulkan)
-    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp)
+    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
-    add_test(NAME cellui_vulkan_tests COMMAND cellui_vulkan_tests)
-    set_tests_properties(cellui_vulkan_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no Vulkan")
+    # The tests use the layer below Context.
+    target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
+    target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
+    target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
+    if(CELLUI_ENABLE_SDL)
+      # A window needs a display: where there is none the tests say so and pass.
+      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp)
+      target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/include)
+    endif()
+    # The window tests need a display; xvfb gives one, and without either they say so and pass.
+    find_program(CELLUI_XVFB_RUN xvfb-run)
+    if(CELLUI_ENABLE_SDL AND CELLUI_XVFB_RUN)
+      add_test(NAME cellui_vulkan_tests COMMAND ${CELLUI_XVFB_RUN} -a $<TARGET_FILE:cellui_vulkan_tests>)
+    else()
+      add_test(NAME cellui_vulkan_tests COMMAND cellui_vulkan_tests)
+    endif()
+    # With the Khronos validation layer installed it checks every call (and the
+    # barriers), and anything it reports fails the test; without it, nothing changes.
+    set_tests_properties(cellui_vulkan_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no Vulkan"
+      FAIL_REGULAR_EXPRESSION "Validation Error"
+      ENVIRONMENT "VK_LOADER_LAYERS_ENABLE=*validation*;VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT")
   endif()
 endif()
 # The Windows window backend (cellui/win32/): a Win32 window drawn with

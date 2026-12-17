@@ -1,0 +1,780 @@
+#include "SdlHost.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <atomic>
+#include <chrono>
+#include <set>
+#include <thread>
+
+#include <dlfcn.h>
+
+namespace cellui::vulkan {
+
+namespace {
+
+// One cell in points at scale 1: the renderer fits its glyphs to whatever cell it is given.
+constexpr int kCellW = 9, kCellH = 18;
+constexpr int kStartCols = 100, kStartRows = 32;
+
+unsigned modsFrom(SDL_Keymod state) {
+  unsigned mods = 0;
+  if (state & SDL_KMOD_SHIFT) mods |= kModShift;
+  if (state & SDL_KMOD_ALT) mods |= kModAlt;
+  if (state & SDL_KMOD_CTRL) mods |= kModCtrl;
+  if (state & SDL_KMOD_GUI) mods |= kModSuper;
+  return mods;
+}
+
+// The key id for an SDL keycode: a codepoint for a key that makes a character, a Key:: id for the others, 0 for one
+// that is ignored (a modifier on its own).
+int keyFor(SDL_Keycode key) {
+  if (key >= SDLK_F1 && key <= SDLK_F12) return Key::F1 + static_cast<int>(key - SDLK_F1);
+  if (key >= SDLK_F13 && key <= SDLK_F24) return Key::F13 + static_cast<int>(key - SDLK_F13);
+  if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return '1' + static_cast<int>(key - SDLK_KP_1);
+  switch (key) {
+    case SDLK_KP_0: return '0';
+    case SDLK_UP: return Key::Up;
+    case SDLK_DOWN: return Key::Down;
+    case SDLK_LEFT: return Key::Left;
+    case SDLK_RIGHT: return Key::Right;
+    case SDLK_HOME: return Key::Home;
+    case SDLK_END: return Key::End;
+    case SDLK_PAGEUP: return Key::PageUp;
+    case SDLK_PAGEDOWN: return Key::PageDown;
+    case SDLK_INSERT: return Key::Insert;
+    case SDLK_DELETE: return Key::Delete;
+    case SDLK_BACKSPACE: return Key::Backspace;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER: return Key::Enter;
+    case SDLK_TAB: return Key::Tab;
+    case SDLK_ESCAPE: return Key::Escape;
+    case SDLK_MENU: return Key::Menu;
+    case SDLK_KP_DIVIDE: return Key::KpDivide;
+    case SDLK_KP_MULTIPLY: return Key::KpMultiply;
+    case SDLK_KP_PLUS: return '+';
+    case SDLK_KP_MINUS: return '-';
+    case SDLK_KP_PERIOD: return '.';
+    case SDLK_CAPSLOCK: return Key::CapsLock;
+    case SDLK_PRINTSCREEN: return Key::PrintScreen;
+    case SDLK_PAUSE: return Key::Pause;
+    default: break;
+  }
+  // Modifiers, locks and the other keys that make no character have the extended bit.
+  if ((key & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) || key < 0x20 || key == 0x7f) return 0;
+  return static_cast<int>(key);
+}
+
+// The fd the display server's connection is on, so the loop wakes for its events: -1 where it is not one SDL shows.
+int displayFd(SDL_Window * window) {
+  const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+  if (void * x = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
+    void * lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_NOLOAD);
+    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "XConnectionNumber")) : nullptr) return fn(x);
+  }
+  if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
+    void * lib = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_NOLOAD);
+    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "wl_display_get_fd")) : nullptr) return fn(w);
+  }
+  return -1;
+}
+
+}  // namespace
+
+// SDL and its window, which outlive the host: the Vulkan surface is destroyed with the device, after the host has gone.
+struct Sdl {
+  SDL_Window * window = nullptr;
+  ~Sdl() {
+    if (window) SDL_DestroyWindow(window);
+    SDL_Quit();
+  }
+};
+
+struct SdlHost::Impl {
+  SdlHost * owner = nullptr;
+  std::shared_ptr<Sdl> sdl;
+  SDL_Window * window = nullptr;
+  SurfaceProvider provider;
+  int display_fd = -1;
+  // Where the display's connection cannot be waited on, a thread wakes the loop often enough to read the events.
+  std::thread ticker;
+  std::atomic<bool> stop{false};
+  HostMetrics m;
+  double density = 1.0;  // pixels to a point
+  std::deque<BackendEvent> queue;
+  std::set<SDL_Scancode> held;
+  double scroll_x = 0, scroll_y = 0;
+  float last_fy = 0, last_fx = 0;
+  int last_row = 0, last_col = 0;
+
+  // The pointer's shape: what the frame asked for over each place, and the system cursors made for them.
+  std::vector<CursorArea> cursor_areas;
+  MouseCursor shown_cursor = MouseCursor::DEFAULT;
+  std::array<SDL_Cursor *, 6> cursors{};
+  ~Impl() {
+    for (SDL_Cursor * cursor : cursors)
+      if (cursor) SDL_DestroyCursor(cursor);
+  }
+  void updateCursor();
+
+  // Presenting.
+  Device * device = nullptr;
+  VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+  VkFormat swap_format = VK_FORMAT_UNDEFINED;
+  VkExtent2D extent{};
+  std::vector<VkImage> swap_images;
+  bool dirty = true;
+  // Frames in flight: each owns what the GPU is still using for it (the 8-bit picture, a command buffer, the
+  // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
+  // when it comes round again.
+  static constexpr size_t kSlots = 2;
+  struct Slot {
+    VkSemaphore acquired = VK_NULL_HANDLE;
+    VkFence done = VK_NULL_HANDLE;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    Image sdr;
+  };
+  std::array<Slot, kSlots> slots;
+  size_t next_slot = 0;
+  // One for each swap chain image: what the present waits for.
+  std::vector<VkSemaphore> finished;
+
+  void measure();
+  void setSize(int pixel_w, int pixel_h);
+  void translate(const SDL_Event & event);
+  void key(const SDL_KeyboardEvent & e);
+  // A key that types a character (not a shortcut, not the keypad), which text input then reports as text too.
+  bool makesText(const SDL_KeyboardEvent & e) const;
+  // A press of such a key with the text the input method made of it (null: none came, a dead key or a sequence
+  // in progress), and text that came with no key (an input method's commit).
+  void textKey(const SDL_KeyboardEvent & e, const char * text);
+  void commit(const char * text);
+  bool text_input = false;
+  void button(const SDL_MouseButtonEvent & e);
+  void motion(const SDL_MouseMotionEvent & e);
+  void wheel(const SDL_MouseWheelEvent & e);
+  void cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const;
+  bool makeSwapchain(std::string * error);
+  void dropSwapchain();
+  void destroyFinished();
+  bool makeFinished(std::string * error);
+  void push(BackendEvent e) { queue.push_back(std::move(e)); }
+};
+
+void SdlHost::Impl::updateCursor() {
+  const MouseCursor shape = mouseCursorAt(cursor_areas, last_row, last_col);
+  if (shape == shown_cursor) return;
+  shown_cursor = shape;
+  const size_t i = static_cast<size_t>(shape);
+  if (!cursors[i]) {
+    SDL_SystemCursor system = SDL_SYSTEM_CURSOR_DEFAULT;
+    switch (shape) {
+      case MouseCursor::POINTER: system = SDL_SYSTEM_CURSOR_POINTER; break;
+      case MouseCursor::TEXT: system = SDL_SYSTEM_CURSOR_TEXT; break;
+      case MouseCursor::GRABBING: system = SDL_SYSTEM_CURSOR_MOVE; break;  // SDL has no closed hand
+      case MouseCursor::NOT_ALLOWED: system = SDL_SYSTEM_CURSOR_NOT_ALLOWED; break;
+      case MouseCursor::INHERIT:
+      case MouseCursor::DEFAULT: break;
+    }
+    cursors[i] = SDL_CreateSystemCursor(system);
+  }
+  if (cursors[i]) SDL_SetCursor(cursors[i]);
+}
+
+void SdlHost::Impl::measure() {
+  const float scale = SDL_GetWindowDisplayScale(window);
+  m.scale = scale > 0.1f ? static_cast<double>(scale) : 1.0;
+  density = static_cast<double>(std::max(SDL_GetWindowPixelDensity(window), 0.1f));
+  m.cell_w = std::max(static_cast<int>(std::lround(kCellW * m.scale)), 4);
+  m.cell_h = std::max(static_cast<int>(std::lround(kCellH * m.scale)), 8);
+  if (SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT) {
+    m.default_fg = Color(30, 30, 30);
+    m.default_bg = Color(250, 250, 250);
+  } else {
+    m.default_fg = Color(230, 230, 230);
+    m.default_bg = Color(30, 30, 30);
+  }
+  int w = 0, h = 0;
+  SDL_GetWindowSizeInPixels(window, &w, &h);
+  setSize(w, h);
+}
+
+void SdlHost::Impl::setSize(int pixel_w, int pixel_h) {
+  m.cols = std::max(pixel_w / m.cell_w, 1);
+  m.rows = std::max(pixel_h / m.cell_h, 1);
+}
+
+void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const {
+  // Window points to pixels to cells.
+  const float px = x * static_cast<float>(density), py = y * static_cast<float>(density);
+  const float max_x = std::max(0.0f, static_cast<float>(m.cols) - 0.001f), max_y = std::max(0.0f, static_cast<float>(m.rows) - 0.001f);
+  fx = std::clamp(px / static_cast<float>(m.cell_w), 0.0f, max_x);
+  fy = std::clamp(py / static_cast<float>(m.cell_h), 0.0f, max_y);
+  col = static_cast<int>(fx);
+  row = static_cast<int>(fy);
+}
+
+void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
+  const bool pressed = e.down;
+  unsigned mods = modsFrom(e.mod);
+  if (!pressed && !held.erase(e.scancode)) return;
+  // Paste, as the window does.
+  if (pressed && ((e.key == SDLK_INSERT && (mods & kModShift)) || (e.key == SDLK_V && (mods & kModCtrl) && !(mods & kModAlt)))) {
+    if (char * text = SDL_GetClipboardText()) {
+      if (*text) push(BackendEvent::makePaste(text));
+      SDL_free(text);
+    }
+    return;
+  }
+  int key = keyFor(e.key);
+  if (key == 0) return;
+  Input::Kind kind;
+  if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
+  else kind = Input::Kind::RELEASE;
+  // What the key types with the modifiers that change it, when it is a character: Shift+2 is '"' on a Finnish
+  // layout, and a latched Caps Lock changes a letter's case but not which key it is.
+  const SDL_Keycode typed_code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+  const int typed = (typed_code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(typed_code);
+  Input input = keyInput(key, mods, kind);
+  if ((e.mod & SDL_KMOD_CAPS) && key < 0x80 && std::isalpha(key) && !(mods & kModCtrl) && typed) {
+    input = Input(std::tolower(key), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
+  } else if ((mods & kModShift) && !(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < 0x7f && !std::isalpha(key)) {
+    // The key makes another character with Shift: the id is that, and the base id the one without.
+    if (typed >= 0x20 && typed < 0x7f && typed != key) {
+      input = keyInput(typed, mods, kind);
+      input.withBaseId(key);
+    }
+  }
+  push(BackendEvent::makeInput(input));
+}
+
+bool SdlHost::Impl::makesText(const SDL_KeyboardEvent & e) const {
+  if (!e.down || !text_input) return false;
+  if (e.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
+  if ((e.scancode >= SDL_SCANCODE_KP_DIVIDE && e.scancode <= SDL_SCANCODE_KP_PERIOD) || e.scancode == SDL_SCANCODE_KP_EQUALS) return false;
+  const int id = keyFor(e.key);
+  return id >= 0x20 && id < Key::First;
+}
+
+// The characters of UTF-8 text.
+static std::vector<int> codepoints(const char * text) {
+  std::vector<int> out;
+  const auto * p = reinterpret_cast<const unsigned char *>(text);
+  while (*p) {
+    int c = *p, extra = 0;
+    if (c >= 0xF0) { c &= 0x07; extra = 3; }
+    else if (c >= 0xE0) { c &= 0x0F; extra = 2; }
+    else if (c >= 0xC0) { c &= 0x1F; extra = 1; }
+    p++;
+    for (; extra && (*p & 0xC0) == 0x80; extra--, p++) c = (c << 6) | (*p & 0x3F);
+    out.push_back(c);
+  }
+  return out;
+}
+
+void SdlHost::Impl::commit(const char * text) {
+  // Each character as a key pressed and released, as the window's input method does.
+  for (int c : codepoints(text)) {
+    if (c < 0x20 || c == 0x7f) continue;
+    push(BackendEvent::makeInput(keyInput(c, 0, Input::Kind::PRESS)));
+    push(BackendEvent::makeInput(keyInput(c, 0, Input::Kind::RELEASE)));
+  }
+}
+
+void SdlHost::Impl::textKey(const SDL_KeyboardEvent & e, const char * text) {
+  // Nothing came with the key: a dead key, or one that goes into a sequence. It makes no character of its own.
+  if (!text) return;
+  const std::vector<int> made = codepoints(text);
+  const SDL_Keycode typed = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+  // The text is what the key types: it is the key, and its release and repeats are the key's.
+  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key))) {
+    key(e);
+    return;
+  }
+  // The key made something else (the second key of a sequence, an input method's choice): the press is the text.
+  held.erase(e.scancode);
+  commit(text);
+}
+
+void SdlHost::Impl::button(const SDL_MouseButtonEvent & e) {
+  if (e.button < 1 || e.button > 3) return;
+  int row, col;
+  float fy, fx;
+  cellPosition(e.x, e.y, row, col, fy, fx);
+  last_row = row;
+  last_col = col;
+  last_fy = fy;
+  last_fx = fx;
+  const unsigned mods = modsFrom(SDL_GetModState());
+  Input input(Key::Button1 + e.button - 1, row, col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper),
+              e.down ? Input::Kind::PRESS : Input::Kind::RELEASE);
+  push(BackendEvent::makeInput(input.withPosition(fy, fx)));
+}
+
+void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
+  int row, col;
+  float fy, fx;
+  cellPosition(e.x, e.y, row, col, fy, fx);
+  if (fy == last_fy && fx == last_fx) return;
+  last_row = row;
+  last_col = col;
+  last_fy = fy;
+  last_fx = fx;
+  updateCursor();
+  const unsigned mods = modsFrom(SDL_GetModState());
+  Input input(Key::Motion, row, col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::RELEASE);
+  push(BackendEvent::makeInput(input.withPosition(fy, fx)));
+}
+
+void SdlHost::Impl::wheel(const SDL_MouseWheelEvent & e) {
+  // SDL counts notches, positive away from the person; the application's Button5 is down.
+  const float flip = e.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+  scroll_y -= static_cast<double>(e.y * flip);
+  scroll_x += static_cast<double>(e.x * flip);
+  const unsigned mods = modsFrom(SDL_GetModState());
+  auto emit = [&](int button) {
+    push(BackendEvent::makeInput(Input(button, last_row, last_col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::PRESS)
+                                     .withPosition(last_fy, last_fx)));
+  };
+  while (scroll_y >= 0.5) { emit(Key::Button5); scroll_y -= 1.0; }
+  while (scroll_y <= -0.5) { emit(Key::Button4); scroll_y += 1.0; }
+  while (scroll_x >= 0.5) { emit(Key::Button7); scroll_x -= 1.0; }
+  while (scroll_x <= -0.5) { emit(Key::Button6); scroll_x += 1.0; }
+}
+
+void SdlHost::Impl::translate(const SDL_Event & event) {
+  switch (event.type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+      dirty = true;
+      const int rows = m.rows, cols = m.cols;
+      setSize(event.window.data1, event.window.data2);
+      if (rows != m.rows || cols != m.cols) push(BackendEvent::makeResize(m.rows, m.cols));
+      break;
+    }
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
+      measure();
+      push(BackendEvent::makeDisplay());
+      push(BackendEvent::makeResize(m.rows, m.cols));
+      break;
+    }
+    case SDL_EVENT_SYSTEM_THEME_CHANGED: measure(); push(BackendEvent::makeDisplay()); break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: push(BackendEvent::makeFocus(true)); break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      // Keys held when the focus goes would never be released.
+      held.clear();
+      push(BackendEvent::makeFocus(false));
+      break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: key(event.key); break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: button(event.button); break;
+    case SDL_EVENT_MOUSE_MOTION: motion(event.motion); break;
+    case SDL_EVENT_MOUSE_WHEEL: wheel(event.wheel); break;
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------- the swap chain
+
+void SdlHost::Impl::dropSwapchain() {
+  if (!device || !swapchain) return;
+  vkDeviceWaitIdle(device->vk());
+  destroyFinished();
+  vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
+  swapchain = VK_NULL_HANDLE;
+  swap_images.clear();
+}
+
+void SdlHost::Impl::destroyFinished() {
+  for (VkSemaphore semaphore : finished) vkDestroySemaphore(device->vk(), semaphore, nullptr);
+  finished.clear();
+}
+
+bool SdlHost::Impl::makeFinished(std::string * error) {
+  VkSemaphoreCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+  for (size_t i = 0; i < swap_images.size(); i++) {
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    const VkResult r = vkCreateSemaphore(device->vk(), &info, nullptr, &semaphore);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkCreateSemaphore", r);
+      return false;
+    }
+    finished.push_back(semaphore);
+  }
+  return true;
+}
+
+bool SdlHost::Impl::makeSwapchain(std::string * error) {
+  VkSurfaceCapabilitiesKHR caps;
+  VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    return false;
+  }
+  int pw = 0, ph = 0;
+  SDL_GetWindowSizeInPixels(window, &pw, &ph);
+  VkExtent2D want = caps.currentExtent;
+  if (want.width == 0xFFFFFFFFu) {
+    want.width = std::clamp(static_cast<uint32_t>(std::max(pw, 1)), caps.minImageExtent.width, caps.maxImageExtent.width);
+    want.height = std::clamp(static_cast<uint32_t>(std::max(ph, 1)), caps.minImageExtent.height, caps.maxImageExtent.height);
+  }
+  if (want.width == 0 || want.height == 0) {
+    // Minimised: nothing to show into until the window has a size.
+    dropSwapchain();
+    extent = want;
+    dirty = false;
+    return true;
+  }
+  if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+    if (error) *error = "the surface cannot be copied into";
+    return false;
+  }
+  uint32_t count = 0;
+  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, nullptr);
+  std::vector<VkSurfaceFormatKHR> formats(count);
+  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, formats.data());
+  // The output stage has encoded the colours already, so a format that encodes again would wash them out.
+  VkSurfaceFormatKHR chosen{};
+  bool found = false;
+  for (VkFormat wanted : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+    for (const VkSurfaceFormatKHR & f : formats) {
+      if (f.format == wanted && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        chosen = f;
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  if (!found) {
+    if (error) *error = "the surface has no 8-bit format for sRGB";
+    return false;
+  }
+  VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  if (!(caps.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(alpha))) alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+  VkSwapchainCreateInfoKHR info{};
+  info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+  info.surface = device->surface();
+  info.minImageCount = std::max(caps.minImageCount + 1, 3u);
+  if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
+  info.imageFormat = chosen.format;
+  info.imageColorSpace = chosen.colorSpace;
+  info.imageExtent = want;
+  info.imageArrayLayers = 1;
+  info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  info.preTransform = caps.currentTransform;
+  info.compositeAlpha = alpha;
+  info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+  info.clipped = VK_TRUE;
+  info.oldSwapchain = swapchain;
+  VkSwapchainKHR made = VK_NULL_HANDLE;
+  r = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
+  if (swapchain) {
+    vkDeviceWaitIdle(device->vk());
+    destroyFinished();
+    vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
+    swapchain = VK_NULL_HANDLE;
+    swap_images.clear();
+  }
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkCreateSwapchainKHR", r);
+    return false;
+  }
+  swapchain = made;
+  swap_format = chosen.format;
+  extent = want;
+  uint32_t n = 0;
+  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, nullptr);
+  swap_images.resize(n);
+  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, swap_images.data());
+  dirty = false;
+  return makeFinished(error);
+}
+
+// ------------------------------------------------------------------------ SdlHost
+
+SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
+
+SdlHost::~SdlHost() {
+  impl_->stop = true;
+  if (impl_->ticker.joinable()) impl_->ticker.join();
+  if (impl_->device) {
+    impl_->device->waitIdle(nullptr);
+    for (Impl::Slot & slot : impl_->slots) {
+      slot.sdr = Image();
+      if (slot.acquired) vkDestroySemaphore(impl_->device->vk(), slot.acquired, nullptr);
+      if (slot.done) vkDestroyFence(impl_->device->vk(), slot.done, nullptr);
+      if (slot.commands) vkFreeCommandBuffers(impl_->device->vk(), impl_->device->commandPool(), 1, &slot.commands);
+    }
+    impl_->dropSwapchain();
+  }
+  // The surface goes with the device, and the window after it.
+  impl_.reset();
+}
+
+std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error) {
+  // The program decides what a signal does: SDL's handler would only post an event nobody is woken for.
+  SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+    if (error) *error = std::string("SDL cannot start its video: ") + SDL_GetError();
+    return nullptr;
+  }
+  std::unique_ptr<SdlHost> host(new SdlHost);
+  Impl & s = *host->impl_;
+  s.sdl = std::make_shared<Sdl>();
+  s.window = SDL_CreateWindow(title.c_str(), static_cast<int>(kStartCols * kCellW), static_cast<int>(kStartRows * kCellH),
+                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  s.sdl->window = s.window;
+  if (!s.window) {
+    if (error) *error = std::string("SDL cannot open a window: ") + SDL_GetError();
+    return nullptr;
+  }
+  s.measure();
+  s.display_fd = displayFd(s.window);
+  if (s.display_fd < 0) {
+    Wakeup * input = &host->input_;
+    std::atomic<bool> * stop = &s.stop;
+    s.ticker = std::thread([input, stop] {
+      while (!*stop) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        input->signal();
+      }
+    });
+  }
+  uint32_t count = 0;
+  const char * const * names = SDL_Vulkan_GetInstanceExtensions(&count);
+  if (!names) {
+    if (error) *error = std::string("SDL has no Vulkan surface for this display: ") + SDL_GetError();
+    return nullptr;
+  }
+  for (uint32_t i = 0; i < count; i++) s.provider.instance_extensions.emplace_back(names[i]);
+  SDL_Window * window = s.window;
+  std::shared_ptr<Sdl> keep = s.sdl;
+  s.provider.create = [window](VkInstance instance, std::string * why) -> VkSurfaceKHR {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) {
+      if (why) *why = std::string("SDL cannot make a Vulkan surface: ") + SDL_GetError();
+      return VK_NULL_HANDLE;
+    }
+    return surface;
+  };
+  s.provider.destroy = [keep](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
+  return host;
+}
+
+HostMetrics SdlHost::metrics() const { return impl_->m; }
+
+const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
+
+bool SdlHost::attach(Device & device, std::string * error) {
+  impl_->device = &device;
+  for (Impl::Slot & slot : impl_->slots) {
+    VkSemaphoreCreateInfo semaphore{};
+    semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    // Signalled at the start: a slot never used has nothing to wait for.
+    VkFenceCreateInfo fence{};
+    fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VkCommandBufferAllocateInfo commands{};
+    commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    commands.commandPool = device.commandPool();
+    commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commands.commandBufferCount = 1;
+    VkResult r = vkCreateSemaphore(device.vk(), &semaphore, nullptr, &slot.acquired);
+    if (r == VK_SUCCESS) r = vkCreateFence(device.vk(), &fence, nullptr, &slot.done);
+    if (r == VK_SUCCESS) r = vkAllocateCommandBuffers(device.vk(), &commands, &slot.commands);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("creating a frame's synchronisation", r);
+      return false;
+    }
+  }
+  return true;
+}
+
+void SdlHost::setMouseCursors(const std::vector<CursorArea> & areas) {
+  impl_->cursor_areas = areas;
+  impl_->updateCursor();
+}
+
+MouseCursor SdlHost::shownCursor() const { return impl_->shown_cursor; }
+
+bool SdlHost::setFullscreen(bool on) { return SDL_SetWindowFullscreen(impl_->window, on); }
+
+bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+void SdlHost::setTextCursor(bool visible, int row, int col) {
+  Impl & s = *impl_;
+  if (visible != s.text_input) {
+    s.text_input = visible;
+    if (visible) SDL_StartTextInput(s.window);
+    else SDL_StopTextInput(s.window);
+  }
+  if (!visible) return;
+  // An input method's windows go by the cursor, in the window's points.
+  const float d = static_cast<float>(s.density);
+  const SDL_Rect area{static_cast<int>(static_cast<float>(col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(row * s.m.cell_h) / d),
+                      static_cast<int>(static_cast<float>(s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.m.cell_h) / d)};
+  SDL_SetTextInputArea(s.window, &area, 0);
+}
+
+int SdlHost::inputFd() const { return impl_->display_fd >= 0 ? impl_->display_fd : input_.fd(); }
+
+std::vector<BackendEvent> SdlHost::poll() {
+  input_.drain();
+  wake_.drain();
+  std::vector<SDL_Event> raw;
+  SDL_Event event;
+  while (SDL_PollEvent(&event)) raw.push_back(event);
+  for (size_t i = 0; i < raw.size(); i++) {
+    const SDL_Event & e = raw[i];
+    if (e.type == SDL_EVENT_KEY_DOWN && impl_->makesText(e.key)) {
+      // The text of a key comes right behind it.
+      const bool followed = i + 1 < raw.size() && raw[i + 1].type == SDL_EVENT_TEXT_INPUT;
+      impl_->textKey(e.key, followed ? raw[i + 1].text.text : nullptr);
+      if (followed) i++;
+    } else if (e.type == SDL_EVENT_TEXT_INPUT) {
+      impl_->commit(e.text.text);
+    } else {
+      impl_->translate(e);
+    }
+  }
+  std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
+  impl_->queue.clear();
+  return out;
+}
+
+bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
+  Impl & s = *impl_;
+  Impl::Slot & slot = s.slots[s.next_slot];
+  // The slot's last frame has to be over before its picture is drawn again.
+  vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
+  if (!slot.sdr || slot.sdr.width() != scene.width() || slot.sdr.height() != scene.height()) {
+    slot.sdr = renderer.makeSdrTarget(scene, error);
+    if (!slot.sdr) return false;
+  }
+  if (!renderer.toSdr(scene, slot.sdr, error)) return false;
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (s.dirty && !s.makeSwapchain(error)) return false;
+    if (!s.swapchain) return true;  // minimised
+    uint32_t index = 0;
+    VkResult r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+      s.dirty = true;
+      continue;
+    }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+      if (error) *error = failure("vkAcquireNextImageKHR", r);
+      return false;
+    }
+    if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
+    const VkImage target = s.swap_images[index];
+    const uint32_t w = std::min(s.extent.width, scene.width()), h = std::min(s.extent.height, scene.height());
+    const Color bg = s.m.default_bg;
+    VkCommandBuffer commands = slot.commands;
+    vkResetCommandBuffer(commands, 0);
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(commands, &begin);
+    auto barrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags2 access) {
+      VkImageMemoryBarrier2 b{};
+      b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+      b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+      b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      b.dstAccessMask = access;
+      b.oldLayout = from;
+      b.newLayout = to;
+      b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+      b.image = target;
+      b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      VkDependencyInfo dep{};
+      dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+      dep.imageMemoryBarrierCount = 1;
+      dep.pImageMemoryBarriers = &b;
+      vkCmdPipelineBarrier2(commands, &dep);
+    };
+    slot.sdr.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    // What the scene does not reach (a window not a whole number of cells) is the background.
+    const auto srgb = bg.toSrgb8();
+    VkClearColorValue clear;
+    clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
+    clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
+    clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
+    clear.float32[3] = 1.0f;
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+    // The blit writes what the clear did.
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstSubresource = blit.srcSubresource;
+    blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+    blit.dstOffsets[1] = blit.srcOffsets[1];
+    vkCmdBlitImage(commands, slot.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
+    vkEndCommandBuffer(commands);
+
+    // The copy waits for the image the screen has let go of, and the present for the copy; nothing here waits for
+    // the GPU.
+    VkSemaphoreSubmitInfo wait{};
+    wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    wait.semaphore = slot.acquired;
+    wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSemaphoreSubmitInfo signal{};
+    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    signal.semaphore = s.finished[index];
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo command{};
+    command.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    command.commandBuffer = commands;
+    VkSubmitInfo2 submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit.waitSemaphoreInfoCount = 1;
+    submit.pWaitSemaphoreInfos = &wait;
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &command;
+    submit.signalSemaphoreInfoCount = 1;
+    submit.pSignalSemaphoreInfos = &signal;
+    vkResetFences(s.device->vk(), 1, &slot.done);
+    r = vkQueueSubmit2(s.device->queue(), 1, &submit, slot.done);
+    if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkQueueSubmit2", r);
+      return false;
+    }
+    VkPresentInfoKHR present{};
+    present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    present.waitSemaphoreCount = 1;
+    present.pWaitSemaphores = &s.finished[index];
+    present.swapchainCount = 1;
+    present.pSwapchains = &s.swapchain;
+    present.pImageIndices = &index;
+    r = vkQueuePresentKHR(s.device->queue(), &present);
+    s.next_slot = (s.next_slot + 1) % Impl::kSlots;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s.dirty = true;
+    else if (r != VK_SUCCESS) {
+      if (error) *error = failure("vkQueuePresentKHR", r);
+      return false;
+    }
+    break;
+  }
+  // The display's events may have come in while this was waiting for the screen, behind the descriptor's back.
+  SDL_PumpEvents();
+  if (SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) wake_.signal();
+  return true;
+}
+
+}  // namespace cellui::vulkan
