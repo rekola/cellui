@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include "VulkanFixtureSkip.h"
 
 #include <cellui/vulkan/Context.h>
 
@@ -12,7 +13,7 @@ namespace {
 std::unique_ptr<Context> makeContext() {
   std::string error;
   auto context = Context::create(true, &error);
-  if (!context) std::printf("SKIP: no Vulkan device (%s)\n", error.c_str());
+  if (!context) vulkanFixtureUnavailable("no Vulkan device", error.c_str());
   return context;
 }
 }  // namespace

@@ -44,8 +44,9 @@ struct BackendEnvironment {
   bool auto_vulkan = false;
 };
 
-// `requested` is what was asked for: the GPU is looked at only for `auto` and `vulkan` (finding a device costs
-// an instance and a device enumeration).
+// `requested` is what was asked for: the GPU is looked at only for `auto`, and only while the policy lets `auto`
+// pick it (finding a device costs a loader, an instance and a device enumeration); a named `vulkan` is checked when
+// it opens.
 BackendEnvironment probeBackendEnvironment(BackendKind requested = BackendKind::AUTO);
 
 // Why the terminal cannot be used as a screen, "" when it can: TERM is unset,

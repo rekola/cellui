@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include "VulkanFixtureSkip.h"
 
 #include "Renderer.h"
 
@@ -22,7 +23,7 @@ struct Fixture {
     device = Device::create(true, &error);
     if (device) renderer = Renderer::create(*device, &error);
     if (!renderer) {
-      std::printf("SKIP: no Vulkan device (%s)\n", error.c_str());
+      vulkanFixtureUnavailable("no Vulkan device", error.c_str());
       device.reset();
     }
   }

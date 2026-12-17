@@ -13,7 +13,14 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/PlaneInfo.h>
 
+#include <optional>
+
 namespace cellui::vulkan {
+
+// A cell of the frame.
+struct CaretCell {
+  int row = 0, col = 0;
+};
 
 struct FrameParams {
   // One cell in target pixels.
@@ -29,6 +36,8 @@ struct FrameParams {
   // Light past white blooms (what the terminal does to a float picture, over the whole frame), with this look.
   bool bloom = true;
   BloomLook bloom_look = kCpuBloom;
+  // Where text is being typed: a bar at the left edge of this cell, in the default text colour, over everything.
+  std::optional<CaretCell> caret;
 };
 
 struct RendererOptions {

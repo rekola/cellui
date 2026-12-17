@@ -172,6 +172,14 @@ int liveWindow(cellui::Backend * window, const char * what) {
     showPage(*window, page, top, summary, "q quits");
   };
   window->setFrameHandler(draw);
+  int status = 0;
+  window->setFailureHandler([&](const std::string & message, bool fatal) {
+    std::fprintf(stderr, "cellui_gallery: %s%s\n", message.c_str(), fatal ? " (giving up)" : "");
+    if (fatal) {
+      status = 1;
+      loop.quit();
+    }
+  });
   loop.addSource({window->inputFd(), window->wakeFd()}, [&] {
     for (const cellui::BackendEvent & e : window->poll()) {
       if (e.type == cellui::BackendEvent::Type::CLOSE) loop.quit();
@@ -190,7 +198,7 @@ int liveWindow(cellui::Backend * window, const char * what) {
   });
   window->requestFrame();
   loop.run();
-  return 0;
+  return status;
 }
 #endif
 

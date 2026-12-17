@@ -13,7 +13,9 @@ namespace cellui::vulkan {
 
 bool knownBadDriver(const DeviceInfo &) { return false; }
 
-std::unique_ptr<cellui::Backend> openBackend(const std::string & title, std::string * error) {
+namespace {
+
+std::unique_ptr<cellui::Backend> open(const std::string & title, std::string * error) {
   const Capabilities caps = query();
   if (!caps.loader) {
     if (error) *error = "no Vulkan loader or instance (" + caps.error + ")";
@@ -35,6 +37,14 @@ std::unique_ptr<cellui::Backend> openBackend(const std::string & title, std::str
   if (error) *error = "this build has no window host for the Vulkan backend";
   return nullptr;
 #endif
+}
+
+}  // namespace
+
+std::unique_ptr<cellui::Backend> openBackend(const std::string & title, std::string * error) {
+  std::unique_ptr<cellui::Backend> backend = open(title, error);
+  if (!backend && error) *error += " (`--ui window` and `--ui terminal` do not need Vulkan)";
+  return backend;
 }
 
 }  // namespace cellui::vulkan

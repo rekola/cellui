@@ -95,6 +95,11 @@ class Backend {
   // it: `hover` is motion with no button held (a terminal then asks for drag motion only), `shapes`
   // is the pointer's shape following what it is over. A window ignores both.
   virtual void setPointerDetail(bool /*hover*/, bool /*shapes*/) { }
+  // A backend that can fail while it runs (a GPU window whose frames stop reaching the screen) says so here:
+  // each distinct message once, however often it recurs, and `fatal` when it cannot go on, after which it shows
+  // nothing more. The default never fails.
+  using FailureHandler = std::function<void(const std::string & message, bool fatal)>;
+  virtual void setFailureHandler(FailureHandler) { }
 };
 
 }  // namespace cellui

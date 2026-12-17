@@ -1,4 +1,5 @@
 #include "TestFramework.h"
+#include "VulkanFixtureSkip.h"
 
 #include "Backend.h"
 #include "SdlHost.h"
@@ -19,17 +20,17 @@ using namespace cellui::vulkan;
 namespace {
 
 // A window on whatever display there is (the CPU device counts); none where there is no display.
-struct Window {
+struct TestWindow {
   std::unique_ptr<Backend> backend;
-  Window() {
+  TestWindow() {
     std::string error;
     auto host = SdlHost::create("cellui test", &error);
     if (!host) {
-      std::printf("SKIP: no window (%s)\n", error.c_str());
+      vulkanFixtureUnavailable("no window", error.c_str());
       return;
     }
     backend = Backend::create(std::move(host), true, &error);
-    if (!backend) std::printf("SKIP: no Vulkan device for the window (%s)\n", error.c_str());
+    if (!backend) vulkanFixtureUnavailable("no Vulkan device for the window", error.c_str());
   }
   explicit operator bool() const { return backend != nullptr; }
   // What the window reports after `push` put one more event to it.
@@ -50,7 +51,7 @@ void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = fa
 }  // namespace
 
 TEST(sdl_window_shows_frames_and_knows_its_size) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   CHECK(w.backend->rows() > 0 && w.backend->cols() > 0);
   CHECK(w.backend->display().cell_px_width > 0);
@@ -63,7 +64,7 @@ TEST(sdl_window_shows_frames_and_knows_its_size) {
 }
 
 TEST(sdl_window_shows_many_frames_in_flight_and_survives_a_resize) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   for (int i = 0; i < 12; i++) {
@@ -91,7 +92,7 @@ TEST(sdl_window_shows_many_frames_in_flight_and_survives_a_resize) {
 }
 
 TEST(sdl_window_reports_keys_as_the_application_reads_them) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   w.events();
   pushKey(SDLK_A, SDL_SCANCODE_A, true);
@@ -123,7 +124,7 @@ void pushText(const char * text) {
   SDL_PushEvent(&e);
 }
 // Tells the window a text field has the cursor, as the next frame would.
-void editing(Window & w) {
+void editing(TestWindow & w) {
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   w.backend->present(frame, cellui::CursorRequest{true, 1, 1});
   w.events();
@@ -131,7 +132,7 @@ void editing(Window & w) {
 }  // namespace
 
 TEST(sdl_window_text_that_comes_with_a_key_is_the_key) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   editing(w);
   pushKey(SDLK_A, SDL_SCANCODE_A, true);
@@ -145,7 +146,7 @@ TEST(sdl_window_text_that_comes_with_a_key_is_the_key) {
 }
 
 TEST(sdl_window_a_dead_key_makes_nothing_and_the_next_key_makes_the_character) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   editing(w);
   // The dead key: no text. Then 'e' with the sequence's result.
@@ -162,7 +163,7 @@ TEST(sdl_window_a_dead_key_makes_nothing_and_the_next_key_makes_the_character) {
 }
 
 TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   editing(w);
   pushText("\xC3\xB6k");
@@ -173,7 +174,7 @@ TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
 }
 
 TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()));
   w.events();
@@ -183,7 +184,7 @@ TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
 }
 
 TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   w.events();
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
@@ -213,7 +214,7 @@ TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
 }
 
 TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   auto & host = dynamic_cast<SdlHost &>(w.backend->host());
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
@@ -235,7 +236,7 @@ TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is
 }
 
 TEST(sdl_window_goes_fullscreen_and_back) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   // Whether the screen then fills is the window manager's to say; the request is what is ours.
   CHECK(w.backend->setFullscreen(true));
@@ -243,7 +244,7 @@ TEST(sdl_window_goes_fullscreen_and_back) {
 }
 
 TEST(sdl_window_reports_a_close_and_the_focus) {
-  Window w;
+  TestWindow w;
   if (!w) return;
   w.events();
   SDL_Event lost{};
@@ -263,7 +264,7 @@ TEST(sdl_window_reports_a_close_and_the_focus) {
 TEST(sdl_window_shows_the_gallery_page) {
   const char * hold = std::getenv("CELLUI_HOLD_MS");
   if (!hold) return;
-  Window w;
+  TestWindow w;
   if (!w) return;
   const int rows = w.backend->rows(), cols = w.backend->cols();
   const cellui::DisplayInfo & display = w.backend->display();
@@ -283,4 +284,277 @@ TEST(sdl_window_shows_the_gallery_page) {
   w.backend->present(buffer, {}, plane.images(), &info);
   CHECK(w.backend->lastError().empty());
   SDL_Delay(static_cast<Uint32>(std::atoi(hold)));
+}
+
+namespace {
+
+void pushWheel(float x, float y) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_WHEEL;
+  e.wheel.x = x;
+  e.wheel.y = y;
+  SDL_PushEvent(&e);
+}
+
+// The buttons the wheel made of what has been pushed, in order.
+std::vector<int> wheelButtons(TestWindow & w) {
+  std::vector<int> out;
+  for (const auto & e : w.events())
+    if (e.type == cellui::BackendEvent::Type::INPUT) out.push_back(e.input.getId());
+  return out;
+}
+
+}  // namespace
+
+TEST(sdl_window_a_half_notch_never_comes_out_as_the_opposite_button) {
+  namespace Key = cellui::Key;
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  // Down (towards the person) is Button5, up Button4; right Button7, left Button6.
+  pushWheel(0, -0.5f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button5}));
+  pushWheel(0, -0.5f);
+  CHECK(wheelButtons(w).empty());  // the other half of the first event's rounding
+  pushWheel(0, -0.5f);
+  pushWheel(0, -0.5f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button5}));  // four halves are two notches
+  pushWheel(0, 0.5f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button4}));
+  pushWheel(0, 0.5f);
+  CHECK(wheelButtons(w).empty());
+  pushWheel(0.5f, 0);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button7}));
+  pushWheel(0.5f, 0);
+  CHECK(wheelButtons(w).empty());
+  pushWheel(-0.5f, 0);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button6}));
+  pushWheel(-0.5f, 0);
+  CHECK(wheelButtons(w).empty());
+}
+
+TEST(sdl_window_the_wheel_keeps_what_it_has_not_yet_made_into_a_notch) {
+  namespace Key = cellui::Key;
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  pushWheel(0, -3.0f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button5, Key::Button5, Key::Button5}));
+  pushWheel(0, 2.0f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button4, Key::Button4}));
+  // Ten quarters of a notch come to two and a half: two or three, all the one way, the rest kept.
+  int total = 0;
+  for (int i = 0; i < 10; i++) {
+    pushWheel(0, -0.25f);
+    for (int button : wheelButtons(w)) {
+      CHECK(button == Key::Button5);
+      total++;
+    }
+  }
+  CHECK(total == 2 || total == 3);
+  // Both axes at once.
+  w.events();
+  pushWheel(2.0f, -1.0f);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button5, Key::Button7, Key::Button7}));
+}
+
+TEST(sdl_window_a_flipped_wheel_goes_the_other_way) {
+  namespace Key = cellui::Key;
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  SDL_Event e{};
+  e.type = SDL_EVENT_MOUSE_WHEEL;
+  e.wheel.y = -1.0f;
+  e.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+  SDL_PushEvent(&e);
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button4}));
+}
+
+namespace {
+
+void resizeWindow(int width, int height) {
+  int n = 0;
+  SDL_Window ** windows = SDL_GetWindows(&n);
+  if (n) SDL_SetWindowSize(windows[0], width, height);
+  SDL_free(windows);
+}
+
+// The events a window sends as it comes up, taken before a test counts on the window being quiet.
+void settle(TestWindow & w) {
+  for (int i = 0; i < 10; i++) {
+    SDL_Delay(20);
+    w.events();
+  }
+}
+
+// Waits for `done`, pumping the window's events (the ones the application would read are kept).
+template <typename Done>
+bool waitFor(TestWindow & w, std::vector<cellui::BackendEvent> & seen, Done done) {
+  for (int i = 0; i < 150; i++) {
+    for (auto & e : w.events()) seen.push_back(std::move(e));
+    if (done()) return true;
+    SDL_Delay(20);
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(sdl_window_a_resize_within_the_same_cells_shows_the_scene_again_with_no_frame_from_the_application) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  std::vector<cellui::BackendEvent> seen;
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame);
+  CHECK(w.backend->lastError().empty());
+  seen.clear();
+  const size_t before = host.presentCount();
+  const size_t frames = w.backend->frameCount();
+  const int cell_w = w.backend->display().cell_px_width;
+  int width = 0, height = 0;
+  {
+    int n = 0;
+    SDL_Window ** windows = SDL_GetWindows(&n);
+    if (n) SDL_GetWindowSizeInPixels(windows[0], &width, &height);
+    SDL_free(windows);
+  }
+  // A few pixels, not a cell: the grid stays.
+  const int nudge = std::max(1, cell_w / 4);
+  const int cols = w.backend->cols();
+  resizeWindow(width + nudge, height);
+  CHECK(waitFor(w, seen, [&] { return host.presentCount() > before; }));
+  CHECK(w.backend->cols() == cols);
+  for (const auto & e : seen) CHECK(e.type != cellui::BackendEvent::Type::RESIZE);
+  CHECK(w.backend->frameCount() == frames);  // the application drew nothing
+  CHECK(w.backend->lastError().empty());
+}
+
+TEST(sdl_window_a_resize_to_other_cells_shows_the_old_scene_and_then_the_applications_frame) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  std::vector<cellui::BackendEvent> seen;
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame);
+  seen.clear();
+  const size_t before = host.presentCount();
+  const int cols = w.backend->cols();
+  const int cell_w = w.backend->display().cell_px_width;
+  int width = 0, height = 0;
+  {
+    int n = 0;
+    SDL_Window ** windows = SDL_GetWindows(&n);
+    if (n) SDL_GetWindowSizeInPixels(windows[0], &width, &height);
+    SDL_free(windows);
+  }
+  resizeWindow(width + 3 * cell_w, height);
+  auto resized = [&] {
+    for (const auto & e : seen)
+      if (e.type == cellui::BackendEvent::Type::RESIZE) return true;
+    return false;
+  };
+  CHECK(waitFor(w, seen, resized));
+  CHECK(w.backend->cols() > cols);
+  CHECK(host.presentCount() > before);  // shown again at once, as it was
+  CellBuffer bigger(w.backend->rows(), w.backend->cols());
+  const size_t frames = w.backend->frameCount();
+  w.backend->present(bigger);
+  CHECK(w.backend->lastError().empty());
+  CHECK(w.backend->frameCount() == frames + 1);
+  CHECK(w.backend->scene().width() == static_cast<uint32_t>(w.backend->cols() * cell_w));
+}
+
+TEST(sdl_window_a_failed_submit_after_an_acquire_leaves_the_next_frame_able_to_show) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  std::vector<cellui::BackendEvent> seen;
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  for (int i = 0; i < 3; i++) w.backend->present(frame);
+  CHECK(w.backend->frameCount() == 3);
+  std::vector<std::string> said;
+  w.backend->setFailureHandler([&](const std::string & message, bool) { said.push_back(message); });
+  host.faults().submit = VK_ERROR_OUT_OF_HOST_MEMORY;
+  w.backend->present(frame);
+  CHECK(w.backend->frameCount() == 3);
+  CHECK(w.backend->lastError().find("vkQueueSubmit2") != std::string::npos);
+  CHECK(said.size() == 1 && !w.backend->dead());
+  // The slot's fence still signals and the acquire's semaphore was taken back: frames go on, in every slot.
+  for (int i = 0; i < 6; i++) {
+    w.backend->present(frame);
+    CHECK(w.backend->lastError().empty());
+  }
+  CHECK(w.backend->frameCount() == 9);
+}
+
+TEST(sdl_window_a_surface_that_keeps_going_out_of_date_is_skipped_and_asked_again_a_bounded_number_of_times) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  std::vector<cellui::BackendEvent> seen;
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame);
+  int said = 0;
+  w.backend->setFailureHandler([&](const std::string &, bool) { said++; });
+  const size_t before = host.presentCount();
+  // Enough to eat the first try and all its retries: three acquires each, six tries.
+  host.faults().out_of_date = 1000;
+  w.backend->present(frame);
+  CHECK(w.backend->lastError().empty() && w.backend->frameCount() == 1);
+  CHECK(w.backend->nextDeadline().has_value());
+  for (int i = 0; i < 40; i++) {
+    SDL_Delay(20);
+    w.backend->eventLoop().iterate(false);
+  }
+  CHECK(host.faults().out_of_date == 1000 - 3 * 6);
+  CHECK(!w.backend->nextDeadline().has_value());
+  CHECK(said == 0 && !w.backend->dead());
+  // Out of date a few times and then fine: shown by the retry, with no frame from the application.
+  host.faults().out_of_date = 4;
+  w.backend->present(frame);
+  for (int i = 0; i < 40 && host.presentCount() == before; i++) {
+    SDL_Delay(20);
+    w.backend->eventLoop().iterate(false);
+  }
+  CHECK(host.presentCount() > before);
+  CHECK(host.faults().out_of_date == 0);
+  CHECK(said == 0);
+}
+
+TEST(sdl_window_a_swap_chain_is_published_only_whole) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  std::vector<cellui::BackendEvent> seen;
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame);
+  std::vector<std::string> said;
+  w.backend->setFailureHandler([&](const std::string & message, bool) { said.push_back(message); });
+  // The next swap chain is made and then fails before it is whole.
+  host.faults().publish = true;
+  int width = 0, height = 0;
+  {
+    int n = 0;
+    SDL_Window ** windows = SDL_GetWindows(&n);
+    if (n) SDL_GetWindowSizeInPixels(windows[0], &width, &height);
+    SDL_free(windows);
+  }
+  const size_t before = host.presentCount();
+  resizeWindow(width + std::max(1, w.backend->display().cell_px_width / 4), height);
+  CHECK(waitFor(w, seen, [&] { return !said.empty(); }));
+  CHECK(host.presentCount() == before);
+  CHECK(said.size() == 1 && !w.backend->dead());
+  // It is made again, whole, by the next frame, and no half of the old one is used.
+  for (int i = 0; i < 4; i++) {
+    w.backend->present(frame);
+    CHECK(w.backend->lastError().empty());
+  }
+  CHECK(host.presentCount() == before + 4);
 }

@@ -11,7 +11,11 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
   Backend * self = backend.get();
-  backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] { self->gate_.run(FrameGate::Clock::now()); });
+  backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
+    const FrameGate::TimePoint now = FrameGate::Clock::now();
+    self->gate_.run(now);
+    self->retryShow(now);
+  });
   backend->refresh();
   return backend;
 }
@@ -54,21 +58,89 @@ std::vector<BackendEvent> Backend::poll() {
   for (const BackendEvent & event : events) {
     if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) refresh();
   }
+  // A window that was resized, restored or exposed shows the last scene again at once; the application's next
+  // frame, if the grid changed, replaces it.
+  if (host_->takeRepaint() && scene_ && !dead_) {
+    retries_ = 0;
+    showScene();
+  }
   return events;
+}
+
+std::optional<Backend::TimePoint> Backend::nextDeadline() const {
+  std::optional<TimePoint> at = gate_.deadline();
+  if (retry_at_ && (!at || *retry_at_ < *at)) at = *retry_at_;
+  return at;
+}
+
+void Backend::retryShow(FrameGate::TimePoint now) {
+  if (!retry_at_ || now < *retry_at_ || !scene_ || dead_) return;
+  retry_at_.reset();
+  showScene();
+}
+
+// Says a failure once however often it recurs; a run of them is more than the screen can be expected to recover from.
+void Backend::fail(bool fatal) {
+  if (++failures_ >= kMaxFailures) {
+    fatal = true;
+    error_ += " (" + std::to_string(failures_) + " frames in a row)";
+  }
+  if (fatal) dead_ = true;
+  if (!failure_handler_) return;
+  if (fatal ? reported_fatal_ : error_ == reported_) return;
+  reported_ = error_;
+  reported_fatal_ |= fatal;
+  failure_handler_(error_, fatal);
+}
+
+bool Backend::showScene() {
+  bool retry = false;
+  switch (host_->show(*renderer_, scene_, &error_, &retry)) {
+    case Host::Shown::SHOWN:
+      failures_ = 0;
+      retries_ = 0;
+      retry_at_.reset();
+      reported_.clear();
+      return true;
+    case Host::Shown::SKIPPED:
+      // Nothing is wrong: a minimised window waits for its size, a surface out of date for another try.
+      if (retry && retries_ < kMaxRetries) {
+        retries_++;
+        retry_at_ = FrameGate::Clock::now() + std::chrono::milliseconds(16);
+      } else {
+        retry_at_.reset();
+      }
+      return false;
+    case Host::Shown::FAILED: fail(false); return false;
+    case Host::Shown::LOST: fail(true); return false;
+  }
+  return false;
 }
 
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
   error_.clear();
+  retries_ = 0;  // a new frame has its own tries
+  retry_at_.reset();
+  if (dead_) {
+    error_ = "the Vulkan backend has stopped showing frames";
+    return;
+  }
   host_->setTextCursor(cursor.visible, cursor.y, cursor.x);
   if (info) host_->setMouseCursors(info->mouse_cursors);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
     scene_ = renderer_->makeTarget(frame.rows(), frame.cols(), params_, &error_);
-    if (!scene_) return;
+    if (!scene_) {
+      fail(false);
+      return;
+    }
   }
+  params_.caret = cursor.visible ? std::optional<CaretCell>(CaretCell{cursor.y, cursor.x}) : std::nullopt;
   static const FrameInfo none;
-  if (!renderer_->render(frame, params_, images, info ? *info : none, scene_, &error_)) return;
-  if (!host_->show(*renderer_, scene_, &error_)) return;
-  frames_++;
+  if (!renderer_->render(frame, params_, images, info ? *info : none, scene_, &error_)) {
+    fail(false);
+    return;
+  }
+  if (showScene()) frames_++;
 }
 
 double Backend::textWidth(const std::string & text, const TextFace & face) const {

@@ -27,13 +27,25 @@ class SdlHost final : public Host {
   void setMouseCursors(const std::vector<CursorArea> & areas) override;
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
+  // Failures a test makes the next frames meet, to see them recovered from: the next queue submit returns
+  // `submit`, the next `out_of_date` acquires say the surface is out of date, the next swap chain made fails
+  // after it was created.
+  struct Faults {
+    VkResult submit = VK_SUCCESS;
+    int out_of_date = 0;
+    bool publish = false;
+  };
+  Faults & faults();
+  // How many frames have been handed to the display, for a test.
+  size_t presentCount() const;
   // The shape the pointer shows now.
   MouseCursor shownCursor() const;
   EventLoop & eventLoop() override { return loop_; }
   int inputFd() const override;
   int wakeFd() const override { return wake_.fd(); }
   std::vector<BackendEvent> poll() override;
-  bool show(Renderer & renderer, Image & scene, std::string * error) override;
+  Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override;
+  bool takeRepaint() override;
 
   struct Impl;
 

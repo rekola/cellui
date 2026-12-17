@@ -1,5 +1,7 @@
 #include "SdlHost.h"
 
+#include <utility>
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -134,6 +136,8 @@ struct SdlHost::Impl {
   // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
   // when it comes round again.
   static constexpr size_t kSlots = 2;
+  // How often a frame asks for an image of a surface that keeps going out of date, before it is skipped.
+  static constexpr int kAcquireAttempts = 3;
   struct Slot {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence done = VK_NULL_HANDLE;
@@ -160,10 +164,17 @@ struct SdlHost::Impl {
   void motion(const SDL_MouseMotionEvent & e);
   void wheel(const SDL_MouseWheelEvent & e);
   void cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const;
-  bool makeSwapchain(std::string * error);
+  // A swap chain is published only with its per-image semaphores; MINIMISED is a window with no pixels yet.
+  enum class Swap { READY, MINIMISED, FAILED };
+  Swap makeSwapchain(std::string * error);
   void dropSwapchain();
   void destroyFinished();
-  bool makeFinished(std::string * error);
+  // After a submit that failed once the acquire had handed the slot an image: takes the acquire's signal back and
+  // leaves the slot's fence one that signals. False when it could not, which is a device that is gone.
+  bool recoverSlot(Slot & slot);
+  bool repaint = false;
+  size_t presented = 0;
+  Faults faults;
   void push(BackendEvent e) { queue.push_back(std::move(e)); }
 };
 
@@ -342,18 +353,27 @@ void SdlHost::Impl::wheel(const SDL_MouseWheelEvent & e) {
     push(BackendEvent::makeInput(Input(button, last_row, last_col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::PRESS)
                                      .withPosition(last_fy, last_fx)));
   };
-  while (scroll_y >= 0.5) { emit(Key::Button5); scroll_y -= 1.0; }
-  while (scroll_y <= -0.5) { emit(Key::Button4); scroll_y += 1.0; }
-  while (scroll_x >= 0.5) { emit(Key::Button7); scroll_x -= 1.0; }
-  while (scroll_x <= -0.5) { emit(Key::Button6); scroll_x += 1.0; }
+  // Whole notches, rounded away from zero at a half, the remainder kept: a half step one way never comes out as
+  // an event the other way.
+  auto take = [](double & accumulated) {
+    const long n = std::lround(accumulated);
+    accumulated -= static_cast<double>(n);
+    return n;
+  };
+  for (long n = take(scroll_y); n != 0; n += n > 0 ? -1 : 1) emit(n > 0 ? Key::Button5 : Key::Button4);
+  for (long n = take(scroll_x); n != 0; n += n > 0 ? -1 : 1) emit(n > 0 ? Key::Button7 : Key::Button6);
 }
 
 void SdlHost::Impl::translate(const SDL_Event & event) {
   switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_SHOWN: repaint = true; break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
       dirty = true;
+      repaint = true;
       const int rows = m.rows, cols = m.cols;
       setSize(event.window.data1, event.window.data2);
       if (rows != m.rows || cols != m.cols) push(BackendEvent::makeResize(m.rows, m.cols));
@@ -399,45 +419,55 @@ void SdlHost::Impl::destroyFinished() {
   finished.clear();
 }
 
-bool SdlHost::Impl::makeFinished(std::string * error) {
-  VkSemaphoreCreateInfo info{};
-  info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-  for (size_t i = 0; i < swap_images.size(); i++) {
-    VkSemaphore semaphore = VK_NULL_HANDLE;
-    const VkResult r = vkCreateSemaphore(device->vk(), &info, nullptr, &semaphore);
-    if (r != VK_SUCCESS) {
-      if (error) *error = failure("vkCreateSemaphore", r);
-      return false;
-    }
-    finished.push_back(semaphore);
-  }
-  return true;
+bool SdlHost::Impl::recoverSlot(Slot & slot) {
+  VkDevice vk = device->vk();
+  // The acquire signalled the slot's semaphore, which only a wait takes back; the fence says when it has.
+  VkSemaphoreSubmitInfo wait{};
+  wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+  wait.semaphore = slot.acquired;
+  wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+  VkSubmitInfo2 submit{};
+  submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+  submit.waitSemaphoreInfoCount = 1;
+  submit.pWaitSemaphoreInfos = &wait;
+  vkResetFences(vk, 1, &slot.done);
+  if (vkQueueSubmit2(device->queue(), 1, &submit, slot.done) == VK_SUCCESS) return true;
+  // Nothing will signal the fence: one made signalled keeps the next frame from waiting for ever.
+  vkDestroyFence(vk, slot.done, nullptr);
+  VkFenceCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+  info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+  slot.done = VK_NULL_HANDLE;
+  vkCreateFence(vk, &info, nullptr, &slot.done);
+  return false;
 }
 
-bool SdlHost::Impl::makeSwapchain(std::string * error) {
+SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
   VkSurfaceCapabilitiesKHR caps;
   VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
   if (r != VK_SUCCESS) {
     if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
-    return false;
+    return Swap::FAILED;
   }
   int pw = 0, ph = 0;
   SDL_GetWindowSizeInPixels(window, &pw, &ph);
   VkExtent2D want = caps.currentExtent;
   if (want.width == 0xFFFFFFFFu) {
-    want.width = std::clamp(static_cast<uint32_t>(std::max(pw, 1)), caps.minImageExtent.width, caps.maxImageExtent.width);
-    want.height = std::clamp(static_cast<uint32_t>(std::max(ph, 1)), caps.minImageExtent.height, caps.maxImageExtent.height);
+    if (pw <= 0 || ph <= 0) want = {0, 0};
+    else {
+      want.width = std::clamp(static_cast<uint32_t>(pw), caps.minImageExtent.width, caps.maxImageExtent.width);
+      want.height = std::clamp(static_cast<uint32_t>(ph), caps.minImageExtent.height, caps.maxImageExtent.height);
+    }
   }
   if (want.width == 0 || want.height == 0) {
-    // Minimised: nothing to show into until the window has a size.
+    // Minimised: nothing to show into until the window has a size. A state, not a failure, so it stays dirty.
     dropSwapchain();
     extent = want;
-    dirty = false;
-    return true;
+    return Swap::MINIMISED;
   }
   if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-    if (error) *error = "the surface cannot be copied into";
-    return false;
+    if (error) *error = "the window's surface cannot be copied into";
+    return Swap::FAILED;
   }
   uint32_t count = 0;
   vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, nullptr);
@@ -457,8 +487,8 @@ bool SdlHost::Impl::makeSwapchain(std::string * error) {
     if (found) break;
   }
   if (!found) {
-    if (error) *error = "the surface has no 8-bit format for sRGB";
-    return false;
+    if (error) *error = "the window's surface has no 8-bit format for sRGB";
+    return Swap::FAILED;
   }
   VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(alpha))) alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
@@ -480,26 +510,44 @@ bool SdlHost::Impl::makeSwapchain(std::string * error) {
   info.oldSwapchain = swapchain;
   VkSwapchainKHR made = VK_NULL_HANDLE;
   r = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
-  if (swapchain) {
-    vkDeviceWaitIdle(device->vk());
-    destroyFinished();
-    vkDestroySwapchainKHR(device->vk(), swapchain, nullptr);
-    swapchain = VK_NULL_HANDLE;
-    swap_images.clear();
-  }
+  // The old one is retired by the call, made or not: it and what hangs on it go.
+  dropSwapchain();
   if (r != VK_SUCCESS) {
     if (error) *error = failure("vkCreateSwapchainKHR", r);
-    return false;
+    return Swap::FAILED;
+  }
+  // The new one is published only whole: its images and a semaphore for each.
+  uint32_t n = 0;
+  r = vkGetSwapchainImagesKHR(device->vk(), made, &n, nullptr);
+  std::vector<VkImage> images(n);
+  if (r == VK_SUCCESS) r = vkGetSwapchainImagesKHR(device->vk(), made, &n, images.data());
+  std::vector<VkSemaphore> semaphores;
+  if (r == VK_SUCCESS) {
+    VkSemaphoreCreateInfo semaphore{};
+    semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    for (uint32_t i = 0; i < n && r == VK_SUCCESS; i++) {
+      VkSemaphore made_semaphore = VK_NULL_HANDLE;
+      r = vkCreateSemaphore(device->vk(), &semaphore, nullptr, &made_semaphore);
+      if (r == VK_SUCCESS) semaphores.push_back(made_semaphore);
+    }
+  }
+  if (faults.publish) {
+    faults.publish = false;
+    r = VK_ERROR_OUT_OF_HOST_MEMORY;
+  }
+  if (r != VK_SUCCESS || n == 0) {
+    for (VkSemaphore semaphore : semaphores) vkDestroySemaphore(device->vk(), semaphore, nullptr);
+    vkDestroySwapchainKHR(device->vk(), made, nullptr);
+    if (error) *error = r != VK_SUCCESS ? failure("the swap chain's images", r) : std::string("the swap chain has no images");
+    return Swap::FAILED;
   }
   swapchain = made;
   swap_format = chosen.format;
   extent = want;
-  uint32_t n = 0;
-  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, nullptr);
-  swap_images.resize(n);
-  vkGetSwapchainImagesKHR(device->vk(), swapchain, &n, swap_images.data());
+  swap_images = std::move(images);
+  finished = std::move(semaphores);
   dirty = false;
-  return makeFinished(error);
+  return Swap::READY;
 }
 
 // ------------------------------------------------------------------------ SdlHost
@@ -599,6 +647,13 @@ bool SdlHost::attach(Device & device, std::string * error) {
       return false;
     }
   }
+  // The window has to be able to show a frame before the program is up on it, not when the first one is drawn. A
+  // window with no pixels yet (minimised) is a state that passes.
+  std::string why;
+  if (impl_->makeSwapchain(&why) == Impl::Swap::FAILED) {
+    if (error) *error = "the window cannot show frames: " + why;
+    return false;
+  }
   return true;
 }
 
@@ -606,6 +661,10 @@ void SdlHost::setMouseCursors(const std::vector<CursorArea> & areas) {
   impl_->cursor_areas = areas;
   impl_->updateCursor();
 }
+
+SdlHost::Faults & SdlHost::faults() { return impl_->faults; }
+
+size_t SdlHost::presentCount() const { return impl_->presented; }
 
 MouseCursor SdlHost::shownCursor() const { return impl_->shown_cursor; }
 
@@ -654,29 +713,44 @@ std::vector<BackendEvent> SdlHost::poll() {
   return out;
 }
 
-bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
+Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * error, bool * retry) {
   Impl & s = *impl_;
   Impl::Slot & slot = s.slots[s.next_slot];
   // The slot's last frame has to be over before its picture is drawn again.
   vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
   if (!slot.sdr || slot.sdr.width() != scene.width() || slot.sdr.height() != scene.height()) {
     slot.sdr = renderer.makeSdrTarget(scene, error);
-    if (!slot.sdr) return false;
+    if (!slot.sdr) return Shown::FAILED;
   }
-  if (!renderer.toSdr(scene, slot.sdr, error)) return false;
+  if (!renderer.toSdr(scene, slot.sdr, error)) return Shown::FAILED;
 
-  for (int attempt = 0; attempt < 2; attempt++) {
-    if (s.dirty && !s.makeSwapchain(error)) return false;
-    if (!s.swapchain) return true;  // minimised
+  bool shown = false;
+  for (int attempt = 0; attempt < Impl::kAcquireAttempts; attempt++) {
+    if (s.dirty) {
+      const Impl::Swap made = s.makeSwapchain(error);
+      if (made == Impl::Swap::FAILED) return Shown::FAILED;
+      // Nothing to show into yet: the resize that gives the window pixels says so.
+      if (made == Impl::Swap::MINIMISED) return Shown::SKIPPED;
+    }
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
+    VkResult r;
+    if (s.faults.out_of_date > 0) {
+      s.faults.out_of_date--;
+      r = VK_ERROR_OUT_OF_DATE_KHR;
+    } else {
+      r = vkAcquireNextImageKHR(s.device->vk(), s.swapchain, UINT64_MAX, slot.acquired, VK_NULL_HANDLE, &index);
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
       s.dirty = true;
       continue;
     }
+    if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST) {
+      if (error) *error = failure("vkAcquireNextImageKHR", r);
+      return Shown::LOST;
+    }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
       if (error) *error = failure("vkAcquireNextImageKHR", r);
-      return false;
+      return Shown::FAILED;
     }
     if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     const VkImage target = s.swap_images[index];
@@ -726,7 +800,13 @@ bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
     blit.dstOffsets[1] = blit.srcOffsets[1];
     vkCmdBlitImage(commands, slot.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
     barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
-    vkEndCommandBuffer(commands);
+    if (const VkResult ended = vkEndCommandBuffer(commands); ended != VK_SUCCESS) {
+      if (error) *error = failure("vkEndCommandBuffer", ended);
+      const bool recovered = s.recoverSlot(slot);
+      s.dirty = true;
+      slot.sdr = Image();
+      return recovered ? Shown::FAILED : Shown::LOST;
+    }
 
     // The copy waits for the image the screen has let go of, and the present for the copy; nothing here waits for
     // the GPU.
@@ -750,10 +830,15 @@ bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
     submit.signalSemaphoreInfoCount = 1;
     submit.pSignalSemaphoreInfos = &signal;
     vkResetFences(s.device->vk(), 1, &slot.done);
-    r = vkQueueSubmit2(s.device->queue(), 1, &submit, slot.done);
+    r = s.faults.submit != VK_SUCCESS ? std::exchange(s.faults.submit, VK_SUCCESS) : vkQueueSubmit2(s.device->queue(), 1, &submit, slot.done);
     if (r != VK_SUCCESS) {
       if (error) *error = failure("vkQueueSubmit2", r);
-      return false;
+      // The acquire's image and signal are the slot's still: take the signal back, and let the swap chain go with
+      // the image.
+      const bool recovered = s.recoverSlot(slot);
+      s.dirty = true;
+      slot.sdr = Image();  // the layout it was recorded in never happened
+      return recovered && r != VK_ERROR_DEVICE_LOST ? Shown::FAILED : Shown::LOST;
     }
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -764,17 +849,31 @@ bool SdlHost::show(Renderer & renderer, Image & scene, std::string * error) {
     present.pImageIndices = &index;
     r = vkQueuePresentKHR(s.device->queue(), &present);
     s.next_slot = (s.next_slot + 1) % Impl::kSlots;
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s.dirty = true;
-    else if (r != VK_SUCCESS) {
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+      s.dirty = true;
+    } else if (r != VK_SUCCESS) {
+      // The present may or may not have taken the semaphore: a new swap chain starts with new ones.
+      s.dirty = true;
       if (error) *error = failure("vkQueuePresentKHR", r);
-      return false;
+      return r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST ? Shown::LOST : Shown::FAILED;
     }
+    shown = true;
+    s.presented++;
     break;
   }
   // The display's events may have come in while this was waiting for the screen, behind the descriptor's back.
   SDL_PumpEvents();
   if (SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) wake_.signal();
-  return true;
+  if (shown) return Shown::SHOWN;
+  // Out of date every time it was asked: another frame's try, a few times.
+  if (retry) *retry = true;
+  return Shown::SKIPPED;
+}
+
+bool SdlHost::takeRepaint() {
+  const bool was = impl_->repaint;
+  impl_->repaint = false;
+  return was;
 }
 
 }  // namespace cellui::vulkan

@@ -23,14 +23,14 @@ void OffscreenHost::resize(int rows, int cols) {
   push(BackendEvent::makeResize(rows, cols));
 }
 
-bool OffscreenHost::show(Renderer & renderer, Image & scene, std::string * error) {
+Host::Shown OffscreenHost::show(Renderer & renderer, Image & scene, std::string * error, bool *) {
   if (!shown_ || shown_.width() != scene.width() || shown_.height() != scene.height()) {
     shown_ = renderer.makeSdrTarget(scene, error);
-    if (!shown_) return false;
+    if (!shown_) return Shown::FAILED;
   }
-  if (!renderer.toSdr(scene, shown_, error)) return false;
+  if (!renderer.toSdr(scene, shown_, error)) return Shown::FAILED;
   shown_count_++;
-  return true;
+  return Shown::SHOWN;
 }
 
 }  // namespace cellui::vulkan
