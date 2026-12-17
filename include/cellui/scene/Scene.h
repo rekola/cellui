@@ -1,0 +1,341 @@
+#pragma once
+
+// A scene tree that any thread may change and none can break: nodes are changed by commands in transactions, which
+// one compositor applies whole and in order; callers hold handles, never pointers into the tree, and read only
+// immutable snapshots.
+
+#include <cellui/BackdropLayer.h>
+#include <cellui/CellBuffer.h>
+#include <cellui/FrameRequest.h>
+#include <cellui/Image.h>
+#include <cellui/ImageSlot.h>
+#include <cellui/MouseCursor.h>
+#include <cellui/PlaneInfo.h>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <source_location>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace cellui {
+class StyleProvider;
+}
+
+namespace cellui::scene {
+
+namespace detail {
+struct NodeState;
+struct Core;
+}  // namespace detail
+
+struct Position {
+  int row = 0, col = 0;  // cells, relative to the parent
+  bool operator==(const Position &) const = default;
+};
+struct Size {
+  int rows = 0, cols = 0;
+  bool operator==(const Size &) const = default;
+};
+
+struct Border {
+  Color color = Color(255, 255, 255);
+  double px = 0;
+  float alpha = 1.0f;
+};
+
+// Everything a node can look like besides its content, scroll and caret. Replaced whole; changes rarely.
+struct Effects {
+  float elevation = 0;  // height above the parent
+  double corner_radius_px = 0;
+  std::optional<Border> border;
+  bool casts_shadow = true;
+  bool covers_borders = true;
+  bool elevation_area = true;
+  bool scrim = false;
+  std::vector<Band> bands;
+  BlendMode blend = BlendMode::NORMAL;
+  float blend_alpha = 1.0f;
+  MouseCursor mouse_cursor = MouseCursor::INHERIT;
+  bool hit = false;  // appears in the frame's hit areas
+};
+
+struct Scroll {
+  double rows = 0, cols = 0;  // a fraction of a cell the node is shifted
+  bool operator==(const Scroll &) const = default;
+};
+
+enum class CaretShape { BAR, BLOCK, UNDERLINE };
+struct Caret {
+  int row = 0, col = 0;  // in the node's own cells
+  CaretShape shape = CaretShape::BAR;
+  bool operator==(const Caret &) const = default;
+};
+
+// A grid of resolved cells and the proportional text runs they are marked with, as one immutable value. It can only
+// be made through make(), which gives it a valid shape whatever it is given: a size that does not fit is padded
+// with blank cells or cut, a run mark that names no run is cleared.
+class CellGrid {
+ public:
+  static std::shared_ptr<const CellGrid> make(int rows, int cols, std::vector<CellBuffer::Cell> cells, std::vector<TextRun> runs = {});
+  static std::shared_ptr<const CellGrid> make(const CellBuffer & buffer, std::vector<TextRun> runs = {});
+
+  int rows() const { return rows_; }
+  int cols() const { return cols_; }
+  const CellBuffer::Cell & at(int row, int col) const { return cells_[static_cast<size_t>(row) * static_cast<size_t>(cols_) + static_cast<size_t>(col)]; }
+  const std::vector<CellBuffer::Cell> & cells() const { return cells_; }
+  const std::vector<TextRun> & runs() const { return runs_; }
+
+ private:
+  CellGrid() = default;
+  int rows_ = 0, cols_ = 0;
+  std::vector<CellBuffer::Cell> cells_;
+  std::vector<TextRun> runs_;
+};
+
+// Nothing, a grid of cells, or a picture.
+using Content = std::variant<std::monostate, std::shared_ptr<const CellGrid>, std::shared_ptr<const Image>>;
+
+// What a writer draws with: immutable, and allocated only when something in it changes. The generation differs from
+// the last whenever anything changed, and when the node comes back to be drawn (resumed after a pause, allowed
+// again), so a writer that redraws when it differs from the one it last published redraws what the node lost.
+struct NodeSnapshot {
+  uint64_t generation = 0;
+  Size size;           // the node's own, in cells
+  SlotGeometry geometry;
+  std::shared_ptr<const StyleProvider> style;
+};
+
+// The application's: display settings every node's snapshot is made from, and the size of the root.
+struct Display {
+  Size size;                // the screen, in cells
+  int cell_width = 0, cell_height = 0;  // one cell in pixels, 0 where pictures cannot be shown
+  double scale = 1.0;
+  bool hdr = false;
+  std::shared_ptr<const StyleProvider> style;
+};
+
+// Why an operation was dropped.
+enum class Drop { DEAD_NODE, NOT_CREATED, ROOT, CYCLE, PARENT_DEAD, NODE_LIMIT, FOREIGN, COUNT };
+const char * dropName(Drop reason);
+
+// What the scene did with the operations committed, by reason; `publish_dropped` counts publishes accepted at the
+// call that were dropped when applied because the node had died.
+struct Counters {
+  uint64_t applied = 0;
+  uint64_t dropped[static_cast<size_t>(Drop::COUNT)] = {};
+  uint64_t publish_dropped = 0;
+  uint64_t coalesced = 0;
+  uint64_t total_dropped() const {
+    uint64_t sum = 0;
+    for (uint64_t n : dropped) sum += n;
+    return sum;
+  }
+};
+
+// A dropped operation of a strict transaction (see StrictScope).
+struct Failure {
+  Drop reason;
+  uint64_t node = 0;
+  uint64_t sequence = 0;     // of the commit
+  size_t operation = 0;      // its index in the commit
+  std::string where;         // the begin() that made the transaction, in debug builds
+};
+
+// A handle with only what a writer thread needs: the node's snapshot, whether drawing is worth it, and publishing.
+class Publisher {
+ public:
+  Publisher() = default;
+  // False once the node is gone. Advisory: it may be gone a moment later.
+  bool alive() const;
+  // Null until the node's create has been applied.
+  std::shared_ptr<const NodeSnapshot> snapshot() const;
+  // Whether drawing a picture is worth it: ready, alive, allowed, not paused, an area to draw in, and the last
+  // published content has been consumed by a frame. A check, never a wait.
+  bool wanted() const;
+  // Swaps new content in. False when refused at the call (not ready, gone, not allowed or paused): nothing happens.
+  // True only says it was accepted; it is dropped when applied if the node has died by then (Counters::publish_dropped).
+  bool publish(Content content);
+
+ private:
+  friend class Node;
+  explicit Publisher(std::shared_ptr<detail::NodeState> state) : state_(std::move(state)) { }
+  std::shared_ptr<detail::NodeState> state_;
+};
+
+class Transaction;
+
+// A handle to a node. Copyable, any thread; holds the node's small state block and the scene weakly, so it keeps no
+// part of the tree alive and does nothing once the scene is gone.
+class Node {
+ public:
+  Node() = default;
+  bool alive() const;
+  std::shared_ptr<const NodeSnapshot> snapshot() const;
+  Publisher publisher() const { return Publisher(state_); }
+  uint64_t id() const;  // never reused; 0 for a handle that names nothing
+  explicit operator bool() const { return static_cast<bool>(state_); }
+  // A transaction that can name only nodes of this node's scene.
+  Transaction begin(std::source_location where = std::source_location::current()) const;
+  bool operator==(const Node & other) const { return id() == other.id() && id() != 0; }
+
+ private:
+  friend class Transaction;
+  friend class Owner;
+  friend struct detail::Core;
+  explicit Node(std::shared_ptr<detail::NodeState> state) : state_(std::move(state)) { }
+  std::shared_ptr<detail::NodeState> state_;
+};
+
+// One operation of a commit, as plain data.
+struct Op {
+  enum class Kind { CREATE, DESTROY, REPARENT, PLACE, RESIZE, SHOW, ORDER, EFFECTS, SCROLL, CARET, TAG, CONTENT, DISPLAY };
+  Kind kind = Kind::PLACE;
+  uint64_t node = 0;    // the node the operation is on (for CREATE the new one)
+  uint64_t parent = 0;  // CREATE, REPARENT
+  Position position;
+  Size size;
+  bool flag = false;    // SHOW
+  int order = 0;
+  uint64_t tag = 0;
+  Effects effects;
+  Scroll scroll;
+  std::optional<Caret> caret;
+  Content content;
+  Display display;
+  uint64_t publish = 0;  // CONTENT from a Publisher: its count, see consume()
+  std::shared_ptr<detail::NodeState> state;  // the nodes the operation names, for apply (not part of the data)
+  std::shared_ptr<detail::NodeState> parent_state;
+};
+
+// The changes of one thread, applied together: all, in order, between two frames or none.
+struct Commit {
+  uint64_t sequence = 0;
+  bool strict = false;
+  std::string where;
+  std::vector<Op> ops;
+};
+
+// Collects changes on one thread and commits them. Move-only. A transaction dropped uncommitted does nothing (the
+// nodes it created are dead).
+class Transaction {
+ public:
+  Transaction(Transaction &&) noexcept;
+  Transaction & operator=(Transaction &&) noexcept;
+  Transaction(const Transaction &) = delete;
+  Transaction & operator=(const Transaction &) = delete;
+  ~Transaction();
+
+  Node create(const Node & parent);  // usable at once, in this transaction; its snapshot is empty until applied
+  void destroy(const Node &);        // the node and its subtree; a node already gone is no drop
+  void reparent(const Node &, const Node & parent);
+  void place(const Node &, Position);
+  void resize(const Node &, Size);
+  void show(const Node &, bool);
+  void order(const Node &, int);  // explicit override among siblings of equal height; creation order otherwise
+  void effects(const Node &, const Effects &);
+  void scroll(const Node &, Scroll);
+  void caret(const Node &, std::optional<Caret>);
+  void tag(const Node &, uint64_t);
+  void content(const Node &, Content);
+  // Takes the sequence number and appends the commit to the scene's queue in one critical section; never waits for
+  // the compositor. Asks for a frame. Returns the sequence number, 0 for an empty transaction or a gone scene.
+  uint64_t commit();
+
+ protected:
+  friend class Node;
+  friend class Owner;
+  friend struct detail::Core;
+  Transaction(std::shared_ptr<detail::Core> core, bool strict, std::string where);
+  void add(Op op);
+  std::shared_ptr<detail::Core> core_;
+  Commit commit_;
+  std::vector<std::shared_ptr<detail::NodeState>> created_;
+};
+
+// A transaction of the application's: the only one with display().
+class OwnerTransaction : public Transaction {
+ public:
+  void display(const Display &);
+
+ private:
+  friend class Owner;
+  OwnerTransaction(std::shared_ptr<detail::Core> core, bool strict, std::string where) : Transaction(std::move(core), strict, std::move(where)) { }
+};
+
+// A node of the tree as the compositor sees it: plain data, for tests and the logs.
+struct NodeInfo {
+  uint64_t id = 0, parent = 0;
+  std::vector<uint64_t> children;  // creation order
+  Position position;
+  Size size;
+  bool shown = true;
+  bool allowed = false;  // shown and every ancestor is
+  int order = 0;
+  uint64_t tag = 0;
+  Effects effects;
+  Scroll scroll;
+  std::optional<Caret> caret;
+  Content content;
+};
+
+// Marks the transactions begun on this thread, while it lives, strict: an operation of one that is dropped is a bug
+// in the caller, and calls the scene's failure handler, which aborts unless a test has set another.
+class StrictScope {
+ public:
+  StrictScope();
+  ~StrictScope();
+  StrictScope(const StrictScope &) = delete;
+  StrictScope & operator=(const StrictScope &) = delete;
+  static bool active();
+ private:
+  bool previous_;
+};
+
+struct SceneOptions {
+  uint64_t max_nodes = 100000;  // a create past it is dropped and counted
+  FrameRequester frames;
+};
+
+// The application's end: the root, transactions with display(), and the compositor's side. A move-only token, made
+// with the scene and held by nobody else.
+class Owner {
+ public:
+  Owner(Owner &&) noexcept;
+  Owner & operator=(Owner &&) noexcept;
+  ~Owner();  // every node is dead after it
+
+  Node root() const;
+  OwnerTransaction begin(std::source_location where = std::source_location::current());
+
+  // The compositor's side. Applies every queued commit, in order, whether or not a frame is to be shown.
+  void drain();
+  // A frame stamped the node's content: the writer may draw again (unless more was published meanwhile).
+  void consume(const Node &);
+  // A paused node keeps its content on screen, is not asked for another, and refuses publishes.
+  void setPaused(const Node &, bool paused);
+  void setPauseUnderBackdrop(const Node &, bool on);
+  bool pausesUnderBackdrop(const Node &) const;
+
+  Counters counters() const;
+  size_t nodeCount() const;
+  size_t queued() const;
+  // The live nodes by id.
+  std::vector<NodeInfo> describe() const;
+  // Every applied commit, after coalescing, in the order applied.
+  void setLog(std::function<void(const Commit &)> log);
+  void setFailureHandler(std::function<void(const Failure &)> handler);
+
+ private:
+  friend Owner makeScene(SceneOptions options);
+  explicit Owner(std::shared_ptr<detail::Core> core) : core_(std::move(core)) { }
+  std::shared_ptr<detail::Core> core_;
+};
+
+Owner makeScene(SceneOptions options = {});
+
+}  // namespace cellui::scene
