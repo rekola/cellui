@@ -33,6 +33,8 @@ namespace cellui {
 // plane, edited with LineEditor's keys, its cursor reported by
 // cursorPosition()), and the reader's indicator. Widgets can be laid out, drawn and read back in a test, or
 // printed by the gallery.
+class Compositor;
+
 class BufferPlane : public Plane {
  public:
   // The root plane covers the whole buffer.
@@ -126,7 +128,7 @@ class BufferPlane : public Plane {
   // Whether the display lays proportional text out itself (root only).
   void setProportionalText(bool can) { proportional_text_ = can; }
   // The text runs the frame's marked cells refer to (root only).
-  std::vector<TextRun> takeTextRuns() { return std::move(text_runs_); }
+  std::vector<TextRun> takeTextRuns();
   std::unique_ptr<Plane> createChild() override;
   void drawBorder() override;
   // Feeds the reader when it is open.
@@ -185,7 +187,7 @@ class BufferPlane : public Plane {
     cell_px_w_ = width;
   }
   // The images the last refresh() composed, bottom to top (root only).
-  const std::vector<ImagePlacement> & images() const { return placements_; }
+  const std::vector<ImagePlacement> & images() const;
   // With themed bases, a plane made by createChild() shows the theme's
   // plane base background (under the glyph below) wherever it writes
   // nothing, until makeTransparent() (root only).
@@ -193,20 +195,20 @@ class BufferPlane : public Plane {
   // The layers the last refresh() set aside, one for each backdrop: what was
   // composed below it. A backdrop is the display's to apply, so the frame
   // holds only what is above it (root only).
-  std::vector<BackdropLayer> takeBackdropLayers() { return std::move(layers_); }
+  std::vector<BackdropLayer> takeBackdropLayers();
   // The planes above the base the last refresh() drew, lowest first (root
   // only).
-  std::vector<ElevatedArea> takeElevations() { return std::move(elevations_); }
+  std::vector<ElevatedArea> takeElevations();
   // The areas planes asked a pointer shape for in the last refresh(), lowest
   // first (root only).
-  std::vector<CursorArea> takeMouseCursors() { return std::move(mouse_cursors_); }
+  std::vector<CursorArea> takeMouseCursors();
   // The cell borders of the bands the last refresh() laid over whole cells (the display cannot draw a
   // band by parts of a cell), minus the cells a plane above wrote to (root only).
-  std::vector<CellBorder> takeBorders() { return std::move(borders_); }
+  std::vector<CellBorder> takeBorders();
   // The areas of the planes that have an owner (Plane::owner()) in the last
   // refresh(), lowest first: the last one over a cell is the topmost (root
   // only).
-  std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
+  std::vector<HitArea> takeHitAreas();
   // What keymapProfile() reports, for the whole tree (root only).
   void setKeymapProfile(KeymapProfile profile) { keymap_profile_ = profile; }
   KeymapProfile keymapProfile() const override { return root().keymap_profile_; }
@@ -230,20 +232,9 @@ class BufferPlane : public Plane {
 
   BufferPlane & root() { return parent_ ? parent_->root() : *this; }
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
-  // Draws this plane (not its children) onto `out` with its top-left corner
-  // at (row, col), inside the clip rectangle.
-  // `height` is the plane's own above the base (its cells' lifts add to it).
-  void compose(CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) const;
-  // A plane to draw, where, inside which clip, and how high: refresh() lists
-  // the shown tree in order, sorts it by height and composes each.
-  struct Paint {
-    const BufferPlane * plane;
-    int row, col, clip_row, clip_col, clip_rows, clip_cols;
-    float elevation;
-  };
-  void collectLifts(const CellBuffer & cells, size_t layer, int row = 0, int col = 0, float base = 0.0f, double shift_row = 0.0,
-                    double shift_col = 0.0, int max_rows = -1, int max_cols = -1) const;
-  void collect(std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float base) const;
+  friend class Compositor;
+  // The frame the last refresh() composed (root only).
+  std::unique_ptr<Compositor> compositor_;
   bool shown() const;
   void drawReader();
 
@@ -296,24 +287,11 @@ class BufferPlane : public Plane {
   bool frosted_popups_ = false;
   bool covers_borders_ = true;
   bool see_through_ = false;  // see_through cells were written since the last erase()
-  // The runs this plane's cells are marked with, by local index; the frame's,
-  // in the order composed (root only).
+  // The runs this plane's cells are marked with, by local index.
   void putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis);
   std::vector<TextRun> texts_;
-  mutable std::vector<TextRun> text_runs_;
-  // The frame's index + 1 of this plane's run `local` + 1.
-  int frameRun(std::vector<int> & map, int mark) const;
-  mutable std::vector<BackdropLayer> layers_;
-  mutable std::vector<ElevatedArea> elevations_;
-  std::vector<CursorArea> mouse_cursors_;
-  mutable std::vector<CellBorder> borders_;
-  // Forgets the borders on a cell something was drawn over.
-  void coverBorders(int row, int col) const;
-  void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi) const;
-  std::vector<HitArea> hit_areas_;
   bool themed_bases_ = false;
   int cell_px_h_ = 0, cell_px_w_ = 0;
-  mutable std::vector<ImagePlacement> placements_;
   // The background of the cells nothing was written to; unset shows below.
   std::optional<Color> base_bg_;
   // The images shown over the plane's cells, by cell position, each under
