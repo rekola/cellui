@@ -1,10 +1,14 @@
 #include "TestFramework.h"
 
+#include <cellui/BufferPlane.h>
+
 int g_test_failures = 0;
 int g_test_checks = 0;
 
 // `cellui_tests [substring]` runs the tests whose name contains it.
 int main(int argc, char ** argv) {
+  // Every plane tree the tests make is mirrored into a scene and checked at each refresh.
+  cellui::BufferPlane::setSceneShadowDefault(true);
   int failed_tests = 0;
   const std::string filter = argc > 1 ? argv[1] : "";
   size_t run = 0;
@@ -20,6 +24,8 @@ int main(int argc, char ** argv) {
     if (!ok) failed_tests++;
   }
 
+  auto [compared, skipped] = cellui::BufferPlane::sceneShadowTotals();
+  std::printf("\nscene shadow: %zu frames compared, %zu left out (pictures)\n", compared, skipped);
   std::printf("\n%d checks, %d/%zu tests failed\n", g_test_checks, failed_tests, run);
   return failed_tests == 0 ? 0 : 1;
 }

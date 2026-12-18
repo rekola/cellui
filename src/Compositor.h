@@ -23,6 +23,7 @@ class Compositor {
   std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
 
  private:
+  friend class SceneShadow;
   // A plane to draw, where, inside which clip, and how high: run() lists the shown tree in order, sorts it by height
   // and composes each.
   struct Paint {

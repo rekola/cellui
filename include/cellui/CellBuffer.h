@@ -66,6 +66,7 @@ class CellBuffer {
     // (Plane::setFrosted()), whose text is drawn over the blurred planes. Never set where the display
     // does not blur pixels.
     bool see_through = false;
+    bool operator==(const Cell &) const = default;
   };
 
   struct Style {

@@ -62,6 +62,9 @@ struct Effects {
   float blend_alpha = 1.0f;
   MouseCursor mouse_cursor = MouseCursor::INHERIT;
   bool hit = false;  // appears in the frame's hit areas
+  std::optional<Color> base_bg;  // what the cells nothing was written to show; unset shows what is below
+  bool see_through = false;     // has cells with no background of their own (text over glass)
+  std::string label;             // a name for logs and elevated areas
 };
 
 struct Scroll {
@@ -117,6 +120,8 @@ struct Display {
   double scale = 1.0;
   bool hdr = false;
   std::shared_ptr<const StyleProvider> style;
+  Color default_fg = Color(255, 255, 255), default_bg = Color(0, 0, 0);  // the display's own colours
+  bool smooth_scroll = false;  // planes may be shifted by a part of a cell
 };
 
 // Why an operation was dropped.
@@ -322,6 +327,8 @@ class Owner {
   bool pausesUnderBackdrop(const Node &) const;
 
   Counters counters() const;
+  // What the application last said of the display.
+  Display display() const;
   size_t nodeCount() const;
   size_t queued() const;
   // The live nodes by id.

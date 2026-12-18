@@ -665,6 +665,8 @@ Counters Owner::counters() const {
   return c;
 }
 
+Display Owner::display() const { return core_->display; }
+
 size_t Owner::nodeCount() const { return core_->table.size(); }
 
 size_t Owner::queued() const {

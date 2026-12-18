@@ -43,6 +43,7 @@ struct TextRun {
   // Bold parts in a colour of their own (TextEmphasis); unset colour = the run's.
   std::vector<std::pair<int, int>> emphasis;
   std::optional<Color> emphasis_fg;
+  bool operator==(const TextRun &) const = default;
 };
 
 // The part of the screen a plane above the base covers, at its height above
