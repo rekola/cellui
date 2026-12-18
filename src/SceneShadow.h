@@ -2,7 +2,10 @@
 
 #include "scene/SceneCompositor.h"
 
+#include <cellui/BufferPlane.h>
 #include <cellui/scene/Scene.h>
+
+#include <functional>
 
 #include <cstddef>
 #include <string>
@@ -11,7 +14,6 @@
 
 namespace cellui {
 
-class BufferPlane;
 class Compositor;
 
 // Shadow mode: a scene that mirrors a plane tree, made by the root plane when asked. At every refresh() what changed
@@ -20,10 +22,19 @@ class Compositor;
 class SceneShadow {
  public:
   SceneShadow();
-  // Brings the scene up to the tree under `root` and checks it. Returns what differed, empty when nothing did.
-  std::vector<std::string> sync(BufferPlane & root);
-  // Composes the frame from the scene and returns how it differs from the one `compositor` just made from the planes.
-  std::vector<std::string> compareFrame(BufferPlane & root, const Compositor & compositor);
+  // Brings the scene up to the tree under `root`.
+  void update(BufferPlane & root);
+  // The scene against the planes it was just brought up to: what differs, empty when nothing does.
+  std::vector<std::string> verify();
+  // Composes a frame from the scene; `load` gives a slot's latest picture.
+  scene::SceneFrame compose(const std::function<std::shared_ptr<const Image>(uint64_t)> & load);
+  // How `frame` differs from the one `compositor` made from the planes.
+  std::vector<std::string> compare(BufferPlane & root, const Compositor & compositor, const scene::SceneFrame & frame);
+  // The slot of a picture key, as the planes have it (valid until the next update()).
+  const BufferPlane::SlotAttachment * slot(uint64_t key) const {
+    auto found = slots_.find(key);
+    return found == slots_.end() ? nullptr : found->second;
+  }
   size_t checks() const { return checks_; }
   size_t frames() const { return frames_; }
   size_t mismatches() const { return mismatches_; }
@@ -61,6 +72,8 @@ class SceneShadow {
     BufferPlane * parent;
     int order;
   };
+  std::vector<Item> items_;
+  std::unordered_map<uint64_t, const BufferPlane::SlotAttachment *> slots_;
   scene::Owner owner_;
   std::unordered_map<const BufferPlane *, Mirror> mirrors_;
   std::unordered_map<uint64_t, PictureMirror> pictures_;  // by the picture's key

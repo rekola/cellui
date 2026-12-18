@@ -34,7 +34,8 @@ uint64_t nextKey() {
 BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
   compositor_ = std::make_unique<Compositor>();
-  if (sceneShadowDefaultOn()) shadow_ = std::make_unique<SceneShadow>();
+  shadow_ = std::make_unique<SceneShadow>();
+  if (sceneShadowDefaultOn()) reference_ = std::make_unique<Compositor>();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
 }
@@ -241,9 +242,7 @@ void BufferPlane::drawBorder() {
 
 void BufferPlane::refresh() {
   BufferPlane & top = root();
-  top.checkSceneShadow();
-  if (top.compositor_) top.compositor_->run(top);
-  top.checkSceneShadowFrame();
+  top.composeFromScene();
 }
 
 bool BufferPlane::pixelSize(int & height, int & width) const {

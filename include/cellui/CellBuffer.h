@@ -95,8 +95,15 @@ class CellBuffer {
   // Replaces one cell (a double-width character is a lead cell followed by
   // its continuation cell; the caller sets both).
   void put(int row, int col, const Cell & cell) {
-    if (row >= 0 && row < rows_ && col >= 0 && col < cols_) cells_[index(row, col)] = cell;
+    if (row >= 0 && row < rows_ && col >= 0 && col < cols_) {
+      cells_[index(row, col)] = cell;
+      changed_.on = true;
+    }
   }
+  // Whether anything was written since markUnchanged(), or the buffer was made or copied (a copy has nothing to say
+  // of what its reader last saw). Lets a reader of a buffer that mostly stays as it is skip comparing it.
+  bool changed() const { return changed_.on; }
+  void markUnchanged() const { changed_.on = false; }
   // A cell nothing was written to (or that was erased): transparent when a
   // plane is drawn over another.
   static bool isBlank(const Cell & c) {
@@ -129,8 +136,18 @@ class CellBuffer {
  private:
   size_t index(int row, int col) const { return static_cast<size_t>(row) * static_cast<size_t>(cols_) + static_cast<size_t>(col); }
 
+  struct Changed {
+    Changed() = default;
+    Changed(const Changed &) : on(true) { }
+    Changed & operator=(const Changed &) {
+      on = true;
+      return *this;
+    }
+    bool on = true;
+  };
   int rows_, cols_;
   std::vector<Cell> cells_;
+  mutable Changed changed_;
 };
 
 }  // namespace cellui

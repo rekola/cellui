@@ -227,9 +227,10 @@ class BufferPlane : public Plane {
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 
-  // Shadow mode (root only): the plane tree is mirrored into a scene (cellui/scene/Scene.h) and, at every refresh(), the
-  // scene is checked to say what the planes say. The planes stay what is composed and shown. Off unless asked for, here or
-  // for every root by setSceneShadowDefault() or CELLUI_SCENE_SHADOW=1 (the tests turn it on).
+  // The frame is composed from a scene (cellui/scene/Scene.h) that mirrors the plane tree, brought up to it at every
+  // refresh(). Check mode (root only) also composes it from the planes and compares the two, the scene against the
+  // planes and the frames. Off unless asked for, here or for every root by setSceneShadowDefault() or
+  // CELLUI_SCENE_SHADOW=1 (the tests turn it on).
   void enableSceneShadow(bool on);
   bool sceneShadowEnabled() const;
   // How many refreshes were checked, and how many found a difference.
@@ -252,12 +253,14 @@ class BufferPlane : public Plane {
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class Compositor;
   friend class SceneShadow;
-  void checkSceneShadow();
-  void checkSceneShadowFrame();
+  // Brings the scene up to the planes and composes the frame from it (root only).
+  void composeFromScene();
   static bool sceneShadowDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<Compositor> compositor_;
   std::unique_ptr<SceneShadow> shadow_;
+  // Check mode: the plane compositor, whose frame the scene's is compared with.
+  std::unique_ptr<Compositor> reference_;
   bool shown() const;
   void drawReader();
 
