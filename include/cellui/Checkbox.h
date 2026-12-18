@@ -22,6 +22,14 @@ class Checkbox : public Widget {
  public:
   Checkbox(Plane & parent, std::string label, std::function<bool()> get_value, std::function<void(bool)> set_value)
       : Widget(parent), label_(std::move(label)), get_value_(std::move(get_value)), set_value_(std::move(set_value)) {
+    init();
+  }
+  // In a container widget: drawn and heard through it (Widget(ChildOf)).
+  Checkbox(ChildOf parent, std::string label, std::function<bool()> get_value, std::function<void(bool)> set_value)
+      : Widget(parent), label_(std::move(label)), get_value_(std::move(get_value)), set_value_(std::move(set_value)) {
+    init();
+  }
+  void init() {
     setFocusable(true);
     connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) { setFocused(true); return Handled::no; }));
     connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) { setFocused(false); return Handled::no; }));

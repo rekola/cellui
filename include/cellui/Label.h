@@ -21,7 +21,10 @@ class Label : public Widget {
   // (&StyleProvider::info_line_fg_color), so a new theme needs no new colour.
   using Paint = std::variant<Color, Color StyleProvider::*>;
 
-  explicit Label(Plane & parent) : Widget(parent) {
+  explicit Label(Plane & parent) : Widget(parent) { init(); }
+  // In a container widget: drawn through it and attached to it (Widget(ChildOf)).
+  Label(ChildOf parent) : Widget(parent) { init(); }
+  void init() {
     render();
     styles_changed_ = on<StylesChanged>([this](const StylesChanged &, EventContext &) {
       render();

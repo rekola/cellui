@@ -301,6 +301,10 @@ class Application {
   // Where a worker thread hands the UI a change: see UiPoster. Widgets that draw themselves ask for their frame by
   // themselves (Widget::invalidate()), so a handler of the UI thread, a post from a worker and a theme change all
   // end in one coalesced frame.
+  // A widget as large as the display, kept so, to put children in: `Button b(app->screen(), "OK");` is drawn, hit,
+  // focused and asked for frames with no attach() call (Widget(ChildOf)). Made on first use; it only
+  // encloses, so its own plane draws nothing.
+  Widget & screen();
   UiPoster uiPoster() const { return UiPoster(poster_state_); }
 
   // Runs until quit() or the display closes. Returns the status given to quit(), 0 when the display closed.
@@ -308,12 +312,22 @@ class Application {
   // or a post from another thread (ThreadInbox) asks for one itself (requestFrame()) when it changed what shows.
   // The program's own sources are added to backend().eventLoop() before run().
   int run();
+  // Steps the application without run(), for a test or a host with its own loop, through the same input pump,
+  // hooks and frame handler run() uses. step() is one turn that waits for nothing: it takes what the display has
+  // reported, runs the posts of other threads and presents the frame a turn before asked for; it says whether
+  // anything was ready. settle() takes turns until one finds nothing to do and presents no frame (at most
+  // `max_turns`), and returns how many it took: push a click, settle(), and read the whole frame. A quit() has no
+  // run to end here; the status is the caller's to ask run() for.
+  bool step();
+  int settle(int max_turns = 100);
   // Ends run() with `status`, unwinding any modal runs open above it: one call suffices.
   void quit(int status = 0);
 
  private:
   Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light);
   void runLine(const std::string & line);
+  // The loop's sources, hooks and frame handler: what run(), step() and settle() all go through.
+  void wireLoop();
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
@@ -396,6 +410,9 @@ class Application {
   };
   std::shared_ptr<UiPoster::State> poster_state_ = std::make_shared<UiPoster::State>();
   std::unique_ptr<ThreadInbox> inbox_;
+  std::unique_ptr<Widget> screen_;
+  bool sources_added_ = false;
+  size_t frames_presented_ = 0;
   Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.
   FrameRequests frame_requests_;

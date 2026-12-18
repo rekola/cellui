@@ -26,11 +26,30 @@ namespace cellui {
 
 class ModalDialog;
 
+class Widget;
+
+// `Button b(parent, ...)` with a widget as the parent: the drawing parent and the event parent are both `parent`
+// (see Widget(ChildOf)).
+struct ChildOf {
+  ChildOf(Widget & widget) : parent(widget) { }
+  Widget & parent;
+};
+
 // A widget: owns a plane, draws through it, and dispatches key shortcuts to
 // named commands.
 class Widget {
  public:
   explicit Widget() { table_->widget = this; }
+  // The ordinary way to put a child in a container: its plane is made on the parent's plane (none when the parent has
+  // none, a keyboard-only widget) and it is attached to the parent in the widget tree, so it is drawn, hit, focused and
+  // asked for frames with no further call. It only enrolls: the child is the caller's, as with attach(), and
+  // goes from the tree when it is destroyed. For a child whose drawing and event parents differ (an overlay, a layout
+  // helper) use Widget(Plane &) and attach().
+  Widget(ChildOf parent) {
+    table_->widget = this;
+    if (parent.parent.plane_) setPlane(parent.parent.plane_->createChild());
+    attach(parent.parent);
+  }
   explicit Widget(Plane & parent) {
     table_->widget = this;
     setPlane(parent.createChild());

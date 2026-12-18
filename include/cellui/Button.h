@@ -35,6 +35,8 @@ struct ButtonFace {
 class Button : public Widget {
  public:
   explicit Button(Plane & parent, ButtonFace face = {});
+  // In a container widget: drawn and heard through it (Widget(ChildOf)).
+  Button(ChildOf parent, ButtonFace face = {});
 
   void setFace(ButtonFace face);
   const ButtonFace & face() const { return face_; }
@@ -49,6 +51,7 @@ class Button : public Widget {
   void onResize() override { render(); }
 
  private:
+  void init();
   bool inside(int screen_row, int screen_col) const;
 
   ButtonFace face_;

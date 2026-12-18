@@ -667,6 +667,15 @@ void Application::applyTheme(const std::string & name) {
   stylesChanged();
 }
 
+Widget & Application::screen() {
+  if (!screen_) {
+    screen_ = std::make_unique<Widget>(root_plane_);
+    screen_->attach(*root_widget_);
+    screen_->resize(rows(), cols());
+  }
+  return *screen_;
+}
+
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
@@ -705,6 +714,7 @@ void Application::configurePlane() {
 
 void Application::setRootWidget(Widget & root) {
   root_widget_ = &root;
+  if (screen_) screen_->attach(root);
   tooltips_.reset();  // before the dispatcher it reads
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
@@ -721,6 +731,7 @@ void Application::resizeTo(int rows, int cols) {
   if (rows == buffer_.rows() && cols == buffer_.cols()) return;
   buffer_ = CellBuffer(rows, cols);
   root_plane_.resize(rows, cols);
+  if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
   root_widget_->postToRoot(Resize{rows, cols});
@@ -830,12 +841,15 @@ void Application::present() {
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
 }
 
-int Application::run() {
+void Application::wireLoop() {
   EventLoop & loop = backend_->eventLoop();
   backend_->setFrameHandler([this](int64_t) {
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed) present();
+    if (!frame_hook_ || frame_hook_() || tooltip_changed) {
+      present();
+      frames_presented_++;
+    }
   });
   // A wake with nothing from the display (another thread's post) asks for no frame by itself.
   auto pump = [this] {
@@ -844,8 +858,11 @@ int Application::run() {
     if (!events.empty()) backend_->requestFrame();
   };
   // A pending Escape that no key followed is held until the key reader says otherwise.
-  loop.addSource({backend_->inputFd(), backend_->wakeFd()}, pump);
-  if (auto handles = backend_->inputHandles(); !handles.empty()) loop.addHandles(handles, pump);
+  if (!sources_added_) {
+    sources_added_ = true;
+    loop.addSource({backend_->inputFd(), backend_->wakeFd()}, pump);
+    if (auto handles = backend_->inputHandles(); !handles.empty()) loop.addHandles(handles, pump);
+  }
   // The backend's own clock: what the terminal's input holds of a sequence a read split (a lone ESC byte) is
   // settled when its grace runs out, and a frame the pacer held back starts when it may; and the "ESC-" echo is
   // due a moment into a bare Escape's wait.
@@ -880,6 +897,29 @@ int Application::run() {
     }
     if (after_turn_) after_turn_(woken);
   });
+}
+
+bool Application::step() {
+  wireLoop();
+  return backend_->eventLoop().iterate(false);
+}
+
+int Application::settle(int max_turns) {
+  wireLoop();
+  EventLoop & loop = backend_->eventLoop();
+  int turns = 0;
+  while (turns < max_turns) {
+    const size_t frames = frames_presented_;
+    const bool ready = loop.iterate(false);
+    turns++;
+    if (!ready && frames == frames_presented_) break;
+  }
+  return turns;
+}
+
+int Application::run() {
+  EventLoop & loop = backend_->eventLoop();
+  wireLoop();
   backend_->requestFrame();
   exit_status_ = 0;
   quitting_ = false;
