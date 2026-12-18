@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <climits>
 #include <source_location>
 #include <string>
 #include <variant>
@@ -48,6 +49,17 @@ struct Border {
   float alpha = 1.0f;
 };
 
+// A node that shows a picture (its content is an Image) in the cells of its parent plane, drawn at the node's own place
+// at the picture's own pixel size and cut off at the parent's edge, the `max_*` cells and the parent's rows from
+// `clip_top` to `clip_bottom`. A picture is drawn with its parent's cells, so under the parent's other children.
+struct PicturePlacement {
+  uint64_t key = 0;  // what a backend knows the picture by
+  ImageKey shared;   // set for a picture of Plane::drawSharedImageAt()
+  int clip_top = INT_MIN, clip_bottom = INT_MAX;  // the parent's rows it shows in
+  int max_rows = INT_MAX, max_cols = INT_MAX;     // the cells it may cover
+  bool operator==(const PicturePlacement &) const = default;
+};
+
 // Everything a node can look like besides its content, scroll and caret. Replaced whole; changes rarely.
 struct Effects {
   float elevation = 0;  // height above the parent
@@ -65,6 +77,7 @@ struct Effects {
   std::optional<Color> base_bg;  // what the cells nothing was written to show; unset shows what is below
   bool see_through = false;     // has cells with no background of their own (text over glass)
   std::string label;             // a name for logs and elevated areas
+  std::optional<PicturePlacement> picture;  // set: the node is a picture on its parent's plane
 };
 
 struct Scroll {

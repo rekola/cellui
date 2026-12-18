@@ -47,6 +47,8 @@ void Compositor::run(BufferPlane & top) {
   mouse_cursors_.clear();
   borders_.clear();
   hit_areas_.clear();
+  loaded_slots_.clear();
+  covered_.clear();
   // Lower planes first, whatever their place in the tree; planes of one
   // height in tree order (a parent before its children).
   std::vector<Paint> paints;
@@ -126,6 +128,7 @@ void Compositor::run(BufferPlane & top) {
     }
   }
   std::sort(covered.begin(), covered.end());
+  covered_ = covered;
   for (const Paint & p : paints) {
     for (const BufferPlane::SlotAttachment & slot : p.plane->slots_) {
       if (slot.state->pause_under_backdrop.load(std::memory_order_acquire)) slot.state->setPaused(std::binary_search(covered.begin(), covered.end(), slot.key));
@@ -208,7 +211,10 @@ void Compositor::compose(const BufferPlane & plane, CellBuffer & out, int row, i
   const std::vector<BufferPlane::PlacedImage> & shown_images = [&]() -> const std::vector<BufferPlane::PlacedImage> & {
     if (plane.slots_.empty()) return plane.images_;
     combined = plane.images_;
-    for (BufferPlane::PlacedImage & slot_image : plane.loadSlots()) combined.push_back(std::move(slot_image));
+    for (BufferPlane::PlacedImage & slot_image : plane.loadSlots()) {
+      loaded_slots_.push_back(LoadedSlot{ &plane, slot_image });
+      combined.push_back(std::move(slot_image));
+    }
     return combined;
   }();
   // The plane's own rectangle, inside the clip.
