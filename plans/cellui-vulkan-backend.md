@@ -334,9 +334,9 @@ Still to do: the usage line in synth's `printUsage()` when synth bumps the pin.
 - Check on real hardware (Mesa on Wayland and X11, NVIDIA): resize without
   tearing, frames in flight, idle UI presents nothing.
 
-Done so far (first slice, Linux): `SdlHost` (`src/vulkan/SdlHost.{h,cpp}`) over SDL3,
-fetched at a pinned commit and built static with only the window parts
-(`CELLUI_ENABLE_SDL`, on by default where Vulkan is; off on Windows and macOS until
+Done so far (first slice, Linux): `SdlHost` (`src/vulkan/SdlHost.{h,cpp}`) over the
+system's SDL3 (`libsdl3-dev`, never built from source here)
+(`CELLUI_ENABLE_SDL`: AUTO uses it where found; off on Windows and macOS until
 their phases). The window gives the device its surface (`Host::surface()`,
 `Device::create(..., SurfaceProvider)`: the instance extensions SDL names, a queue
 that draws and presents, `VK_KHR_swapchain`), `attach()` is told when the device
@@ -376,7 +376,7 @@ Not done in this slice: native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
 link status from the frame rate. Where the display's connection is neither X11's nor
 Wayland's, a thread wakes the loop every 8 ms (it has run only when forced, on X11).
-`CELLUI_ENABLE_SDL` is on for cellui itself and off for a program that fetches it.
+`CELLUI_ENABLE_SDL` is AUTO: the host is built where the system has SDL3. Ubuntu 24.04 has none, so CI builds a release and caches it.
 
 Follow-up fixes (after the first merge):
 
