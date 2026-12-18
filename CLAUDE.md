@@ -208,7 +208,7 @@ end of stdin too.
   its owner (`LineEditor::key()`, `ChoiceDialog::click()`, `Dial::press()`),
   never an `Input`. `Input` is what a display reports; only the root
   (`InputDispatcher::offer()`) and the key reader see it.
-  `Application` posts `Resize{rows, cols}` to the root (`postToRoot()`) when the
+  `Application` broadcasts `Resize{rows, cols}` when the
   screen changes size, after the root plane has and before `resized`; an open
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
@@ -247,9 +247,9 @@ end of stdin too.
   picture show, since a plane clips to itself; the pointer shows
   `MouseCursor::GRABBING` or `NOT_ALLOWED` over it); the source makes it on
   `StartDrag` and drops it on `DragEnd`.
-- Frames follow changes by themselves: a widget that draws calls `invalidate()` (`Invalidated` posted to its tree's root, which the
+- Frames follow changes by themselves: a widget that draws calls `invalidate()` (`Invalidated` broadcast to its tree, which the
   application turns into one coalesced `requestFrame()`; `Button`, `Checkbox`, `Label` and the modal dialogs do it), a theme change posts
-  `StylesChanged` (those widgets draw again; a handler answers `Handled::no`), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
+  `StylesChanged` (broadcast; those widgets draw again), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
