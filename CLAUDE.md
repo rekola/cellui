@@ -199,7 +199,10 @@ end of stdin too.
 - `EventTypes.h`: an event is any struct; widgets form a tree via
   `attach()`/`detach()`; `Widget::on<E>()`, `post()` (targeted capture then
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
-  registry). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
+  registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
+  order, but every handler hears it whatever the others return: `Resize`,
+  `StylesChanged` and `Invalidated` are notices and go this way, so no widget
+  can swallow them). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
   `Wheel`, `Enter`, `Leave`, `FocusIn`, `Resize`, ... as plain structs; a
   widget takes input as these (`on<KeyDown>()` etc.) or as plain values from
   its owner (`LineEditor::key()`, `ChoiceDialog::click()`, `Dial::press()`),
