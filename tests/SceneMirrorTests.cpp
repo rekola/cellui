@@ -7,17 +7,18 @@ using namespace cellui;
 namespace {
 struct Failures {
   std::vector<std::string> messages;
-  Failures() { BufferPlane::setSceneShadowFailure([this](const std::string & m) { messages.push_back(m); }); }
-  ~Failures() { BufferPlane::setSceneShadowFailure(nullptr); }
+  Failures() { BufferPlane::setSceneCheckFailure([this](const std::string & m) { messages.push_back(m); }); }
+  ~Failures() { BufferPlane::setSceneCheckFailure(nullptr); }
 };
 }  // namespace
 
-TEST(sceneshadow_mirrors_a_changing_plane_tree) {
+TEST(scenemirror_is_brought_up_to_a_changing_plane_tree) {
   Failures failures;
   StyleProvider styles;
   CellBuffer b(10, 30);
   BufferPlane root(b, styles);
-  CHECK(root.sceneShadowEnabled());
+  root.enableSceneChecks(true);
+  CHECK(root.sceneChecksEnabled());
   root.refresh();
   auto first = root.createChild();
   first->resize(4, 10);
@@ -42,32 +43,33 @@ TEST(sceneshadow_mirrors_a_changing_plane_tree) {
   second.reset();
   first->resize(6, 12);
   root.refresh();
-  CHECK(root.sceneShadowChecks() == 4);
-  CHECK(root.sceneShadowMismatches() == 0);
+  CHECK(root.sceneChecks() == 4);
+  CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
 }
 
-TEST(sceneshadow_can_be_turned_off_and_on) {
+TEST(scenemirror_checks_can_be_turned_off_and_on) {
   StyleProvider styles;
   CellBuffer b(4, 10);
   BufferPlane root(b, styles);
-  root.enableSceneShadow(false);
+  root.enableSceneChecks(false);
   root.refresh();
-  CHECK(!root.sceneShadowEnabled());
-  CHECK(root.sceneShadowChecks() == 0);
+  CHECK(!root.sceneChecksEnabled());
+  CHECK(root.sceneChecks() == 0);
   auto child = root.createChild();
   child->resize(2, 2);
-  root.enableSceneShadow(true);
+  root.enableSceneChecks(true);
   root.refresh();
-  CHECK(root.sceneShadowChecks() == 1);
-  CHECK(root.sceneShadowMismatches() == 0);
+  CHECK(root.sceneChecks() == 1);
+  CHECK(root.sceneCheckMismatches() == 0);
 }
 
-TEST(sceneshadow_composes_the_same_frame_as_the_planes) {
+TEST(scenemirror_composes_raised_planes_scrims_bands_and_scrolled_planes) {
   Failures failures;
   StyleProvider styles;
   CellBuffer b(12, 40);
   BufferPlane root(b, styles);
+  root.enableSceneChecks(true);
   root.setSmoothScroll(false);
   root.putstr(0, 0, "background");
   // A raised, bordered plane with rounded corners and a backdrop over it.
@@ -116,11 +118,19 @@ TEST(sceneshadow_composes_the_same_frame_as_the_planes) {
   hidden->setVisible(false);
   hidden->putstr(0, 0, "xx");
   root.refresh();
+  const std::string text = b.toPlainText();
+  CHECK(text.find("dialog text") != std::string::npos);
+  CHECK(text.find("xx") == std::string::npos);  // the hidden plane
+  // Raised areas for the dialog (with its border) and the scrim; layers set aside for the backdrop and the shifted planes.
+  CHECK(root.takeElevations().size() >= 2);
+  bool blurred = false;
+  for (const BackdropLayer & layer : root.takeBackdropLayers()) blurred = blurred || layer.backdrop.active();
+  CHECK(blurred);
   dialog->setElevation(3);
   strip->moveToTop();
   root.refresh();
-  CHECK(root.sceneShadowFrames() == 2);
-  CHECK(root.sceneShadowMismatches() == 0);
+  CHECK(root.sceneChecks() == 2);
+  CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
 }
 
@@ -136,11 +146,12 @@ Picture solidPicture(int width, int height, uint32_t value) {
 }
 }  // namespace
 
-TEST(sceneshadow_composes_pictures_and_slots_like_the_planes) {
+TEST(scenemirror_composes_pictures_and_slots) {
   Failures failures;
   StyleProvider styles;
   CellBuffer b(14, 40);
   BufferPlane root(b, styles);
+  root.enableSceneChecks(true);
   root.setCellPixelSize(16, 8);
   // A plane's own picture, and a shared one fitted into a box.
   auto own = root.createChild();
@@ -168,23 +179,25 @@ TEST(sceneshadow_composes_pictures_and_slots_like_the_planes) {
   ImageSlotWriter scrolled_writer = in_scrolled.writer();
   CHECK(scrolled_writer.publish(solidPicture(40, 32, 0xff445566u)));
   root.refresh();
+  // The own picture, the shared one and the two slots that have one; the empty slot shows nothing.
+  CHECK(root.images().size() == 4);
   // The slot is cleared, another picture comes, and a blurred scrim goes over the first slot.
   with_picture.clear();
   CHECK(writer.publish(solidPicture(24, 16, 0xff778899u)));
   with_picture.setPauseUnderBackdrop(true);
   auto scrim = root.createChild();
   scrim->resize(14, 40);
-  scrim->setElevation(2);
   Backdrop blur;
   blur.blur = 2;
   blur.dim = 0.2f;
   scrim->setBackdrop(blur);
-  scrim->putstr(0, 0, " ");
+  for (int r = 0; r < 14; r++) scrim->putstr(r, 0, std::string(40, ' '));
   root.refresh();
   own->erase();
   empty.close();
   root.refresh();
-  CHECK(root.sceneShadowFrames() == 3);
-  CHECK(root.sceneShadowMismatches() == 0);
+  CHECK(root.images().size() == 2);
+  CHECK(root.sceneChecks() == 3);
+  CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
 }

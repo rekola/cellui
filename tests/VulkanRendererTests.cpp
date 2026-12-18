@@ -1349,3 +1349,70 @@ TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
   const double mono = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::MONOSPACE, &error);
   CHECK_NEAR(mono, 4.0, 0.3);
 }
+
+#if !defined(__APPLE__) && !defined(_WIN32)
+#include "FontFallback.h"
+
+#include <fontconfig/fontconfig.h>
+
+namespace {
+
+// An installed family that has no glyph for `cp`, or "" where every one has.
+std::string familyWithout(uint32_t cp) {
+  FcInit();
+  FcPattern * all = FcPatternCreate();
+  FcObjectSet * what = FcObjectSetBuild(FC_FAMILY, FC_CHARSET, nullptr);
+  FcFontSet * fonts = FcFontList(nullptr, all, what);
+  std::string found;
+  for (int i = 0; fonts && i < fonts->nfont && found.empty(); i++) {
+    FcCharSet * set = nullptr;
+    FcChar8 * family = nullptr;
+    if (FcPatternGetCharSet(fonts->fonts[i], FC_CHARSET, 0, &set) != FcResultMatch || FcPatternGetString(fonts->fonts[i], FC_FAMILY, 0, &family) != FcResultMatch) continue;
+    // A family that has the Latin letters but not the character, so that it is the one asked for and not a bare symbol font.
+    if (FcCharSetHasChar(set, 'A') && FcCharSetHasChar(set, 'z') && !FcCharSetHasChar(set, cp)) found = reinterpret_cast<const char *>(family);
+  }
+  if (fonts) FcFontSetDestroy(fonts);
+  FcObjectSetDestroy(what);
+  FcPatternDestroy(all);
+  return found;
+}
+
+}  // namespace
+
+TEST(vulkan_render_a_text_run_draws_a_character_its_font_lacks_in_another_font) {
+  Fixture f;
+  if (!f) return;
+  const std::string lacking = familyWithout(0x25C1);
+  cellui::FontFallback fonts(lacking);
+  const std::string other = lacking.empty() ? "" : fonts.familyFor(0x25C1);
+  if (other.empty()) {
+    std::printf("SKIP: no installed font lacks U+25C1, or none else has it\n");
+    return;
+  }
+  // The arrow in the font that lacks it is the arrow in the font that has it, as if that had been asked for.
+  auto draw = [&](const std::string & family, Picture & p) {
+    FrameParams params;
+    params.cell_w = 8;
+    params.cell_h = 16;
+    params.bloom = false;
+    params.proportional_family = family;
+    cellui::TextRun run;
+    run.text = "\xE2\x97\x81";
+    run.fg = Color(255, 255, 255);
+    run.align = cellui::TextAlign::LEFT;
+    RunFrame frame(6, 1, 5, run);
+    std::string error;
+    Image target = f.renderer->makeTarget(2, 6, params, &error);
+    return target && f.renderer->render(frame.cells, params, {}, frame.info, target, &error) && read(f, target, p);
+  };
+  Picture asked, direct;
+  CHECK(draw(lacking, asked));
+  CHECK(draw(other, direct));
+  float ink, unused;
+  lightIn(direct, 8, 40, 16, ink, unused);
+  CHECK(ink > 3.0f);
+  float same;
+  lightIn(asked, 8, 40, 16, same, unused);
+  CHECK_NEAR(same, ink, 0.001f);
+}
+#endif

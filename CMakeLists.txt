@@ -129,8 +129,8 @@ add_library(cellui STATIC
   src/Terminfo.cpp
   src/Version.cpp
   src/BufferPlane.cpp
-  src/Compositor.cpp
-  src/SceneShadow.cpp
+  
+  src/SceneMirror.cpp
   src/scene/Scene.cpp
   src/scene/SceneCompositor.cpp
   src/CellBuffer.cpp
@@ -328,7 +328,7 @@ if(CELLUI_ENABLE_VULKAN)
     add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
     # The tests use the layer below Context.
-    target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
+    target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
     target_include_directories(cellui_vulkan_tests SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
     target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
     if(CELLUI_ENABLE_SDL)
@@ -373,6 +373,12 @@ if(NOT WIN32 AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(CELLUI_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
   target_link_libraries(cellui PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+  if(TARGET cellui_vulkan)
+    target_link_libraries(cellui_vulkan PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+    if(TARGET cellui_vulkan_tests)
+      target_link_libraries(cellui_vulkan_tests PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+    endif()
+  endif()
 endif()
 target_compile_definitions(cellui PRIVATE CELLUI_PIXEL_SCOPES)
 # canvas' headers are reached as SYSTEM includes.
@@ -454,7 +460,7 @@ add_executable(cellui_tests
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
   tests/BufferPlaneTests.cpp
-  tests/SceneShadowTests.cpp
+  tests/SceneMirrorTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp
@@ -520,7 +526,7 @@ if(NOT WIN32)
   tests/StageStatsTests.cpp tests/DialTests.cpp)
 endif()
 if(WIN32)
-  target_sources(cellui_tests PRIVATE tests/Win32Tests.cpp)
+  target_sources(cellui_tests PRIVATE tests/Win32LoopTests.cpp)
 endif()
 target_link_libraries(cellui_tests PRIVATE cellui)
 if(NOT WIN32 AND NOT APPLE)
@@ -528,6 +534,13 @@ if(NOT WIN32 AND NOT APPLE)
 endif()
 target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 add_test(NAME cellui_tests COMMAND cellui_tests)
+if(WIN32)
+  # The window tests need a desktop; ctest reports them skipped where there is none.
+  add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp)
+  target_link_libraries(cellui_win32_tests PRIVATE cellui)
+  add_test(NAME cellui_win32_tests COMMAND cellui_win32_tests)
+  set_tests_properties(cellui_win32_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")
+endif()
 if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
   set_tests_properties(cellui_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
 endif()

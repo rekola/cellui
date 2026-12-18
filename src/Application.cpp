@@ -679,7 +679,7 @@ Widget & Application::screen() {
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
-  root_widget_->postToRoot(StylesChanged{});
+  root_widget_->broadcast(StylesChanged{});
   backend_->requestFrame();
 }
 
@@ -734,7 +734,7 @@ void Application::resizeTo(int rows, int cols) {
   if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
-  root_widget_->postToRoot(Resize{rows, cols});
+  root_widget_->broadcast(Resize{rows, cols});
   resized.emit(rows, cols);
 }
 

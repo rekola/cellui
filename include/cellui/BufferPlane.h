@@ -33,8 +33,8 @@ namespace cellui {
 // plane, edited with LineEditor's keys, its cursor reported by
 // cursorPosition()), and the reader's indicator. Widgets can be laid out, drawn and read back in a test, or
 // printed by the gallery.
-class Compositor;
-class SceneShadow;
+class FrameState;
+class SceneMirror;
 
 class BufferPlane : public Plane {
  public:
@@ -228,21 +228,17 @@ class BufferPlane : public Plane {
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 
-  // Shadow mode (root only): the plane tree is mirrored into a scene (cellui/scene/Scene.h) and, at every refresh(), the
-  // scene is checked to say what the planes say. The planes stay what is composed and shown. Off unless asked for, here or
-  // for every root by setSceneShadowDefault() or CELLUI_SCENE_SHADOW=1 (the tests turn it on).
-  void enableSceneShadow(bool on);
-  bool sceneShadowEnabled() const;
-  // How many refreshes were checked, and how many found a difference.
-  size_t sceneShadowChecks() const;
-  size_t sceneShadowMismatches() const;
-  // Frames composed from the scene and compared with the planes' own.
-  size_t sceneShadowFrames() const;
-  // Totals over every root, for a test run to report.
-  static size_t sceneShadowTotal();  // frames compared
-  static void setSceneShadowDefault(bool on);
+  // The frame is composed from a scene (cellui/scene/Scene.h) that mirrors the plane tree, brought up to it at every
+  // refresh(). Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
+  // here or for every root by setSceneChecksDefault() or CELLUI_SCENE_CHECKS=1 (the tests turn it on).
+  void enableSceneChecks(bool on);
+  bool sceneChecksEnabled() const;
+  // How many updates were checked, and how many found a difference.
+  size_t sceneChecks() const;
+  size_t sceneCheckMismatches() const;
+  static void setSceneChecksDefault(bool on);
   // Called with what differed; unset, it prints it and aborts.
-  static void setSceneShadowFailure(std::function<void(const std::string &)> handler);
+  static void setSceneCheckFailure(std::function<void(const std::string &)> handler);
 
  private:
 
@@ -251,14 +247,14 @@ class BufferPlane : public Plane {
 
   BufferPlane & root() { return parent_ ? parent_->root() : *this; }
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
-  friend class Compositor;
-  friend class SceneShadow;
-  void checkSceneShadow();
-  void checkSceneShadowFrame();
-  static bool sceneShadowDefaultOn();
+  friend class SceneMirror;
+  // Brings the scene up to the planes and composes the frame from it (root only).
+  void composeFromScene();
+  static bool sceneChecksDefaultOn();
   // The frame the last refresh() composed (root only).
-  std::unique_ptr<Compositor> compositor_;
-  std::unique_ptr<SceneShadow> shadow_;
+  std::unique_ptr<FrameState> frame_;
+  std::unique_ptr<SceneMirror> mirror_;
+  bool check_scene_ = false;
   bool shown() const;
   void drawReader();
 
@@ -329,7 +325,6 @@ class BufferPlane : public Plane {
     int clip_top = INT_MIN, clip_bottom = INT_MAX;  // plane rows it shows in
     ImageKey shared;  // set for a picture of Plane::drawSharedImageAt()
     int max_rows = INT_MAX, max_cols = INT_MAX;  // cells it may cover (an image slot's rectangle)
-    const ImageSlotState * slot = nullptr;  // the slot it was loaded from, for a slot's picture
   };
   // The rectangles of this plane's cells that other threads draw (ImageSlot.h), and the key their pictures are placed under.
   struct SlotAttachment {
@@ -341,8 +336,6 @@ class BufferPlane : public Plane {
   // Every slot attached anywhere in the tree, and the style snapshot they were last given (root only).
   std::vector<std::weak_ptr<ImageSlotState>> live_slots_;
   std::shared_ptr<const StyleProvider> style_snapshot_;
-  // The latest picture of each slot, loaded once for the frame (UI thread).
-  std::vector<PlacedImage> loadSlots() const;
   // The pictures of drawSharedImageAt(), by key and size (root only).
   std::map<std::tuple<std::string, uint64_t, int, int, int, int>, std::shared_ptr<Image>> shared_images_;
   // drawSharedImageAt() and drawSharedImageFitted(): `fit_rows` x `fit_cols` cells to fit the picture in, 0 for none.

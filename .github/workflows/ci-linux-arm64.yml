@@ -25,6 +25,9 @@ jobs:
         run: cmake --build build -j"$(nproc)"
 
       - name: Test
+        # xvfb-run gives the GTK window tests a display; one that cannot open is a failure.
+        env:
+          CELLUI_REQUIRE_DISPLAY: "1"
         run: ctest --test-dir build --output-on-failure
 
       - name: Gallery

@@ -123,7 +123,7 @@ its stderr, MIDI and Launchpad sources and a frame rate of its own.
 ## Platforms with no screen: dumb, headless, daemon
 
 One `Application::open()` for every platform. `dumb` and `headless` run on
-`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals and a thread reads the lines, compiled in CI but never run): a `Backend`
+`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the dumb platform, which is compiled there and never run: no Windows test starts it): a `Backend`
 with a 0 by 0 display that shows nothing and is never asked for a frame, so the
 root plane is 0 by 0 and a program's widgets have nothing to lay out on (its
 commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
@@ -199,7 +199,10 @@ end of stdin too.
 - `EventTypes.h`: an event is any struct; widgets form a tree via
   `attach()`/`detach()`; `Widget::on<E>()`, `post()` (targeted capture then
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
-  registry). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
+  registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
+  order, but every handler hears it whatever the others return: `Resize`,
+  `StylesChanged` and `Invalidated` are notices and go this way, so no widget
+  can swallow them). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
   `Wheel`, `Enter`, `Leave`, `FocusIn`, `Resize`, ... as plain structs; a
   widget takes input as these (`on<KeyDown>()` etc.) or as plain values from
   its owner (`LineEditor::key()`, `ChoiceDialog::click()`, `Dial::press()`),
@@ -250,7 +253,7 @@ end of stdin too.
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
-  also `Checkbox` and `Label`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
+  also `Checkbox`, `Label` and `Table`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
   for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
   widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
 - A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
@@ -268,7 +271,7 @@ end of stdin too.
 
 - `BufferPlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
   raising and hiding work on the plane, and `refresh()` composes the tree
-  into a cell grid. The composing is `Compositor` (`src/Compositor.h`), which the root plane makes and calls: it reads planes, writes nothing to them, and holds the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out. A plane's elevation (`Plane::setElevation()`) adds to its
+  into a cell grid. The composing is the scene compositor's (see "The scene"): the root plane brings its scene up to the planes, which it reads and writes nothing to, and keeps the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out (`FrameState`). A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
   child is over its parent and a raised plane floats over everything below
   wherever it sits. The tree is nested: a plane's position is one value, in its
@@ -377,22 +380,13 @@ end of stdin too.
   a backend with `Backend::presentTaking()`, which takes the `FrameInfo` (the
   GTK window keeps its contents; the default copies through `present()`).
 
-## The scene (`cellui/scene/Scene.h`, not used by anything yet)
+## The scene (`cellui/scene/Scene.h`)
 
-A tree any thread may change and none can break, for the plane tree to move onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
+A tree any thread may change and none can break, which the plane tree is moving onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
-Shadow mode (`BufferPlane::enableSceneShadow()`, `src/SceneShadow.cpp`; on for every root in `cellui_tests`, or with
-`CELLUI_SCENE_SHADOW=1`; off otherwise): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed
-in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and
-cell size) is committed as one transaction and drained, and the scene is compared with the planes; then
-`scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`, the plane compositor's logic over the scene's nodes) composes a frame from the scene alone, and its cells, text runs, backdrop and scroll layers, raised areas, pointer
-shapes, band borders, hit areas (by owner tag), pictures and the keys of those under a backdrop are compared with what
-`Compositor` made. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared
-key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the
-scrolled branch too. A slot's node gets its picture after the frame has loaded it (`Compositor::loaded_slots_`), so the
-comparison never loads one itself. A difference prints and aborts (`setSceneShadowFailure()` for a test). The planes are
-still what is composed and shown, and `ImageSlot` still keeps its own state: folding that onto nodes needs the scene to be
-the tree, not a shadow of it.
+**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and cell size) is committed as one transaction and drained (`CellBuffer::changed()` says whether a plane's cells were written since the last look, so an unchanged plane is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. A slot's node has `PicturePlacement::slot` and no content: the compositor asks for the latest picture of each slot on a node it composes (a loader, `ImageSlotState::load()`), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on and `ImageSlot` still keeps its own state: folding that onto nodes needs the scene to be the tree, not a mirror of it.
+
+Check mode (`BufferPlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
 
 ## Drawing from other threads: frame requests and image slots
 
@@ -447,7 +441,7 @@ finished picture, and ask for a frame.
   joins lifted cells), and `TextFace::zoom_joined` joins a call's first cell to the call before it,
   so a field of differently coloured parts (a note with a coloured accidental) is one piece with each
   part keeping its own colour. A display with `DisplayInfo::proportional_text`
-  (the GTK window; Win32 with DirectWrite, unrun) marks the box's cells
+  (the GTK window; Win32 with DirectWrite, which no test draws) marks the box's cells
   (`Cell::text_run`) and reports `FrameInfo::text_runs`, set in the system UI
   font sized to the cell height; any other display, or a `MONOSPACE` request,
   gets the text written as cells (`Plane::cutToCells()`). Writing over a
@@ -459,8 +453,8 @@ finished picture, and ask for a frame.
   cells' own face), so a window shows them proportional, numbers right-aligned.
   `Plane::putEmphasisedText()` is `putText()` with byte ranges bold in a colour of their own
   (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour and `bold` false leaves the weight alone; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
-  window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (compiled with
-  mingw, never run), and cells do it where text is cells; so
+  window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (built with
+  mingw in CI; no test draws it), and cells do it where text is cells; so
   `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too.
   The wheel scrolls a `ChoiceList` without moving its selection (`scroll()` detaches the window until the selection
   moves, so the selection may be out of view); a press on an entry draws it pressed (`setPressed()`, following the
@@ -678,22 +672,12 @@ offset down by half the height, and a faint ambient one) around every
 the cells of every area as high or higher again over them (the frame's own
 cells as one node made once a frame, `paintedNode()`, under a clip - never a
 walk over the cells for each area, since a screen of cards has many), plus a
-light top and dark bottom edge per area. Glow: a glyph whose foreground is lit past white
-(a `Color` channel above 1) blooms exactly as a picture's pixels do (`glowOf()` in `HdrSplit.h` is the
-glow of a colour for both: its own hue at full strength, with how much light past white as the alpha,
-and `HdrBloom.h` has the radii, gains and threshold): each run of lit cells in a row is drawn as its
-glyphs in that hue, blurred on the GPU wide as a halo and a little as a core that thickens, with the alpha
-multiplied after the blur (`glowLayer()`), and put over the backgrounds and under the text. The same colour
-therefore glows the same in a cell and in a picture. The glow is a node per band, redone only when the band's
-lit cells change, and the blur is the GPU's (a frame with a lit run costs a few small blur passes).
+light top and dark bottom edge per area. Text has no glow here: a glyph lit past white (a `Color` channel above 1) is drawn at white, which keeps the cell path cheap (the terminal writes it bold, the Vulkan renderer blooms it).
 A glyph is drawn larger by its cell's zoom
-(`Cell::zoom`, up to `kZoomMax` more): a transform on its cached node and on its glow's source,
-so no node or texture is made again (the band's cache print holds the zoom), about the centre
+(`Cell::zoom`, up to `kZoomMax` more): a transform on its cached node,
+so no node is made again (the band's cache print holds the zoom), about the centre
 of its piece (`zoomRun()`: the cells joined to each other), so its characters keep their places
-in it. The zoom is the writer's, not tied to the light. A background never glows. A band with no such
-glyph keeps no glow node, and the glow's cache print holds the strengths, since
-the cells' own prints are of the colours scaled to white. An app only says how
-bright; this window decides that bright means light around it. A float picture
+in it. The zoom is the writer's, not tied to the light. A float picture
 (`Image::hdr`) is cut once per version on the CPU by `splitHdr()` (`HdrSplit.h`, a pass with no
 blur, which applies the picture's `hdr_scale` in the pass itself and looks for no glow where `hdr_peak` is 1 or less): the picture as `Color::toSrgb8()` maps it
 (rounded to 8 bits with the terminal's stage B dither, `ditherNoise()`, so a slow gradient does not band), and the light past white as a second texture whose colour
@@ -730,7 +714,20 @@ per-plane render nodes, input methods, HiDPI, native dialogs and menus.
 
 ## Win32 window backend (`cellui/win32/`)
 
-Built on Windows only, compiled in CI but never run. Draws with Direct2D and
+Built on Windows only. CI (`ci-windows-x86_64.yml`) builds it natively on a
+`windows-2022` runner with MSYS2 UCRT64 (MinGW-w64 GCC, not MSVC, no cross
+compiling) and runs ctest there: `cellui_tests` includes `tests/Win32LoopTests.cpp`
+(the loop on a signalled handle) beside the `TestBackend` tests, and
+`cellui_win32_tests` (`tests/Win32WindowTests.cpp`) opens a real `Window`, feeds it key, close and focus
+messages with `SendMessageW`, wakes it and has it present one frame. The window tests need a desktop,
+as the GTK ones need a display (`cellui_gtk_tests`, under `xvfb-run`): where `Window::open()` fails they
+print `SKIP: no display` and ctest reports the test skipped, unless `CELLUI_REQUIRE_DISPLAY` is set
+(`tests/DisplayRequired.h`), when it is a failure. The Linux jobs set it; the Windows one cannot, since
+the hosted runner has no desktop (`CreateWindowExW` fails), so there `cellui_win32_tests` is reported skipped and
+no Win32 window has been opened in CI. Only the loop tests run. The window tests, run by hand on a desktop, assert on events and handles, never on
+what was drawn: no test reads a pixel, and blending, blur, shadows, pictures,
+DPI and the pointer are unrun. Not run on Windows at all: the pacing, dumb-platform
+and pty tests (POSIX only). Draws with Direct2D and
 DirectWrite: cells, pictures, scrolled planes, backdrop dimming, shadows as
 fading rings. Its target has no blend modes or effects, so a blended band or
 plane is made by drawing the region again from the cells with every colour

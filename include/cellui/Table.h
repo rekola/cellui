@@ -115,6 +115,8 @@ class TableModel {
 class Table : public Widget {
  public:
   Table(Plane & parent, const Charts & charts);
+  // In a container widget: drawn, hit and focused through it (Widget(ChildOf)).
+  Table(ChildOf parent, const Charts & charts);
   ~Table() override = default;
 
   void setColumns(std::vector<TableColumn> columns);
@@ -222,6 +224,7 @@ class Table : public Widget {
   void onResize() override;
 
  private:
+  void init();
   struct Layout {
     std::vector<int> x, width;
     int scrollbar_x = -1;  // -1: no scrollbar, all the rows fit

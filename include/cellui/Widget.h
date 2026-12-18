@@ -133,6 +133,14 @@ class Widget {
     return root().dispatchRoot(typeKey<E>(), &event);
   }
 
+  // A notice, not a request: every handler for E in the tree hears it, in the same order as postToRoot(), whatever
+  // the others return. For what has happened (the display changed size, the style changed, cells were drawn), where
+  // an unrelated handler answering Handled::yes must not keep a later widget from hearing it.
+  template <class E>
+  void broadcast(const E & event) {
+    root().dispatchRoot(typeKey<E>(), &event, true);
+  }
+
   // Only this widget's own handlers, capture and bubble alike, no ancestors:
   // for events that do not travel, such as Enter and Leave.
   template <class E>
@@ -233,7 +241,7 @@ class Widget {
   }
   // Says the application that what this widget shows changed, so a frame is presented: call it after drawing. The
   // widgets of this library do it themselves. Reaches the application only through the widget tree it is attached to.
-  void invalidate() { root().postToRoot(Invalidated{}); }
+  void invalidate() { broadcast(Invalidated{}); }
   // Whether the widget is drawn: its plane and the planes above it are visible, and so are those of the widgets above
   // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
   bool shown() const {
@@ -510,12 +518,12 @@ private:
     return Handled::no;
   }
 
-  Handled dispatchRoot(TypeKey type, const void * event) {
+  Handled dispatchRoot(TypeKey type, const void * event, bool to_all = false) {
     auto tables = handlersInOrder(type);
     EventContext ctx;
     ctx.time = now();
     for (auto & table : tables) {
-      if (table->widget && table->run(type, std::nullopt, event, ctx) == Handled::yes) {
+      if (table->widget && table->run(type, std::nullopt, event, ctx) == Handled::yes && !to_all) {
         ctx.accepted = true;
         return Handled::yes;
       }

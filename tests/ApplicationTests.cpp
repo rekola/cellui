@@ -2,6 +2,7 @@
 
 #include <cellui/Application.h>
 #include <cellui/Button.h>
+#include <cellui/Table.h>
 #include <cellui/Checkbox.h>
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
@@ -250,6 +251,15 @@ TEST(application_a_child_made_on_the_screen_is_drawn_focused_and_clicked_with_no
   CHECK(runWhile(f, [&] { return f.backend->frameCount() == 0; }) == 0);
   CHECK(f.backend->text().find("A") != std::string::npos);
   CHECK(f.backend->text().find("x") != std::string::npos);
+}
+
+TEST(application_a_table_made_on_the_screen_takes_the_focus_with_no_attach) {
+  Fixture f(6, 30);
+  Table table(f.app->screen(), f.app->charts());
+  table.setColumns({{"Name", 10, Align::LEFT, true, false}});
+  table.resize(4, 30);
+  CHECK(f.app->input().focusNext());
+  CHECK(f.app->input().focused() == &table);
 }
 
 TEST(application_the_screen_widget_follows_the_display_size) {

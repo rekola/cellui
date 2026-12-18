@@ -204,12 +204,6 @@ struct Window::Impl {
   };
   std::map<Shape, GskRenderNode *> glyph_shapes;
   GskRenderNode * layoutGlyph(const std::string & text, int style, const GdkRGBA & color);
-  // The glow of a glyph in a face, blurred once on the CPU (the glyph, a tight and a wide blur
-  // of it) and kept as a small white texture: drawing a glow is a textured quad for each lit
-  // glyph, with no blur on the GPU. The colour and the strength are the quad's, set when it is
-  // drawn (a colour matrix), so a glow can be any colour and fade smoothly with one texture
-  // for the glyph. This takes a GL renderer.
-  // How far a glow reaches past its cell on every side, in pixels.
   GskRenderNode * glyphNode(const CellBuffer::Cell & cell, const Color & fg);
   // A laid-out run of text, in its box, as one node at the box's corner: everything that shapes it is the key, so a
   // table that scrolls or redraws lays out only the runs it did not show a frame ago. Two generations: a run not
@@ -235,7 +229,6 @@ struct Window::Impl {
   GskRenderNode * runNode(const TextRun & run, int box_rows, int box_cols);
   void forgetRuns();
   GskRenderNode * textNode(const CellBuffer & cells, int r0, int r1);
-  GskRenderNode * glowNode(const CellBuffer & cells, int r0, int r1);
 
   DisplayInfo display_info;
   int rows = 0, cols = 0;
@@ -271,10 +264,6 @@ struct Window::Impl {
       bool bg_valid = false, text_valid = false;
       GskRenderNode * bg = nullptr;
       GskRenderNode * text = nullptr;  // glyphs and underlines, from the band's top-left corner
-      // The cells lit past white (an HDR colour), to be blurred into a glow; null when none is.
-      uint64_t glow_print = 0;
-      bool glow_valid = false;
-      GskRenderNode * glow = nullptr;
     };
     uint64_t shape = 0;
     std::vector<Band> bands;
@@ -387,7 +376,6 @@ struct Window::Impl {
   static void releaseBand(Painted::Band & band) {
     if (band.bg) gsk_render_node_unref(band.bg);
     if (band.text) gsk_render_node_unref(band.text);
-    if (band.glow) gsk_render_node_unref(band.glow);
     band = {};
   }
   GskRenderNode * paintedNode(const Painted & painted, const CellBuffer & cells);
@@ -707,12 +695,8 @@ bool hasText(const CellBuffer::Cell & cell) {
   return cell.underline || (!cell.text.empty() && cell.text != " ");
 }
 
-// How strongly a colour lit past white glows (0 for one at or under white): glowOf()'s alpha, as for a picture.
-// Only text glows, never a background. Nothing else decides what glows - an app only says how bright, and this
-// window shows that as light.
 // How much larger a glyph with the full zoom (Cell::zoom of 255) is drawn, and the factor for a
-// zoom. A transform about the cell's centre on the glyph's cached node and its glow's source, so no
-// node or texture is made again.
+// zoom. A transform about the cell's centre on the glyph's cached node, so no node is made again.
 constexpr double kZoomMax = 0.25;
 double zoomFactor(uint8_t zoom) { return 1.0 + kZoomMax * static_cast<double>(zoom) / 255.0; }
 // The piece of cells that zoom as one with the cell at (row, col): from the cell that is not
@@ -728,7 +712,6 @@ ZoomRun zoomRun(const CellBuffer & cells, int row, int col) {
   uint8_t zoom = cells.at(row, first).zoom > 0 ? cells.at(row, first).zoom : cells.at(row, col).zoom;
   return { first, last, zoom };
 }
-int glowLevel(const Color & c) { return static_cast<int>(Image::alpha(glowOf(c))); }
 
 }  // namespace
 
@@ -776,15 +759,11 @@ const Window::Impl::Painted & Window::Impl::paint(size_t slot, const CellBuffer 
     p.shape = shape;
   }
   const Color & window_bg = *display_info.default_bg;
-  const Color & default_fg = *display_info.default_fg;
   for (size_t i = 0; i < count; i++) {
     int r0 = static_cast<int>(i) * kBandRows, r1 = std::min(r0 + kBandRows, cells.rows());
     Painted::Band & band = p.bands[i];
 
-    // The glow has a print of its own, of the strengths: the cells' printed colours are
-    // the visible ones (scaled to white). All three are taken in one walk over the cells.
-    Print bg_print, text_print, glow_print;
-    bool any_glow = false;
+    Print bg_print, text_print;
     bg_print.add(static_cast<uint64_t>(r0) << 32 | static_cast<uint32_t>(cells.cols()));
     bg_print.add(transparent);
     text_print.add(static_cast<uint64_t>(r0) << 32 | static_cast<uint32_t>(cells.cols()));
@@ -800,14 +779,6 @@ const Window::Impl::Painted & Window::Impl::paint(size_t slot, const CellBuffer 
         text_print.add(cell.fg);
         text_print.add(static_cast<uint64_t>(cell.zoom) << 1 | static_cast<uint64_t>(cell.zoom_joined));
         text_print.add(static_cast<uint64_t>(shownWeight(cell.weight)) << 2 | static_cast<uint64_t>(cell.italic) << 1 | static_cast<uint64_t>(cell.underline));
-        int text_level = glowLevel(cell.fg.value_or(default_fg));
-        if (text_level == 0) continue;
-        any_glow = true;
-        glow_print.add(static_cast<uint64_t>(r) << 32 | static_cast<uint32_t>(c));
-        glow_print.add(cell.text);
-        glow_print.add(cell.fg);
-        glow_print.add(static_cast<uint64_t>(text_level) << 9 | static_cast<uint64_t>(cell.zoom) << 1 | static_cast<uint64_t>(cell.zoom_joined));
-        glow_print.add(static_cast<uint64_t>(shownWeight(cell.weight)) << 1 | static_cast<uint64_t>(cell.italic));
       }
     }
 
@@ -827,15 +798,6 @@ const Window::Impl::Painted & Window::Impl::paint(size_t slot, const CellBuffer 
       double ms = msSince(start);
       stats.raster_ms_total += ms;
       stats.raster_ms_max = std::max(stats.raster_ms_max, ms);
-    }
-
-    // Only cells lit past white have a glow, and a band with none keeps no node.
-    uint64_t glow_value = any_glow ? glow_print.value() : 0;
-    if (!band.glow_valid || band.glow_print != glow_value) {
-      if (band.glow) gsk_render_node_unref(band.glow);
-      band.glow = any_glow ? glowNode(cells, r0, r1) : nullptr;
-      band.glow_print = glow_value;
-      band.glow_valid = true;
     }
   }
   return p;
@@ -859,57 +821,6 @@ static void glowLayer(GtkSnapshot * snap, const std::function<void()> & source, 
   gtk_snapshot_pop(snap);
   gtk_snapshot_pop(snap);
   gtk_snapshot_pop(snap);
-}
-
-// The light past white of the text in rows [r0, r1): each run of lit cells in a row is blurred together, as a
-// picture's glow is (the same layers and strengths, HdrBloom.h), from the glyphs drawn in the hue of their
-// colour with the amount of light as their alpha. Under the text, so the glyph itself stays on top.
-GskRenderNode * Window::Impl::glowNode(const CellBuffer & cells, int r0, int r1) {
-  GtkSnapshot * snap = gtk_snapshot_new();
-  const Color & default_fg = *display_info.default_fg;
-  auto litAt = [&](int r, int c, uint32_t & glow) {
-    const CellBuffer::Cell & cell = cells.at(r, c);
-    if (!hasText(cell) || cell.text.empty() || cell.text == " ") return false;
-    glow = glowOf(cell.fg.value_or(default_fg));
-    return Image::alpha(glow) != 0;
-  };
-  // All the lit glyphs of the band are blurred together, two blurs for the band rather than two per run: a
-  // blur is a pass of its own, and the blur of a sum is the sum of the blurs.
-  GtkSnapshot * lit = gtk_snapshot_new();
-  for (int r = r0; r < r1; r++) {
-    for (int c = 0; c < cells.cols(); c++) {
-      uint32_t glow = 0;
-      if (!litAt(r, c, glow)) continue;
-      const CellBuffer::Cell & cell = cells.at(r, c);
-      GskRenderNode * glyph = glyphNode(cell, Color(Image::red(glow), Image::green(glow), Image::blue(glow)));
-      if (!glyph) continue;
-      graphene_point_t at = GRAPHENE_POINT_INIT(static_cast<float>(c * cell_w), static_cast<float>((r - r0) * cell_h));
-      gtk_snapshot_save(lit);
-      gtk_snapshot_translate(lit, &at);
-      if (cell.zoom > 0) {
-        // Zoomed with its glyph, about the centre of the piece it is in (this cell's own coordinates).
-        ZoomRun zrun = zoomRun(cells, r, c);
-        graphene_point_t centre = GRAPHENE_POINT_INIT(static_cast<float>(zrun.first + zrun.last + 1) * cell_w / 2.0f - static_cast<float>(c * cell_w), static_cast<float>(cell_h) / 2.0f);
-        graphene_point_t back = GRAPHENE_POINT_INIT(-centre.x, -centre.y);
-        float zoom = static_cast<float>(zoomFactor(zrun.zoom));
-        gtk_snapshot_translate(lit, &centre);
-        gtk_snapshot_scale(lit, zoom, zoom);
-        gtk_snapshot_translate(lit, &back);
-      }
-      gtk_snapshot_push_opacity(lit, static_cast<double>(Image::alpha(glow)) / 255.0);
-      gtk_snapshot_append_node(lit, glyph);
-      gtk_snapshot_pop(lit);
-      gtk_snapshot_restore(lit);
-    }
-  }
-  GskRenderNode * source = gtk_snapshot_free_to_node(lit);
-  if (source) {
-    auto draw = [&]() { gtk_snapshot_append_node(snap, source); };
-    glowLayer(snap, draw, kPictureCoreRadius * cell_h, kPictureCoreGain, kPictureCoreThreshold, kPictureCoreStrength);
-    glowLayer(snap, draw, kPictureHaloRadius * cell_h, kPictureHaloGain, 0.0, kPictureHaloStrength);
-    gsk_render_node_unref(source);
-  }
-  return gtk_snapshot_free_to_node(snap);
 }
 
 int Window::Impl::shownWeight(int weight) {
@@ -1332,7 +1243,7 @@ void Window::Impl::appendImages(GtkSnapshot * snap, const CellBuffer & cells, co
     spills.emplace_back(entry.spill, GRAPHENE_RECT_INIT(x - reach, y - reach, w + 2.0f * reach, h + 2.0f * reach));
   }
   // The light that spills past each picture is laid over what is around it, its neighbours too (drawn before it,
-  // so there is nothing under it to screen onto), as a glyph's glow is.
+  // so there is nothing under it to screen onto).
   for (auto & [spill, spilled] : spills) gtk_snapshot_append_scaled_texture(snap, spill, GSK_SCALING_FILTER_LINEAR, &spilled);
 }
 
@@ -1460,18 +1371,6 @@ void Window::Impl::appendPainted(GtkSnapshot * snap, const Painted & p, const Ce
     if (band.bg) gtk_snapshot_append_node(snap, band.bg);
   }
   if (cells) appendImages(snap, *cells, p);
-  // The glow lies over the backgrounds and under the text: for each run of lit glyphs, the layers of a bloom
-  // (glowNode()), kept per band and redone only when the band's lit cells change.
-  for (size_t i = 0; i < p.bands.size(); i++) {
-    const Painted::Band & band = p.bands[i];
-    if (!band.glow) continue;
-    stats.glows++;
-    graphene_point_t top = GRAPHENE_POINT_INIT(0.0f, static_cast<float>(static_cast<int>(i) * kBandRows * cell_h));
-    gtk_snapshot_save(snap);
-    gtk_snapshot_translate(snap, &top);
-    gtk_snapshot_append_node(snap, band.glow);
-    gtk_snapshot_restore(snap);
-  }
   for (size_t i = 0; i < p.bands.size(); i++) {
     const Painted::Band & band = p.bands[i];
     if (!band.text) continue;
@@ -1716,7 +1615,6 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
 
 void Window::Impl::snapshot(GtkSnapshot * snap) {
   auto start = Clock::now();
-  stats.glows = 0;
   int width = gtk_widget_get_width(view), height = gtk_widget_get_height(view);
   auto channel = [](const Color & c, float alpha = 1.0f) {
     auto rgb = c.toSrgb8();
@@ -1789,7 +1687,6 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         for (const Painted::Band & b : pr.bands) {
           out.add(b.bg_print);
           out.add(b.text_print);
-          out.add(b.glow_print);
         }
         for (int r = 0; r < cells.rows(); r++) {
           for (int c = 0; c < cells.cols(); c++) {
