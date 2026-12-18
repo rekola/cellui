@@ -271,6 +271,13 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       app_name_(options.title),
       app_version_(options.version),
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestFrame(); }) {
+  inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
+  poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
+  task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
+    task.fn();
+    backend_->requestFrame();
+    return Handled::yes;
+  });
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   makeTooltipService();
@@ -490,6 +497,11 @@ void Application::installRootHandlers() {
   root_handlers_.clear();
   Widget & root = *root_widget_;
   auto yes = [](bool taken) { return taken ? Handled::yes : Handled::no; };
+  // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
+  root_handlers_.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
+    backend_->requestFrame();
+    return Handled::no;
+  }));
   root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
     if (palette_.isOpen()) {
       paletteResult(palette_.key(e));
@@ -625,7 +637,11 @@ void Application::paletteResult(CommandPalette::Result result) {
   if (!name.empty() && !execute(name)) message.emit("No command " + name);
 }
 
-Application::~Application() = default;
+Application::~Application() {
+  // A worker still holding a poster finds it closed; the inbox goes after it can no longer be reached.
+  std::lock_guard<std::mutex> lock(poster_state_->mutex);
+  poster_state_->sink = nullptr;
+}
 
 const Charts & Application::charts() const { return *charts_; }
 
@@ -651,7 +667,12 @@ void Application::applyTheme(const std::string & name) {
   stylesChanged();
 }
 
-void Application::stylesChanged() { root_plane_.restyleSlots(); }
+void Application::stylesChanged() {
+  root_plane_.restyleSlots();
+  // Widgets that drew themselves from the style draw again, and a frame shows it.
+  root_widget_->postToRoot(StylesChanged{});
+  backend_->requestFrame();
+}
 
 bool Application::setTheme(const std::string & name) {
   Theme probe;
@@ -904,7 +925,7 @@ void Application::echoEscape() {
 void Application::quit(int status) {
   exit_status_ = status;
   quitting_ = true;
-  backend_->eventLoop().quit();
+  backend_->eventLoop().quitAll();
 }
 
 }  // namespace cellui

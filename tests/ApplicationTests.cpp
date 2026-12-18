@@ -1,8 +1,12 @@
 #include "TestFramework.h"
 
 #include <cellui/Application.h>
+#include <cellui/Button.h>
+#include <cellui/Checkbox.h>
 #include <cellui/InfoModal.h>
 #include <cellui/TestBackend.h>
+
+#include <thread>
 
 using namespace cellui;
 
@@ -70,6 +74,161 @@ TEST(application_tab_moves_the_focus_between_focusable_widgets) {
   });
   f.app->run();
   CHECK(f.app->input().focused() == &b);
+}
+
+namespace {
+
+// Two focusable widgets under a container, all on the application's root plane; `a` has the focus and counts its Enters.
+struct FocusFixture : Fixture {
+  Widget box{app->root()}, a{app->root()}, b{app->root()};
+  int enters = 0, outs = 0;
+  Connection on_enter, on_out;
+  FocusFixture() {
+    box.attach(app->widgets());
+    a.attach(box);
+    b.attach(box);
+    a.setFocusable(true);
+    b.setFocusable(true);
+    on_enter = a.on<KeyDown>([this](const KeyDown & e, EventContext &) {
+      if (e.key != Key::Enter) return Handled::no;
+      enters++;
+      return Handled::yes;
+    });
+    on_out = a.on<FocusOut>([this](const FocusOut &, EventContext &) {
+      outs++;
+      return Handled::no;
+    });
+    app->input().setFocus(&a);
+  }
+  void enter() { app->input().offer(Input(Key::Enter, 0, 0, false, false, false, false, Input::Kind::PRESS)); }
+};
+
+}  // namespace
+
+TEST(application_a_hidden_widget_gets_no_keys_and_loses_the_focus) {
+  FocusFixture f;
+  f.enter();
+  CHECK(f.enters == 1);
+  f.a.setVisible(false);
+  f.enter();
+  CHECK(f.enters == 1);
+  CHECK(f.outs == 1);
+  CHECK(f.app->input().focused() == nullptr);
+  // Tab skips it, and starts from the first eligible widget.
+  CHECK(f.app->input().focusNext());
+  CHECK(f.app->input().focused() == &f.b);
+  f.a.setVisible(true);
+  CHECK(f.app->input().focusNext());
+  CHECK(f.app->input().focused() == &f.a);
+}
+
+TEST(application_a_widget_in_a_hidden_container_is_not_eligible) {
+  FocusFixture f;
+  f.box.setVisible(false);
+  f.enter();
+  CHECK(f.enters == 0);
+  CHECK(f.app->input().focused() == nullptr);
+  CHECK(!f.app->input().focusNext());
+}
+
+TEST(application_a_widget_made_unfocusable_stops_receiving_keys) {
+  FocusFixture f;
+  f.a.setFocusable(false);
+  f.enter();
+  CHECK(f.enters == 0 && f.outs == 1);
+  CHECK(f.app->input().focused() == nullptr);
+}
+
+TEST(application_a_widget_with_no_plane_can_hold_the_focus_for_the_keyboard) {
+  Fixture f;
+  Widget keys;  // no plane: only keys reach it
+  int seen = 0;
+  auto c = keys.on<KeyDown>([&](const KeyDown &, EventContext &) {
+    seen++;
+    return Handled::yes;
+  });
+  keys.setFocusable(true);
+  keys.attach(f.app->widgets());
+  f.app->input().setFocus(&keys);
+  f.app->input().offer(Input('x', 0, 0, false, false, false, false, Input::Kind::PRESS));
+  CHECK(seen == 1);
+  CHECK(f.app->input().focused() == &keys);
+}
+
+namespace {
+
+// Runs the loop until `more` is false, or a bound of turns passes (then the status is 7).
+int runWhile(Fixture & f, const std::function<bool()> & more) {
+  int turns = 0;
+  f.app->setBeforeTurn([] { return 20; });
+  f.app->setAfterTurn([&](bool) {
+    if (!more()) f.app->quit();
+    else if (++turns > 200) f.app->quit(7);
+  });
+  return f.app->run();
+}
+
+}  // namespace
+
+TEST(application_a_post_from_a_worker_changes_a_button_and_shows_a_frame) {
+  Fixture f(3, 20);
+  Button b(f.app->root(), "A");
+  b.attach(f.app->widgets());
+  b.resize(1, 3);
+  UiPoster poster = f.app->uiPoster();
+  std::thread worker([&] { CHECK(poster.post([&] { b.setFace("Z"); })); });
+  worker.join();
+  // Until the change has been made and a frame has followed it.
+  std::optional<size_t> frames_at_change;
+  CHECK(runWhile(f, [&] {
+    if (!frames_at_change && b.face().glyph == "Z") frames_at_change = f.backend->frameCount();
+    return !frames_at_change || f.backend->frameCount() == *frames_at_change;
+  }) == 0);
+  CHECK(f.backend->text().find("Z") != std::string::npos);
+}
+
+TEST(application_a_poster_outliving_the_application_does_nothing) {
+  UiPoster poster;
+  {
+    Fixture f;
+    poster = f.app->uiPoster();
+    CHECK(poster);
+  }
+  bool ran = false;
+  CHECK(!poster.post([&] { ran = true; }));
+  CHECK(!ran);
+  CHECK(!UiPoster().post([] {}));
+}
+
+TEST(application_a_theme_change_redraws_the_widgets_that_draw_from_it_and_shows_a_frame) {
+  Fixture f(3, 30);
+  bool on = false;
+  Checkbox box(f.app->root(), "x", [&] { return on; }, [&](bool v) { on = v; });
+  box.attach(f.app->widgets());
+  box.resize(1, box.preferredWidth());
+  box.render();
+  // The flag changed behind the checkbox's back; a theme change draws every such widget again.
+  on = true;
+  CHECK(f.app->setTheme("light") || f.app->setTheme("dark"));
+  CHECK(runWhile(f, [&] { return f.backend->frameCount() == 0; }) == 0);
+  CHECK(f.backend->text().find("☑") != std::string::npos);
+}
+
+TEST(application_a_modal_asks_for_a_frame_when_it_opens_and_when_it_closes) {
+  Fixture f;
+  int invalidated = 0;
+  auto c = f.app->widgets().on<Invalidated>([&](const Invalidated &, EventContext &) {
+    invalidated++;
+    return Handled::no;
+  });
+  EventLoop & loop = f.app->backend().eventLoop();
+  InfoModal box(f.app->widgets(), f.app->root(), loop, "T", "text");
+  auto frame = loop.onFrame([&] {
+    if (invalidated >= 1) box.done(0);
+  });
+  loop.setBefore([] { return 0; });
+  box.showModal();
+  CHECK(invalidated >= 2);
 }
 
 TEST(application_chooses_a_theme_for_a_light_display_and_a_named_one) {
@@ -375,6 +534,57 @@ TEST(application_a_bare_escape_reaches_an_open_modal_at_once) {
   });
   press(*f.app, 'i');
   CHECK(result == 0);  // closed by the Escape (done), not by the loop ending
+}
+
+namespace {
+
+// Two modal boxes open one over the other inside run(); `stop` ends the program from the second.
+struct StackedModals {
+  Fixture f;
+  int depth_seen = 0, first = -2, second = -2;
+  bool cleaned_up = false;
+  void open(const std::function<void(Application &)> & stop) {
+    EventLoop & loop = f.app->backend().eventLoop();
+    f.app->commands().define("info", [&] {
+      InfoModal a(f.app->widgets(), f.app->root(), loop, "A", "a");
+      auto frame = loop.onFrame([&] {
+        if (loop.depth() == 2 && second == -2) {
+          second = -3;
+          InfoModal b(f.app->widgets(), f.app->root(), loop, "B", "b");
+          auto inner = loop.onFrame([&] {
+            depth_seen = loop.depth();
+            if (loop.depth() == 3) stop(*f.app);
+          });
+          second = b.showModal();
+        }
+      });
+      first = a.showModal();
+      cleaned_up = f.app->widgets().activeModal() == nullptr;
+    });
+    f.app->keymap().bind("i", "info");
+    loop.setBefore([] { return 0; });
+    f.backend->pushKey('i');
+  }
+};
+
+}  // namespace
+
+TEST(application_quit_unwinds_stacked_modals_and_returns_its_status) {
+  StackedModals s;
+  s.open([](Application & app) { app.quit(23); });
+  CHECK(s.f.app->run() == 23);
+  CHECK(s.depth_seen == 3);
+  CHECK(s.first == ModalDialog::kClosed && s.second == ModalDialog::kClosed);
+  CHECK(s.cleaned_up);
+  CHECK(s.f.app->backend().eventLoop().depth() == 0);
+}
+
+TEST(application_display_close_unwinds_stacked_modals) {
+  StackedModals s;
+  s.open([&s](Application &) { s.f.backend->push(BackendEvent::makeClose()); });
+  CHECK(s.f.app->run() == 0);
+  CHECK(s.cleaned_up);
+  CHECK(s.f.app->backend().eventLoop().depth() == 0);
 }
 
 namespace {

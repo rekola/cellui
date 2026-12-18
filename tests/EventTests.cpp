@@ -372,3 +372,23 @@ TEST(a_tree_with_no_handlers_posts_to_nobody) {
   CHECK(t.a1.post(Ping{}) == Handled::no);
   CHECK(t.a1.postToRoot(Ping{}) == Handled::no);
 }
+
+TEST(a_connection_is_not_connected_once_its_widget_is_destroyed) {
+  Connection kept;
+  Connection disconnected;
+  {
+    Widget root;
+    auto w = std::make_unique<Widget>();
+    w->attach(root);
+    kept = w->on<Ping>([](const Ping &, EventContext &) { return Handled::no; });
+    disconnected = w->on<Ping>([](const Ping &, EventContext &) { return Handled::no; });
+    CHECK(kept.connected() && disconnected.connected());
+    disconnected.disconnect();
+    CHECK(!disconnected.connected());
+    w.reset();
+    // Before any later post prunes the registry: the answer is already no.
+    CHECK(!kept.connected());
+    root.postToRoot(Ping{});
+    CHECK(!kept.connected());
+  }
+}

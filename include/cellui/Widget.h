@@ -4,6 +4,7 @@
 #include <cellui/EventTypes.h>
 #include <cellui/CommandRegistry.h>
 #include <cellui/Input.h>
+#include <cellui/InputEvents.h>
 #include <cellui/KeyStroke.h>
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/Keymap.h>
@@ -206,6 +207,19 @@ class Widget {
     if (plane_) plane_->setVisible(visible);
     return *this;
   }
+  // Says the application that what this widget shows changed, so a frame is presented: call it after drawing. The
+  // widgets of this library do it themselves. Reaches the application only through the widget tree it is attached to.
+  void invalidate() { root().postToRoot(Invalidated{}); }
+  // Whether the widget is drawn: its plane and the planes above it are visible, and so are those of the widgets above
+  // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
+  bool shown() const {
+    for (const Widget * widget = this; widget; widget = widget->parent_) {
+      if (widget->plane_ && !widget->plane_->isShown()) return false;
+    }
+    return true;
+  }
+  // Whether the focus may rest here and keys go here: focusable and shown.
+  bool canFocus() const { return focusable_ && shown(); }
   Widget & resize(int rows, int cols) {
     if (plane_) plane_->resize(rows, cols);
     onResize();

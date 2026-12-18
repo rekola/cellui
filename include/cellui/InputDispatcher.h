@@ -67,6 +67,9 @@ class InputDispatcher {
     Widget * old = focus_.get();
     if (old == widget) return;
     focus_.set(widget);
+    // A widget given the focus by name though it takes none by Tab keeps it until hidden; one that was focusable keeps
+    // it only while it is.
+    focus_needs_focusable_ = widget && widget->focusable();
     if (old) old->postDirect(FocusOut{});
     if (Widget * now = focus_.get(); now && now == widget) now->postDirect(FocusIn{});
   }
@@ -83,10 +86,10 @@ class InputDispatcher {
       endDrag(false, nullptr);
       return Handled::yes;
     }
-    return target(focus_.get()).post(event);
+    return target(eligibleFocus()).post(event);
   }
-  Handled paste(const Paste & event) { return target(focus_.get()).post(event); }
-  Handled keyUp(const KeyUp & event) { return target(focus_.get()).post(event); }
+  Handled paste(const Paste & event) { return target(eligibleFocus()).post(event); }
+  Handled keyUp(const KeyUp & event) { return target(eligibleFocus()).post(event); }
 
   Handled mouseDown(const MouseDown & event) {
     if (drag_ || after_drag_) {
@@ -224,7 +227,7 @@ class InputDispatcher {
   // A press focuses the nearest focusable widget from the target up.
   void focusOn(Widget * widget) {
     for (; widget; widget = widget->parent()) {
-      if (widget->focusable()) {
+      if (widget->canFocus()) {
         setFocus(widget);
         return;
       }
@@ -234,14 +237,26 @@ class InputDispatcher {
   std::vector<Widget *> focusOrder() const {
     std::vector<Widget *> out;
     auto walk = [&](auto & self, Widget * widget) -> void {
-      if (widget->focusable()) out.push_back(widget);
+      if (widget->canFocus()) out.push_back(widget);
       for (Widget * child : widget->children()) self(self, child);
     };
     walk(walk, root_);
     return out;
   }
 
+  // The focused widget, or none once it has been hidden or made unfocusable: the focus is then cleared (FocusOut to it)
+  // and the keys go to the root, as they do with nothing focused.
+  Widget * eligibleFocus() {
+    Widget * widget = focus_.get();
+    if (widget && (!widget->shown() || (focus_needs_focusable_ && !widget->focusable()))) {
+      setFocus(nullptr);
+      return nullptr;
+    }
+    return widget;
+  }
+
   bool moveFocus(int step) {
+    eligibleFocus();
     std::vector<Widget *> order = focusOrder();
     if (order.empty()) return false;
     auto at = std::find(order.begin(), order.end(), focus_.get());
@@ -341,6 +356,7 @@ class InputDispatcher {
   bool after_drag_ = false;
   std::vector<HitArea> areas_;
   Ref focus_;
+  bool focus_needs_focusable_ = false;
   Ref grab_;
   unsigned pressed_ = 0;
   std::vector<Ref> hover_;

@@ -96,3 +96,35 @@ TEST(eventloop_runs_nest_and_quit_ends_the_innermost) {
   CHECK(inner_depth == 2);
   CHECK(loop.depth() == 0);
 }
+
+TEST(eventloop_quit_all_ends_every_run_and_a_run_begun_after_it_returns_at_once) {
+  PollEventLoop loop;
+  Pipe outer, inner;
+  std::string log;
+  loop.addSource({ outer.fds[0] }, [&] {
+    outer.drain();
+    inner.raise();
+    loop.run();
+    log += "O";
+    loop.run();  // begun while the quit is unwinding: returns at once
+    log += "R";
+  });
+  loop.addSource({ inner.fds[0] }, [&] {
+    inner.drain();
+    log += "i";
+    loop.quitAll();
+  });
+  outer.raise();
+  loop.run();
+  CHECK(log == "iOR");
+  CHECK(loop.depth() == 0);
+  // Over once the outermost run has ended: the next run() waits as usual.
+  Pipe later;
+  loop.addSource({ later.fds[0] }, [&] {
+    later.drain();
+    loop.quit();
+  });
+  later.raise();
+  loop.run();
+  CHECK(loop.depth() == 0);
+}

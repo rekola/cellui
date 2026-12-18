@@ -5,6 +5,8 @@
 #include <cellui/StyledText.h>
 #include <cellui/BufferPlane.h>
 #include <cellui/Charts.h>
+#include <cellui/ThreadPosts.h>
+#include <cellui/UiPoster.h>
 #include <cellui/CommandPalette.h>
 #include <cellui/CommandRegistry.h>
 #include <cellui/FrameRequest.h>
@@ -296,12 +298,17 @@ class Application {
   // it to the thread; it does nothing once the application is gone.
   FrameRequester frameRequester() const { return frame_requests_.requester(); }
   const FrameRequests & frameRequests() const { return frame_requests_; }
+  // Where a worker thread hands the UI a change: see UiPoster. Widgets that draw themselves ask for their frame by
+  // themselves (Widget::invalidate()), so a handler of the UI thread, a post from a worker and a theme change all
+  // end in one coalesced frame.
+  UiPoster uiPoster() const { return UiPoster(poster_state_); }
 
   // Runs until quit() or the display closes. Returns the status given to quit(), 0 when the display closed.
   // A frame is asked for when the display reported something (an input, a resize); a source of the program's own
   // or a post from another thread (ThreadInbox) asks for one itself (requestFrame()) when it changed what shows.
   // The program's own sources are added to backend().eventLoop() before run().
   int run();
+  // Ends run() with `status`, unwinding any modal runs open above it: one call suffices.
   void quit(int status = 0);
 
  private:
@@ -383,6 +390,13 @@ class Application {
   int output_width_ = 72;
   // Where print() goes while a command runs.
   const LineShell::Say * say_ = nullptr;
+  // The worker tasks of uiPoster(), and what hears Invalidated.
+  struct UiTask {
+    std::function<void()> fn;
+  };
+  std::shared_ptr<UiPoster::State> poster_state_ = std::make_shared<UiPoster::State>();
+  std::unique_ptr<ThreadInbox> inbox_;
+  Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.
   FrameRequests frame_requests_;
 };

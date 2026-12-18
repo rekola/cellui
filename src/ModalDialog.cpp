@@ -38,6 +38,7 @@ int ModalDialog::showModal() {
     if (animating()) relayout();
   });
   // A turn must run to show it, with no event to start one.
+  root_.invalidate();
   loop_.wake();
   loop_.run(this);
   frame.disconnect();
@@ -45,6 +46,7 @@ int ModalDialog::showModal() {
   root_.setActiveModal(previous);
   scrim_.close();
   close();
+  root_.invalidate();
   return result_;
 }
 

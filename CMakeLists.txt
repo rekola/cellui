@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.12)
 
 # Cell UI: what the terminal (and later a window) UI is built from. It builds
 # on its own and includes nothing from the application: everything it needs
@@ -378,6 +378,8 @@ target_compile_definitions(cellui PRIVATE CELLUI_PIXEL_SCOPES)
 # canvas' headers are reached as SYSTEM includes.
 target_include_directories(cellui SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
 target_link_libraries(cellui PUBLIC canvas)
+# The headers use C++20 (std::span): a program that links cellui gets it whatever it sets itself.
+target_compile_features(cellui PUBLIC cxx_std_20)
 target_include_directories(cellui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(cellui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(CELLUI_USE_UTF8PROC)
@@ -432,6 +434,11 @@ if(NOT WIN32)
     set_tests_properties(cellui_ptyscreen PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   endif()
 endif()
+
+# A consumer that sets its own standard, below the one the headers need, to check the target carries the requirement.
+add_library(cellui_consumer_smoke OBJECT tests/ConsumerSmoke.cpp)
+set_target_properties(cellui_consumer_smoke PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(cellui_consumer_smoke PRIVATE cellui)
 
 # The library's own tests: plain functions registered with TEST(), run by
 # tests/test_main.cpp; no framework dependency.

@@ -16,6 +16,8 @@ class SignalCore {
  public:
   virtual ~SignalCore() = default;
   virtual void disconnect(uint64_t id) = 0;
+  // Whether the handler of this id is still installed and will run.
+  virtual bool isConnected(uint64_t id) const = 0;
 };
 
 struct ConnectionAccess;
@@ -50,7 +52,10 @@ class Connection {
   }
 
   // Whether the handler is still installed on a signal that still exists.
-  bool connected() const { return id_ != 0 && !core_.expired(); }
+  bool connected() const {
+    auto core = core_.lock();
+    return id_ != 0 && core && core->isConnected(id_);
+  }
 
  private:
   template <class...>
@@ -142,6 +147,9 @@ class Signal {
           return;
         }
       }
+    }
+    bool isConnected(uint64_t id) const override {
+      return std::any_of(slots.begin(), slots.end(), [&](const std::shared_ptr<Slot> & s) { return s->id == id && s->alive; });
     }
     void compact() {
       slots.erase(std::remove_if(slots.begin(), slots.end(), [](const std::shared_ptr<Slot> & s) { return !s->alive; }), slots.end());

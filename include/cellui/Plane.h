@@ -57,6 +57,8 @@ class Plane {
   // a hidden plane can sit anywhere without ever showing, whatever the
   // screen size becomes. Default no-op.
   virtual void setVisible(bool) {}
+  // Whether the plane is drawn: it and every plane above it are visible. A plane of a display with no layers always is.
+  virtual bool isShown() const { return true; }
   // How far above its parent the plane floats, in cell widths
   // (Theme::elevation's steps), so
   // a child adds to its parent's height; negative sinks it. What is higher

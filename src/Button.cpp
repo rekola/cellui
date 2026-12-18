@@ -40,6 +40,10 @@ Button::Button(Plane & parent, ButtonFace face) : Widget(parent), face_(std::mov
     render();
     return Handled::no;
   }));
+  connections_.push_back(on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+    render();
+    return Handled::no;
+  }));
   connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) {
     focused_ = false;
     render();
@@ -68,6 +72,7 @@ void Button::render() {
   setBgColor(pressed_ ? styles.button_pressed_bg_color : focused_ ? styles.highlight_bg_color : styles.window_bg_color);
   fill();
   putstr(rows / 2, 0, face_.glyph);
+  invalidate();
 }
 
 }  // namespace cellui
