@@ -43,6 +43,9 @@ struct TextRun {
   // Bold parts in a colour of their own (TextEmphasis); unset colour = the run's.
   std::vector<std::pair<int, int>> emphasis;
   std::optional<Color> emphasis_fg;
+  // One colour for each range, when they differ (then `emphasis_fg` is the first), and whether they are bold.
+  std::vector<Color> emphasis_colors;
+  bool emphasis_bold = true;
   bool operator==(const TextRun &) const = default;
 };
 

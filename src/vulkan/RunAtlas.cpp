@@ -90,6 +90,7 @@ std::string keyOf(const TextRun & run, int rows, int cols) {
          std::to_string(static_cast<int>(run.align)) + ',' + std::to_string(static_cast<int>(run.font)) + ',' + std::to_string(rows) + 'x' +
          std::to_string(cols);
   for (const auto & [from, to] : run.emphasis) key += ',' + std::to_string(from) + '-' + std::to_string(to);
+  if (!run.emphasis_bold) key += ",n";
   return key;
 }
 
@@ -224,7 +225,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   std::vector<double> advances;
   double total = 0.0;
   for (const Piece & p : pieces) {
-    advances.push_back(d.advance(probe, p.text, run.font, p.emphasised ? std::max(run.weight, 700) : run.weight, run.italic));
+    advances.push_back(d.advance(probe, p.text, run.font, p.emphasised ? (run.emphasis_bold ? std::max(run.weight, 700) : run.weight) : run.weight, run.italic));
     total += advances.back();
   }
   const double slack = std::max(0.0, w - total);
@@ -243,7 +244,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   }
   for (size_t i = 0; i < pieces.size(); i++) {
     canvas::Context & ctx = pieces[i].emphasised ? *strong : *plain;
-    d.draw(ctx, pieces[i].text, run.font, pieces[i].emphasised ? std::max(run.weight, 700) : run.weight, run.italic, pen, h / 2.0);
+    d.draw(ctx, pieces[i].text, run.font, pieces[i].emphasised ? (run.emphasis_bold ? std::max(run.weight, 700) : run.weight) : run.weight, run.italic, pen, h / 2.0);
     pen += advances[i];
   }
   if (run.underline && total > 0.0) {

@@ -110,16 +110,20 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
     int gap = std::max(0, cols - utf8::displayWidth(cut));
     int column = style.align == TextAlign::RIGHT ? gap : style.align == TextAlign::CENTER ? gap / 2 : 0;
     std::optional<Color> saved = style_.fg;
-    style_.fg = emphasis->fg;
     TextFace bold = style.face;
-    bold.weight = kWeightBold;
+    if (emphasis->bold) bold.weight = kWeightBold;
     for (size_t at = 0; at < cut.size();) {
       size_t next = at + 1;
       while (next < cut.size() && (static_cast<unsigned char>(cut[next]) & 0xC0) == 0x80) next++;
-      bool marked = false;
-      for (auto & [from, to] : emphasis->ranges) marked = marked || (static_cast<int>(at) >= from && static_cast<int>(at) < to);
+      std::optional<size_t> marked;
+      for (size_t r = 0; r < emphasis->ranges.size() && !marked; r++) {
+        if (static_cast<int>(at) >= emphasis->ranges[r].first && static_cast<int>(at) < emphasis->ranges[r].second) marked = r;
+      }
       std::string glyph = cut.substr(at, next - at);
-      if (marked) putstr(y, x + column, glyph, bold);
+      if (marked) {
+        style_.fg = emphasis->colorOf(*marked);
+        putstr(y, x + column, glyph, bold);
+      }
       column += utf8::displayWidth(glyph);
       at = next;
     }
@@ -143,7 +147,9 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
   run.align = style.align;
   if (emphasis) {
     run.emphasis = emphasis->ranges;
-    run.emphasis_fg = emphasis->fg;
+    run.emphasis_fg = emphasis->colorOf(0);
+    run.emphasis_bold = emphasis->bold;
+    if (!emphasis->colors.empty()) run.emphasis_colors = emphasis->colors;
   }
   // The same run again (a widget redrawing without an erase) is the same one.
   auto same = [&](const TextRun & o) {

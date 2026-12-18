@@ -190,6 +190,11 @@ class Widget {
     if (plane_) plane_->putText(y, x, cols, text, style);
     return *this;
   }
+  // See Plane::putEmphasisedText().
+  Widget & putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
+    if (plane_) plane_->putEmphasisedText(y, x, cols, text, style, emphasis);
+    return *this;
+  }
   Widget & putstr(int y, int x, char c, const TextFace & face = {}) {
     if (plane_) {
       std::string s;
@@ -272,6 +277,10 @@ class Widget {
   }
   Widget & setBgColor(const Color & color) {
     if (plane_) plane_->setBgColor(color);
+    return *this;
+  }
+  Widget & setFgDefault() {
+    if (plane_) plane_->setFgDefault();
     return *this;
   }
   Widget & setBgDefault() {

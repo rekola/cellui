@@ -106,6 +106,26 @@ TEST(statusline_message_is_a_proportional_text_run_where_the_display_lays_text_o
   CHECK(buffer.toPlainText().find("Other") != std::string::npos);  // the cells' own face
 }
 
+TEST(statusline_styled_message_stays_a_proportional_run_with_a_colour_for_each_part) {
+  StyleProvider styles;
+  CellBuffer buffer(3, 30);
+  BufferPlane root(buffer, styles);
+  root.setProportionalText(true);
+  StatusLine line(root);
+  line.resize(1, 30);
+  line.move(2, 0);
+  Color red("#ff0000"), blue("#0000ff");
+  line.setMessage(StyledLine().add("B").add("^", TextRole::PLAIN, red).add(" and C").add("v", TextRole::PLAIN, blue));
+  root.refresh();
+  auto runs = root.takeTextRuns();
+  CHECK(runs.size() == 1u);
+  CHECK(runs[0].text == "B^ and Cv" && runs[0].font == TextFont::PROPORTIONAL);
+  CHECK(runs[0].emphasis.size() == 2u && runs[0].emphasis_colors.size() == 2u);
+  CHECK(!runs[0].emphasis_bold);
+  CHECK(runs[0].emphasis[0] == std::make_pair(1, 2) && runs[0].emphasis[1] == std::make_pair(8, 9));
+  CHECK(!(runs[0].emphasis_colors[0] == runs[0].emphasis_colors[1]));
+}
+
 TEST(statusline_shows_a_styled_message_in_its_colours_and_a_plain_one_as_a_message) {
   Fixture f;
   Color red("#ff0000");
@@ -119,6 +139,9 @@ TEST(statusline_shows_a_styled_message_in_its_colours_and_a_plain_one_as_a_messa
   f.line.setMessage(StyledLine("Saved"));
   f.root.refresh();
   CHECK(f.buffer.toPlainText().find("Saved") != std::string::npos);
+  // A colour a message ended in does not stay on the pen for the next one.
+  const auto & saved = f.buffer.at(2, 0);
+  CHECK(!saved.fg.has_value() || saved.fg->getRed() != 255 || saved.fg->getGreen() != 0);
   // One set while the prompt is open waits for it, styled too.
   f.line.showPrompt("Name: ", [](const std::string &) { });
   f.line.setMessage(StyledLine().add("Later", TextRole::STRONG));
