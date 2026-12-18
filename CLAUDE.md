@@ -738,7 +738,9 @@ compiling) and runs ctest there: `cellui_tests` includes `tests/Win32LoopTests.c
 messages with `SendMessageW`, wakes it and has it present one frame. The window tests need a desktop,
 as the GTK ones need a display (`cellui_gtk_tests`, under `xvfb-run`): where `Window::open()` fails they
 print `SKIP: no display` and ctest reports the test skipped, unless `CELLUI_REQUIRE_DISPLAY` is set
-(`tests/DisplayRequired.h`), when it is a failure. The Linux and Windows CI jobs set it. The tests assert on events and handles, never on
+(`tests/DisplayRequired.h`), when it is a failure. The Linux jobs set it; the Windows one cannot, since
+the hosted runner has no desktop (`CreateWindowExW` fails), so there `cellui_win32_tests` is reported skipped and
+no Win32 window has been opened in CI. Only the loop tests run. The window tests, run by hand on a desktop, assert on events and handles, never on
 what was drawn: no test reads a pixel, and blending, blur, shadows, pictures,
 DPI and the pointer are unrun. Not run on Windows at all: the pacing, dumb-platform
 and pty tests (POSIX only). Draws with Direct2D and

@@ -266,7 +266,7 @@ and Pango replace the rendering and text notes below.
    (below) or rasterizing only the rows that changed come first. Not done:
    render nodes, input methods, HiDPI, dialogs, menus.
    Windows first slice written (`cellui::win32::Window`, `Win32EventLoop`;
-   built with mingw in CI, event tests only, not known to have been used on a real desktop): a Win32 window with per-monitor DPI,
+   built with mingw in CI, whose runner has no desktop, so no window has been opened there; not known to have been used on a real desktop): a Win32 window with per-monitor DPI,
    Direct2D `HwndRenderTarget` (not yet the DXGI flip-model swap chain) and
    DirectWrite drawing the cells directly, not through canvas; keys (AltGr,
    F10/Alt kept from the system menu, Shift+Insert / Ctrl+Shift+V paste),
