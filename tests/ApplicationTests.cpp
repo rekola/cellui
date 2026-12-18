@@ -713,6 +713,32 @@ TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointe
   }
 }
 
+TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_widget_that_takes_it_as_a_key_has_the_focus) {
+  TipFixture f;
+  Widget inner{ChildOf(f.w)};  // a widget inside the one that takes the key
+  inner.setFocusable(true);
+  auto press = [&] {
+    f.backend->pushKey(Key::CapsLock);
+    f.backend->pushKey(Key::CapsLock, 0, Input::Kind::RELEASE);
+    f.pump();
+  };
+  f.app->input().setFocus(&f.w);
+  press();
+  CHECK(f.backend->capsLockReleases() == 0);  // a lock for a widget that says nothing
+  f.w.setCapsLockKey(true);
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);  // once for the press, not the release
+  f.app->input().setFocus(&inner);
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);  // the widget around the focus counts
+  f.backend->pushKey('x');
+  f.pump();
+  CHECK(f.backend->capsLockReleases() == 2);  // only for Caps Lock
+  f.w.setCapsLockKey(false);
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);
+}
+
 TEST(application_shows_the_focused_widgets_tooltip_without_any_pointer) {
   TipFixture f;
   f.app->input().setFocus(&f.w);

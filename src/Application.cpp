@@ -791,6 +791,15 @@ void Application::offerInput(const Input & in) {
     tooltips_->dismiss();  // a key, a button or the wheel
   }
   dispatchInput(in);
+  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE) {
+    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off.
+    for (Widget * w = dispatcher_->focused(); w; w = w->parent()) {
+      if (w->capsLockKey()) {
+        backend_->releaseCapsLock();
+        break;
+      }
+    }
+  }
   tooltips_->focusMayHaveChanged(now, id >= Key::Button1 && id <= Key::Button11);
 }
 

@@ -83,10 +83,10 @@ class Backend {
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }
-  // Whether Caps Lock is a key of the application's and not a lock: where the display can, pressing it
-  // leaves the lock off, so it types no capitals and its LED stays dark. Default no-op (a terminal
-  // sends the application nothing for it and cannot change the lock).
-  virtual void setCapsLockAsKey(bool) { }
+  // Turns the display's Caps Lock off after a press of the key that the application took as a key (Application does it
+  // for a focused widget with Widget::setCapsLockKey()). Default no-op: a terminal is told nothing of the lock and cannot
+  // change it, and a Wayland client cannot either.
+  virtual void releaseCapsLock() { }
   // Fills the screen with the window (no frame, no title bar) or goes back to its normal size; says whether
   // the display can, which a terminal cannot (its window is the user's to resize). The size reported
   // through poll() follows once the display has changed.

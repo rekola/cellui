@@ -104,6 +104,11 @@ class Plane {
     static const std::string none;
     return none;
   }
+  // Whether Caps Lock is a key of this plane's widget and not a lock: while the widget (or one inside it) has the keyboard
+  // focus, the application has the display leave the lock off after each press (Backend::releaseCapsLock()). A declared
+  // property like the pointer's shape. Default no-op, for a plane that takes no keys.
+  virtual void setCapsLockKey(bool) {}
+  virtual bool capsLockKey() const { return false; }
   // A name for the plane in a test's or an inspector's view of the tree
   // (PlaneInfo); default no-op.
   virtual void setName(const std::string &) {}
