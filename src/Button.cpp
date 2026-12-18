@@ -4,7 +4,11 @@
 
 namespace cellui {
 
-Button::Button(Plane & parent, ButtonFace face) : Widget(parent), face_(std::move(face)) {
+Button::Button(Plane & parent, ButtonFace face) : Widget(parent), face_(std::move(face)) { init(); }
+
+Button::Button(ChildOf parent, ButtonFace face) : Widget(parent), face_(std::move(face)) { init(); }
+
+void Button::init() {
   setFocusable(true);
   connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;

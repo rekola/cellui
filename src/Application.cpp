@@ -667,6 +667,15 @@ void Application::applyTheme(const std::string & name) {
   stylesChanged();
 }
 
+Widget & Application::screen() {
+  if (!screen_) {
+    screen_ = std::make_unique<Widget>(root_plane_);
+    screen_->attach(*root_widget_);
+    screen_->resize(rows(), cols());
+  }
+  return *screen_;
+}
+
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
@@ -705,6 +714,7 @@ void Application::configurePlane() {
 
 void Application::setRootWidget(Widget & root) {
   root_widget_ = &root;
+  if (screen_) screen_->attach(root);
   tooltips_.reset();  // before the dispatcher it reads
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
@@ -721,6 +731,7 @@ void Application::resizeTo(int rows, int cols) {
   if (rows == buffer_.rows() && cols == buffer_.cols()) return;
   buffer_ = CellBuffer(rows, cols);
   root_plane_.resize(rows, cols);
+  if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
   root_widget_->postToRoot(Resize{rows, cols});

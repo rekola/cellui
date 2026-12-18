@@ -231,6 +231,40 @@ TEST(application_a_modal_asks_for_a_frame_when_it_opens_and_when_it_closes) {
   CHECK(invalidated >= 2);
 }
 
+TEST(application_a_child_made_on_the_screen_is_drawn_focused_and_clicked_with_no_attach) {
+  Fixture f(3, 20);
+  Button b(f.app->screen(), "A");
+  Checkbox box(f.app->screen(), "x", [] { return false; }, [](bool) {});
+  b.resize(1, 3);
+  box.resize(1, box.preferredWidth());
+  box.move(1, 0);
+  box.render();
+  int clicks = 0;
+  auto c = b.clicked.connect([&] { clicks++; });
+  // Tab reaches the first, Enter clicks it, and a frame shows both.
+  CHECK(f.app->input().focusNext());
+  CHECK(f.app->input().focused() == &b);
+  f.app->input().offer(Input(Key::Enter, 0, 0, false, false, false, false, Input::Kind::PRESS));
+  CHECK(clicks == 1);
+  CHECK(runWhile(f, [&] { return f.backend->frameCount() == 0; }) == 0);
+  CHECK(f.backend->text().find("A") != std::string::npos);
+  CHECK(f.backend->text().find("x") != std::string::npos);
+}
+
+TEST(application_the_screen_widget_follows_the_display_size) {
+  Fixture f(5, 20);
+  Widget & screen = f.app->screen();
+  CHECK(screen.getDim() == std::pair(5, 20));
+  f.backend->resize(8, 30);
+  f.backend->pushKey('q');
+  f.app->setInputHook([&](const Input & in) {
+    if (in.getId() == 'q') f.app->quit();
+    return in.getId() == 'q';
+  });
+  f.app->run();
+  CHECK(screen.getDim() == std::pair(8, 30));
+}
+
 TEST(application_chooses_a_theme_for_a_light_display_and_a_named_one) {
   Fixture f;
   CHECK(f.app->setTheme("light"));

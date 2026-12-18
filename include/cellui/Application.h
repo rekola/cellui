@@ -301,6 +301,10 @@ class Application {
   // Where a worker thread hands the UI a change: see UiPoster. Widgets that draw themselves ask for their frame by
   // themselves (Widget::invalidate()), so a handler of the UI thread, a post from a worker and a theme change all
   // end in one coalesced frame.
+  // A widget as large as the display, kept so, to put children in: `Button b(app->screen(), "OK");` is drawn, hit,
+  // focused and asked for frames with no attach() call (Widget(ChildOf)). Made on first use; it only
+  // encloses, so its own plane draws nothing.
+  Widget & screen();
   UiPoster uiPoster() const { return UiPoster(poster_state_); }
 
   // Runs until quit() or the display closes. Returns the status given to quit(), 0 when the display closed.
@@ -396,6 +400,7 @@ class Application {
   };
   std::shared_ptr<UiPoster::State> poster_state_ = std::make_shared<UiPoster::State>();
   std::unique_ptr<ThreadInbox> inbox_;
+  std::unique_ptr<Widget> screen_;
   Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.
   FrameRequests frame_requests_;

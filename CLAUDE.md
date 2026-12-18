@@ -248,6 +248,10 @@ end of stdin too.
   `StylesChanged` (those widgets draw again; a handler answers `Handled::no`), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
+- Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
+  also `Checkbox` and `Label`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
+  for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
+  widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that
