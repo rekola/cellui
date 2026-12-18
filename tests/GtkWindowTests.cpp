@@ -1,3 +1,4 @@
+#include "DisplayRequired.h"
 #include "TestFramework.h"
 
 #include <cellui/BufferPlane.h>
@@ -24,7 +25,7 @@ using namespace cellui;
 namespace {
 
 // GTK opens one display per process, so the tests share a window; none
-// without a display (the test then says it was skipped).
+// without a display (the tests then skip, or fail under CELLUI_REQUIRE_DISPLAY).
 gtk::Window * theWindow() {
   static std::unique_ptr<gtk::Window> window;
   static bool tried = false;
@@ -36,7 +37,7 @@ gtk::Window * theWindow() {
     options.cols = std::getenv("CELLUI_GLOW_COLS") ? std::atoi(std::getenv("CELLUI_GLOW_COLS")) : 60;
     std::string error;
     window = gtk::Window::open(options, &error);
-    if (!window) std::printf("SKIP: no display (%s)\n", error.c_str());
+    if (!window) displayUnavailable(error.c_str());
   }
   return window.get();
 }

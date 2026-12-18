@@ -29,6 +29,8 @@ jobs:
         # This job installs a display server and a Vulkan driver: a Vulkan fixture that cannot start is a failure.
         env:
           CELLUI_REQUIRE_VULKAN: "1"
+          # xvfb-run gives the GTK window tests a display; one that cannot open is a failure.
+          CELLUI_REQUIRE_DISPLAY: "1"
         run: ctest --test-dir build --output-on-failure
 
       - name: Gallery
