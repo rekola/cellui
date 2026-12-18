@@ -123,7 +123,7 @@ its stderr, MIDI and Launchpad sources and a frame rate of its own.
 ## Platforms with no screen: dumb, headless, daemon
 
 One `Application::open()` for every platform. `dumb` and `headless` run on
-`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals and a thread reads the lines, compiled in CI but never run): a `Backend`
+`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the dumb platform, which is compiled there and never run: no Windows test starts it): a `Backend`
 with a 0 by 0 display that shows nothing and is never asked for a frame, so the
 root plane is 0 by 0 and a program's widgets have nothing to lay out on (its
 commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
@@ -447,7 +447,7 @@ finished picture, and ask for a frame.
   joins lifted cells), and `TextFace::zoom_joined` joins a call's first cell to the call before it,
   so a field of differently coloured parts (a note with a coloured accidental) is one piece with each
   part keeping its own colour. A display with `DisplayInfo::proportional_text`
-  (the GTK window; Win32 with DirectWrite, unrun) marks the box's cells
+  (the GTK window; Win32 with DirectWrite, which no test draws) marks the box's cells
   (`Cell::text_run`) and reports `FrameInfo::text_runs`, set in the system UI
   font sized to the cell height; any other display, or a `MONOSPACE` request,
   gets the text written as cells (`Plane::cutToCells()`). Writing over a
@@ -459,8 +459,8 @@ finished picture, and ask for a frame.
   cells' own face), so a window shows them proportional, numbers right-aligned.
   `Plane::putEmphasisedText()` is `putText()` with byte ranges bold in a colour of their own
   (`TextEmphasis`: the matched letters of a search): a `TextRun` carries them as Pango attributes in the GTK
-  window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (compiled with
-  mingw, never run), and cells do it where text is cells; so
+  window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (built with
+  mingw in CI; no test draws it), and cells do it where text is cells; so
   `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too.
   The wheel scrolls a `ChoiceList` without moving its selection (`scroll()` detaches the window until the selection
   moves, so the selection may be out of view); a press on an entry draws it pressed (`setPressed()`, following the
@@ -730,7 +730,17 @@ per-plane render nodes, input methods, HiDPI, native dialogs and menus.
 
 ## Win32 window backend (`cellui/win32/`)
 
-Built on Windows only, compiled in CI but never run. Draws with Direct2D and
+Built on Windows only. CI (`ci-windows-x86_64.yml`) builds it natively on a
+`windows-2022` runner with MSYS2 UCRT64 (MinGW-w64 GCC, not MSVC, no cross
+compiling) and runs ctest there: `cellui_tests` includes `tests/Win32Tests.cpp`
+(the loop on a signalled handle, and a real `Window` fed key, close and focus
+messages with `SendMessageW`, woken and asked to present one frame) beside the
+`TestBackend` tests. Those window tests need a desktop: without one `Window::open()`
+fails, they print `SKIP: no display` and pass, and ctest hides that line, so CI does not
+show whether the hosted runner has one. They assert on events and handles, never on
+what was drawn: no test reads a pixel, and blending, blur, shadows, pictures,
+DPI and the pointer are unrun. Not run on Windows at all: the pacing, dumb-platform
+and pty tests (POSIX only). Draws with Direct2D and
 DirectWrite: cells, pictures, scrolled planes, backdrop dimming, shadows as
 fading rings. Its target has no blend modes or effects, so a blended band or
 plane is made by drawing the region again from the cells with every colour
