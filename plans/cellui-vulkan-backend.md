@@ -376,7 +376,7 @@ Not done in this slice: native selection, file dialogs and message boxes,
 drag and drop, tooltips' focus delay (`wantsFrameInfo` is on but nothing else), the
 link status from the frame rate. Where the display's connection is neither X11's nor
 Wayland's, a thread wakes the loop every 8 ms (it has run only when forced, on X11).
-`CELLUI_ENABLE_SDL` is AUTO: the host is built where the system has SDL3. Ubuntu 24.04 has none, so CI builds a release and caches it.
+`CELLUI_ENABLE_SDL` is AUTO: the host is built where the system has SDL3. Ubuntu 24.04 has none; Linux CI runs on 26.04 and installs `libsdl3-dev`.
 
 Follow-up fixes (after the first merge):
 

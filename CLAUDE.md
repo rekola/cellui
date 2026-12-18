@@ -542,7 +542,7 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 
 A backend that can fail while it runs (the Vulkan window whose frames stop reaching the screen) says so through `Backend::setFailureHandler()`: each distinct message once, `fatal` when it cannot go on; `Application` prints it on stderr and ends with status 1 when fatal (a failure of a named `--ui vulkan` start is `Application::open()`'s error).
 
-`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source, CI builds a cached release) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
+`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
 GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
 platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).

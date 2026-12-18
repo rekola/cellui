@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
 
@@ -17,30 +17,11 @@ jobs:
           sudo apt-get install -y cmake pkg-config libunistring-dev \
             libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool \
             libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev
-
-      # ubuntu-24.04 has no libsdl3-dev (25.04 and later do): CI builds the release once and caches it, so the
-      # Vulkan window is tested. The library itself never builds SDL.
-      - name: Cache SDL3
-        id: sdl3
-        uses: actions/cache@v4
-        with:
-          path: ~/sdl3
-          key: sdl3-3.2.22-ubuntu-24.04
-
-      - name: Build SDL3
-        if: steps.sdl3.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch release-3.2.22 https://github.com/libsdl-org/SDL "$RUNNER_TEMP/SDL"
-          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/SDL-build" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
-            -DSDL_AUDIO=OFF -DSDL_RENDER=OFF -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF \
-            -DSDL_HAPTIC=OFF -DSDL_HIDAPI=OFF -DSDL_SENSOR=OFF -DSDL_POWER=OFF
-          cmake --build "$RUNNER_TEMP/SDL-build" -j"$(nproc)"
-          cmake --install "$RUNNER_TEMP/SDL-build"
+            libsdl3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev
 
       - name: Configure
-        run: cmake -B build -DCELLUI_ENABLE_SDL=ON -DCMAKE_PREFIX_PATH="$HOME/sdl3"
+        # ON: the Vulkan window host is tested here, so a missing libsdl3-dev fails the configure.
+        run: cmake -B build -DCELLUI_ENABLE_SDL=ON
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
