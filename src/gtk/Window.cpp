@@ -7,6 +7,7 @@
 #include <cellui/CellRasterizer.h>
 #include <cellui/Utf8.h>
 #include <cellui/gtk/GlibEventLoop.h>
+#include "X11CapsLock.h"
 
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
@@ -2496,6 +2497,12 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   g_object_unref(layout);
   pango_font_description_free(font);
   return static_cast<double>(w) / i.cell_w;
+}
+
+// The server toggles the lock (XKB latches it on the press) before the key reaches us, so the application asks for it
+// to be turned off again once it has handled the press; the LED follows the server's state.
+void Window::releaseCapsLock() {
+  x11ClearCapsLock(gtk_widget_get_display(impl_->view));
 }
 
 void Window::setNativeSelection(bool on) {

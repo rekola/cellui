@@ -62,6 +62,8 @@ class BufferPlane : public Plane {
   MouseCursor mouseCursor() const override { return mouse_cursor_; }
   void setTooltip(std::string text) override { tooltip_ = std::move(text); }
   const std::string & tooltip() const override { return tooltip_; }
+  void setCapsLockKey(bool key) override { caps_lock_key_ = key; }
+  bool capsLockKey() const override { return caps_lock_key_; }
   bool isVisible() const { return visible_; }
   bool isShown() const override { return shown(); }
   void setName(const std::string & name) override { name_ = name; }
@@ -283,6 +285,7 @@ class BufferPlane : public Plane {
   bool elevation_area_ = true;
   MouseCursor mouse_cursor_ = MouseCursor::INHERIT;
   std::string tooltip_;
+  bool caps_lock_key_ = false;
   std::string name_;
 
   // The reader: the text, the plane it shows in, its colour and column.
