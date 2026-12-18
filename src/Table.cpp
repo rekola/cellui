@@ -37,7 +37,11 @@ int TableModel::compare(int a, int b, int column) const {
   return lower(text(a, column)).compare(lower(text(b, column)));
 }
 
-Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(charts) {
+Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(charts) { init(); }
+
+Table::Table(ChildOf parent, const Charts & charts) : Widget(parent), charts_(charts) { init(); }
+
+void Table::init() {
   setFocusable(true);
   connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;

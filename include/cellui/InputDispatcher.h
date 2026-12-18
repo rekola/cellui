@@ -145,7 +145,10 @@ class InputDispatcher {
   // The pointer left the display: whatever it was over is left.
   void pointerLeft() { updateHover(nullptr, 0, 0); }
 
-  Handled resize(const Resize & event) { return root_->postToRoot(event); }
+  Handled resize(const Resize & event) {
+    root_->broadcast(event);
+    return Handled::no;
+  }
 
   // The held buttons, bit n-1 for button n.
   unsigned pressedButtons() const { return pressed_; }

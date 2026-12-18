@@ -89,15 +89,15 @@ struct Leave {
 struct FocusIn { };
 struct FocusOut { };
 
-// Cells a widget shows changed: the application presents a frame (the display's pacing decides when). Posted to the root
-// by Widget::invalidate(); not an input, and nobody takes it.
+// Cells a widget shows changed: the application presents a frame (the display's pacing decides when). Broadcast to the
+// tree by Widget::invalidate(); not an input, and nobody takes it.
 struct Invalidated { };
 
 // The theme or the style's values changed: a widget that drew itself from them draws again. Reaches every handler of
-// the tree, so a handler answers Handled::no.
+// the tree (Widget::broadcast()).
 struct StylesChanged { };
 
-// The display changed size. Reaches every handler of the tree.
+// The display changed size. Broadcast: reaches every handler of the tree, whatever the others return.
 struct Resize {
   int rows = 0, cols = 0;
 };

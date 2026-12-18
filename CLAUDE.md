@@ -199,7 +199,10 @@ end of stdin too.
 - `EventTypes.h`: an event is any struct; widgets form a tree via
   `attach()`/`detach()`; `Widget::on<E>()`, `post()` (targeted capture then
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
-  registry). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
+  registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
+  order, but every handler hears it whatever the others return: `Resize`,
+  `StylesChanged` and `Invalidated` are notices and go this way, so no widget
+  can swallow them). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
   `Wheel`, `Enter`, `Leave`, `FocusIn`, `Resize`, ... as plain structs; a
   widget takes input as these (`on<KeyDown>()` etc.) or as plain values from
   its owner (`LineEditor::key()`, `ChoiceDialog::click()`, `Dial::press()`),
@@ -250,7 +253,7 @@ end of stdin too.
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
-  also `Checkbox` and `Label`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
+  also `Checkbox`, `Label` and `Table`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
   for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
   widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
 - A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
