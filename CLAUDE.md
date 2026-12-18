@@ -253,7 +253,7 @@ end of stdin too.
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
-  also `Checkbox` and `Label`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
+  also `Checkbox`, `Label` and `Table`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
   for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
   widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
 - A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
