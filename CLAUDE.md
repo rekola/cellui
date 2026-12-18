@@ -243,6 +243,11 @@ end of stdin too.
   picture show, since a plane clips to itself; the pointer shows
   `MouseCursor::GRABBING` or `NOT_ALLOWED` over it); the source makes it on
   `StartDrag` and drops it on `DragEnd`.
+- Frames follow changes by themselves: a widget that draws calls `invalidate()` (`Invalidated` posted to its tree's root, which the
+  application turns into one coalesced `requestFrame()`; `Button`, `Checkbox`, `Label` and the modal dialogs do it), a theme change posts
+  `StylesChanged` (those widgets draw again; a handler answers `Handled::no`), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
+  thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
+  nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

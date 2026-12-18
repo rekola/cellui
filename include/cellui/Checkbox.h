@@ -25,6 +25,10 @@ class Checkbox : public Widget {
     setFocusable(true);
     connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) { setFocused(true); return Handled::no; }));
     connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) { setFocused(false); return Handled::no; }));
+    connections_.push_back(on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+      if (hasPlane() && getDim().first > 0 && getDim().second > 0) render(getPlane().getStyles(), true);
+      return Handled::no;
+    }));
     connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; }));
     connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && toggle() ? Handled::yes : Handled::no; }));
   }
@@ -74,6 +78,7 @@ class Checkbox : public Widget {
     drawn_ = true;
     drawn_value_ = on;
     drawn_focus_ = focused_;
+    invalidate();
     return true;
   }
 

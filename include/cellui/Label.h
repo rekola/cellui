@@ -21,7 +21,13 @@ class Label : public Widget {
   // (&StyleProvider::info_line_fg_color), so a new theme needs no new colour.
   using Paint = std::variant<Color, Color StyleProvider::*>;
 
-  explicit Label(Plane & parent) : Widget(parent) { render(); }
+  explicit Label(Plane & parent) : Widget(parent) {
+    render();
+    styles_changed_ = on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+      render();
+      return Handled::no;
+    });
+  }
 
   void setText(std::string text) {
     text_ = std::move(text);
@@ -50,6 +56,7 @@ class Label : public Widget {
     setBgColor(resolve(bg_, styles));
     fill();
     putText(0, 0, cols, text_, style_);
+    invalidate();
   }
 
  protected:
@@ -61,6 +68,7 @@ class Label : public Widget {
     return std::get<Color>(paint);
   }
 
+  Connection styles_changed_;
   std::string text_;
   Paint fg_ = &StyleProvider::window_fg_color;
   Paint bg_ = &StyleProvider::window_bg_color;

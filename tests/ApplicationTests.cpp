@@ -1,8 +1,12 @@
 #include "TestFramework.h"
 
 #include <cellui/Application.h>
+#include <cellui/Button.h>
+#include <cellui/Checkbox.h>
 #include <cellui/InfoModal.h>
 #include <cellui/TestBackend.h>
+
+#include <thread>
 
 using namespace cellui;
 
@@ -149,6 +153,82 @@ TEST(application_a_widget_with_no_plane_can_hold_the_focus_for_the_keyboard) {
   f.app->input().offer(Input('x', 0, 0, false, false, false, false, Input::Kind::PRESS));
   CHECK(seen == 1);
   CHECK(f.app->input().focused() == &keys);
+}
+
+namespace {
+
+// Runs the loop until `more` is false, or a bound of turns passes (then the status is 7).
+int runWhile(Fixture & f, const std::function<bool()> & more) {
+  int turns = 0;
+  f.app->setBeforeTurn([] { return 20; });
+  f.app->setAfterTurn([&](bool) {
+    if (!more()) f.app->quit();
+    else if (++turns > 200) f.app->quit(7);
+  });
+  return f.app->run();
+}
+
+}  // namespace
+
+TEST(application_a_post_from_a_worker_changes_a_button_and_shows_a_frame) {
+  Fixture f(3, 20);
+  Button b(f.app->root(), "A");
+  b.attach(f.app->widgets());
+  b.resize(1, 3);
+  UiPoster poster = f.app->uiPoster();
+  std::thread worker([&] { CHECK(poster.post([&] { b.setFace("Z"); })); });
+  worker.join();
+  // Until the change has been made and a frame has followed it.
+  std::optional<size_t> frames_at_change;
+  CHECK(runWhile(f, [&] {
+    if (!frames_at_change && b.face().glyph == "Z") frames_at_change = f.backend->frameCount();
+    return !frames_at_change || f.backend->frameCount() == *frames_at_change;
+  }) == 0);
+  CHECK(f.backend->text().find("Z") != std::string::npos);
+}
+
+TEST(application_a_poster_outliving_the_application_does_nothing) {
+  UiPoster poster;
+  {
+    Fixture f;
+    poster = f.app->uiPoster();
+    CHECK(poster);
+  }
+  bool ran = false;
+  CHECK(!poster.post([&] { ran = true; }));
+  CHECK(!ran);
+  CHECK(!UiPoster().post([] {}));
+}
+
+TEST(application_a_theme_change_redraws_the_widgets_that_draw_from_it_and_shows_a_frame) {
+  Fixture f(3, 30);
+  bool on = false;
+  Checkbox box(f.app->root(), "x", [&] { return on; }, [&](bool v) { on = v; });
+  box.attach(f.app->widgets());
+  box.resize(1, box.preferredWidth());
+  box.render();
+  // The flag changed behind the checkbox's back; a theme change draws every such widget again.
+  on = true;
+  CHECK(f.app->setTheme("light") || f.app->setTheme("dark"));
+  CHECK(runWhile(f, [&] { return f.backend->frameCount() == 0; }) == 0);
+  CHECK(f.backend->text().find("☑") != std::string::npos);
+}
+
+TEST(application_a_modal_asks_for_a_frame_when_it_opens_and_when_it_closes) {
+  Fixture f;
+  int invalidated = 0;
+  auto c = f.app->widgets().on<Invalidated>([&](const Invalidated &, EventContext &) {
+    invalidated++;
+    return Handled::no;
+  });
+  EventLoop & loop = f.app->backend().eventLoop();
+  InfoModal box(f.app->widgets(), f.app->root(), loop, "T", "text");
+  auto frame = loop.onFrame([&] {
+    if (invalidated >= 1) box.done(0);
+  });
+  loop.setBefore([] { return 0; });
+  box.showModal();
+  CHECK(invalidated >= 2);
 }
 
 TEST(application_chooses_a_theme_for_a_light_display_and_a_named_one) {
