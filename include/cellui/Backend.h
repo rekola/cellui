@@ -83,6 +83,9 @@ class Backend {
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }
+  // Puts `text` (UTF-8) on the system clipboard, for a program that selects and copies by itself. A terminal asks its
+  // own terminal to (OSC 52, which one may refuse); default no-op.
+  virtual void setClipboardText(const std::string &) { }
   // Fills the screen with the window (no frame, no title bar) or goes back to its normal size; says whether
   // the display can, which a terminal cannot (its window is the user's to resize). The size reported
   // through poll() follows once the display has changed.

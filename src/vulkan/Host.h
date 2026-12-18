@@ -43,6 +43,8 @@ class Host {
   virtual void setMouseCursors(const std::vector<CursorArea> &) { }
   // The window fills the screen, or not; says whether the host can.
   virtual bool setFullscreen(bool) { return false; }
+  // The text goes on the system clipboard.
+  virtual void setClipboardText(const std::string &) { }
   virtual bool fullscreen() const { return false; }
 
   // The loop the application runs on, and what wakes it.

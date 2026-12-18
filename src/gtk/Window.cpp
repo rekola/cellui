@@ -2505,6 +2505,10 @@ void Window::setNativeSelection(bool on) {
   impl_->clearSelection();
 }
 
+void Window::setClipboardText(const std::string & text) {
+  if (!text.empty()) gdk_clipboard_set_text(gtk_widget_get_clipboard(impl_->view), text.c_str());
+}
+
 bool Window::setFullscreen(bool on) {
   if (on) gtk_window_fullscreen(GTK_WINDOW(impl_->window));
   else gtk_window_unfullscreen(GTK_WINDOW(impl_->window));

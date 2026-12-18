@@ -363,6 +363,23 @@ ImageEncoder::Profile TerminalSession::imageProfile() const {
   return profile;
 }
 
+void TerminalSession::setClipboardText(const std::string & text) {
+  if (text.empty()) return;
+  static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string encoded;
+  for (size_t i = 0; i < text.size(); i += 3) {
+    const size_t n = std::min<size_t>(3, text.size() - i);
+    uint32_t v = static_cast<uint32_t>(static_cast<unsigned char>(text[i])) << 16;
+    if (n > 1) v |= static_cast<uint32_t>(static_cast<unsigned char>(text[i + 1])) << 8;
+    if (n > 2) v |= static_cast<uint32_t>(static_cast<unsigned char>(text[i + 2]));
+    encoded += table[(v >> 18) & 63];
+    encoded += table[(v >> 12) & 63];
+    encoded += n > 1 ? table[(v >> 6) & 63] : '=';
+    encoded += n > 2 ? table[v & 63] : '=';
+  }
+  write("\x1b]52;c;" + encoded + "\x07");
+}
+
 void TerminalSession::setNativeSelection(bool native) {
   bool on = !native;
   if (!mouse_ || on == mouse_reporting_) return;
