@@ -1,45 +1,16 @@
+#include "DisplayRequired.h"
 #include "TestFramework.h"
 
-#include <cellui/win32/Win32EventLoop.h>
 #include <cellui/win32/Window.h>
 
 #include <windows.h>
 
 using namespace cellui;
 
-TEST(win32_loop_runs_the_handler_of_a_signalled_handle) {
-  HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  win32::Win32EventLoop loop;
-  int runs = 0;
-  loop.addHandles({ event }, [&] {
-    runs++;
-    ResetEvent(event);
-  });
-  CHECK(!loop.iterate(false));
-  CHECK(runs == 0);
-  SetEvent(event);
-  CHECK(loop.iterate(false));
-  CHECK(runs == 1);
-  // Reset by the handler, so the next turn finds nothing.
-  CHECK(!loop.iterate(false));
-  CloseHandle(event);
-}
-
-TEST(win32_loop_run_ends_on_quit_and_waits_no_longer_than_before_says) {
-  win32::Win32EventLoop loop;
-  int turns = 0;
-  loop.setBefore([] { return 10; });
-  loop.setAfter([&](bool) {
-    if (++turns == 3) loop.quit();
-  });
-  loop.run();
-  CHECK(turns == 3);
-}
-
 namespace {
 
-// Without a desktop (a service session) the window cannot open; the test
-// then says it was skipped.
+// Without a desktop (a service session) the window cannot open; the tests then
+// say so (displayUnavailable) and skip, or fail where CELLUI_REQUIRE_DISPLAY is set.
 win32::Window * theWindow() {
   static std::unique_ptr<win32::Window> window;
   static bool tried = false;
@@ -51,7 +22,7 @@ win32::Window * theWindow() {
     options.cols = 60;
     std::string error;
     window = win32::Window::open(options, &error);
-    if (!window) std::printf("SKIP: no display (%s)\n", error.c_str());
+    if (!window) displayUnavailable(error.c_str());
   }
   return window.get();
 }

@@ -85,8 +85,8 @@ and the measurements so far support, and then what is only a hope.
 - Whether the cell grid is faster or simpler than a conventional toolkit for
   the same screen. No such comparison has been made; the figures above compare
   cellui with an earlier version of itself.
-- The Win32 window is built in CI and its event tests run where the runner has a
-  desktop, but nothing checks what it draws and it is not known to have been used on a
+- The Win32 window is built in CI and its event tests run (CI fails if the runner has
+  no desktop), but nothing checks what it draws and it is not known to have been used on a
   real desktop; HiDPI, input methods and native dialogs and
   menus are not done.
 - Text in a face of its own works only through `Plane::putText()`; everything

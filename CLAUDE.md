@@ -732,12 +732,13 @@ per-plane render nodes, input methods, HiDPI, native dialogs and menus.
 
 Built on Windows only. CI (`ci-windows-x86_64.yml`) builds it natively on a
 `windows-2022` runner with MSYS2 UCRT64 (MinGW-w64 GCC, not MSVC, no cross
-compiling) and runs ctest there: `cellui_tests` includes `tests/Win32Tests.cpp`
-(the loop on a signalled handle, and a real `Window` fed key, close and focus
-messages with `SendMessageW`, woken and asked to present one frame) beside the
-`TestBackend` tests. Those window tests need a desktop: without one `Window::open()`
-fails, they print `SKIP: no display` and pass, and ctest hides that line, so CI does not
-show whether the hosted runner has one. They assert on events and handles, never on
+compiling) and runs ctest there: `cellui_tests` includes `tests/Win32LoopTests.cpp`
+(the loop on a signalled handle) beside the `TestBackend` tests, and
+`cellui_win32_tests` (`tests/Win32WindowTests.cpp`) opens a real `Window`, feeds it key, close and focus
+messages with `SendMessageW`, wakes it and has it present one frame. The window tests need a desktop,
+as the GTK ones need a display (`cellui_gtk_tests`, under `xvfb-run`): where `Window::open()` fails they
+print `SKIP: no display` and ctest reports the test skipped, unless `CELLUI_REQUIRE_DISPLAY` is set
+(`tests/DisplayRequired.h`), when it is a failure. The Linux and Windows CI jobs set it. The tests assert on events and handles, never on
 what was drawn: no test reads a pixel, and blending, blur, shadows, pictures,
 DPI and the pointer are unrun. Not run on Windows at all: the pacing, dumb-platform
 and pty tests (POSIX only). Draws with Direct2D and

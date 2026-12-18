@@ -38,4 +38,7 @@ jobs:
         run: cmake --build build
 
       - name: Test
+        # The Win32 window tests need a desktop: without one they would skip, and here that is a failure.
+        env:
+          CELLUI_REQUIRE_DISPLAY: "1"
         run: ctest --test-dir build --output-on-failure
