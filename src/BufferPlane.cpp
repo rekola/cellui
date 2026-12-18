@@ -1,7 +1,7 @@
 #include <cellui/BufferPlane.h>
 
-#include "Compositor.h"
-#include "SceneShadow.h"
+#include "FrameState.h"
+#include "SceneMirror.h"
 
 #include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
@@ -33,9 +33,9 @@ uint64_t nextKey() {
 
 BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
-  compositor_ = std::make_unique<Compositor>();
-  shadow_ = std::make_unique<SceneShadow>();
-  if (sceneShadowDefaultOn()) reference_ = std::make_unique<Compositor>();
+  frame_ = std::make_unique<FrameState>();
+  mirror_ = std::make_unique<SceneMirror>();
+  check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
 }
@@ -205,26 +205,6 @@ void BufferPlane::restyleSlots() {
 
 void BufferPlane::detachImageSlot(const ImageSlotState * slot) {
   slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](const SlotAttachment & s) { return s.state.get() == slot; }), slots_.end());
-}
-
-// The pictures other threads have published, one load of each for the frame. Placed as a picture drawn with
-// drawImageAt() is, under a key of the slot's own, but covering no more than the slot's rectangle.
-std::vector<BufferPlane::PlacedImage> BufferPlane::loadSlots() const {
-  std::vector<PlacedImage> out;
-  for (const SlotAttachment & slot : slots_) {
-    std::shared_ptr<const Image> image = slot.state->load();
-    if (!image || slot.rows <= 0 || slot.cols <= 0) continue;
-    PlacedImage placed;
-    placed.row = slot.row;
-    placed.col = slot.col;
-    placed.image = std::move(image);
-    placed.key = slot.key;
-    placed.max_rows = slot.rows;
-    placed.max_cols = slot.cols;
-    placed.slot = slot.state.get();
-    out.push_back(std::move(placed));
-  }
-  return out;
 }
 
 void BufferPlane::drawBorder() {
@@ -611,12 +591,12 @@ bool BufferPlane::offerKey(const KeyDown & e) {
   return false;
 }
 
-std::vector<TextRun> BufferPlane::takeTextRuns() { return root().compositor_->takeTextRuns(); }
-const std::vector<ImagePlacement> & BufferPlane::images() const { return root().compositor_->images(); }
-std::vector<BackdropLayer> BufferPlane::takeBackdropLayers() { return root().compositor_->takeBackdropLayers(); }
-std::vector<ElevatedArea> BufferPlane::takeElevations() { return root().compositor_->takeElevations(); }
-std::vector<CursorArea> BufferPlane::takeMouseCursors() { return root().compositor_->takeMouseCursors(); }
-std::vector<CellBorder> BufferPlane::takeBorders() { return root().compositor_->takeBorders(); }
-std::vector<HitArea> BufferPlane::takeHitAreas() { return root().compositor_->takeHitAreas(); }
+std::vector<TextRun> BufferPlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
+const std::vector<ImagePlacement> & BufferPlane::images() const { return root().frame_->images(); }
+std::vector<BackdropLayer> BufferPlane::takeBackdropLayers() { return root().frame_->takeBackdropLayers(); }
+std::vector<ElevatedArea> BufferPlane::takeElevations() { return root().frame_->takeElevations(); }
+std::vector<CursorArea> BufferPlane::takeMouseCursors() { return root().frame_->takeMouseCursors(); }
+std::vector<CellBorder> BufferPlane::takeBorders() { return root().frame_->takeBorders(); }
+std::vector<HitArea> BufferPlane::takeHitAreas() { return root().frame_->takeHitAreas(); }
 
 }  // namespace cellui

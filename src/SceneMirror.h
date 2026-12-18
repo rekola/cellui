@@ -14,29 +14,25 @@
 
 namespace cellui {
 
-class Compositor;
 
-// Shadow mode: a scene that mirrors a plane tree, made by the root plane when asked. At every refresh() what changed
-// in the planes is committed as one transaction and applied, then the scene is compared with the planes. The planes
-// remain what is composed and shown; this only says whether the scene could stand in for them.
-class SceneShadow {
+// A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
+// as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
+// draws on; the scene is what is composed.
+class SceneMirror {
  public:
-  SceneShadow();
+  SceneMirror();
   // Brings the scene up to the tree under `root`.
   void update(BufferPlane & root);
   // The scene against the planes it was just brought up to: what differs, empty when nothing does.
   std::vector<std::string> verify();
   // Composes a frame from the scene; `load` gives a slot's latest picture.
   scene::SceneFrame compose(const std::function<std::shared_ptr<const Image>(uint64_t)> & load);
-  // How `frame` differs from the one `compositor` made from the planes.
-  std::vector<std::string> compare(BufferPlane & root, const Compositor & compositor, const scene::SceneFrame & frame);
   // The slot of a picture key, as the planes have it (valid until the next update()).
   const BufferPlane::SlotAttachment * slot(uint64_t key) const {
     auto found = slots_.find(key);
     return found == slots_.end() ? nullptr : found->second;
   }
   size_t checks() const { return checks_; }
-  size_t frames() const { return frames_; }
   size_t mismatches() const { return mismatches_; }
   const scene::Owner & owner() const { return owner_; }
 
@@ -81,7 +77,7 @@ class SceneShadow {
   scene::SceneCompositor compositor_;
   scene::Display display_;
   bool display_sent_ = false;
-  size_t checks_ = 0, mismatches_ = 0, frames_ = 0;
+  size_t checks_ = 0, mismatches_ = 0;
 };
 
 }  // namespace cellui

@@ -129,8 +129,8 @@ add_library(cellui STATIC
   src/Terminfo.cpp
   src/Version.cpp
   src/BufferPlane.cpp
-  src/Compositor.cpp
-  src/SceneShadow.cpp
+  
+  src/SceneMirror.cpp
   src/scene/Scene.cpp
   src/scene/SceneCompositor.cpp
   src/CellBuffer.cpp
@@ -454,7 +454,7 @@ add_executable(cellui_tests
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
   tests/BufferPlaneTests.cpp
-  tests/SceneShadowTests.cpp
+  tests/SceneMirrorTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp
