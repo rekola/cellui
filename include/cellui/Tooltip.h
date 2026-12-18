@@ -17,7 +17,7 @@ class TooltipContent {
   virtual ~TooltipContent() = default;
   // The size it needs in cells, {rows, columns}, as `screen`'s display sets it (a proportional face is narrower than the cells).
   virtual std::pair<int, int> size(const Plane & screen) const = 0;
-  // Paints the area (row, col, rows, cols) of `plane`, whose cells are already the panel's solid background: text with
+  // Paints the area (row, col, rows, cols) of `plane`, whose cells are already the panel's glass or background: text with
   // `putText()`, a picture with `drawSharedImageFitted()`. The ink is the content's to set (the theme's roles of `plane.getStyles()`).
   virtual void paint(Plane & plane, int row, int col, int rows, int cols) const = 0;
   // Whether `other` paints exactly what this does, so a tooltip shown again as it is draws nothing.
@@ -25,7 +25,7 @@ class TooltipContent {
 };
 
 // A small panel that opens where the pointer rests (a table's cell, say) and takes no input, so the pointer is still what it was
-// over: it floats at the overlay height over everything below, a solid note, never glass, under the cell
+// over: it floats at the overlay height over everything below, on glass where the display has it (mostly its own colour), under the cell
 // it is shown from, or over it where there is no room under, with a cell of margin and another of breathing room round the content.
 // Hiding is the owner's: on the pointer leaving the cell, a press, a key.
 class Tooltip {

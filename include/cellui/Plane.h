@@ -280,10 +280,11 @@ class Plane {
   // all, and its own background is left out. A menu or popup calls it for every row it writes, and
   // paints an opaque background itself when it says no (the terminal). Selected rows stay opaque:
   // clearFrosted() before them.
-  bool setFrosted(const Color & tint) {
+  // `strength` is how much of the glass is the tint, the rest the blurred planes below.
+  bool setFrosted(const Color & tint, float strength = kFrostedDim) {
     if (!frostedPopups()) return false;
     setBgDefault();
-    setBackdrop(Backdrop{kFrostedBlur, kFrostedDim, tint});
+    setBackdrop(Backdrop{kFrostedBlur, strength, tint});
     setSeeThrough(true);
     return true;
   }

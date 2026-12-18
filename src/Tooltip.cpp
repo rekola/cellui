@@ -6,6 +6,8 @@
 namespace cellui {
 
 namespace {
+// How much of the tooltip's glass is its own colour; the rest is the blurred planes below.
+constexpr float kGlassTint = 0.8f;
 constexpr int kGap = 2;  // cells between the columns of a table
 }
 
@@ -38,10 +40,12 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
   plane_->setPanelBorder();
   const StyleProvider & styles = plane_->getStyles();
   for (int i = 0; i < height; i++) {
-    // A solid note, never glass: the dimmed blur of a dark table under a light tint turns it muddy and its
-    // dark ink loses its contrast.
-    plane_->clearFrosted();
-    plane_->setBgColor(styles.tooltip_bg_color);
+    // Glass where the display blurs, else the note's own colour. The tint is strong (the standard glass lets
+    // a dark table under a light tint through as a mid tone no ink stands out on), so the ink keeps its contrast.
+    if (!plane_->setFrosted(styles.tooltip_bg_color, kGlassTint)) {
+      plane_->clearFrosted();
+      plane_->setBgColor(styles.tooltip_bg_color);
+    }
     plane_->setFgColor(styles.tooltip_fg_color);
     plane_->putstr(i, 0, std::string(static_cast<size_t>(width), ' '));
   }
