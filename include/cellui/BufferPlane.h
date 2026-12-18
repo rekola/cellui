@@ -79,6 +79,7 @@ class BufferPlane : public Plane {
   // Where nothing is written the plane shows what is below it, glyph and
   // colours alike, even with a themed base.
   void makeTransparent() override { base_bg_.reset(); }
+  void setFgDefault() override { style_.fg.reset(); }
   void setUnderline(bool b) override { style_.underline = b; }
   void setBgBlend(bool b) override { style_.bg_blend = b; }
   void setFgContrast(bool b) override { style_.fg_contrast = b; }

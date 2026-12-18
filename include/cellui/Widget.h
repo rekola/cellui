@@ -266,6 +266,10 @@ class Widget {
     if (plane_) plane_->setBgColor(color);
     return *this;
   }
+  Widget & setFgDefault() {
+    if (plane_) plane_->setFgDefault();
+    return *this;
+  }
   Widget & setBgDefault() {
     if (plane_) plane_->setBgDefault();
     return *this;

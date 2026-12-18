@@ -257,6 +257,8 @@ class Plane {
   // always draw to its end (the last cell of the last row) must not differ
   // from the rest of it. Default no-ops for a plane with no display default.
   virtual void setBgDefault() { }
+  // The default text colour again, after text drawn in colours of its own.
+  virtual void setFgDefault() { }
   virtual void makeTransparent() { }
   virtual void setUnderline(bool b) = 0;
   // What putstr() writes next is drawn over what lies below with its

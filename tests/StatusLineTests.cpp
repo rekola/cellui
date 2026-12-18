@@ -119,6 +119,9 @@ TEST(statusline_shows_a_styled_message_in_its_colours_and_a_plain_one_as_a_messa
   f.line.setMessage(StyledLine("Saved"));
   f.root.refresh();
   CHECK(f.buffer.toPlainText().find("Saved") != std::string::npos);
+  // A colour a message ended in does not stay on the pen for the next one.
+  const auto & saved = f.buffer.at(2, 0);
+  CHECK(!saved.fg.has_value() || saved.fg->getRed() != 255 || saved.fg->getGreen() != 0);
   // One set while the prompt is open waits for it, styled too.
   f.line.showPrompt("Name: ", [](const std::string &) { });
   f.line.setMessage(StyledLine().add("Later", TextRole::STRONG));
