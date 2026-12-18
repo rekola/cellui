@@ -51,9 +51,14 @@ struct TextStyle {
 // Parts of a text drawn bold in a colour of their own: byte ranges [start, end) of its UTF-8, as the matched letters
 // of a search. Where text is laid out by the display it is set in the same proportional face, so no position is
 // measured; where it is cells the ranges are the cells of those characters.
+// `colors`, when not empty, gives each range its own colour (one for each range; `fg` is then unused), and `bold` false
+// leaves the weight alone, so a range can be only a colour.
 struct TextEmphasis {
   std::vector<std::pair<int, int>> ranges;
   Color fg;
+  std::vector<Color> colors;
+  bool bold = true;
+  Color colorOf(size_t range) const { return range < colors.size() ? colors[range] : fg; }
 };
 
 }  // namespace cellui

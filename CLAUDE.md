@@ -160,7 +160,7 @@ end of stdin too.
 - **Styled output** (`StyledText.h`, `term/Sgr.h`): a line is a `StyledLine` of `StyledSpan`s, each a text with a `TextRole` (plain,
   strong, quiet, emphasis) and an optional colour of its own. `flowColumns(cells, width, columns, gap, ellipsis)` sets cells in
   columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
-  `wrapStyled()` sets a line in rows of a width (at its newlines and where a row is full, each span keeping its look) and `putStyledLine()` writes one in cells on a widget, each span in its colour or its role's. `StatusLine::setMessage(StyledLine)` shows a message with styling in cells (the monospace face, since a display that lays text out itself cannot colour parts of it); one with none is the plain message. `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
+  `wrapStyled()` sets a line in rows of a width (at its newlines and where a row is full, each span keeping its look) and `putStyledLine()` writes one in cells on a widget, each span in its colour or its role's. `StatusLine::setMessage(StyledLine)` shows a message with styling as one text with a colour for each styled span (`TextEmphasis::colors`, in the proportional face where the display lays text out, else in cells); one with none is the plain message. `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
   `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
   headless get the plain text, so a program never asks which. `alignColumns(rows, width, gap, ellipsis, right)` sets rows of cells as a
   table (each column as wide as its widest cell, a column may be set against its right edge, the last takes the rest of the line and is cut): `help` is one, the
@@ -458,7 +458,7 @@ finished picture, and ask for a frame.
   for pictures. `Table` sets its headings and cells this way (`setFont()` for the
   cells' own face), so a window shows them proportional, numbers right-aligned.
   `Plane::putEmphasisedText()` is `putText()` with byte ranges bold in a colour of their own
-  (`TextEmphasis`: the matched letters of a search): a `TextRun` carries them as Pango attributes in the GTK
+  (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour and `bold` false leaves the weight alone; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
   window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (compiled with
   mingw, never run), and cells do it where text is cells; so
   `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too.
