@@ -34,6 +34,7 @@ namespace cellui {
 // cursorPosition()), and the reader's indicator. Widgets can be laid out, drawn and read back in a test, or
 // printed by the gallery.
 class Compositor;
+class SceneShadow;
 
 class BufferPlane : public Plane {
  public:
@@ -225,6 +226,18 @@ class BufferPlane : public Plane {
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 
+  // Shadow mode (root only): the plane tree is mirrored into a scene (cellui/scene/Scene.h) and, at every refresh(), the
+  // scene is checked to say what the planes say. The planes stay what is composed and shown. Off unless asked for, here or
+  // for every root by setSceneShadowDefault() or CELLUI_SCENE_SHADOW=1 (the tests turn it on).
+  void enableSceneShadow(bool on);
+  bool sceneShadowEnabled() const;
+  // How many refreshes were checked, and how many found a difference.
+  size_t sceneShadowChecks() const;
+  size_t sceneShadowMismatches() const;
+  static void setSceneShadowDefault(bool on);
+  // Called with what differed; unset, it prints it and aborts.
+  static void setSceneShadowFailure(std::function<void(const std::string &)> handler);
+
  private:
 
   explicit BufferPlane(BufferPlane & parent);
@@ -233,8 +246,12 @@ class BufferPlane : public Plane {
   BufferPlane & root() { return parent_ ? parent_->root() : *this; }
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class Compositor;
+  friend class SceneShadow;
+  void checkSceneShadow();
+  static bool sceneShadowDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<Compositor> compositor_;
+  std::unique_ptr<SceneShadow> shadow_;
   bool shown() const;
   void drawReader();
 

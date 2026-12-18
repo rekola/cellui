@@ -53,6 +53,7 @@ struct Band {
   // band. Below it the border is whole (a tall band around something that
   // stands in its first row).
   double border_skip_rows = 0;
+  bool operator==(const Band &) const = default;
 };
 
 // A rectangle in pixels.

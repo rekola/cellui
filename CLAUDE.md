@@ -368,6 +368,12 @@ end of stdin too.
 
 A tree any thread may change and none can break, for the plane tree to move onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
+Shadow mode (`BufferPlane::enableSceneShadow()`, `src/SceneShadow.cpp`; on for every root in `cellui_tests`, or with
+`CELLUI_SCENE_SHADOW=1`; off otherwise): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed
+in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs) is committed as one
+transaction and drained, and the scene is compared with the planes; a difference prints and aborts (`setSceneShadowFailure()`
+for a test). The planes are still what is composed and shown: composing from the scene, pictures and slots come in later steps.
+
 ## Drawing from other threads: frame requests and image slots
 
 Cells and the plane tree are UI-thread-only, permanently. What another thread may do is hand the UI thread a
