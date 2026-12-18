@@ -120,7 +120,71 @@ TEST(sceneshadow_composes_the_same_frame_as_the_planes) {
   strip->moveToTop();
   root.refresh();
   CHECK(root.sceneShadowFrames() == 2);
-  CHECK(root.sceneShadowFramesSkipped() == 0);
+  CHECK(root.sceneShadowMismatches() == 0);
+  CHECK(failures.messages.empty());
+}
+
+#include <cellui/ImageSlot.h>
+
+namespace {
+Picture solidPicture(int width, int height, uint32_t value) {
+  Picture p;
+  p.width = width;
+  p.height = height;
+  p.pixels.assign(static_cast<size_t>(width) * static_cast<size_t>(height), value);
+  return p;
+}
+}  // namespace
+
+TEST(sceneshadow_composes_pictures_and_slots_like_the_planes) {
+  Failures failures;
+  StyleProvider styles;
+  CellBuffer b(14, 40);
+  BufferPlane root(b, styles);
+  root.setCellPixelSize(16, 8);
+  // A plane's own picture, and a shared one fitted into a box.
+  auto own = root.createChild();
+  own->resize(4, 10);
+  own->move(1, 1);
+  own->putstr(0, 0, "text");
+  own->drawImageAt(1, 2, std::vector<uint32_t>(16 * 32, 0xff00ff00u), 16, 32, 7);
+  own->drawSharedImageFitted(0, 5, 3, 4, ImageKey{"icon", 3}, 8, 8, [] { return std::vector<uint32_t>(64, 0xff0000ffu); });
+  // Slots: one with a picture, one with none yet, one on a plane that is shifted by part of a cell.
+  auto host = root.createChild();
+  host->resize(4, 12);
+  host->move(6, 20);
+  ImageSlot with_picture(*host, 0, 0, 2, 6);
+  ImageSlot empty(*host, 2, 0, 1, 3);
+  with_picture.setAllowed(true);
+  ImageSlotWriter writer = with_picture.writer();
+  CHECK(writer.publish(solidPicture(48, 32, 0xff112233u)));
+  root.setSmoothScroll(true);
+  auto scrolled = root.createChild();
+  scrolled->resize(3, 10);
+  scrolled->move(9, 2);
+  scrolled->setScrollOffset(0.5, 0);
+  ImageSlot in_scrolled(*scrolled, 0, 0, 2, 5);
+  in_scrolled.setAllowed(true);
+  ImageSlotWriter scrolled_writer = in_scrolled.writer();
+  CHECK(scrolled_writer.publish(solidPicture(40, 32, 0xff445566u)));
+  root.refresh();
+  // The slot is cleared, another picture comes, and a blurred scrim goes over the first slot.
+  with_picture.clear();
+  CHECK(writer.publish(solidPicture(24, 16, 0xff778899u)));
+  with_picture.setPauseUnderBackdrop(true);
+  auto scrim = root.createChild();
+  scrim->resize(14, 40);
+  scrim->setElevation(2);
+  Backdrop blur;
+  blur.blur = 2;
+  blur.dim = 0.2f;
+  scrim->setBackdrop(blur);
+  scrim->putstr(0, 0, " ");
+  root.refresh();
+  own->erase();
+  empty.close();
+  root.refresh();
+  CHECK(root.sceneShadowFrames() == 3);
   CHECK(root.sceneShadowMismatches() == 0);
   CHECK(failures.messages.empty());
 }

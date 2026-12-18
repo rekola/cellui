@@ -25,6 +25,8 @@ struct SceneFrame {
   std::vector<CursorArea> mouse_cursors;
   std::vector<CellBorder> borders;
   std::vector<Hit> hits;
+  std::vector<ImagePlacement> placements;
+  std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
 };
 
 // Composes the nodes of a scene (Owner::describe()) at a display's size into a frame. It reads the nodes and writes
@@ -39,6 +41,15 @@ class SceneCompositor {
     CellBuffer cells{0, 0};
     const std::vector<TextRun> * texts = nullptr;
     std::vector<const View *> children;  // bottom to top
+    std::vector<const View *> pictures;  // the pictures on it, in order
+  };
+  // A picture on a view, as its node says.
+  struct Shown {
+    int row, col;
+    std::shared_ptr<const Image> image;
+    uint64_t key;
+    ImageKey shared;
+    int clip_top, clip_bottom, max_rows, max_cols;
   };
   struct Paint {
     const View * view;

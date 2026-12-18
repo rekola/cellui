@@ -235,11 +235,10 @@ class BufferPlane : public Plane {
   // How many refreshes were checked, and how many found a difference.
   size_t sceneShadowChecks() const;
   size_t sceneShadowMismatches() const;
-  // Frames composed from the scene and compared with the planes' own, and frames left out because they hold pictures.
+  // Frames composed from the scene and compared with the planes' own.
   size_t sceneShadowFrames() const;
-  size_t sceneShadowFramesSkipped() const;
   // Totals over every root, for a test run to report.
-  static std::pair<size_t, size_t> sceneShadowTotals();  // compared, skipped
+  static size_t sceneShadowTotal();  // frames compared
   static void setSceneShadowDefault(bool on);
   // Called with what differed; unset, it prints it and aborts.
   static void setSceneShadowFailure(std::function<void(const std::string &)> handler);
@@ -329,6 +328,7 @@ class BufferPlane : public Plane {
     int clip_top = INT_MIN, clip_bottom = INT_MAX;  // plane rows it shows in
     ImageKey shared;  // set for a picture of Plane::drawSharedImageAt()
     int max_rows = INT_MAX, max_cols = INT_MAX;  // cells it may cover (an image slot's rectangle)
+    const ImageSlotState * slot = nullptr;  // the slot it was loaded from, for a slot's picture
   };
   // The rectangles of this plane's cells that other threads draw (ImageSlot.h), and the key their pictures are placed under.
   struct SlotAttachment {

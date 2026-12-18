@@ -220,6 +220,7 @@ std::vector<BufferPlane::PlacedImage> BufferPlane::loadSlots() const {
     placed.key = slot.key;
     placed.max_rows = slot.rows;
     placed.max_cols = slot.cols;
+    placed.slot = slot.state.get();
     out.push_back(std::move(placed));
   }
   return out;

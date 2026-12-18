@@ -59,7 +59,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   for (auto & [id, view] : views) {
     std::vector<uint64_t> kids = view.info->children;
     std::stable_sort(kids.begin(), kids.end(), [&](uint64_t a, uint64_t b) { return views.at(a).info->order < views.at(b).info->order; });
-    for (uint64_t kid : kids) view.children.push_back(&views.at(kid));
+    for (uint64_t kid : kids) (views.at(kid).info->effects.picture ? view.pictures : view.children).push_back(&views.at(kid));
   }
   auto root = std::find_if(nodes.begin(), nodes.end(), [](const NodeInfo & n) { return n.parent == 0; });
   if (root == nodes.end()) return std::move(frame_);
@@ -127,6 +127,17 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   }
   collectLifts(target, frame_.layers.size());
 
+  // The pictures an active backdrop lies over, by key.
+  for (const BackdropLayer & layer : frame_.layers) {
+    if (!layer.backdrop.active()) continue;
+    for (int r = 0; r < layer.cells.rows(); r++) {
+      for (int c = 0; c < layer.cells.cols(); c++) {
+        const int image = layer.cells.at(r, c).image;
+        if (image > 0 && static_cast<size_t>(image) <= frame_.placements.size()) frame_.covered.push_back(frame_.placements[static_cast<size_t>(image - 1)].key);
+      }
+    }
+  }
+  std::sort(frame_.covered.begin(), frame_.covered.end());
   return std::move(frame_);
 }
 
@@ -198,6 +209,13 @@ static CellBuffer setAside(CellBuffer & out) {
 
 void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) {
   if (!view.info->shown) return;
+  std::vector<Shown> shown_images;
+  for (const View * pic : view.pictures) {
+    const auto * image = std::get_if<std::shared_ptr<const Image>>(&pic->info->content);
+    if (!image || !*image || !pic->info->effects.picture) continue;
+    const PicturePlacement & place = *pic->info->effects.picture;
+    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, *image, place.key, place.shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
+  }
   // The view's own rectangle, inside the clip.
   int view_rows = std::min(view.cells.rows(), view.info->size.rows), view_cols = std::min(view.cells.cols(), view.info->size.cols);
   int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + view_rows);
@@ -228,6 +246,38 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
           CellBuffer::Cell filled;
           filled.bg = view.info->effects.base_bg;
           content.cells.put(r, c, filled);
+        }
+      }
+    }
+    // The pictures the plane shows, marked over their cells (positions are the plane's own).
+    {
+      int cell_h = display_.cell_height, cell_w = display_.cell_width;
+      for (const Shown & placed : shown_images) {
+        if (cell_h <= 0 || cell_w <= 0) break;
+        int r_hi = std::min(content.cells.rows(), placed.row + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
+        int c_hi = std::min(content.cells.cols(), placed.col + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
+        int r_lo = std::max(0, placed.row), c_lo = std::max(0, placed.col);
+        if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, placed.clip_top);
+        if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, placed.clip_bottom);
+        if (r_lo >= r_hi || c_lo >= c_hi) continue;
+        ImagePlacement placement;
+        placement.image = placed.image;
+        placement.key = placed.key;
+        placement.shared = placed.shared;
+        placement.row = placed.row;
+        placement.col = placed.col;
+        placement.index = static_cast<int>(frame_.placements.size());
+        frame_.placements.push_back(placement);
+        for (int r = r_lo; r < r_hi; r++) {
+          for (int c = c_lo; c < c_hi; c++) {
+            CellBuffer::Cell marked;
+            marked.image = placement.index + 1;
+            marked.bg = content.cells.at(r, c).bg;
+            marked.lift = content.cells.at(r, c).lift;
+            marked.lift_joined = content.cells.at(r, c).lift_joined;
+            marked.lift_shadow = content.cells.at(r, c).lift_shadow;
+            content.cells.put(r, c, marked);
+          }
         }
       }
     }
@@ -350,6 +400,41 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       }
     }
     addBandBorders(band, row, col, row_lo, row_hi, col_lo, col_hi);
+  }
+  // An image shows its pixels in place of the cells it covers: they are
+  // marked for the backend, which draws the image wherever they stay marked.
+  int cell_h = display_.cell_height, cell_w = display_.cell_width;
+  for (const Shown & placed : shown_images) {
+    if (cell_h <= 0 || cell_w <= 0 || row_lo >= row_hi || col_lo >= col_hi) break;
+    int top_row = row + placed.row, left_col = col + placed.col;
+    int r_hi = std::min(row_hi, top_row + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
+    int c_hi = std::min(col_hi, left_col + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
+    int r_lo = std::max(row_lo, top_row), c_lo = std::max(col_lo, left_col);
+    if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, row + placed.clip_top);
+    if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, row + placed.clip_bottom);
+    if (r_lo >= r_hi || c_lo >= c_hi) continue;
+    ImagePlacement placement;
+    placement.image = placed.image;
+    placement.key = placed.key;
+    placement.shared = placed.shared;
+    placement.row = top_row;
+    placement.col = left_col;
+    placement.index = static_cast<int>(frame_.placements.size());
+    frame_.placements.push_back(placement);
+    CellBuffer::Cell marked;
+    marked.image = placement.index + 1;
+    for (int r = r_lo; r < r_hi; r++) {
+      for (int c = c_lo; c < c_hi; c++) {
+        // A picture on a lifted cell stands with it, and the cell keeps its background (the band's, the table's)
+        // for where the picture is left out.
+        marked.bg = out.at(r, c).bg;
+        marked.lift = out.at(r, c).lift;
+        marked.lift_joined = out.at(r, c).lift_joined;
+        marked.lift_shadow = out.at(r, c).lift_shadow;
+        out.put(r, c, marked);
+        coverBorders(r, c);
+      }
+    }
   }
 }
 

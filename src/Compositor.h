@@ -51,6 +51,14 @@ class Compositor {
   std::vector<CursorArea> mouse_cursors_;
   std::vector<CellBorder> borders_;
   std::vector<HitArea> hit_areas_;
+  // The pictures of image slots this frame loaded, with the plane each is on (shadow mode reads them), and the keys of
+  // the pictures an active backdrop lies over, sorted.
+  struct LoadedSlot {
+    const BufferPlane * plane;
+    BufferPlane::PlacedImage placed;
+  };
+  std::vector<LoadedSlot> loaded_slots_;
+  std::vector<uint64_t> covered_;
 };
 
 }  // namespace cellui
