@@ -252,6 +252,9 @@ end of stdin too.
   also `Checkbox` and `Label`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
   for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
   widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
+- A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
+  waits for nothing) and `settle()` (turns until one has nothing to do and presents no frame): push a click on `TestBackend`, `settle()`,
+  read the whole frame. Direct `Widget::post()` tests stay for capture and bubble order.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

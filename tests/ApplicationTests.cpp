@@ -3,6 +3,7 @@
 #include <cellui/Application.h>
 #include <cellui/Button.h>
 #include <cellui/Checkbox.h>
+#include <cellui/Label.h>
 #include <cellui/InfoModal.h>
 #include <cellui/TestBackend.h>
 
@@ -263,6 +264,40 @@ TEST(application_the_screen_widget_follows_the_display_size) {
   });
   f.app->run();
   CHECK(screen.getDim() == std::pair(8, 30));
+}
+
+TEST(application_settle_runs_a_click_through_the_normal_path_and_shows_the_whole_frame) {
+  Fixture f(3, 20);
+  Button b(f.app->screen(), "A");
+  b.resize(1, 3);
+  b.move(1, 4);
+  Label note(f.app->screen());
+  note.resize(1, 10);
+  int clicks = 0;
+  auto c = b.clicked.connect([&] {
+    clicks++;
+    note.setText("clicked");
+  });
+  CHECK(f.app->settle() > 0);  // the first frame: the hit areas exist
+  CHECK(f.backend->text().find("A") != std::string::npos);
+  f.backend->pushMouse(1, 4, Key::Button1);
+  f.backend->pushMouse(1, 4, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  CHECK(clicks == 1);
+  CHECK(f.backend->text().find("clicked") != std::string::npos);
+  // Nothing more to do: the next settle() ends at once.
+  CHECK(f.app->settle() == 1);
+  CHECK(!f.app->step());
+}
+
+TEST(application_step_presents_what_a_post_from_a_worker_changed) {
+  Fixture f(3, 20);
+  Label note(f.app->screen());
+  note.resize(1, 10);
+  f.app->settle();
+  CHECK(f.app->uiPoster().post([&] { note.setText("posted"); }));
+  f.app->settle();
+  CHECK(f.backend->text().find("posted") != std::string::npos);
 }
 
 TEST(application_chooses_a_theme_for_a_light_display_and_a_named_one) {
