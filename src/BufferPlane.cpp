@@ -242,6 +242,7 @@ void BufferPlane::refresh() {
   BufferPlane & top = root();
   top.checkSceneShadow();
   if (top.compositor_) top.compositor_->run(top);
+  top.checkSceneShadowFrame();
 }
 
 bool BufferPlane::pixelSize(int & height, int & width) const {

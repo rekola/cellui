@@ -1,0 +1,61 @@
+#pragma once
+
+#include <cellui/BackdropLayer.h>
+#include <cellui/CellBorder.h>
+#include <cellui/CellBuffer.h>
+#include <cellui/PlaneInfo.h>
+#include <cellui/scene/Scene.h>
+
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace cellui::scene {
+
+// A frame composed from a scene: what the plane compositor makes from a plane tree, except the pictures.
+struct SceneFrame {
+  struct Hit {
+    int row = 0, col = 0, rows = 0, cols = 0;
+    uint64_t tag = 0;  // the node's owner tag
+  };
+  CellBuffer cells{0, 0};
+  std::vector<TextRun> text_runs;
+  std::vector<BackdropLayer> layers;
+  std::vector<ElevatedArea> elevations;
+  std::vector<CursorArea> mouse_cursors;
+  std::vector<CellBorder> borders;
+  std::vector<Hit> hits;
+};
+
+// Composes the nodes of a scene (Owner::describe()) at a display's size into a frame. It reads the nodes and writes
+// nothing to them. Planes of one height are drawn in the order of their nodes' `order`, then creation order.
+class SceneCompositor {
+ public:
+  SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display);
+
+ private:
+  struct View {
+    const NodeInfo * info = nullptr;
+    CellBuffer cells{0, 0};
+    const std::vector<TextRun> * texts = nullptr;
+    std::vector<const View *> children;  // bottom to top
+  };
+  struct Paint {
+    const View * view;
+    int row, col, clip_row, clip_col, clip_rows, clip_cols;
+    float elevation;
+  };
+  void collect(const View & view, std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float base) const;
+  void composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height);
+  void collectLifts(const CellBuffer & cells, size_t layer, int row = 0, int col = 0, float base = 0.0f, double shift_row = 0.0, double shift_col = 0.0,
+                    int max_rows = -1, int max_cols = -1);
+  void coverBorders(int row, int col);
+  void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
+  int frameRun(const View & view, std::vector<int> & map, int mark);
+  static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }
+
+  Display display_;
+  SceneFrame frame_;
+};
+
+}  // namespace cellui::scene

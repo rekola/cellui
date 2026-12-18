@@ -132,6 +132,7 @@ add_library(cellui STATIC
   src/Compositor.cpp
   src/SceneShadow.cpp
   src/scene/Scene.cpp
+  src/scene/SceneCompositor.cpp
   src/CellBuffer.cpp
   src/BlendMode.cpp
   src/Color.cpp

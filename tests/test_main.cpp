@@ -24,6 +24,8 @@ int main(int argc, char ** argv) {
     if (!ok) failed_tests++;
   }
 
+  auto [compared, skipped] = cellui::BufferPlane::sceneShadowTotals();
+  std::printf("\nscene shadow: %zu frames compared, %zu left out (pictures)\n", compared, skipped);
   std::printf("\n%d checks, %d/%zu tests failed\n", g_test_checks, failed_tests, run);
   return failed_tests == 0 ? 0 : 1;
 }

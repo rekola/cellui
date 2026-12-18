@@ -370,9 +370,13 @@ A tree any thread may change and none can break, for the plane tree to move onto
 
 Shadow mode (`BufferPlane::enableSceneShadow()`, `src/SceneShadow.cpp`; on for every root in `cellui_tests`, or with
 `CELLUI_SCENE_SHADOW=1`; off otherwise): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed
-in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs) is committed as one
-transaction and drained, and the scene is compared with the planes; a difference prints and aborts (`setSceneShadowFailure()`
-for a test). The planes are still what is composed and shown: composing from the scene, pictures and slots come in later steps.
+in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and
+cell size) is committed as one transaction and drained, and the scene is compared with the planes; then
+`scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`, the plane compositor's logic over the scene's nodes, with no
+pictures) composes a frame from the scene alone, and its cells, text runs, backdrop and scroll layers, raised areas, pointer
+shapes, band borders and hit areas (by owner tag) are compared with what `Compositor` made. A difference prints and aborts
+(`setSceneShadowFailure()` for a test). A frame with pictures is left out of the comparison until pictures are nodes.
+The planes are still what is composed and shown.
 
 ## Drawing from other threads: frame requests and image slots
 

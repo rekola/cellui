@@ -234,6 +234,11 @@ class BufferPlane : public Plane {
   // How many refreshes were checked, and how many found a difference.
   size_t sceneShadowChecks() const;
   size_t sceneShadowMismatches() const;
+  // Frames composed from the scene and compared with the planes' own, and frames left out because they hold pictures.
+  size_t sceneShadowFrames() const;
+  size_t sceneShadowFramesSkipped() const;
+  // Totals over every root, for a test run to report.
+  static std::pair<size_t, size_t> sceneShadowTotals();  // compared, skipped
   static void setSceneShadowDefault(bool on);
   // Called with what differed; unset, it prints it and aborts.
   static void setSceneShadowFailure(std::function<void(const std::string &)> handler);
@@ -248,6 +253,7 @@ class BufferPlane : public Plane {
   friend class Compositor;
   friend class SceneShadow;
   void checkSceneShadow();
+  void checkSceneShadowFrame();
   static bool sceneShadowDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<Compositor> compositor_;

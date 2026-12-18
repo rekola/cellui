@@ -1,0 +1,401 @@
+#include "SceneCompositor.h"
+
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
+#include <map>
+
+namespace cellui::scene {
+
+namespace {
+
+const Band * bandOf_(const NodeInfo & n) { return n.effects.bands.empty() ? nullptr : &n.effects.bands.front(); }
+
+// Half and half, in linear light.
+Color average(const Color & a, const Color & b) { return a.mix(b, 0.5f); }
+
+// Three parts white or black (whichever stands out against `bg`) to one part `fg`, in linear light.
+Color contrasting(const Color & fg, const Color & bg) {
+  constexpr float kDarkBackground = 0.15f;
+  Color extreme = bg.luminance() < kDarkBackground ? Color(255, 255, 255) : Color(0, 0, 0);
+  return extreme.mix(fg, 0.25f);
+}
+
+}  // namespace
+
+int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mark) {
+  if (mark <= 0 || static_cast<size_t>(mark) > (*view.texts).size()) return 0;
+  map.resize((*view.texts).size(), 0);
+  int & mapped = map[static_cast<size_t>(mark - 1)];
+  if (mapped == 0) {
+    frame_.text_runs.push_back((*view.texts)[static_cast<size_t>(mark - 1)]);
+    mapped = static_cast<int>(frame_.text_runs.size());
+  }
+  return mapped;
+}
+
+SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
+  display_ = display;
+  frame_ = SceneFrame{};
+  frame_.cells = CellBuffer(display.size.rows, display.size.cols);
+  CellBuffer & target = frame_.cells;
+  // A view for each node, its children in the order they are drawn: by `order`, then creation.
+  std::unordered_map<uint64_t, View> views;
+  for (const NodeInfo & info : nodes) {
+    View & view = views[info.id];
+    view.info = &info;
+    if (const auto * grid = std::get_if<std::shared_ptr<const CellGrid>>(&info.content); grid && *grid) {
+      view.cells = CellBuffer((*grid)->rows(), (*grid)->cols());
+      for (int r = 0; r < (*grid)->rows(); r++) {
+        for (int c = 0; c < (*grid)->cols(); c++) view.cells.put(r, c, (*grid)->at(r, c));
+      }
+      view.texts = &(*grid)->runs();
+    } else {
+      static const std::vector<TextRun> none;
+      view.texts = &none;
+    }
+  }
+  for (auto & [id, view] : views) {
+    std::vector<uint64_t> kids = view.info->children;
+    std::stable_sort(kids.begin(), kids.end(), [&](uint64_t a, uint64_t b) { return views.at(a).info->order < views.at(b).info->order; });
+    for (uint64_t kid : kids) view.children.push_back(&views.at(kid));
+  }
+  auto root = std::find_if(nodes.begin(), nodes.end(), [](const NodeInfo & n) { return n.parent == 0; });
+  if (root == nodes.end()) return std::move(frame_);
+  std::vector<Paint> paints;
+  // The areas made so far that have a border, which a view painted after them may cover.
+  std::vector<size_t> bordered_areas;
+  collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
+  std::stable_sort(paints.begin(), paints.end(), [](const Paint & a, const Paint & b) { return a.elevation < b.elevation; });
+  for (const Paint & p : paints) {
+    bool elevated = p.elevation > 0.0f;
+    const bool owner = p.view->info->effects.hit;
+    auto [rows, cols] = std::pair(p.view->info->size.rows, p.view->info->size.cols);
+    int r0 = std::max(p.clip_row, p.row), r1 = std::min(p.clip_row + p.clip_rows, p.row + rows);
+    int c0 = std::max(p.clip_col, p.col), c1 = std::min(p.clip_col + p.clip_cols, p.col + cols);
+    bool inside = r0 < r1 && c0 < c1;
+    // What lies under the corners, before this view covers it.
+    std::array<std::optional<Color>, 4> corner_bg{};
+    if (elevated && inside && p.view->info->effects.corner_radius_px > 0) {
+      const int rs[2] = { r0, r1 - 1 }, cs[2] = { c0, c1 - 1 };
+      for (int k = 0; k < 4; k++) corner_bg[static_cast<size_t>(k)] = target.at(rs[k / 2], cs[k % 2]).bg;
+    }
+    composeNode(*p.view, target, p.row, p.col, p.clip_row, p.clip_col, p.clip_rows, p.clip_cols, p.elevation);
+    // A bordered view painted before this one is covered where this one shows content: all of the overlap if it is
+    // raised, else the cells that are not blank.
+    if (inside && p.view->info->effects.covers_borders) {
+      for (size_t index : bordered_areas) {
+        ElevatedArea & under = frame_.elevations[index];
+        int or0 = std::max(r0, under.row), or1 = std::min(r1, under.row + under.rows);
+        int oc0 = std::max(c0, under.col), oc1 = std::min(c1, under.col + under.cols);
+        if (or0 >= or1 || oc0 >= oc1) continue;
+        int lo_r = or1, hi_r = or0, lo_c = oc1, hi_c = oc0;
+        for (int r = or0; r < or1; r++) {
+          for (int c = oc0; c < oc1; c++) {
+            int lr = r - p.row, lc = c - p.col;
+            if (!elevated && (lr < 0 || lc < 0 || lr >= p.view->cells.rows() || lc >= p.view->cells.cols() || CellBuffer::isBlank(p.view->cells.at(lr, lc)))) continue;
+            lo_r = std::min(lo_r, r);
+            hi_r = std::max(hi_r, r + 1);
+            lo_c = std::min(lo_c, c);
+            hi_c = std::max(hi_c, c + 1);
+          }
+        }
+        if (lo_r < hi_r && lo_c < hi_c) under.covers.push_back({ lo_r, lo_c, hi_r - lo_r, hi_c - lo_c });
+      }
+    }
+    const bool bordered = p.view->info->effects.border && p.view->info->effects.border->px > 0 && p.view->info->effects.border->alpha > 0.0f;
+    if (!owner && !elevated && !bordered && p.view->info->effects.mouse_cursor == MouseCursor::INHERIT) continue;
+    if (!inside) continue;
+    if (owner) frame_.hits.push_back(SceneFrame::Hit{ r0, c0, r1 - r0, c1 - c0, p.view->info->tag });
+    if (p.view->info->effects.mouse_cursor != MouseCursor::INHERIT) {
+      frame_.mouse_cursors.push_back(CursorArea{ r0, c0, r1 - r0, c1 - c0, p.view->info->effects.mouse_cursor });
+    }
+    const bool has_area = elevated && p.view->info->effects.elevation_area;
+    if (has_area) {
+      frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
+    }
+    if (bordered) {
+      // The border goes with the view's area, or is an area of its own that casts nothing.
+      if (!has_area) frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
+      ElevatedArea & area = frame_.elevations.back();
+      area.border_px = p.view->info->effects.border->px;
+      area.border_color = p.view->info->effects.border->color;
+      area.border_alpha = p.view->info->effects.border->alpha;
+      bordered_areas.push_back(frame_.elevations.size() - 1);
+    }
+  }
+  collectLifts(target, frame_.layers.size());
+
+  return std::move(frame_);
+}
+
+
+// The lifted cells of `out` still showing, as rectangles: a run of one height
+// in a row, with the same run right below it while that one joins it. `layer`
+// is the layer `out` is (or will be) set aside as: the cells of a layer stand
+// above the base just as the frame's do.
+void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row0, int col0, float base, double shift_row, double shift_col,
+                               int max_rows, int max_cols) {
+  int rows = max_rows >= 0 ? std::min(max_rows, out.rows()) : out.rows();
+  int cols = max_cols >= 0 ? std::min(max_cols, out.cols()) : out.cols();
+  std::vector<ElevatedArea> open;
+  for (int r = 0; r < rows; r++) {
+    std::vector<ElevatedArea> next;
+    for (int c = 0; c < cols;) {
+      const CellBuffer::Cell & first = out.at(r, c);
+      int end = c + 1;
+      while (end < cols && out.at(r, end).lift == first.lift && out.at(r, end).lift_joined == first.lift_joined &&
+             out.at(r, end).lift_shadow == first.lift_shadow) end++;
+      if (first.lift > 0.0f) {
+        auto above = std::find_if(open.begin(), open.end(), [&](const ElevatedArea & a) {
+          return first.lift_joined && a.col == col0 + c && a.cols == end - c && a.elevation == base + first.lift && a.shadow == first.lift_shadow;
+        });
+        if (above != open.end()) {
+          above->rows++;
+          next.push_back(*above);
+          open.erase(above);
+        } else {
+          next.push_back(ElevatedArea{ row0 + r, col0 + c, 1, end - c, base + first.lift, "", layer, first.lift_shadow, shift_row, shift_col });
+        }
+      }
+      c = end;
+    }
+    frame_.elevations.insert(frame_.elevations.end(), open.begin(), open.end());
+    open = std::move(next);
+  }
+  frame_.elevations.insert(frame_.elevations.end(), open.begin(), open.end());
+  std::stable_sort(frame_.elevations.begin(), frame_.elevations.end(), [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
+}
+
+
+void SceneCompositor::collect(const View & view, std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols,
+                        float base) const {
+  if (!view.info->shown) return;
+  float height = base + view.info->effects.elevation;
+  paints.push_back(Paint{ &view, row, col, clip_row, clip_col, clip_rows, clip_cols, height });
+  // Children are clipped to the view's own rectangle.
+  int view_rows = std::min(view.cells.rows(), view.info->size.rows), view_cols = std::min(view.cells.cols(), view.info->size.cols);
+  int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + view_rows);
+  int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
+  if (row_lo >= row_hi || col_lo >= col_hi) return;
+  for (const View * child : view.children) {
+    collect(*child, paints, row + child->info->position.row, col + child->info->position.col, row_lo, col_lo, row_hi - row_lo,
+                   col_hi - col_lo, height);
+  }
+}
+
+
+// What is composed so far, taken out of `out` as a layer of its own, leaving
+// `out` blank: moved, not copied, since a screen of scrolled views sets aside
+// one layer for each.
+static CellBuffer setAside(CellBuffer & out) {
+  CellBuffer below(out.rows(), out.cols());
+  std::swap(below, out);
+  return below;
+}
+
+
+void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) {
+  if (!view.info->shown) return;
+  // The view's own rectangle, inside the clip.
+  int view_rows = std::min(view.cells.rows(), view.info->size.rows), view_cols = std::min(view.cells.cols(), view.info->size.cols);
+  int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + view_rows);
+  int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
+  // A view shifted by a fraction of a cell is the display's to draw: what is
+  // composed below it is set aside, with the view's cells, as a layer.
+  if ((view.info->scroll.rows > 0 || view.info->scroll.cols > 0 || ((bandOf_(*view.info) || blended(view.info->effects)) && display_.smooth_scroll)) && row_lo < row_hi && col_lo < col_hi && row_lo == row && col_lo == col) {
+    // A parent's edge may cut off the row or column a smoothly scrolled view keeps beyond its area: the layer is what shows.
+    const int shown_rows = row_hi - row, shown_cols = col_hi - col;
+    ScrollContent content;
+    content.cells = view.cells;
+    {
+      std::vector<int> map;
+      for (int r = 0; r < content.cells.rows(); r++) {
+        for (int c = 0; c < content.cells.cols(); c++) {
+          int mark = content.cells.at(r, c).text_run;
+          if (mark <= 0) continue;
+          CellBuffer::Cell cell = content.cells.at(r, c);
+          cell.text_run = frameRun(view, map, mark);
+          content.cells.put(r, c, cell);
+        }
+      }
+    }
+    if (view.info->effects.base_bg) {
+      for (int r = 0; r < content.cells.rows(); r++) {
+        for (int c = 0; c < content.cells.cols(); c++) {
+          if (!CellBuffer::isBlank(content.cells.at(r, c))) continue;
+          CellBuffer::Cell filled;
+          filled.bg = view.info->effects.base_bg;
+          content.cells.put(r, c, filled);
+        }
+      }
+    }
+    // Its raised cells cast shadows, shifted with it.
+    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols, shown_rows, shown_cols);
+    content.row = row;
+    content.col = col;
+    content.rows = shown_rows;
+    content.cols = shown_cols;
+    content.shift_rows = view.info->scroll.rows;
+    content.shift_cols = view.info->scroll.cols;
+    if (const Band * band = bandOf_(*view.info)) content.band = *band;
+    content.elevation = height;
+    content.blend = view.info->effects.blend;
+    content.blend_alpha = view.info->effects.blend_alpha;
+    collectLifts(out, frame_.layers.size());
+    frame_.layers.push_back(BackdropLayer{ setAside(out), Backdrop{}, row, col, shown_rows, shown_cols, std::move(content) });
+    return;
+  }
+  // A backdrop is the display's to apply: what is composed below it is set
+  // aside as a layer, over the rectangle its cells span, and the cells above
+  // it start blank.
+  {
+    int r_min = row_hi, r_max = row_lo, c_min = col_hi, c_max = col_lo;
+    const Backdrop * found = nullptr;
+    for (int r = row_lo; r < row_hi; r++) {
+      for (int c = col_lo; c < col_hi; c++) {
+        const Backdrop & b = view.cells.at(r - row, c - col).backdrop;
+        if (!b.active()) continue;
+        if (!found) found = &b;
+        r_min = std::min(r_min, r), r_max = std::max(r_max, r + 1);
+        c_min = std::min(c_min, c), c_max = std::max(c_max, c + 1);
+      }
+    }
+    if (found) {
+      collectLifts(out, frame_.layers.size());
+      frame_.layers.push_back(BackdropLayer{ setAside(out), *found, r_min, c_min, r_max - r_min, c_max - c_min, std::nullopt });
+      // The borders of what lies under the backdrop are placed over the whole frame, so they would show
+      // sharp through the blur: they go where it covers them.
+      for (int r = r_min; r < r_max; r++) {
+        for (int c = c_min; c < c_max; c++) {
+          if (view.cells.at(r - row, c - col).backdrop.active()) coverBorders(r, c);
+        }
+      }
+    }
+  }
+  std::vector<int> run_map;
+  for (int r = row_lo; r < row_hi; r++) {
+    for (int c = col_lo; c < col_hi; c++) {
+      const CellBuffer::Cell * shown = &view.cells.at(r - row, c - col);
+      CellBuffer::Cell without_backdrop;
+      bool backdrop_cell = shown->backdrop.active();
+      if (backdrop_cell) {
+        without_backdrop = *shown;
+        without_backdrop.backdrop = {};
+        shown = &without_backdrop;
+      }
+      const CellBuffer::Cell & cell = *shown;
+      if (CellBuffer::isBlank(cell)) {
+        // A backdrop's own cells show nothing here: the display draws it.
+        if (backdrop_cell) continue;
+        if (view.info->effects.base_bg) {
+          CellBuffer::Cell below = out.at(r, c);
+          below.bg = view.info->effects.base_bg;
+          below.lift = 0.0f;
+          out.put(r, c, below);
+          coverBorders(r, c);
+        }
+        continue;
+      }
+      // A blended view tints what is below with the colour its cell sets.
+      if (blended(view.info->effects)) {
+        if (!cell.bg || cell.continuation) continue;
+        CellBuffer::Cell tinted = out.at(r, c);
+        if (tinted.image > 0) continue;
+        tinted.bg = blendColors(view.info->effects.blend, tinted.bg.value_or(display_.default_bg), *cell.bg, view.info->effects.blend_alpha);
+        tinted.fg = blendColors(view.info->effects.blend, tinted.fg.value_or(display_.default_fg), *cell.bg, view.info->effects.blend_alpha);
+        tinted.bg_blend = tinted.fg_contrast = false;
+        out.put(r, c, tinted);
+        continue;
+      }
+      // A double-width character is drawn whole or not at all.
+      if (cell.continuation && c - 1 < col_lo) continue;
+      if (c + 1 < col + view.cells.cols() && view.cells.at(r - row, c + 1 - col).continuation && c + 1 >= col_hi) continue;
+      CellBuffer::Cell below = out.at(r, c);
+      CellBuffer::Cell put = cell;
+      if (cell.bg_blend) {
+        put.bg = average(cell.bg.value_or(display_.default_bg), below.bg.value_or(display_.default_bg));
+        put.bg_blend = false;
+      }
+      if (cell.fg_contrast) {
+        put.fg = contrasting(cell.fg.value_or(display_.default_fg), put.bg.value_or(display_.default_bg));
+        put.fg_contrast = false;
+      }
+      put.lift = cell.lift > 0.0f ? height + cell.lift : 0.0f;
+      if (cell.text_run > 0) put.text_run = frameRun(view, run_map, cell.text_run);
+      out.put(r, c, put);
+      coverBorders(r, c);
+    }
+  }
+  // A band the display cannot draw by parts of a cell is laid over the whole
+  // cells it reaches: their colours blended, text included.
+  if (bandOf_(*view.info) && !display_.smooth_scroll) {
+    const Band & band = *bandOf_(*view.info);
+    int band_r0 = row + static_cast<int>(std::lround(band.row)), band_r1 = row + static_cast<int>(std::lround(band.row + band.rows));
+    int band_c0 = col + static_cast<int>(std::lround(band.col)), band_c1 = col + static_cast<int>(std::lround(band.col + band.cols));
+    for (int r = std::max(row_lo, band_r0); r < std::min(row_hi, band_r1) && band.alpha > 0.0f; r++) {
+      for (int c = std::max(col_lo, band_c0); c < std::min(col_hi, band_c1); c++) {
+        CellBuffer::Cell cell = out.at(r, c);
+        if (cell.image > 0 || cell.continuation) continue;
+        cell.bg = blendColors(band.blend, cell.bg.value_or(display_.default_bg), band.color, band.alpha);
+        cell.fg = blendColors(band.blend, cell.fg.value_or(display_.default_fg), band.color, band.alpha);
+        cell.bg_blend = cell.fg_contrast = false;
+        if (band.lift > 0.0f && cell.lift < height + band.lift) {
+          cell.lift = height + band.lift;
+          cell.lift_joined = true;
+          cell.lift_shadow = false;
+        }
+        out.put(r, c, cell);
+      }
+    }
+    addBandBorders(band, row, col, row_lo, row_hi, col_lo, col_hi);
+  }
+}
+
+
+void SceneCompositor::coverBorders(int row, int col) {
+  if (frame_.borders.empty()) return;
+  for (size_t i = frame_.borders.size(); i-- > 0;) {
+    if (frame_.borders[i].row == row && frame_.borders[i].col == col) frame_.borders.erase(frame_.borders.begin() + static_cast<std::ptrdiff_t>(i));
+  }
+}
+
+// The edges GTK draws for the band's border, by whole cells: the pieces bandBorder() makes in units of
+// a cell, so the skipped span and the sides come out the same. Width and radius are not used.
+void SceneCompositor::addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi) {
+  if (band.border_px <= 0 || band.border_alpha <= 0.0f) return;
+  Band whole = band;
+  whole.row = std::lround(band.row);
+  whole.col = std::lround(band.col);
+  whole.rows = std::lround(band.row + band.rows) - whole.row;
+  whole.cols = std::lround(band.col + band.cols) - whole.col;
+  whole.border_skip_col = std::lround(band.border_skip_col);
+  whole.border_skip_cols = std::lround(band.border_skip_col + band.border_skip_cols) - whole.border_skip_col;
+  whole.border_px = 0.001;
+  whole.border_radius = 0;
+  if (whole.rows <= 0 || whole.cols <= 0) return;
+  double x0 = col + whole.col, y0 = row + whole.row;
+  BandBorderShape shape = bandBorder(whole, x0, y0, col + whole.border_skip_col, 1.0, 1.0);
+  std::map<std::pair<int, int>, uint8_t> edges;
+  auto add = [&](int r, int c, uint8_t edge) {
+    if (r >= row_lo && r < row_hi && c >= col_lo && c < col_hi) edges[{ r, c }] |= edge;
+  };
+  for (const BandBorderRect & rect : shape.rects) {
+    int first_col = static_cast<int>(std::lround(rect.x)), end_col = static_cast<int>(std::lround(rect.x + rect.w));
+    int first_row = static_cast<int>(std::lround(rect.y)), end_row = static_cast<int>(std::lround(rect.y + rect.h));
+    if (rect.h == shape.thickness) {
+      uint8_t edge = rect.y < y0 + 0.5 ? EDGE_TOP : EDGE_BOTTOM;
+      int r = edge == EDGE_TOP ? static_cast<int>(y0) : static_cast<int>(y0) + static_cast<int>(whole.rows) - 1;
+      for (int c = first_col; c < end_col; c++) add(r, c, edge);
+    } else {
+      uint8_t edge = rect.x < x0 + 0.5 ? EDGE_LEFT : EDGE_RIGHT;
+      int c = edge == EDGE_LEFT ? static_cast<int>(x0) : static_cast<int>(x0) + static_cast<int>(whole.cols) - 1;
+      for (int r = first_row; r < end_row; r++) add(r, c, edge);
+    }
+  }
+  for (const auto & [at, mask] : edges) frame_.borders.push_back(CellBorder{ at.first, at.second, mask, band.border_color });
+}
+
+
+}  // namespace cellui::scene
