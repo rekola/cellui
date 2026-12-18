@@ -144,16 +144,35 @@ void Table::setColumns(std::vector<TableColumn> columns) {
 
 void Table::setModel(std::shared_ptr<TableModel> model) {
   model_ = std::move(model);
-  selected_ = -1;
+  const int before = selected_;
+  setSelected(-1);
   rows_ = ScrollAxis();
   resort();
   render();
+  if (before >= 0) selection_changed.emit(selected_);
+}
+
+void Table::setSelected(int model_row) {
+  selected_ = model_row;
+  selected_key_ = model_ && model_row >= 0 ? model_->rowKey(model_row) : std::nullopt;
 }
 
 void Table::modelChanged() {
-  if (model_ && selected_ >= model_->rowCount()) selected_ = -1;
+  const int before = selected_;
+  if (selected_ >= 0) {
+    int found = -1;
+    if (model_ && selected_key_) {
+      for (int row = 0; row < model_->rowCount() && found < 0; row++) {
+        if (model_->rowKey(row) == selected_key_) found = row;
+      }
+    } else if (model_ && selected_ < model_->rowCount()) {
+      found = selected_;
+    }
+    setSelected(found);
+  }
   resort();
   render();
+  if (selected_ != before) selection_changed.emit(selected_);
 }
 
 void Table::setFont(TextFont font) {
@@ -217,7 +236,7 @@ int Table::selectedPosition() const {
 void Table::reselect(int model_row) {
   if (!model_ || model_row < 0 || model_row >= model_->rowCount()) model_row = -1;
   if (model_row == selected_) return;
-  selected_ = model_row;
+  setSelected(model_row);
   render();
   selection_changed.emit(selected_);
 }
@@ -225,7 +244,7 @@ void Table::reselect(int model_row) {
 void Table::select(int model_row) {
   if (!model_ || model_row < 0 || model_row >= model_->rowCount()) model_row = -1;
   if (model_row == selected_) return;
-  selected_ = model_row;
+  setSelected(model_row);
   rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
   if (selected_ >= 0) rows_.reveal(selectedPosition());
   render();
