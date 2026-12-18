@@ -112,3 +112,14 @@ TEST(a_tooltip_is_drawn_on_its_own_background) {
   f.root.refresh();
   CHECK(f.buffer.at(f.tip.place().row, f.tip.place().col + 1).bg == f.styles.tooltip_bg_color);
 }
+
+TEST(a_tooltip_is_a_solid_note_even_where_popups_are_glass) {
+  Fixture f;
+  f.root.setFrostedPopups(true);
+  f.tip.show(2, 5, table({{"Nokia"}}));
+  f.root.refresh();
+  const auto & c = f.buffer.at(f.tip.place().row, f.tip.place().col + 1);
+  CHECK(!c.see_through);
+  CHECK(!c.backdrop.active());
+  CHECK(c.bg == f.styles.tooltip_bg_color);
+}

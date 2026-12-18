@@ -38,11 +38,10 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
   plane_->setPanelBorder();
   const StyleProvider & styles = plane_->getStyles();
   for (int i = 0; i < height; i++) {
-    // Glass where the display blurs, else the opaque picker colour.
-    if (!plane_->setFrosted(styles.tooltip_bg_color)) {
-      plane_->clearFrosted();
-      plane_->setBgColor(styles.tooltip_bg_color);
-    }
+    // A solid note, never glass: the dimmed blur of a dark table under a light tint turns it muddy and its
+    // dark ink loses its contrast.
+    plane_->clearFrosted();
+    plane_->setBgColor(styles.tooltip_bg_color);
     plane_->setFgColor(styles.tooltip_fg_color);
     plane_->putstr(i, 0, std::string(static_cast<size_t>(width), ' '));
   }
