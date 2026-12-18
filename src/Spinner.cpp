@@ -31,12 +31,12 @@ Spinner::Spinner(Plane & parent, Form form, std::string label, int min_value, in
     : Widget(parent), form_(form), label_(std::move(label)), min_value_(min_value), max_value_(max_value), numeric_(true),
       get_value_(std::move(get_value)), set_value_(std::move(set_value)), bg_color_(bg_color), fg_color_(fg_color) {
   // The mouse arrives as events; keys while editing come from the app's key layers.
-  connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && press(e.row, e.col) ? Handled::yes : Handled::no; }));
+  handle<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && press(e.row, e.col) ? Handled::yes : Handled::no; });
   // A drag with the button held follows the pointer on or off an arrow.
-  connections_.push_back(on<MouseMove>([this](const MouseMove & e, EventContext &) { return (e.buttons & 1) && press(e.row, e.col) ? Handled::yes : Handled::no; }));
-  connections_.push_back(on<MouseUp>([this](const MouseUp & e, EventContext &) { return e.button == 1 && release(e.row, e.col) ? Handled::yes : Handled::no; }));
-  connections_.push_back(on<Paste>([this](const Paste & e, EventContext &) { return paste(e.text) ? Handled::yes : Handled::no; }));
-  connections_.push_back(on<Wheel>([this](const Wheel & e, EventContext &) { return e.dy != 0 && wheel(e.dy > 0) ? Handled::yes : Handled::no; }));
+  handle<MouseMove>([this](const MouseMove & e, EventContext &) { return (e.buttons & 1) && press(e.row, e.col) ? Handled::yes : Handled::no; });
+  handle<MouseUp>([this](const MouseUp & e, EventContext &) { return e.button == 1 && release(e.row, e.col) ? Handled::yes : Handled::no; });
+  handle<Paste>([this](const Paste & e, EventContext &) { return paste(e.text) ? Handled::yes : Handled::no; });
+  handle<Wheel>([this](const Wheel & e, EventContext &) { return e.dy != 0 && wheel(e.dy > 0) ? Handled::yes : Handled::no; });
 }
 
 Spinner::Spinner(Plane & parent, Form form, std::string label, std::vector<std::string> options, std::function<int()> get_value,

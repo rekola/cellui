@@ -295,7 +295,6 @@ class Table : public Widget {
   ScrollbarDrag thumb_drag_;
   CellHit hover_;  // the cell cell_hovered last said
   void hoverAt(int screen_row, int screen_col);
-  std::vector<Connection> connections_;
 };
 
 }  // namespace cellui

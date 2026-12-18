@@ -43,7 +43,7 @@ Table::Table(ChildOf parent, const Charts & charts) : Widget(parent), charts_(ch
 
 void Table::init() {
   setFocusable(true);
-  connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     if (beginThumbDrag(e.row, e.col)) return Handled::yes;
     int heading = -1, position = -1;
@@ -54,9 +54,9 @@ void Table::init() {
     press_button_ = position >= 0 ? buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
     setPressed(heading, position);
     return Handled::yes;
-  }));
+  });
   // The pointer is grabbed from the press to the release, so a drag is still ours: the pressed look moves with it.
-  connections_.push_back(on<MouseMove>([this](const MouseMove & e, EventContext &) {
+  handle<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!e.buttons && !thumb_drag_.active()) hoverAt(e.row, e.col);
     else hoverAt(-1, -1);  // a drag is not a rest on a cell
     if (thumb_drag_.active()) {
@@ -73,12 +73,12 @@ void Table::init() {
       setPressed(-1, dragPosition(e.row, true));
     }
     return Handled::yes;
-  }));
-  connections_.push_back(on<Leave>([this](const Leave &, EventContext &) {
+  });
+  handle<Leave>([this](const Leave &, EventContext &) {
     hoverAt(-1, -1);
     return Handled::no;
-  }));
-  connections_.push_back(on<MouseUp>([this](const MouseUp & e, EventContext &) {
+  });
+  handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button == 1 && thumb_drag_.active()) {
       dragThumb(e.row);
       thumb_drag_.end();
@@ -113,25 +113,25 @@ void Table::init() {
       if (plain_cell && position == press_position_) cell_clicked.emit(order_[static_cast<size_t>(position)], column);
     }
     return Handled::yes;
-  }));
-  connections_.push_back(on<Wheel>([this](const Wheel & e, EventContext &) {
+  });
+  handle<Wheel>([this](const Wheel & e, EventContext &) {
     if (e.dy == 0) return Handled::no;
     rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
     rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep));
     render();
     return Handled::yes;
-  }));
-  connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; }));
-  connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) {
+  });
+  handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
+  handle<FocusIn>([this](const FocusIn &, EventContext &) {
     focused_ = true;
     render();
     return Handled::no;
-  }));
-  connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) {
+  });
+  handle<FocusOut>([this](const FocusOut &, EventContext &) {
     focused_ = false;
     render();
     return Handled::no;
-  }));
+  });
 }
 
 void Table::setColumns(std::vector<TableColumn> columns) {

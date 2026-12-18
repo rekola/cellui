@@ -10,14 +10,14 @@ Button::Button(ChildOf parent, ButtonFace face) : Widget(parent), face_(std::mov
 
 void Button::init() {
   setFocusable(true);
-  connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     pressed_ = true;
     render();
     return Handled::yes;
-  }));
+  });
   // The pointer is grabbed from press to release: moving off it shows it released, moving back presses it again.
-  connections_.push_back(on<MouseMove>([this](const MouseMove & e, EventContext &) {
+  handle<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!(e.buttons & 1)) return Handled::no;
     const bool over = inside(e.row, e.col);
     if (over != pressed_) {
@@ -25,34 +25,34 @@ void Button::init() {
       render();
     }
     return Handled::yes;
-  }));
-  connections_.push_back(on<MouseUp>([this](const MouseUp & e, EventContext &) {
+  });
+  handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button != 1 || !pressed_) return Handled::no;
     pressed_ = false;
     render();
     if (inside(e.row, e.col)) clicked.emit();
     return Handled::yes;
-  }));
-  connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) {
+  });
+  handle<KeyDown>([this](const KeyDown & e, EventContext &) {
     if (e.mods.ctrl || e.mods.alt || e.mods.meta || e.mods.shift) return Handled::no;
     if (e.key != Key::Space && e.key != Key::Enter) return Handled::no;
     if (!e.repeat) clicked.emit();
     return Handled::yes;
-  }));
-  connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) {
+  });
+  handle<FocusIn>([this](const FocusIn &, EventContext &) {
     focused_ = true;
     render();
     return Handled::no;
-  }));
-  connections_.push_back(on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+  });
+  handle<StylesChanged>([this](const StylesChanged &, EventContext &) {
     render();
     return Handled::no;
-  }));
-  connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) {
+  });
+  handle<FocusOut>([this](const FocusOut &, EventContext &) {
     focused_ = false;
     render();
     return Handled::no;
-  }));
+  });
 }
 
 void Button::setFace(ButtonFace face) {
