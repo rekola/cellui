@@ -160,6 +160,27 @@ TEST(slot_shows_nothing_when_cleared_or_when_its_plane_is_hidden) {
   CHECK(w.open());
 }
 
+TEST(slot_is_not_allowed_while_a_plane_above_it_is_hidden_and_is_again_when_it_is_shown) {
+  Screen s;
+  auto child = s.root.createChild();
+  child->resize(4, 8);
+  ImageSlot slot(*child, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter w = slot.writer();
+  s.root.refresh();
+  CHECK(slot.allowed() && w.wanted());
+  child->setVisible(false);
+  s.root.refresh();  // the scene hears of the plane at a frame
+  CHECK(!slot.allowed() && !w.wanted() && !w.accepting());
+  CHECK(!w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
+  child->setVisible(true);
+  s.root.refresh();
+  CHECK(slot.allowed() && w.wanted());
+  CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 2)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1);
+}
+
 TEST(slot_is_closed_when_its_plane_is_destroyed_and_the_handle_may_outlive_it) {
   Screen s;
   auto child = s.root.createChild();

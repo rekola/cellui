@@ -416,9 +416,10 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    *Done so far:* the frame is composed from the scene, which the root brings up
    to the planes at each refresh (a mirror, by diffing, not yet written through by
    the setters); the plane compositor is gone, the scene against the planes is
-   checked in the tests; the hit area carries the node's tag. Not yet:
-   `BufferPlane` to `SurfacePlane`, the setters writing through, the real slot fold
-   (step 4's second half).
+   checked in the tests; the hit area carries the node's tag; the image slots are
+   nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
+   wraps a `Publisher`, a hidden plane disallows its slots). Not yet:
+   `BufferPlane` to `SurfacePlane`, the setters writing through.
 6. **Move the reader, tooltip and name out of `Plane`** into the widget layer;
    shrink `HeadlessPlane`.
 7. **Open the scene to other threads** for plain nodes (a text scope: the

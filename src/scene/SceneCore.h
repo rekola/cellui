@@ -23,6 +23,8 @@ struct NodeState {
   std::atomic<bool> paused{ false };
   std::atomic<bool> pause_under_backdrop{ false };
   std::atomic<bool> unconsumed{ false };
+  std::atomic<bool> fresh{ false };  // content changed (published, or set by the application) and no frame has taken it
+  std::atomic<uint64_t> taken{ 0 };  // pictures a frame took
   std::atomic<bool> has_area{ false };  // an area to draw in, in pixels
   std::atomic<uint64_t> published{ 0 };  // accepted publishes
 
@@ -62,7 +64,9 @@ struct Core : std::enable_shared_from_this<Core> {
   bool gone = false;  // the owner is gone
   std::atomic<uint64_t> next_id{ 2 };  // 1 is the root
 
-  FrameRequester frames;
+  FrameRequester frames;  // under frames_mutex
+  std::mutex frames_mutex;
+  void requestFrame();
   uint64_t max_nodes;
 
   // Counters (written by the compositor, and `coalesced` under the queue's mutex).

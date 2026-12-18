@@ -5,6 +5,7 @@
 #include <cellui/Image.h>
 #include <cellui/TextField.h>
 #include <cellui/PlaneInfo.h>
+#include <cellui/scene/Scene.h>
 #include <cellui/Plane.h>
 
 #include <functional>
@@ -163,8 +164,7 @@ class BufferPlane : public Plane {
   }
   bool pixelSize(int & height, int & width) const override;
   bool cellPixelSize(int & height, int & width) const override;
-  bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) override;
-  void detachImageSlot(const ImageSlotState * slot) override;
+  bool attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) override;
   // The tree's style changed (a theme, reduced motion): makes a new snapshot() of the provider and gives it to every
   // live slot, which gives its writer a new generation. Root only; the UI thread (the application calls it).
   void restyleSlots();
@@ -253,7 +253,7 @@ class BufferPlane : public Plane {
   static bool sceneChecksDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<FrameState> frame_;
-  std::unique_ptr<SceneMirror> mirror_;
+  std::shared_ptr<SceneMirror> mirror_;
   bool check_scene_ = false;
   bool shown() const;
   void drawReader();
@@ -326,15 +326,9 @@ class BufferPlane : public Plane {
     ImageKey shared;  // set for a picture of Plane::drawSharedImageAt()
     int max_rows = INT_MAX, max_cols = INT_MAX;  // cells it may cover (an image slot's rectangle)
   };
-  // The rectangles of this plane's cells that other threads draw (ImageSlot.h), and the key their pictures are placed under.
-  struct SlotAttachment {
-    std::shared_ptr<ImageSlotState> state;
-    int row = 0, col = 0, rows = 0, cols = 0;
-    uint64_t key = 0;
-  };
-  std::vector<SlotAttachment> slots_;
-  // Every slot attached anywhere in the tree, and the style snapshot they were last given (root only).
-  std::vector<std::weak_ptr<ImageSlotState>> live_slots_;
+  // The nodes of the slots of this plane's cells that other threads draw (ImageSlot.h); they go with the plane.
+  std::vector<scene::Node> slot_nodes_;
+  // The style the scene's writers draw with: a snapshot of the provider, made again by restyleSlots() (root only).
   std::shared_ptr<const StyleProvider> style_snapshot_;
   // The pictures of drawSharedImageAt(), by key and size (root only).
   std::map<std::tuple<std::string, uint64_t, int, int, int, int>, std::shared_ptr<Image>> shared_images_;
