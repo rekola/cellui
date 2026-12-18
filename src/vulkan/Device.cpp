@@ -143,6 +143,7 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
       if (surface && !hasExtension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) c.info.reason = "no swap chains";
       else if (!f13.dynamicRendering) c.info.reason = "no dynamic rendering";
       else if (!f13.synchronization2) c.info.reason = "no synchronization2";
+      else if (!f13.shaderDemoteToHelperInvocation) c.info.reason = "no demote to helper invocation";
       else if ((format.optimalTilingFeatures & need) != need) c.info.reason = "FP16 colour targets cannot be blended into, sampled and read back";
       else if (!found) c.info.reason = surface ? "no queue that draws and presents to the window" : "no graphics queue";
       else c.info.usable = true;
@@ -260,6 +261,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
   f13.dynamicRendering = VK_TRUE;
   f13.synchronization2 = VK_TRUE;
+  f13.shaderDemoteToHelperInvocation = VK_TRUE;  // newer glslang turns `discard` into it
   const char * swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
   VkDeviceCreateInfo device_info{};
   device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
