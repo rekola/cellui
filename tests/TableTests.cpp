@@ -871,3 +871,78 @@ TEST(table_default_number_is_none_so_numeric_looking_text_sorts_as_text) {
   CHECK(!model.number(0, 0) && !model.number(1, 0));
   CHECK(model.compare(1, 0, 0) < 0);  // "15" before "9" as text
 }
+
+namespace {
+
+// Quotes whose rows have an identity: a row's key is its name's first letter.
+struct KeyedQuotes : Quotes {
+  std::optional<uint64_t> rowKey(int r) const override { return static_cast<uint64_t>(rows[static_cast<size_t>(r)].name[0]); }
+};
+
+struct KeyedFixture : Fixture {
+  std::shared_ptr<KeyedQuotes> keyed = std::make_shared<KeyedQuotes>();
+  std::vector<int> heard;
+  Connection c;
+  KeyedFixture() {
+    table.setModel(keyed);
+    c = table.selection_changed.connect([this](int row) { heard.push_back(row); });
+  }
+};
+
+}  // namespace
+
+TEST(table_selection_follows_its_item_when_rows_above_it_are_removed) {
+  KeyedFixture f;
+  f.table.select(2);  // Sampo
+  f.heard.clear();
+  f.keyed->rows.erase(f.keyed->rows.begin());  // Nokia goes
+  f.table.modelChanged();
+  CHECK(f.table.selectedRow() == 1);
+  CHECK(f.keyed->text(f.table.selectedRow(), 0) == "Sampo");
+  CHECK(f.heard == std::vector<int>{1});  // its row number changed, and is said
+}
+
+TEST(table_selection_is_cleared_and_said_when_its_item_is_removed) {
+  KeyedFixture f;
+  f.table.select(1);  // Fortum
+  f.heard.clear();
+  f.keyed->rows.erase(f.keyed->rows.begin() + 1);
+  f.table.modelChanged();
+  CHECK(f.table.selectedRow() == -1);
+  CHECK(f.heard == std::vector<int>{-1});
+}
+
+TEST(table_selection_follows_its_item_when_rows_are_added_above_it) {
+  KeyedFixture f;
+  f.table.select(0);  // Nokia
+  f.keyed->rows.insert(f.keyed->rows.begin(), {"Alma", "1.00", {1}});
+  f.table.modelChanged();
+  CHECK(f.keyed->text(f.table.selectedRow(), 0) == "Nokia");
+}
+
+TEST(table_without_row_keys_keeps_the_row_number_and_says_when_it_is_cleared) {
+  Fixture f;
+  std::vector<int> heard;
+  auto c = f.table.selection_changed.connect([&](int row) { heard.push_back(row); });
+  f.table.select(3);
+  heard.clear();
+  f.model->rows.erase(f.model->rows.begin());
+  f.table.modelChanged();  // row 3 no longer exists
+  CHECK(f.table.selectedRow() == -1);
+  CHECK(heard == std::vector<int>{-1});
+  f.table.select(1);
+  heard.clear();
+  f.model->rows.erase(f.model->rows.begin());
+  f.table.modelChanged();  // the row number is still there: it stays
+  CHECK(f.table.selectedRow() == 1 && heard.empty());
+}
+
+TEST(table_a_new_model_clears_the_selection_and_says_so) {
+  Fixture f;
+  std::vector<int> heard;
+  auto c = f.table.selection_changed.connect([&](int row) { heard.push_back(row); });
+  f.table.select(2);
+  heard.clear();
+  f.table.setModel(std::make_shared<Quotes>());
+  CHECK(f.table.selectedRow() == -1 && heard == std::vector<int>{-1});
+}

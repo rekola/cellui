@@ -89,6 +89,10 @@ class TableModel {
   // here, so a sort never reads them back from rounded text. Unset (the
   // default) is text, which never has a number read from it.
   virtual std::optional<double> number(int /*row*/, int /*column*/) const { return std::nullopt; }
+  // A number that names the row's item and stays the same while the item is in the model, wherever it sits: a model
+  // whose rows come and go (a live list) gives one, and the table keeps the selection on the item across modelChanged()
+  // however the rows moved. Unset (the default) is no identity: the selection is the row number, as it was.
+  virtual std::optional<uint64_t> rowKey(int /*row*/) const { return std::nullopt; }
   // Negative if row `a` sorts before row `b` by `column`, positive if after,
   // 0 if neither: by number() when both have one, else by text, letters of
   // either case alike. A trace column sorts as equal.
@@ -119,8 +123,10 @@ class Table : public Widget {
   // The rows to show. The selection, the scroll position and the sort are
   // reset, except that a sort by a column that still exists is kept.
   void setModel(std::shared_ptr<TableModel> model);
-  // The model's rows or cells changed in place (a new price): sorts again and
-  // redraws. The selected row stays selected as long as the model has it.
+  // The model's rows or cells changed (a new price, a row added or removed): sorts again and redraws. With
+  // `rowKey()` the selection follows its item to the row it now has, or is cleared if the model no longer has it;
+  // without, it stays on its row number while the model has one. `selection_changed` says any change of the
+  // selected row, a clearing included.
   void modelChanged();
   const std::shared_ptr<TableModel> & model() const { return model_; }
 
@@ -262,6 +268,10 @@ class Table : public Widget {
   int sort_column_ = -1;
   SortOrder sort_order_ = SortOrder::NONE;
   int selected_ = -1;
+  // The selected row's rowKey(), kept as it was selected, since the model has changed by the time we look.
+  std::optional<uint64_t> selected_key_;
+  // Sets selected_ (not the signal) and the key that goes with it.
+  void setSelected(int model_row);
   int cursor_column_ = 0, cursor_button_ = 0;
   int row_height_ = 1;
   TextFont font_ = TextFont::PROPORTIONAL;
