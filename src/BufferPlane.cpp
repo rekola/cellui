@@ -34,7 +34,7 @@ uint64_t nextKey() {
 BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
   frame_ = std::make_unique<FrameState>();
-  mirror_ = std::make_unique<SceneMirror>();
+  mirror_ = std::make_shared<SceneMirror>();
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
@@ -50,7 +50,9 @@ BufferPlane::BufferPlane(BufferPlane & parent)
 
 BufferPlane::~BufferPlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
-  for (SlotAttachment & slot : slots_) slot.state->close();
+  if (!slot_nodes_.empty()) {
+    if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+  }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
@@ -181,36 +183,23 @@ std::unique_ptr<Plane> BufferPlane::createChild() {
   return child;
 }
 
-bool BufferPlane::attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
-  for (SlotAttachment & existing : slots_) {
-    if (existing.state != slot) continue;
-    existing.row = row, existing.col = col, existing.rows = rows, existing.cols = cols;
-    return true;
-  }
-  slots_.push_back(SlotAttachment{ slot, row, col, rows, cols, nextKey() });
+bool BufferPlane::attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
   BufferPlane & top = root();
-  if (!top.style_snapshot_) top.style_snapshot_ = top.getStyles().snapshot();
-  top.live_slots_.push_back(slot);
-  slot->setStyle(top.style_snapshot_);
+  if (!top.mirror_) return false;
+  if (frame) top.mirror_->setFrameRequester(std::move(frame));
+  link.key = nextKey();
+  link.node = top.mirror_->attachSlot(top, *this, link.key, row, col, rows, cols);
+  if (!link.node) return false;
+  link.host = top.mirror_;
+  std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
+  slot_nodes_.push_back(link.node);
   return true;
 }
 
 void BufferPlane::restyleSlots() {
   BufferPlane & top = root();
   top.style_snapshot_ = top.getStyles().snapshot();
-  auto & live = top.live_slots_;
-  live.erase(std::remove_if(live.begin(), live.end(),
-                            [&](const std::weak_ptr<ImageSlotState> & w) {
-                              auto s = w.lock();
-                              if (!s || s->closed.load(std::memory_order_acquire)) return true;
-                              s->setStyle(top.style_snapshot_);
-                              return false;
-                            }),
-             live.end());
-}
-
-void BufferPlane::detachImageSlot(const ImageSlotState * slot) {
-  slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](const SlotAttachment & s) { return s.state.get() == slot; }), slots_.end());
+  if (top.mirror_) top.mirror_->restyle(top);
 }
 
 void BufferPlane::drawBorder() {

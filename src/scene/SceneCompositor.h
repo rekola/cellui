@@ -28,17 +28,14 @@ struct SceneFrame {
   std::vector<Hit> hits;
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
-  std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed, loaded or not
+  std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)
 };
 
 // Composes the nodes of a scene (Owner::describe()) at a display's size into a frame. It reads the nodes and writes
 // nothing to them. Planes of one height are drawn in the order of their nodes' `order`, then creation order.
 class SceneCompositor {
  public:
-  // `load` gives the latest picture of a slot by its key (null for none); it is called once for each slot on a node
-  // that is composed, before anything is drawn.
-  using Loader = std::function<std::shared_ptr<const Image>(uint64_t key)>;
-  SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display, const Loader & load = {});
+  SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display);
 
  private:
   struct View {
@@ -82,7 +79,6 @@ class SceneCompositor {
 
   Display display_;
   SceneFrame frame_;
-  std::unordered_map<uint64_t, std::shared_ptr<const Image>> loaded_;  // the slots' pictures of this frame, by key
 };
 
 }  // namespace cellui::scene

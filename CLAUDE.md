@@ -208,7 +208,7 @@ end of stdin too.
   its owner (`LineEditor::key()`, `ChoiceDialog::click()`, `Dial::press()`),
   never an `Input`. `Input` is what a display reports; only the root
   (`InputDispatcher::offer()`) and the key reader see it.
-  `Application` posts `Resize{rows, cols}` to the root (`postToRoot()`) when the
+  `Application` broadcasts `Resize{rows, cols}` when the
   screen changes size, after the root plane has and before `resized`; an open
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
@@ -247,9 +247,9 @@ end of stdin too.
   picture show, since a plane clips to itself; the pointer shows
   `MouseCursor::GRABBING` or `NOT_ALLOWED` over it); the source makes it on
   `StartDrag` and drops it on `DragEnd`.
-- Frames follow changes by themselves: a widget that draws calls `invalidate()` (`Invalidated` posted to its tree's root, which the
+- Frames follow changes by themselves: a widget that draws calls `invalidate()` (`Invalidated` broadcast to its tree, which the
   application turns into one coalesced `requestFrame()`; `Button`, `Checkbox`, `Label` and the modal dialogs do it), a theme change posts
-  `StylesChanged` (those widgets draw again; a handler answers `Handled::no`), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
+  `StylesChanged` (broadcast; those widgets draw again), and `Application::uiPoster()` (`UiPoster.h`) is how a worker
   thread changes the UI: `post(fn)` runs `fn` on the UI thread and then a frame is asked for; a poster outliving the application does
   nothing. A widget not attached to the application's `widgets()` tree reaches none of this.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
@@ -384,7 +384,7 @@ end of stdin too.
 
 A tree any thread may change and none can break, which the plane tree is moving onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
-**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and cell size) is committed as one transaction and drained (`CellBuffer::changed()` says whether a plane's cells were written since the last look, so an unchanged plane is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. A slot's node has `PicturePlacement::slot` and no content: the compositor asks for the latest picture of each slot on a node it composes (a loader, `ImageSlotState::load()`), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on and `ImageSlot` still keeps its own state: folding that onto nodes needs the scene to be the tree, not a mirror of it.
+**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and cell size) is committed as one transaction and drained (`CellBuffer::changed()` says whether a plane's cells were written since the last look, so an unchanged plane is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
 
 Check mode (`BufferPlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
 
@@ -396,9 +396,9 @@ finished picture, and ask for a frame.
 - `FrameRequester` (`FrameRequest.h`, `Application::frameRequester()`): `request()` from any thread asks for a
   frame. Requests coalesce (one wake until the UI thread has answered), the answer is `Backend::requestFrame()`
   on the UI thread, so the pacer's rate still holds. Safe after the application is gone.
-- `ImageSlot` (`ImageSlot.h`): a rectangle of a plane (in its cells) whose picture a writer thread draws. The UI
+- `ImageSlot` (`ImageSlot.h`): a rectangle of a plane (in its cells) whose picture a writer thread draws: a node of the scene under the plane's, `ImageSlotWriter` its `scene::Publisher` and `WriterSnapshot` the `NodeSnapshot`; attaching one brings the scene up to the planes and applies the node at once, so a writer may publish as soon as the slot is made. Allowed means the slot is shown and so is every plane above it (a hidden plane disallows it, as the scene says; the scene hears of a plane at the next frame), and disallowing clears it. The UI
   thread owns the handle (`setRect()`, `setAllowed()`, `clear()`, `fresh()`), hands `writer()` to one thread, and the
-  writer's `wanted()` says whether drawing is worth it (`accepting()`: open, allowed, not paused, pixels; and the last picture published has been loaded by the compositor, so a writer draws at most one picture for each frame composed, whatever the frame rate, with no rate from the UI: a check, never a wait; `accepting()` is for keeping readings current while a picture waits; disallowing or `clear()` forgets a waiting picture, a paused slot is still loaded each frame, a plane not composed (hidden, scrolled away) keeps it waiting until it is, one stale frame) and `snapshot()` is
+  writer's `wanted()` says whether drawing is worth it (`accepting()`: open, allowed, not paused, pixels; and the last picture published has been taken by a frame, so a writer draws at most one picture for each frame composed, whatever the frame rate, with no rate from the UI: a check, never a wait; `accepting()` is for keeping readings current while a picture waits; disallowing or `clear()` forgets a waiting picture, a paused slot is still loaded each frame, a plane not composed (hidden, scrolled away) keeps it waiting until it is, one stale frame) and `snapshot()` is
   everything it draws with, as one immutable `WriterSnapshot` (`generation`, the `SlotGeometry`: size, scale, cell size,
   float-or-not, and the style: a `shared_ptr<const StyleProvider>`, cast to the program's own type where its colours
   are wanted); a writer redraws when the generation differs from the one it last published, and a publish the slot
@@ -407,13 +407,13 @@ finished picture, and ask for a frame.
   until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
   holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
   the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
-  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` hands a new snapshot to every
-  live slot of the tree (the root keeps their list; a slot made later is given the current one on attach); `publish(Picture)` swaps a complete picture in (a mutex held for a
-  pointer swap), asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
-  picture, so allowing again shows nothing until the next publish. The compositor loads the latest picture once a
-  frame and places it as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so
+  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
+  node of the scene a new generation (a slot made later has the current one from the start); `publish(Picture)` swaps a complete picture in (a commit to the scene's queue, coalesced),
+  asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
+  picture, so allowing again shows nothing until the next publish. The compositor places the latest picture once a
+  frame as an ordinary image (own pixel size from the rectangle's top-left, cut at its edges), so
   a slot works under backdrops, in scrolled planes and under bands as `drawImageAt()` does. `fresh()` is true from a
-  publish (or a clear) until the compositor has loaded it: a program that shows a frame only when something
+  publish (or a clear) until a frame has taken it: a program that shows a frame only when something
   changed adds it to its own test. `setPaused()` keeps the last picture on screen while `wanted()` is false and a late
   publish is refused (not allowed, by contrast, clears); `setPauseUnderBackdrop(true)` has `refresh()` pause the slot
   for as long as an active backdrop lies over its picture (a dialog's blur: the GTK window remakes its kept stack for
@@ -542,7 +542,7 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 
 A backend that can fail while it runs (the Vulkan window whose frames stop reaching the screen) says so through `Backend::setFailureHandler()`: each distinct message once, `fatal` when it cannot go on; `Application` prints it on stderr and ends with status 1 when fatal (a failure of a named `--ui vulkan` start is `Application::open()`'s error).
 
-`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL`) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
+`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
 GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
 platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).
@@ -696,6 +696,13 @@ brightest: what is near a bright line reaches full strength, so the line looks w
 carries, as an overexposed filament does. The glow has a clip of its own, wider than the picture's cells: a
 lamp at the picture's edge glows past it. A frame without light past white costs only the first texture.
 **The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with its own constants (`kPictureCore*`/`kPictureHalo*`, read only by `Window.cpp`; the CPU path's are `kCpuBloom`, so changing one leaves the other alone), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
+Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
+is reported as `Key::CapsLock` whatever the widget says; after a press `Application` has the backend turn the lock off
+(`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key. The GTK window does that on X11 (with
+Xlib found at configure time, `CELLUI_HAS_X11`) through XKB (`src/gtk/X11CapsLock.cpp`, its own file because Xlib's macros
+collide with the key names), so the lock never stays on. The server toggles the lock before the key reaches the window, so the
+LED may flicker; Wayland lets a client do nothing about the lock, and a terminal gets no key for it, so there the lock toggles
+as usual (a no-op).
 Native selection (`setNativeSelection(true)`, which an application sets while a
 dialog that `wantsNativeSelection()` is up, as a terminal's mouse reporting is
 off then): the window takes the left button itself, so the application hears no

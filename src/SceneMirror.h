@@ -3,6 +3,7 @@
 #include "scene/SceneCompositor.h"
 
 #include <cellui/BufferPlane.h>
+#include <cellui/ImageSlot.h>
 #include <cellui/scene/Scene.h>
 
 #include <functional>
@@ -18,20 +19,29 @@ namespace cellui {
 // A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
 // as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
 // draws on; the scene is what is composed.
-class SceneMirror {
+class SceneMirror : public SlotHost {
  public:
   SceneMirror();
   // Brings the scene up to the tree under `root`.
   void update(BufferPlane & root);
   // The scene against the planes it was just brought up to: what differs, empty when nothing does.
   std::vector<std::string> verify();
-  // Composes a frame from the scene; `load` gives a slot's latest picture.
-  scene::SceneFrame compose(const std::function<std::shared_ptr<const Image>(uint64_t)> & load);
-  // The slot of a picture key, as the planes have it (valid until the next update()).
-  const BufferPlane::SlotAttachment * slot(uint64_t key) const {
-    auto found = slots_.find(key);
-    return found == slots_.end() ? nullptr : found->second;
-  }
+  // Composes a frame from the scene.
+  scene::SceneFrame compose();
+  // The frame took what the slots under these keys hold; those whose picture lies under an active backdrop (`covered`,
+  // sorted) and that ask for it are paused, the others resumed.
+  void tookSlots(const std::vector<uint64_t> & keys, const std::vector<uint64_t> & covered);
+
+  // A slot: a node under the plane's, for ImageSlot. Brings the scene up to the planes first, so the node is applied
+  // (a writer may publish to it) when this returns. Not allowed until the slot says so.
+  scene::Node attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols);
+  void destroy(const std::vector<scene::Node> & nodes);
+  void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
+  // The style the writers draw with has changed (BufferPlane::restyleSlots()).
+  void restyle(BufferPlane & root);
+  void drain() override { owner_.drain(); }
+  void setPaused(const scene::Node & node, bool paused) override { owner_.setPaused(node, paused); }
+  void setPauseUnderBackdrop(const scene::Node & node, bool on) override { owner_.setPauseUnderBackdrop(node, on); }
   size_t checks() const { return checks_; }
   size_t mismatches() const { return mismatches_; }
   const scene::Owner & owner() const { return owner_; }
@@ -49,14 +59,13 @@ class SceneMirror {
     std::shared_ptr<const scene::CellGrid> grid;
     bool seen = false;
   };
-  // A picture on a plane (one of its own, or an image slot's): a node of its own under the plane's.
+  // A picture on a plane: a node of its own under the plane's.
   struct PictureMirror {
     scene::Node node;
     const BufferPlane * parent = nullptr;
     scene::Position position;
     scene::Size size;
     int order = 0;
-    bool is_slot = false;
     scene::PicturePlacement placement;
     std::shared_ptr<const Image> image;
     bool created = false;
@@ -69,7 +78,7 @@ class SceneMirror {
     int order;
   };
   std::vector<Item> items_;
-  std::unordered_map<uint64_t, const BufferPlane::SlotAttachment *> slots_;
+  std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
   std::unordered_map<const BufferPlane *, Mirror> mirrors_;
   std::unordered_map<uint64_t, PictureMirror> pictures_;  // by the picture's key
@@ -77,6 +86,8 @@ class SceneMirror {
   scene::SceneCompositor compositor_;
   scene::Display display_;
   bool display_sent_ = false;
+  scene::Display displayFor(BufferPlane & root) const;
+  void sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx);
   size_t checks_ = 0, mismatches_ = 0;
 };
 

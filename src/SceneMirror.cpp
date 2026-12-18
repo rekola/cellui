@@ -47,7 +47,6 @@ void SceneMirror::update(BufferPlane & root) {
   // The planes reachable from the root, parents before children, siblings bottom to top.
   std::vector<Item> & items = items_;
   items.clear();
-  slots_.clear();
   items.push_back({&root, nullptr, 0});
   for (size_t i = 0; i < items.size(); i++) {
     BufferPlane * plane = items[i].plane;
@@ -58,26 +57,9 @@ void SceneMirror::update(BufferPlane & root) {
   for (auto & entry : mirrors_) entry.second.seen = false;
   for (auto & entry : pictures_) entry.second.seen = false;
 
+  for (auto it = slot_nodes_.begin(); it != slot_nodes_.end();) it = it->second.alive() ? std::next(it) : slot_nodes_.erase(it);
   auto tx = owner_.begin();
-  {
-    scene::Display display;
-    display.size = root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
-    display.cell_width = root.cell_px_w_;
-    display.cell_height = root.cell_px_h_;
-    display.scale = root.display_scale_;
-    display.hdr = root.hdr_pictures_;
-    display.default_fg = root.default_fg_;
-    display.default_bg = root.default_bg_;
-    display.smooth_scroll = root.smooth_scroll_;
-    const bool same = display_sent_ && display.size == display_.size && display.cell_width == display_.cell_width && display.cell_height == display_.cell_height &&
-                      display.scale == display_.scale && display.hdr == display_.hdr && display.default_fg == display_.default_fg &&
-                      display.default_bg == display_.default_bg && display.smooth_scroll == display_.smooth_scroll;
-    if (!same) {
-      display_ = display;
-      display_sent_ = true;
-      tx.display(display);
-    }
-  }
+  sendDisplay(root, tx);
 
   for (const Item & item : items) {
     BufferPlane & plane = *item.plane;
@@ -155,9 +137,9 @@ void SceneMirror::update(BufferPlane & root) {
       }
     }
 
-    // Its pictures: its own, then its slots' (whose pictures arrive when the frame has loaded them).
+    // Its pictures.
     int picture_order = 0;
-    auto mirrorPicture = [&](uint64_t key, int row, int col, const scene::PicturePlacement & placement, std::shared_ptr<const Image> image, bool is_slot, int rect_rows, int rect_cols) {
+    auto mirrorPicture = [&](uint64_t key, int row, int col, const scene::PicturePlacement & placement, std::shared_ptr<const Image> image) {
       PictureMirror & pic = pictures_[key];
       pic.seen = true;
       if (!pic.created) {
@@ -166,13 +148,12 @@ void SceneMirror::update(BufferPlane & root) {
         pic.parent = &plane;
         tx.tag(pic.node, key);
       }
-      pic.is_slot = is_slot;
       const scene::Position at{row, col};
       if (!(at == pic.position)) {
         tx.place(pic.node, at);
         pic.position = at;
       }
-      scene::Size box{rect_rows, rect_cols};
+      scene::Size box{0, 0};
       if (image && root.cell_px_h_ > 0 && root.cell_px_w_ > 0)
         box = {std::min(image->coveredRows(root.cell_px_h_), placement.max_rows), std::min(image->coveredCols(root.cell_px_w_), placement.max_cols)};
       if (!(box == pic.size)) {
@@ -190,18 +171,14 @@ void SceneMirror::update(BufferPlane & root) {
         pic.placement = placement;
         pic.effects_sent = true;
       }
-      if (!is_slot && image != pic.image) {
+      if (image != pic.image) {
         tx.content(pic.node, scene::Content(image));
         pic.image = image;
       }
     };
     for (const BufferPlane::PlacedImage & placed : plane.images_) {
       mirrorPicture(placed.key, placed.row, placed.col, scene::PicturePlacement{placed.key, placed.shared, placed.clip_top, placed.clip_bottom, placed.max_rows, placed.max_cols},
-                    placed.image, false, 0, 0);
-    }
-    for (const BufferPlane::SlotAttachment & slot : plane.slots_) {
-      mirrorPicture(slot.key, slot.row, slot.col, scene::PicturePlacement{slot.key, {}, INT_MIN, INT_MAX, slot.rows, slot.cols, true}, nullptr, true, slot.rows, slot.cols);
-      slots_[slot.key] = &slot;
+                    placed.image);
     }
   }
 
@@ -221,7 +198,7 @@ void SceneMirror::update(BufferPlane & root) {
     tx.destroy(it->second.node);
     it = pictures_.erase(it);
   }
-  tx.commit();
+  tx.commit(false);
   owner_.drain();
 }
 
@@ -234,7 +211,7 @@ std::vector<std::string> SceneMirror::verify() {
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
-  if (infos.size() != items.size() + pictures_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes and pictures " + std::to_string(items.size() + pictures_.size()));
+  if (infos.size() != items.size() + pictures_.size() + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + pictures_.size() + slot_nodes_.size()));
   for (const Item & item : items) {
     const BufferPlane & plane = *item.plane;
     const Mirror & mirror = mirrors_.at(&plane);
@@ -277,45 +254,85 @@ std::vector<std::string> SceneMirror::verify() {
     const auto parent = mirrors_.find(pic.parent);
     if (parent == mirrors_.end() || info.parent != parent->second.node.id()) found_differences.push_back("picture " + std::to_string(key) + ": parent");
     if (!(info.position == pic.position) || !info.effects.picture || !(*info.effects.picture == pic.placement)) found_differences.push_back("picture " + std::to_string(key) + ": place");
-    if (!pic.is_slot) {
-      const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
-      if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
-    }
+    const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
+    if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
   }
   checks_++;
   if (!found_differences.empty()) mismatches_++;
   return found_differences;
 }
 
-namespace {
+scene::SceneFrame SceneMirror::compose() { return compositor_.compose(owner_.describe(), owner_.display()); }
 
-bool sameBuffer(const CellBuffer & a, const CellBuffer & b) {
-  if (a.rows() != b.rows() || a.cols() != b.cols()) return false;
-  for (int r = 0; r < a.rows(); r++) {
-    for (int c = 0; c < a.cols(); c++) {
-      if (!(a.at(r, c) == b.at(r, c))) return false;
-    }
+void SceneMirror::tookSlots(const std::vector<uint64_t> & keys, const std::vector<uint64_t> & covered) {
+  for (uint64_t key : keys) {
+    auto found = slot_nodes_.find(key);
+    if (found == slot_nodes_.end()) continue;
+    const scene::Node & node = found->second;
+    owner_.consume(node);
+    if (owner_.pausesUnderBackdrop(node)) owner_.setPaused(node, std::binary_search(covered.begin(), covered.end(), key));
   }
-  return true;
 }
 
-bool sameScroll(const std::optional<ScrollContent> & a, const std::optional<ScrollContent> & b) {
-  if (a.has_value() != b.has_value()) return false;
-  if (!a) return true;
-  return sameBuffer(a->cells, b->cells) && a->row == b->row && a->col == b->col && a->rows == b->rows && a->cols == b->cols && a->shift_rows == b->shift_rows &&
-         a->shift_cols == b->shift_cols && a->band == b->band && a->elevation == b->elevation && a->blend == b->blend && a->blend_alpha == b->blend_alpha;
+scene::Display SceneMirror::displayFor(BufferPlane & root) const {
+  scene::Display display;
+  display.size = root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
+  display.cell_width = root.cell_px_w_;
+  display.cell_height = root.cell_px_h_;
+  display.scale = root.display_scale_;
+  display.hdr = root.hdr_pictures_;
+  display.default_fg = root.default_fg_;
+  display.default_bg = root.default_bg_;
+  display.smooth_scroll = root.smooth_scroll_;
+  if (!root.style_snapshot_) root.style_snapshot_ = root.getStyles().snapshot();
+  display.style = root.style_snapshot_;
+  return display;
 }
 
-bool sameArea(const ElevatedArea & a, const ElevatedArea & b) {
-  return a.row == b.row && a.col == b.col && a.rows == b.rows && a.cols == b.cols && a.elevation == b.elevation && a.name == b.name && a.layer == b.layer &&
-         a.shadow == b.shadow && a.shift_row == b.shift_row && a.shift_col == b.shift_col && a.radius == b.radius && a.corner_bg == b.corner_bg && a.scrim == b.scrim &&
-         a.see_through == b.see_through && a.border_px == b.border_px && a.border_color == b.border_color && a.border_alpha == b.border_alpha && a.covers == b.covers;
+void SceneMirror::sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx) {
+  const scene::Display display = displayFor(root);
+  const bool same = display_sent_ && display.size == display_.size && display.cell_width == display_.cell_width && display.cell_height == display_.cell_height &&
+                    display.scale == display_.scale && display.hdr == display_.hdr && display.default_fg == display_.default_fg &&
+                    display.default_bg == display_.default_bg && display.smooth_scroll == display_.smooth_scroll && display.style == display_.style;
+  if (same) return;
+  display_ = display;
+  display_sent_ = true;
+  tx.display(display);
 }
 
-}  // namespace
+void SceneMirror::restyle(BufferPlane & root) {
+  auto tx = owner_.begin();
+  sendDisplay(root, tx);
+  tx.commit(false);
+  owner_.drain();
+}
 
-scene::SceneFrame SceneMirror::compose(const std::function<std::shared_ptr<const Image>(uint64_t)> & load) {
-  return compositor_.compose(owner_.describe(), owner_.display(), load);
+scene::Node SceneMirror::attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols) {
+  update(root);
+  auto found = mirrors_.find(&plane);
+  if (found == mirrors_.end()) return {};
+  auto tx = owner_.begin();
+  scene::Node node = tx.create(found->second.node);
+  tx.tag(node, key);
+  tx.place(node, scene::Position{row, col});
+  tx.resize(node, scene::Size{rows, cols});
+  // Pictures are drawn in their order, a slot's after the plane's own.
+  tx.order(node, 1 << 20);
+  scene::Effects effects;
+  effects.picture = scene::PicturePlacement{key, {}, INT_MIN, INT_MAX, rows, cols, true};
+  tx.effects(node, effects);
+  tx.show(node, false);
+  tx.commit(false);
+  owner_.drain();
+  slot_nodes_[key] = node;
+  return node;
+}
+
+void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {
+  auto tx = owner_.begin();
+  for (const scene::Node & node : nodes) tx.destroy(node);
+  tx.commit(false);
+  owner_.drain();
 }
 
 namespace {
@@ -353,18 +370,8 @@ void BufferPlane::composeFromScene() {
       }
     }
   }
-  const auto load = [&](uint64_t key) -> std::shared_ptr<const Image> {
-    const SlotAttachment * attachment = scene.slot(key);
-    if (!attachment || attachment->rows <= 0 || attachment->cols <= 0) return nullptr;
-    return attachment->state->load();
-  };
-  scene::SceneFrame frame = scene.compose(load);
-  // A slot whose picture lies under an active backdrop is paused for as long as it does (ImageSlot::setPauseUnderBackdrop()).
-  for (uint64_t key : frame.slots) {
-    const SlotAttachment * attachment = scene.slot(key);
-    if (attachment && attachment->state->pause_under_backdrop.load(std::memory_order_acquire))
-      attachment->state->setPaused(std::binary_search(frame.covered.begin(), frame.covered.end(), key));
-  }
+  scene::SceneFrame frame = scene.compose();
+  scene.tookSlots(frame.slots, frame.covered);
   *target_ = std::move(frame.cells);
   FrameState & out = *frame_;
   out.placements_ = std::move(frame.placements);

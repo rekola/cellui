@@ -86,6 +86,17 @@ bool Publisher::wanted() const {
   return s.ready.load(std::memory_order_acquire) && !s.closed.load() && s.allowed.load() && !s.paused.load() && s.has_area.load() && !s.unconsumed.load();
 }
 
+bool Publisher::allowed() const { return state_ && state_->allowed.load(std::memory_order_acquire); }
+bool Publisher::paused() const { return state_ && state_->paused.load(std::memory_order_acquire); }
+bool Publisher::accepting() const {
+  if (!state_) return false;
+  const NodeState & s = *state_;
+  return s.ready.load(std::memory_order_acquire) && !s.closed.load() && s.allowed.load() && !s.paused.load() && s.has_area.load();
+}
+bool Publisher::fresh() const { return state_ && state_->fresh.load(std::memory_order_acquire); }
+uint64_t Publisher::published() const { return state_ ? state_->published.load() : 0; }
+uint64_t Publisher::taken() const { return state_ ? state_->taken.load() : 0; }
+
 bool Publisher::publish(Content content) {
   if (!state_) return false;
   NodeState & s = *state_;
@@ -95,6 +106,7 @@ bool Publisher::publish(Content content) {
   // The flag goes up before the commit is queued, so the writer's next wanted() is already false.
   const uint64_t count = s.published.fetch_add(1) + 1;
   s.unconsumed.store(true);
+  s.fresh.store(true);
   Commit commit;
   Op op;
   op.kind = Op::Kind::CONTENT;
@@ -104,7 +116,7 @@ bool Publisher::publish(Content content) {
   op.publish = count;
   commit.ops.push_back(std::move(op));
   if (core->append(std::move(commit)) == 0) return false;
-  core->frames.request();
+  core->requestFrame();
   return true;
 }
 
@@ -235,6 +247,7 @@ void Transaction::tag(const Node & node, uint64_t tag) {
 void Transaction::content(const Node & node, Content content) {
   SCENE_ON(CONTENT)
   op.content = std::move(content);
+  op.by_application = true;
   add(std::move(op));
 }
 #undef SCENE_ON
@@ -247,7 +260,7 @@ void OwnerTransaction::display(const Display & display) {
   add(std::move(op));
 }
 
-uint64_t Transaction::commit() {
+uint64_t Transaction::commit(bool ask_frame) {
   if (!core_ || commit_.ops.empty()) return 0;
   Commit commit = std::move(commit_);
   commit_ = Commit{};
@@ -260,7 +273,7 @@ uint64_t Transaction::commit() {
     for (auto & state : created) state->closed.store(true);
     return 0;
   }
-  core_->frames.request();
+  if (ask_frame) core_->requestFrame();
   return sequence;
 }
 
@@ -271,6 +284,15 @@ StrictScope::~StrictScope() { g_strict = previous_; }
 bool StrictScope::active() { return g_strict; }
 
 // Core: the queue.
+
+void Core::requestFrame() {
+  FrameRequester frame;
+  {
+    std::lock_guard<std::mutex> lock(frames_mutex);
+    frame = frames;
+  }
+  frame.request();
+}
 
 Core::Core(SceneOptions options) : frames(std::move(options.frames)), max_nodes(std::max<uint64_t>(options.max_nodes, 1)) { }
 
@@ -288,6 +310,8 @@ uint64_t Core::append(Commit commit) {
           old->ops[0].node == commit.ops[0].node) {
         // Superseded before it was applied: its content goes, and its place in the queue stays as an empty commit
         // until the queue is next compacted.
+        // What it published still counts as applied, for what the writer is waiting on.
+        commit.ops[0].publish = std::max(commit.ops[0].publish, old->ops[0].publish);
         old->ops.clear();
         tombstones++;
         coalesced.fetch_add(1);
@@ -557,6 +581,11 @@ void Core::apply(Commit & commit) {
           default:
             node->content = std::move(op.content);
             if (op.publish > node->state->applied_published) node->state->applied_published = op.publish;
+            if (op.by_application) {
+              // Set by the application: what was published is gone, so there is nothing waiting for a frame.
+              node->state->fresh.store(true);
+              if (node->state->published.load() == node->state->applied_published) node->state->unconsumed.store(false);
+            }
             break;
         }
         break;
@@ -636,7 +665,19 @@ void Owner::consume(const Node & node) {
   NodeState & s = *node.state_;
   // Cleared only when everything published has been applied: more may be on its way in the queue.
   s.unconsumed.store(false);
-  if (s.published.load() != s.applied_published) s.unconsumed.store(true);
+  s.fresh.store(false);
+  if (s.published.load() != s.applied_published) {
+    s.unconsumed.store(true);
+    s.fresh.store(true);
+  }
+  auto it = core_->table.find(node.id());
+  if (it != core_->table.end() && std::holds_alternative<std::shared_ptr<const Image>>(it->second.content) && std::get<std::shared_ptr<const Image>>(it->second.content))
+    s.taken.fetch_add(1);
+}
+
+void Owner::setFrameRequester(FrameRequester frames) {
+  std::lock_guard<std::mutex> lock(core_->frames_mutex);
+  core_->frames = std::move(frames);
 }
 
 void Owner::setPaused(const Node & node, bool paused) {

@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
 
@@ -17,10 +17,11 @@ jobs:
           sudo apt-get install -y cmake pkg-config libunistring-dev \
             libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool \
             libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev
+            libsdl3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev
 
       - name: Configure
-        run: cmake -B build
+        # ON: the Vulkan window host is tested here, so a missing libsdl3-dev fails the configure.
+        run: cmake -B build -DCELLUI_ENABLE_SDL=ON
 
       - name: Build
         run: cmake --build build -j"$(nproc)"

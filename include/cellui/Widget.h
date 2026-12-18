@@ -235,6 +235,13 @@ class Widget {
     static const std::string none;
     return plane_ ? plane_->tooltip() : none;
   }
+  // Caps Lock is a key of this widget's (Plane::setCapsLockKey()): while it, or a widget inside it, has the focus, a press of
+  // Caps Lock does not leave the lock on where the display can prevent that.
+  Widget & setCapsLockKey(bool key) {
+    if (plane_) plane_->setCapsLockKey(key);
+    return *this;
+  }
+  bool capsLockKey() const { return plane_ && plane_->capsLockKey(); }
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
     return *this;

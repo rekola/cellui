@@ -1275,3 +1275,59 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
   run(3, 60);
   CHECK(slot.paused());
 }
+
+#ifdef CELLUI_HAS_X11
+// The server's own Caps Lock, as xset reports it.
+static bool capsLockOn() {
+  FILE * p = popen("xset q 2>/dev/null | grep -o 'Caps Lock: *o[nf]*'", "r");
+  if (!p) return false;
+  char line[64] = {};
+  const char * got = std::fgets(line, sizeof line, p);
+  pclose(p);
+  return got && std::string(line).find("on") != std::string::npos;
+}
+
+TEST(gtk_window_release_caps_lock_turns_the_lock_off_on_x11) {
+  gtk::Window * w = theWindow();
+  if (!w || !haveXdotool() || std::system("command -v xset > /dev/null 2>&1") != 0) return;
+  pumpUntil(*w, [] { return false; }, 500);
+  w->poll();
+  xdotool("search --name cellui-test windowfocus");
+  pumpUntil(*w, [] { return false; }, 200);
+
+  // The key as the application sees it: reported (press and release), the lock as the server left it.
+  auto pressCapsLock = [&] {
+    std::vector<BackendEvent> got;
+    xdotool("key Caps_Lock");
+    pumpUntil(*w, [&] {
+      for (auto & e : w->poll())
+        if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::CapsLock) got.push_back(e);
+      return got.size() >= 2;
+    });
+    return got;
+  };
+  auto settle = [&] { pumpUntil(*w, [] { return false; }, 200); };
+
+  CHECK(!capsLockOn());
+  auto got = pressCapsLock();
+  CHECK(got.size() == 2 && got[0].input.getKind() == Input::Kind::PRESS && got[1].input.getKind() == Input::Kind::RELEASE);
+  CHECK(capsLockOn());  // nothing asked for it off: the key is a lock
+  w->releaseCapsLock();
+  settle();
+  CHECK(!capsLockOn());
+
+  // Asked after each press, the lock never stays on, and the letters typed are not capitals.
+  pressCapsLock();
+  w->releaseCapsLock();
+  settle();
+  CHECK(!capsLockOn());
+  got.clear();
+  xdotool("key a");
+  pumpUntil(*w, [&] {
+    for (auto & e : w->poll())
+      if (e.type == BackendEvent::Type::INPUT && e.input.getId() == 'a' && e.input.getKind() == Input::Kind::PRESS) got.push_back(e);
+    return !got.empty();
+  });
+  CHECK(!got.empty() && got[0].input.getTrueCaseId() == 'a');
+}
+#endif

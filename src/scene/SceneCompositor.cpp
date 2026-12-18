@@ -35,9 +35,8 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
   return mapped;
 }
 
-SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display, const Loader & load) {
+SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
   display_ = display;
-  loaded_.clear();
   frame_ = SceneFrame{};
   frame_.cells = CellBuffer(display.size.rows, display.size.cols);
   CellBuffer & target = frame_.cells;
@@ -65,13 +64,12 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   // The areas made so far that have a border, which a view painted after them may cover.
   std::vector<size_t> bordered_areas;
   collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
-  // The latest picture of each slot on a view that is composed, loaded once for the frame.
+  // The slots on a view that is composed: the frame takes what they hold.
   for (const Paint & p : paints) {
     for (const View * pic : p.view->pictures) {
       if (!pic->info->effects.picture || !pic->info->effects.picture->slot) continue;
       const uint64_t key = pic->info->effects.picture->key;
       frame_.slots.push_back(key);
-      loaded_[key] = load ? load(key) : nullptr;
     }
   }
   std::stable_sort(paints.begin(), paints.end(), [](const Paint & a, const Paint & b) { return a.elevation < b.elevation; });
@@ -218,13 +216,10 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   if (!view.info->shown) return;
   std::vector<Shown> shown_images;
   for (const View * pic : view.pictures) {
-    if (!pic->info->effects.picture) continue;
+    if (!pic->info->effects.picture || !pic->info->shown) continue;
     const PicturePlacement & place = *pic->info->effects.picture;
     std::shared_ptr<const Image> image;
-    if (place.slot) {
-      auto found = loaded_.find(place.key);
-      if (found != loaded_.end()) image = found->second;
-    } else if (const auto * own = std::get_if<std::shared_ptr<const Image>>(&pic->info->content)) {
+    if (const auto * own = std::get_if<std::shared_ptr<const Image>>(&pic->info->content)) {
       image = *own;
     }
     if (!image) continue;
