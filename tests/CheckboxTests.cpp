@@ -44,8 +44,7 @@ TEST(checkbox_shows_its_state_and_label) {
 TEST(checkbox_render_only_redraws_when_something_changed) {
   Fixture f;
   CHECK(!f.box.render(f.styles));
-  f.box.setFocused(true);
-  CHECK(f.box.render(f.styles));
+  f.box.setFocused(true);  // draws itself
   CHECK(!f.box.render(f.styles));
   f.value = true;
   CHECK(f.box.render(f.styles));
@@ -78,4 +77,19 @@ TEST(checkbox_takes_the_focus_and_is_toggled_through_the_dispatcher) {
   CHECK(f.value);
   dispatcher.setFocus(nullptr);
   CHECK(!f.box.focused());
+}
+
+TEST(checkbox_repaints_itself_on_a_toggle_and_on_the_focus) {
+  Fixture f;
+  f.box.toggle();
+  f.root.refresh();
+  CHECK(f.value && f.buffer.toPlainText() == "\n  ☑ Borrowed chords\n");
+  // The owner changed the flag it backs: one call, in the plane's own styles.
+  f.value = false;
+  CHECK(f.box.render());
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText() == "\n  ☐ Borrowed chords\n");
+  CHECK(!f.box.render());
+  f.box.setFocused(true);
+  CHECK(!f.box.render());  // drawn by setFocused()
 }

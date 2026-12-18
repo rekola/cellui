@@ -34,11 +34,15 @@ class Checkbox : public Widget {
 
   bool checked() const { return get_value_(); }
   bool focused() const { return focused_; }
-  void setFocused(bool focused) { focused_ = focused; }
+  void setFocused(bool focused) {
+    focused_ = focused;
+    render();
+  }
 
   // Flips the flag; always true (the event was used).
   bool toggle() {
     set_value_(!get_value_());
+    render();
     return true;
   }
 
@@ -48,6 +52,13 @@ class Checkbox : public Widget {
     if (e.key != Key::Space && e.key != Key::Enter) return false;
     if (!e.repeat) toggle();
     return true;
+  }
+
+  // Draws it again if the flag or the focus changed, in the styles of the plane it is on: what a toggle, a key or the
+  // focus does by itself, and what the owner calls after it changed the flag it backs.
+  bool render() {
+    if (!hasPlane() || getDim().first <= 0 || getDim().second <= 0) return false;
+    return render(getPlane().getStyles());
   }
 
   // Draws the box and the label on the widget's row. Returns false when nothing changed since the last call

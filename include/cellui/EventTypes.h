@@ -81,6 +81,10 @@ class HandlerTable : public SignalCore {
     }
   }
 
+  bool isConnected(uint64_t id) const override {
+    return std::any_of(slots_.begin(), slots_.end(), [&](const std::shared_ptr<HandlerSlot> & s) { return s->id == id && s->alive; });
+  }
+
   // The widget is gone: no handler runs again.
   void kill() {
     widget = nullptr;
