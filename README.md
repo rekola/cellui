@@ -13,6 +13,9 @@ GTK window and (first slice, compiled but not yet run) in a Win32 window; a
 It was written for [synth](https://github.com/rekola/synth), which fetches it
 at a pinned commit, but it builds on its own and knows nothing of the application.
 
+Example song made with synth, whose interface is built on cellui:
+[watch on YouTube](https://www.youtube.com/watch?v=DFJpgMArbnA).
+
     cmake -B build
     cmake --build build -j
     ctest --test-dir build --output-on-failure
