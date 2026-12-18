@@ -37,6 +37,7 @@ CellBuffer::CellBuffer(int rows, int cols)
 
 void CellBuffer::write(int row, int col, const std::string & text, const Style & style,
                        int clip_row, int clip_col, int clip_rows, int clip_cols) {
+  changed_.on = true;
   int row_lo = std::max(clip_row, 0), row_hi = std::min(clip_row + clip_rows, rows_);
   int col_lo = std::max(clip_col, 0), col_hi = std::min(clip_col + clip_cols, cols_);
   if (row < row_lo || row >= row_hi) return;
@@ -68,6 +69,7 @@ void CellBuffer::write(int row, int col, const std::string & text, const Style &
 }
 
 void CellBuffer::clear(int row, int col, int rows, int cols) {
+  changed_.on = true;
   for (int r = std::max(row, 0); r < std::min(row + rows, rows_); r++) {
     for (int c = std::max(col, 0); c < std::min(col + cols, cols_); c++) cells_[index(r, c)] = Cell{};
   }

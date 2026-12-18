@@ -57,6 +57,9 @@ struct PicturePlacement {
   ImageKey shared;   // set for a picture of Plane::drawSharedImageAt()
   int clip_top = INT_MIN, clip_bottom = INT_MAX;  // the parent's rows it shows in
   int max_rows = INT_MAX, max_cols = INT_MAX;     // the cells it may cover
+  // The picture is the latest of a slot, which the compositor asks for when it composes the parent (a writer thread
+  // publishes it) and not the node's own content.
+  bool slot = false;
   bool operator==(const PicturePlacement &) const = default;
 };
 

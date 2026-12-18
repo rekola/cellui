@@ -17,6 +17,7 @@ TEST(sceneshadow_mirrors_a_changing_plane_tree) {
   StyleProvider styles;
   CellBuffer b(10, 30);
   BufferPlane root(b, styles);
+  root.enableSceneShadow(true);
   CHECK(root.sceneShadowEnabled());
   root.refresh();
   auto first = root.createChild();
@@ -68,6 +69,7 @@ TEST(sceneshadow_composes_the_same_frame_as_the_planes) {
   StyleProvider styles;
   CellBuffer b(12, 40);
   BufferPlane root(b, styles);
+  root.enableSceneShadow(true);
   root.setSmoothScroll(false);
   root.putstr(0, 0, "background");
   // A raised, bordered plane with rounded corners and a backdrop over it.
@@ -141,6 +143,7 @@ TEST(sceneshadow_composes_pictures_and_slots_like_the_planes) {
   StyleProvider styles;
   CellBuffer b(14, 40);
   BufferPlane root(b, styles);
+  root.enableSceneShadow(true);
   root.setCellPixelSize(16, 8);
   // A plane's own picture, and a shared one fitted into a box.
   auto own = root.createChild();

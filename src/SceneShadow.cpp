@@ -3,6 +3,7 @@
 #include "Compositor.h"
 
 #include <cellui/BufferPlane.h>
+#include <cellui/Widget.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -44,9 +45,11 @@ uint64_t tagOf(const BufferPlane * plane) { return static_cast<uint64_t>(reinter
 
 SceneShadow::SceneShadow() : owner_(scene::makeScene()) { }
 
-std::vector<std::string> SceneShadow::sync(BufferPlane & root) {
+void SceneShadow::update(BufferPlane & root) {
   // The planes reachable from the root, parents before children, siblings bottom to top.
-  std::vector<Item> items;
+  std::vector<Item> & items = items_;
+  items.clear();
+  slots_.clear();
   items.push_back({&root, nullptr, 0});
   for (size_t i = 0; i < items.size(); i++) {
     BufferPlane * plane = items[i].plane;
@@ -60,7 +63,7 @@ std::vector<std::string> SceneShadow::sync(BufferPlane & root) {
   auto tx = owner_.begin();
   {
     scene::Display display;
-    display.size = {root.getDim().first, root.getDim().second};
+    display.size = root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
     display.cell_width = root.cell_px_w_;
     display.cell_height = root.cell_px_h_;
     display.scale = root.display_scale_;
@@ -145,9 +148,13 @@ std::vector<std::string> SceneShadow::sync(BufferPlane & root) {
       mirror.scroll = scroll;
     }
 
-    if (!mirror.grid || !sameGrid(*mirror.grid, plane.local_, plane.texts_)) {
-      mirror.grid = scene::CellGrid::make(plane.local_, plane.texts_);
-      tx.content(mirror.node, mirror.grid);
+    // Compared only when something was written since the last look (or the runs changed).
+    if (!mirror.grid || plane.local_.changed() || mirror.grid->runs().size() != plane.texts_.size()) {
+      plane.local_.markUnchanged();
+      if (!mirror.grid || !sameGrid(*mirror.grid, plane.local_, plane.texts_)) {
+        mirror.grid = scene::CellGrid::make(plane.local_, plane.texts_);
+        tx.content(mirror.node, mirror.grid);
+      }
     }
 
     // Its pictures: its own, then its slots' (whose pictures arrive when the frame has loaded them).
@@ -195,7 +202,8 @@ std::vector<std::string> SceneShadow::sync(BufferPlane & root) {
                     placed.image, false, 0, 0);
     }
     for (const BufferPlane::SlotAttachment & slot : plane.slots_) {
-      mirrorPicture(slot.key, slot.row, slot.col, scene::PicturePlacement{slot.key, {}, INT_MIN, INT_MAX, slot.rows, slot.cols}, nullptr, true, slot.rows, slot.cols);
+      mirrorPicture(slot.key, slot.row, slot.col, scene::PicturePlacement{slot.key, {}, INT_MIN, INT_MAX, slot.rows, slot.cols, true}, nullptr, true, slot.rows, slot.cols);
+      slots_[slot.key] = &slot;
     }
   }
 
@@ -217,7 +225,10 @@ std::vector<std::string> SceneShadow::sync(BufferPlane & root) {
   }
   tx.commit();
   owner_.drain();
+}
 
+std::vector<std::string> SceneShadow::verify() {
+  const std::vector<Item> & items = items_;
   // The scene against the planes.
   std::vector<std::string> found_differences;
   auto differ = [&](const BufferPlane & plane, const std::string & what) {
@@ -305,25 +316,12 @@ bool sameArea(const ElevatedArea & a, const ElevatedArea & b) {
 
 }  // namespace
 
-std::vector<std::string> SceneShadow::compareFrame(BufferPlane & root, const Compositor & compositor) {
+scene::SceneFrame SceneShadow::compose(const std::function<std::shared_ptr<const Image>(uint64_t)> & load) {
+  return compositor_.compose(owner_.describe(), owner_.display(), load);
+}
+
+std::vector<std::string> SceneShadow::compare(BufferPlane & root, const Compositor & compositor, const scene::SceneFrame & frame) {
   std::vector<std::string> out;
-  // The pictures of the slots the frame loaded.
-  {
-    auto tx = owner_.begin();
-    for (auto & [key, pic] : pictures_) {
-      if (!pic.is_slot) continue;
-      std::shared_ptr<const Image> loaded;
-      for (const Compositor::LoadedSlot & slot : compositor.loaded_slots_) {
-        if (slot.placed.key == key) loaded = slot.placed.image;
-      }
-      if (loaded == pic.image) continue;
-      tx.content(pic.node, loaded ? scene::Content(loaded) : scene::Content());
-      pic.image = loaded;
-    }
-    tx.commit();
-    owner_.drain();
-  }
-  scene::SceneFrame frame = compositor_.compose(owner_.describe(), owner_.display());
   auto say = [&](const std::string & what) { out.push_back("frame: " + what); };
   if (!sameBuffer(frame.cells, *root.target_)) say("cells");
   if (frame.text_runs != compositor.text_runs_) say("text runs");
@@ -403,19 +401,18 @@ void BufferPlane::setSceneShadowFailure(std::function<void(const std::string &)>
 
 void BufferPlane::enableSceneShadow(bool on) {
   BufferPlane & top = root();
-  if (on && !top.shadow_) top.shadow_ = std::make_unique<SceneShadow>();
-  if (!on) top.shadow_.reset();
+  if (on && !top.reference_) top.reference_ = std::make_unique<Compositor>();
+  if (!on) top.reference_.reset();
 }
-bool BufferPlane::sceneShadowEnabled() const { return static_cast<bool>(root().shadow_); }
+bool BufferPlane::sceneShadowEnabled() const { return static_cast<bool>(root().reference_); }
 size_t BufferPlane::sceneShadowChecks() const { return root().shadow_ ? root().shadow_->checks() : 0; }
 size_t BufferPlane::sceneShadowFrames() const { return root().shadow_ ? root().shadow_->frames() : 0; }
 size_t BufferPlane::sceneShadowMismatches() const { return root().shadow_ ? root().shadow_->mismatches() : 0; }
 
-void BufferPlane::checkSceneShadow() {
-  if (!shadow_) return;
-  std::vector<std::string> differences = shadow_->sync(*this);
+namespace {
+void report(const std::vector<std::string> & differences, const char * heading) {
   if (differences.empty()) return;
-  std::string message = "scene shadow differs from the planes:";
+  std::string message = heading;
   for (const std::string & d : differences) message += "\n  " + d;
   if (g_failure) {
     g_failure(message);
@@ -424,19 +421,50 @@ void BufferPlane::checkSceneShadow() {
   std::fprintf(stderr, "%s\n", message.c_str());
   std::abort();
 }
+}  // namespace
 
-void BufferPlane::checkSceneShadowFrame() {
-  if (!shadow_ || !compositor_) return;
-  std::vector<std::string> differences = shadow_->compareFrame(*this, *compositor_);
-  if (differences.empty()) return;
-  std::string message = "the frame composed from the scene differs from the planes':";
-  for (const std::string & d : differences) message += "\n  " + d;
-  if (g_failure) {
-    g_failure(message);
-    return;
+void BufferPlane::composeFromScene() {
+  if (!target_ || !shadow_) return;
+  SceneShadow & scene = *shadow_;
+  scene.update(*this);
+  if (reference_) {
+    report(scene.verify(), "scene shadow differs from the planes:");
+    // The plane compositor loads the slots; the scene's frame is given the same pictures.
+    reference_->run(*this);
   }
-  std::fprintf(stderr, "%s\n", message.c_str());
-  std::abort();
+  const auto load = [&](uint64_t key) -> std::shared_ptr<const Image> {
+    if (reference_) {
+      for (const Compositor::LoadedSlot & loaded : reference_->loaded_slots_) {
+        if (loaded.placed.key == key) return loaded.placed.image;
+      }
+      return nullptr;
+    }
+    const SlotAttachment * attachment = scene.slot(key);
+    if (!attachment || attachment->rows <= 0 || attachment->cols <= 0) return nullptr;
+    return attachment->state->load();
+  };
+  scene::SceneFrame frame = scene.compose(load);
+  if (reference_) report(scene.compare(*this, *reference_, frame), "the frame composed from the scene differs from the planes':");
+  // A slot whose picture lies under an active backdrop is paused for as long as it does (ImageSlot::setPauseUnderBackdrop()).
+  for (uint64_t key : frame.slots) {
+    const SlotAttachment * attachment = scene.slot(key);
+    if (attachment && attachment->state->pause_under_backdrop.load(std::memory_order_acquire))
+      attachment->state->setPaused(std::binary_search(frame.covered.begin(), frame.covered.end(), key));
+  }
+  *target_ = std::move(frame.cells);
+  Compositor & out = *compositor_;
+  out.placements_ = std::move(frame.placements);
+  out.text_runs_ = std::move(frame.text_runs);
+  out.layers_ = std::move(frame.layers);
+  out.elevations_ = std::move(frame.elevations);
+  out.mouse_cursors_ = std::move(frame.mouse_cursors);
+  out.borders_ = std::move(frame.borders);
+  out.hit_areas_.clear();
+  for (const scene::SceneFrame::Hit & hit : frame.hits) {
+    Widget * owner = reinterpret_cast<const BufferPlane *>(static_cast<uintptr_t>(hit.tag))->owner();
+    if (!owner) continue;
+    out.hit_areas_.push_back(HitArea{ hit.row, hit.col, hit.rows, hit.cols, owner, owner->life() });
+  }
 }
 
 bool BufferPlane::sceneShadowDefaultOn() { return g_default; }
