@@ -8,7 +8,7 @@
 #include <cellui/CellBuffer.h>
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
-#include <cellui/ImageSlot.h>
+#include <cellui/SlotGeometry.h>
 #include <cellui/MouseCursor.h>
 #include <cellui/PlaneInfo.h>
 
@@ -178,6 +178,15 @@ class Publisher {
   // Whether drawing a picture is worth it: ready, alive, allowed, not paused, an area to draw in, and the last
   // published content has been consumed by a frame. A check, never a wait.
   bool wanted() const;
+  // The parts of wanted(), and the counts a test reads.
+  bool allowed() const;
+  bool paused() const;
+  // Open, allowed, not paused and an area to draw in (wanted() without the last content having been consumed).
+  bool accepting() const;
+  // Content accepted and not yet taken by a frame, or cleared by the application and not yet shown.
+  bool fresh() const;
+  uint64_t published() const;  // accepted publishes
+  uint64_t taken() const;      // pictures a frame took (consume() of a node holding an Image)
   // Swaps new content in. False when refused at the call (not ready, gone, not allowed or paused): nothing happens.
   // True only says it was accepted; it is dropped when applied if the node has died by then (Counters::publish_dropped).
   bool publish(Content content);
@@ -229,6 +238,7 @@ struct Op {
   Content content;
   Display display;
   uint64_t publish = 0;  // CONTENT from a Publisher: its count, see consume()
+  bool by_application = false;  // CONTENT set through a Transaction: what a writer published before it is gone
   std::shared_ptr<detail::NodeState> state;  // the nodes the operation names, for apply (not part of the data)
   std::shared_ptr<detail::NodeState> parent_state;
 };
@@ -265,7 +275,8 @@ class Transaction {
   void content(const Node &, Content);
   // Takes the sequence number and appends the commit to the scene's queue in one critical section; never waits for
   // the compositor. Asks for a frame. Returns the sequence number, 0 for an empty transaction or a gone scene.
-  uint64_t commit();
+  // `ask_frame` false is for a change that shows nothing new by itself, or made while a frame is being composed.
+  uint64_t commit(bool ask_frame = true);
 
  protected:
   friend class Node;
@@ -337,6 +348,8 @@ class Owner {
   void drain();
   // A frame stamped the node's content: the writer may draw again (unless more was published meanwhile).
   void consume(const Node &);
+  // What a publish or a commit asks a frame with; replaces the one given to makeScene() (any time, any thread).
+  void setFrameRequester(FrameRequester frames);
   // A paused node keeps its content on screen, is not asked for another, and refuses publishes.
   void setPaused(const Node &, bool paused);
   void setPauseUnderBackdrop(const Node &, bool on);

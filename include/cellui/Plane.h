@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
 #include <cellui/Backdrop.h>
@@ -25,7 +26,7 @@
 namespace cellui {
 
 class Widget;
-struct ImageSlotState;
+struct SlotLink;
 
 // A rectangle of character cells that a widget draws into: its own position
 // and size under a parent plane, one current style (colours and attributes)
@@ -153,15 +154,15 @@ class Plane {
   // (row, col), `rows` x `cols` of them: the latest picture at its own size from the rectangle's corner, cut off at
   // its edges. Says whether the plane can; a plane that draws nothing (the default) cannot, and the slot is closed.
   // Use ImageSlot, which calls these.
-  virtual bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
-    (void)slot;
+  virtual bool attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
     (void)row;
     (void)col;
     (void)rows;
     (void)cols;
+    (void)frame;
+    (void)link;
     return false;
   }
-  virtual void detachImageSlot(const ImageSlotState * slot) { (void)slot; }
   // Whether drawHdrImage() shows anything (DisplayInfo::hdr_pictures); a widget asks first and draws
   // with drawImage() when it is false.
   virtual bool hdrPictures() const { return false; }

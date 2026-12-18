@@ -1199,7 +1199,7 @@ Image grey(int width, int height, const std::function<int(int, int)> & level) {
 TEST(the_custom_palette_keeps_all_its_registers_and_they_are_on_the_grid) {
   Image tile = ramp(96, 52);
   for (int n : {16, 32, 64}) {
-    detail::GridMixTile t = detail::gridMixTile(tile, n, 0, 0);
+    term::detail::GridMixTile t = term::detail::gridMixTile(tile, n, 0, 0);
     CHECK(static_cast<int>(t.palette.size()) == n);
     CHECK(std::set<uint32_t>(t.palette.begin(), t.palette.end()).size() == t.palette.size());
     for (uint32_t c : t.palette) {
@@ -1216,7 +1216,7 @@ TEST(the_custom_palette_keeps_all_its_registers_and_they_are_on_the_grid) {
 TEST(a_colour_between_grid_levels_is_a_mix_of_its_two_neighbours) {
   // 128 itself, with 130 (grid 51) beside it so the palette has both neighbours.
   Image tile = grey(8, 8, [](int x, int) { return x < 4 ? 128 : 130; });
-  detail::GridMixTile t = detail::gridMixTile(tile, 16, 0, 0);
+  term::detail::GridMixTile t = term::detail::gridMixTile(tile, 16, 0, 0);
   CHECK(t.palette.size() == 2);
   const float low = gridWork(128), high = gridWork(130), spacing = high - low;
   double sum = 0;
@@ -1234,7 +1234,7 @@ TEST(a_colour_between_grid_levels_is_a_mix_of_its_two_neighbours) {
 TEST(a_slow_ramp_is_followed_by_the_averages_of_what_is_drawn) {
   for (int n : {16, 32, 64}) {
     Image tile = grey(256, 16, [](int x, int) { return static_cast<int>(30 + x * 0.5); });
-    detail::GridMixTile t = detail::gridMixTile(tile, n, 0, 0);
+    term::detail::GridMixTile t = term::detail::gridMixTile(tile, n, 0, 0);
     // The widest gap between neighbouring registers on the ramp's grey axis.
     std::vector<float> levels;
     for (size_t j = 0; j < t.working.size(); j += 3) levels.push_back(t.working[j]);
@@ -1295,7 +1295,7 @@ struct MixError {
   size_t most_distinct = 0;
 };
 
-MixError mixError(const Image & img, const detail::GridMixTile & t, double step) {
+MixError mixError(const Image & img, const term::detail::GridMixTile & t, double step) {
   MixError e;
   size_t pairs = 0, stepped = 0;
   std::vector<double> error(img.pixels.size());
@@ -1332,8 +1332,8 @@ MixError mixError(const Image & img, const detail::GridMixTile & t, double step)
 TEST(two_registers_a_pixel_stay_near_the_colour_and_do_not_step_on_a_gradient) {
   Image tile = glowGradient(192, 96);
   for (int n : {16, 64}) {
-    MixError full = mixError(tile, detail::gridMixTile(tile, n, 0, 0, false), 2.0);
-    MixError two = mixError(tile, detail::gridMixTile(tile, n, 0, 0, true), 2.0);
+    MixError full = mixError(tile, term::detail::gridMixTile(tile, n, 0, 0, false), 2.0);
+    MixError two = mixError(tile, term::detail::gridMixTile(tile, n, 0, 0, true), 2.0);
     CHECK(two.most_distinct <= 2);
     // Measured at 16 and 64 registers: top-2 1.22 / 0.53 levels against the full mix's 1.29 / 0.39; the two most
     // frequent registers gave 1.80 / 0.91, and 4.9 % / 2.5 % of neighbours stepping by over 2 levels where this
