@@ -1,5 +1,6 @@
 #include "RunAtlas.h"
 
+#include "FontFallback.h"
 #include "NativeContext.h"
 
 #include <cellui/Utf8.h>
@@ -19,8 +20,11 @@ struct RunAtlas::Drawer {
   int cell_w = 0, cell_h = 0;
   float mono_size = 0;
   std::unique_ptr<canvas::Context> probe;
+  // A character the family lacks is drawn in the installed font that has it.
+  mutable FontFallback proportional_fallback, monospace_fallback;
 
-  Drawer(std::string p, std::string m, int w, int h) : proportional(std::move(p)), monospace(std::move(m)), cell_w(w), cell_h(h) {
+  Drawer(std::string p, std::string m, int w, int h)
+      : proportional(std::move(p)), monospace(std::move(m)), cell_w(w), cell_h(h), proportional_fallback(proportional), monospace_fallback(monospace) {
     probe = cellui::nativeContext(1, 1);
     if (!probe) return;
     probe->font.family = monospace;
@@ -32,17 +36,48 @@ struct RunAtlas::Drawer {
 
   float sizeOf(TextFont font) const { return font == TextFont::MONOSPACE ? mono_size : static_cast<float>(cell_h) * 0.72f; }
 
-  void face(canvas::Context & ctx, TextFont font, int weight, bool italic) const {
-    ctx.font.family = font == TextFont::MONOSPACE ? monospace : proportional;
+  void face(canvas::Context & ctx, TextFont font, int weight, bool italic, const std::string & family = {}) const {
+    ctx.font.family = !family.empty() ? family : font == TextFont::MONOSPACE ? monospace : proportional;
     ctx.font.size = sizeOf(font);
     ctx.font.weight = weight >= 600 ? "bold" : "normal";
     ctx.font.style = italic ? canvas::Font::ITALIC : canvas::Font::NORMAL_STYLE;
   }
 
+  // The text in stretches that one font draws each (the family empty for the one asked for).
+  struct Span {
+    std::string text, family;
+  };
+  std::vector<Span> spans(const std::string & text, TextFont font) const {
+    FontFallback & fonts = font == TextFont::MONOSPACE ? monospace_fallback : proportional_fallback;
+    std::vector<Span> out;
+    for (size_t at = 0; at < text.size();) {
+      size_t end = at + 1;
+      while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) end++;
+      const std::string & family = fonts.familyFor(firstCodepoint(text.substr(at, end - at)));
+      if (out.empty() || out.back().family != family) out.push_back({"", family});
+      out.back().text.append(text, at, end - at);
+      at = end;
+    }
+    return out;
+  }
+
   double advance(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic) const {
-    if (text.empty()) return 0.0;
-    face(ctx, font, weight, italic);
-    return ctx.measureText(text).width;
+    double total = 0.0;
+    for (const Span & span : spans(text, font)) {
+      face(ctx, font, weight, italic, span.family);
+      total += ctx.measureText(span.text).width;
+    }
+    return total;
+  }
+
+  // Draws the text from `pen` on, stretch by stretch; says where it ends.
+  double draw(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic, double pen, double y) const {
+    for (const Span & span : spans(text, font)) {
+      face(ctx, font, weight, italic, span.family);
+      ctx.fillText(span.text, pen, y);
+      pen += ctx.measureText(span.text).width;
+    }
+    return pen;
   }
 };
 
@@ -208,8 +243,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   }
   for (size_t i = 0; i < pieces.size(); i++) {
     canvas::Context & ctx = pieces[i].emphasised ? *strong : *plain;
-    d.face(ctx, run.font, pieces[i].emphasised ? std::max(run.weight, 700) : run.weight, run.italic);
-    ctx.fillText(pieces[i].text, pen, h / 2.0);
+    d.draw(ctx, pieces[i].text, run.font, pieces[i].emphasised ? std::max(run.weight, 700) : run.weight, run.italic, pen, h / 2.0);
     pen += advances[i];
   }
   if (run.underline && total > 0.0) {

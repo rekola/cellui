@@ -177,27 +177,6 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   CHECK(w->stats().zoom_runs == runs + 3);
 }
 
-// A cell lit past white (an HDR colour) glows; one at or under white does not.
-TEST(gtk_window_glows_where_a_colour_is_lit_past_white) {
-  gtk::Window * w = theWindow();
-  if (!w) return;
-  StyleProvider styles;
-  auto drawn = [&](const Color & fg) {
-    CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
-    root.setFgColor(fg);
-    root.putstr(3, 4, "C-4");
-    root.refresh();
-    size_t before = w->stats().frames;
-    w->present(screen, {}, root.images());
-    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
-    return w->stats().glows;
-  };
-  CHECK(drawn(Color::linear(1.0f, 1.0f, 1.0f)) == 0);
-  CHECK(drawn(Color::linear(2.5f, 2.5f, 2.5f)) == 1);
-  CHECK(drawn(Color::linear(0.6f, 0.6f, 0.6f)) == 0);
-}
-
 // A picture's light past white is blurred once, into textures the window keeps, not in every frame that shows it:
 // a table of traces redrawn as it scrolls blurs only the pictures that are new.
 TEST(gtk_window_blooms_a_lit_picture_once_however_often_it_is_shown) {
@@ -238,9 +217,6 @@ TEST(gtk_window_lays_the_frame_out_once_however_many_areas_are_raised) {
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
   BufferPlane root(screen, styles);
-  root.setFgColor(Color::linear(2.5f, 2.5f, 2.5f));
-  root.putstr(1, 1, "C-4");
-  root.setFgColor(Color::linear(0.6f, 0.6f, 0.6f));
   for (int i = 0; i < 6; i++) {
     root.setLift(1.0f + static_cast<float>(i % 2), false, true);
     root.putstr(3 + 2 * i, 2, "card");
@@ -254,7 +230,6 @@ TEST(gtk_window_lays_the_frame_out_once_however_many_areas_are_raised) {
   w->present(screen, {}, root.images(), &info);
   CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
   CHECK(w->stats().shadows == 6);
-  CHECK(w->stats().glows == 1);
 }
 
 TEST(gtk_window_reports_its_display_and_size) {

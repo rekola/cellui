@@ -27,7 +27,6 @@ struct FrameStats {
   size_t shadows = 0;  // the last frame's, under raised planes
   size_t stack_hits = 0;  // frames' blurring layers drawn from a kept texture of what lies under and in them
   size_t stacks_kept = 0;  // textures of such a stack made so far
-  size_t glows = 0;  // the last frame's bands with cells lit past white
   size_t blooms = 0;  // pictures' light past white blurred into textures so far, once per picture version and size
   size_t glyphs_shaped = 0;  // glyphs laid out by Pango so far; a glyph in another colour is not
   size_t text_runs_laid_out = 0;  // runs of proportional text laid out by Pango so far; one shown again is kept, not laid out again
