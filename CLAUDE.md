@@ -712,6 +712,11 @@ brightest: what is near a bright line reaches full strength, so the line looks w
 carries, as an overexposed filament does. The glow has a clip of its own, wider than the picture's cells: a
 lamp at the picture's edge glows past it. A frame without light past white costs only the first texture.
 **The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with its own constants (`kPictureCore*`/`kPictureHalo*`, read only by `Window.cpp`; the CPU path's are `kCpuBloom`, so changing one leaves the other alone), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
+Caps Lock as a key (`setCapsLockAsKey(true)`): the key is reported as `Key::CapsLock` either way; on X11 (with Xlib found at
+configure time, `CELLUI_HAS_X11`) each press then clears the server's lock again through XKB (`src/gtk/X11CapsLock.cpp`, its own
+file because Xlib's macros collide with the key names), so the lock never stays on and the LED stays dark. The server toggles
+the lock before the key reaches the window, so the LED may flicker; Wayland lets a client do nothing about the lock, and a
+terminal gets no key for it, so there the lock toggles as usual (`Backend::setCapsLockAsKey()` is a no-op).
 Native selection (`setNativeSelection(true)`, which an application sets while a
 dialog that `wantsNativeSelection()` is up, as a terminal's mouse reporting is
 off then): the window takes the left button itself, so the application hears no

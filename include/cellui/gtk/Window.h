@@ -81,6 +81,9 @@ class Window : public Backend {
   // The window selects text itself while this is on: a drag with the left button selects, Ctrl+C copies, and
   // the application sees neither the pointer nor the selection (a terminal does the same by itself).
   void setNativeSelection(bool on) override;
+  // On X11 each press of Caps Lock clears the lock again after the key has been reported. Elsewhere
+  // (Wayland, where a client cannot change the lock) the key is reported and the lock toggles as usual.
+  void setCapsLockAsKey(bool on) override;
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
   // The width Pango gives the text in the proportional face, in cells.

@@ -7,6 +7,7 @@
 #include <cellui/CellRasterizer.h>
 #include <cellui/Utf8.h>
 #include <cellui/gtk/GlibEventLoop.h>
+#include "X11CapsLock.h"
 
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
@@ -416,6 +417,8 @@ struct Window::Impl {
     int row = 0, col = 0;
   };
   bool native_selection = false;
+  bool caps_lock_as_key = false;
+  void clearCapsLock();
   Selection selection;
   void clearSelection();
   Spot spotAt(int row, int col) const;
@@ -2196,8 +2199,15 @@ void Window::Impl::pasteClipboard() {
       this);
 }
 
+// Turns the lock off again after the server has toggled it (XKB latches it on the press, before the key reaches
+// us); the lock's own LED follows the server's state.
+void Window::Impl::clearCapsLock() {
+  x11ClearCapsLock(gtk_widget_get_display(view));
+}
+
 bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkModifierType state, bool pressed, guint keycode) {
   unsigned mods = modsFrom(state);
+  if (pressed && caps_lock_as_key && keyval == GDK_KEY_Caps_Lock) clearCapsLock();
   if (!pressed && consumed_keys.erase(keycode)) return true;
   bool dead = keyval >= GDK_KEY_dead_grave && keyval <= GDK_KEY_dead_greek;
   if (pressed && im_context && (dead || composing)) {
@@ -2589,6 +2599,10 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   g_object_unref(layout);
   pango_font_description_free(font);
   return static_cast<double>(w) / i.cell_w;
+}
+
+void Window::setCapsLockAsKey(bool on) {
+  impl_->caps_lock_as_key = on;
 }
 
 void Window::setNativeSelection(bool on) {
