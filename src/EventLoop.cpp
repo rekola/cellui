@@ -19,12 +19,13 @@ void EventLoop::woke() {
 }
 
 void EventLoop::run(const void * opener) {
-  stops_.push_back(0);
+  stops_.push_back(quit_all_ ? 1 : 0);
   openers_.push_back(opener);
   size_t level = stops_.size();
   while (!stops_[level - 1]) iterate(true);
   stops_.pop_back();
   openers_.pop_back();
+  if (stops_.empty()) quit_all_ = false;
   // What was given up in the run is only still wanted by the turn that
   // opened it.
   releaseDeferred(static_cast<int>(level));
@@ -32,6 +33,13 @@ void EventLoop::run(const void * opener) {
 
 void EventLoop::quit() {
   if (!stops_.empty()) stops_.back() = 1;
+}
+
+void EventLoop::quitAll() {
+  if (stops_.empty()) return;
+  quit_all_ = true;
+  std::fill(stops_.begin(), stops_.end(), char(1));
+  wake();  // a run waiting in another thread's turn sees its flag
 }
 
 void EventLoop::defer(std::shared_ptr<void> object, const void * identity) {

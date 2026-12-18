@@ -302,6 +302,7 @@ class Application {
   // or a post from another thread (ThreadInbox) asks for one itself (requestFrame()) when it changed what shows.
   // The program's own sources are added to backend().eventLoop() before run().
   int run();
+  // Ends run() with `status`, unwinding any modal runs open above it: one call suffices.
   void quit(int status = 0);
 
  private:

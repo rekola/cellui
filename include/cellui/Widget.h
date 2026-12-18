@@ -206,6 +206,16 @@ class Widget {
     if (plane_) plane_->setVisible(visible);
     return *this;
   }
+  // Whether the widget is drawn: its plane and the planes above it are visible, and so are those of the widgets above
+  // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
+  bool shown() const {
+    for (const Widget * widget = this; widget; widget = widget->parent_) {
+      if (widget->plane_ && !widget->plane_->isShown()) return false;
+    }
+    return true;
+  }
+  // Whether the focus may rest here and keys go here: focusable and shown.
+  bool canFocus() const { return focusable_ && shown(); }
   Widget & resize(int rows, int cols) {
     if (plane_) plane_->resize(rows, cols);
     onResize();

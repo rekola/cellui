@@ -55,6 +55,9 @@ class EventLoop {
   // Ends the innermost run() after the turn it is in. Does nothing outside
   // run().
   void quit();
+  // Ends every active run(), the outermost included, each after the turn it is in; a run() begun
+  // before the outermost one has ended returns at once. Does nothing outside run().
+  void quitAll();
   // How many run()s are active.
   int depth() const { return static_cast<int>(stops_.size()); }
 
@@ -90,7 +93,9 @@ class EventLoop {
   // The start of a turn: the frame hooks, then the before hook's answer.
   int beforeTurn() {
     frame_.emit();
-    return before_ ? before_() : -1;
+    int wait = before_ ? before_() : -1;
+    // A hook of this turn ended the run: the turn does not wait for a source.
+    return !stops_.empty() && stops_.back() ? 0 : wait;
   }
   // The end of a turn.
   void afterTurn(bool ready) {
@@ -103,6 +108,8 @@ class EventLoop {
   std::function<void(bool)> after_;
   // One flag per active run(), the innermost last.
   std::vector<char> stops_;
+  // quitAll() was called: set until the outermost run() has ended.
+  bool quit_all_ = false;
   // The opener each active run() was given, the innermost last.
   std::vector<const void *> openers_;
 

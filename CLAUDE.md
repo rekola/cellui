@@ -86,7 +86,7 @@ window (`auto`: the window where built and a display is there, else the
 terminal), and owns the screen-sized root plane (kept the size of the display;
 `resized` says when it changed), the root widget, the `InputDispatcher`, the
 `KeyReader`, the theme chosen to suit the display, the charts (`charts()` stays
-valid when the display changes) and the loop (`run()`/`quit()`). A program
+valid when the display changes) and the loop (`run()`/`quit()`: `quit()` ends the application's run and every modal run open above it, `EventLoop::quitAll()`, while `EventLoop::quit()` still ends only the innermost). A program
 names no platform: it builds widgets on `root()`, attaches them to
 `widgets()`, lays them out from `rows()`/`cols()` and on `resized`, and calls
 `run()` (`quit(status)` is what `run()` returns). It also runs the program's
@@ -208,7 +208,7 @@ end of stdin too.
   screen changes size, after the root plane has and before `resized`; an open
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
-- `InputDispatcher.h`: keys go to the focused widget; pointer events to the
+- `InputDispatcher.h`: keys go to the focused widget (one that is hidden, in a hidden container or plane, or no longer focusable is not one: `Widget::shown()`/`canFocus()`; the focus is cleared with a `FocusOut`, keys go to the root and Tab skips it; a widget with no plane is never hidden, so a keyboard-only widget stays eligible); pointer events to the
   topmost widget in `BufferPlane::takeHitAreas()`, with a grab from press to
   release, `Enter`/`Leave` from successive hit tests, and focus traversal.
   The root (the app's `InteractiveUI`) feeds it each frame's hit areas, sees

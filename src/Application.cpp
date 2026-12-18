@@ -904,7 +904,7 @@ void Application::echoEscape() {
 void Application::quit(int status) {
   exit_status_ = status;
   quitting_ = true;
-  backend_->eventLoop().quit();
+  backend_->eventLoop().quitAll();
 }
 
 }  // namespace cellui

@@ -62,6 +62,7 @@ class BufferPlane : public Plane {
   void setTooltip(std::string text) override { tooltip_ = std::move(text); }
   const std::string & tooltip() const override { return tooltip_; }
   bool isVisible() const { return visible_; }
+  bool isShown() const override { return shown(); }
   void setName(const std::string & name) override { name_ = name; }
   // This plane and the planes on it, as they are now.
   PlaneInfo describe() const;
