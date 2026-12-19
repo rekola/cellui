@@ -1,7 +1,7 @@
 #pragma once
 
 // A scene tree that any thread may change and none can break: nodes are changed by commands in transactions, which
-// one compositor applies whole and in order; callers hold handles, never pointers into the tree, and read only
+// one compositor applies in order, rejecting invalid operations; callers hold handles, never pointers into the tree, and read only
 // immutable snapshots.
 
 #include <cellui/BackdropLayer.h>
@@ -96,8 +96,9 @@ struct Caret {
 };
 
 // A grid of resolved cells and the proportional text runs they are marked with, as one immutable value. It can only
-// be made through make(), which gives it a valid shape whatever it is given: a size that does not fit is padded
-// with blank cells or cut, a run mark that names no run is cleared.
+// be made through make(): negative dimensions become zero, missing cells are padded with blanks, extra cells
+// are cut, and a run mark that names no run is cleared. Dimensions and total cells above CellBuffer::kMaxCells
+// throw std::length_error before allocating grid cells.
 class CellGrid {
  public:
   static std::shared_ptr<const CellGrid> make(int rows, int cols, std::vector<CellBuffer::Cell> cells, std::vector<TextRun> runs = {});
@@ -243,7 +244,8 @@ struct Op {
   std::shared_ptr<detail::NodeState> parent_state;
 };
 
-// The changes of one thread, applied together: all, in order, between two frames or none.
+// The changes of one thread, applied in order without interleaving another commit. Invalid operations are
+// dropped individually; a commit is not rolled back.
 struct Commit {
   uint64_t sequence = 0;
   bool strict = false;
@@ -316,7 +318,8 @@ struct NodeInfo {
 };
 
 // Marks the transactions begun on this thread, while it lives, strict: an operation of one that is dropped is a bug
-// in the caller, and calls the scene's failure handler, which aborts unless a test has set another.
+// in the caller, and calls the scene's failure handler, which aborts unless another handler is installed.
+// If the handler returns, the remaining operations are applied; earlier operations are not rolled back.
 class StrictScope {
  public:
   StrictScope();

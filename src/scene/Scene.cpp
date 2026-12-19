@@ -1,5 +1,7 @@
 #include "SceneCore.h"
 
+#include "CellGridSize.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -48,10 +50,10 @@ const char * dropName(Drop reason) {
 // CellGrid.
 
 std::shared_ptr<const CellGrid> CellGrid::make(int rows, int cols, std::vector<CellBuffer::Cell> cells, std::vector<TextRun> runs) {
+  const size_t want = cellui::detail::checkedCellCount(rows, cols);
   std::shared_ptr<CellGrid> grid(new CellGrid);
   grid->rows_ = std::max(rows, 0);
   grid->cols_ = std::max(cols, 0);
-  const size_t want = static_cast<size_t>(grid->rows_) * static_cast<size_t>(grid->cols_);
   cells.resize(want);
   for (CellBuffer::Cell & cell : cells) {
     if (cell.text_run < 0 || static_cast<size_t>(cell.text_run) > runs.size()) cell.text_run = 0;
@@ -63,9 +65,12 @@ std::shared_ptr<const CellGrid> CellGrid::make(int rows, int cols, std::vector<C
 
 std::shared_ptr<const CellGrid> CellGrid::make(const CellBuffer & buffer, std::vector<TextRun> runs) {
   std::vector<CellBuffer::Cell> cells;
-  cells.reserve(static_cast<size_t>(buffer.rows()) * static_cast<size_t>(buffer.cols()));
-  for (int r = 0; r < buffer.rows(); r++) {
-    for (int c = 0; c < buffer.cols(); c++) cells.push_back(buffer.at(r, c));
+  const size_t count = cellui::detail::checkedCellCount(buffer.rows(), buffer.cols());
+  cells.reserve(count);
+  if (count != 0) {
+    for (int r = 0; r < buffer.rows(); r++) {
+      for (int c = 0; c < buffer.cols(); c++) cells.push_back(buffer.at(r, c));
+    }
   }
   return make(buffer.rows(), buffer.cols(), std::move(cells), std::move(runs));
 }
@@ -103,17 +108,12 @@ bool Publisher::publish(Content content) {
   if (!s.ready.load(std::memory_order_acquire) || s.closed.load() || !s.allowed.load() || s.paused.load()) return false;
   std::shared_ptr<Core> core = s.core.lock();
   if (!core) return false;
-  // The flag goes up before the commit is queued, so the writer's next wanted() is already false.
-  const uint64_t count = s.published.fetch_add(1) + 1;
-  s.unconsumed.store(true);
-  s.fresh.store(true);
   Commit commit;
   Op op;
   op.kind = Op::Kind::CONTENT;
   op.node = s.id;
   op.state = state_;
   op.content = std::move(content);
-  op.publish = count;
   commit.ops.push_back(std::move(op));
   if (core->append(std::move(commit)) == 0) return false;
   core->requestFrame();
@@ -299,6 +299,14 @@ Core::Core(SceneOptions options) : frames(std::move(options.frames)), max_nodes(
 uint64_t Core::append(Commit commit) {
   std::lock_guard<std::mutex> lock(queue_mutex);
   if (gone) return 0;
+  // Number publications in queue order, before the compositor can take them.
+  if (commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT && !commit.ops[0].by_application) {
+    Op & op = commit.ops[0];
+    NodeState & state = *op.state;
+    op.publish = state.published.fetch_add(1) + 1;
+    state.unconsumed.store(true);
+    state.fresh.store(true);
+  }
   const uint64_t sequence = ++next_sequence;
   commit.sequence = sequence;
   const bool pure_content = commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT;

@@ -135,8 +135,10 @@ the tree. The only getters are on a handle: `alive()`, `snapshot()`, `wanted()`.
   takes the next sequence number and appends the commit, so queue order is
   sequence order. The mutex is held for a counter increment and a vector append,
   never while anything is applied, and never waits for the compositor.
-- The compositor drains the queue and applies commits in order, each whole. It
-  does this at the start of every loop turn that finds the queue non-empty, **not
+- The compositor drains the queue and applies the operations of each commit in
+  order, without interleaving another commit. Invalid operations are dropped
+  individually; there is no rollback. The compositor drains the queue at the
+  start of every loop turn that finds the queue non-empty, **not
   only when a frame is shown**: a pacer holding frames back therefore cannot let
   the queue grow. Applying changes the tree; showing a frame is separate.
 - Coalescing: a pure-content commit (a `Publisher`'s) replaces an earlier
@@ -230,11 +232,11 @@ those atomics, **not from the snapshot** (which no longer holds `wanted`).
 | `reparent` that makes a cycle | That operation dropped; the rest of the commit applies. |
 | `create`/`reparent` under a dead node | Dropped; the new node is dead. |
 | Create past the node limit | Dropped; counted; the handle is dead. |
-| Two threads reparent the same node | Commit order decides; both whole. |
+| Two threads reparent the same node | Commit order decides; operations do not interleave. |
 | Destroy while another thread publishes | The publish is dropped at apply; `alive()` false; `wanted()` false. |
 | `place`/`resize` with negative, zero or huge values | Clamped on apply; clipped when composed. |
 | Content of a different size than the node | Clipped, or padded blank. |
-| A malformed grid | Cannot be built: `CellGrid`'s constructor is the only way to make one. |
+| A malformed grid | Normalised by `CellGrid::make()`; oversized grids throw `std::length_error`. |
 | Null or empty content | The node shows nothing. |
 | A commit dropped uncommitted | Nothing; nodes it created are dead. |
 | A transaction begun by a thread with no handle | Cannot be: `begin()` is on `Node`. |

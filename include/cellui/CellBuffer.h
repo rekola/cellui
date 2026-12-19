@@ -3,6 +3,7 @@
 #include <cellui/Backdrop.h>
 #include <cellui/Color.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -87,6 +88,9 @@ class CellBuffer {
     bool see_through = false;
   };
 
+  // Maximum dimensions and total cells in a dense grid. Negative dimensions become zero.
+  // Requests exceeding the limit throw std::length_error before allocating cells.
+  static constexpr size_t kMaxCells = 4 * 1024 * 1024;
   CellBuffer(int rows, int cols);
 
   int rows() const { return rows_; }

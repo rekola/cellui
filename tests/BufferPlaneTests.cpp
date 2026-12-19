@@ -4,7 +4,54 @@
 #include <cellui/InputDispatcher.h>
 #include <cellui/Widget.h>
 
+#include <climits>
+#include <stdexcept>
+
 using namespace cellui;
+
+TEST(bufferplane_rejects_an_oversized_resize_with_overscan) {
+  StyleProvider styles;
+  CellBuffer b(3, 8);
+  BufferPlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto child = root.createChild();
+  child->resize(2, 4);
+  child->setScrollOffset(0.5, 0);
+  bool rejected = false;
+  try {
+    child->resize(INT_MAX, 0);
+  } catch (const std::length_error &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+  CHECK(child->getDim() == std::pair(2, 4));
+  child->resize(1, 3);
+  root.refresh();
+  CHECK(child->getDim() == std::pair(1, 3));
+}
+
+TEST(bufferplane_a_rejected_overscan_keeps_the_scroll_and_plane_unchanged) {
+  StyleProvider styles;
+  CellBuffer b(3, 8);
+  BufferPlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto child = root.createChild();
+  const int limit = static_cast<int>(CellBuffer::kMaxCells);
+  child->resize(limit, 0);
+  bool rejected = false;
+  try {
+    child->setScrollOffset(0.5, 0);
+  } catch (const std::length_error &) {
+    rejected = true;
+  }
+  CHECK(rejected);
+  CHECK(child->getDim() == std::pair(limit, 0));
+  child->resize(2, 4);
+  child->putstr(0, 0, "test");
+  root.refresh();
+  CHECK(root.takeBackdropLayers().empty());
+  CHECK(b.toPlainText() == "test\n");
+}
 
 TEST(bufferplane_root_covers_the_buffer) {
   StyleProvider styles;

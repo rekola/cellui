@@ -1,0 +1,40 @@
+# Backends and rendering
+
+The UI stays cell-based across backends. A backend changes **how** cells, pictures, effects and input are realised, not the application's widgets or command model.
+
+| Backend | Presentation | Notable capabilities and limits |
+| --- | --- | --- |
+| Dumb terminal / teleprinter | Line-oriented command prompt | Named commands without cursor-addressed screen rendering. |
+| Terminal | Text and ANSI escapes; optional image protocols | Wide terminal compatibility, colour fallback, optional Kitty/iTerm2/Sixel pictures. Key release and pointer precision depend on the emulator. |
+| GTK | Custom `GtkWidget`, GTK scene graph and Pango | Native window management, text shaping, image textures, blur and shadows; caches changed text/background bands. Not a tree of native GTK controls. |
+| Win32 | Custom Windows window | Built and given synthetic input in CI; full desktop behaviour, IME and native controls are not yet established. |
+| macOS | Partial platform implementation | Availability depends on the supported platform components. |
+| Vulkan | GPU renderer with Linux SDL3 host | GPU pipelines for text, pictures, blending, scrolling, shadows, blur and bloom; requires hardware Vulkan by default. Current window output is SDR. |
+| Test | No window or terminal | Deterministic input/frame inspection in tests. |
+
+## Cell-based layout in graphical applications
+
+A cell is a logical layout unit, not a restriction to monospace rendering. Graphical backends can draw proportional text, pixel images, fractional scrolling and sub-cell pointer input within the shared layout.
+
+For desktop applications, a grid offers several practical advantages:
+
+- **Consistent alignment:** controls, labels, tables and editors share a typographic rhythm without independently chosen pixel dimensions.
+- **Predictable scaling:** changing cell metrics scales the layout with the font and display density; applications still need to handle limited space and reflow.
+- **Compact, inspectable geometry:** integer cell rectangles simplify layout, clipping and structural frame comparisons in tests.
+- **Useful fallbacks:** the same geometry can be represented as text when pixel rendering is unavailable, and cell changes can be transmitted incrementally.
+
+These advantages are particularly relevant to dense, keyboard-oriented applications such as trackers, editors and financial dashboards. They are design benefits, not measured performance claims. Free-form drawing, arbitrary widget geometry and typography-driven layouts may be better served by a conventional pixel-based toolkit.
+
+## Colour and graphics
+
+Colours use linear Rec.2020 internally. Backends map colours to the display's capabilities, including HDR where supported. The Vulkan renderer supports GPU composition of text, images, blending, shadows, blur and bloom. Its SDL3 window host runs on Linux and presents SDR output. An offscreen host supports rendering tests without a window.
+
+## Dumb terminals
+
+Set `TERM=dumb` and select the terminal backend to use the line-oriented command prompt. Applications expose their operations through named commands, allowing the same actions to be invoked without a full-screen interface. For example, synth supports `TERM=dumb synth song.xml --ui terminal`.
+
+## Choosing a backend
+
+Choose according to where users will interact: terminal for remote, low-bandwidth or text-first operation; GTK or Win32 for native window integration; Vulkan when you want independent GPU rendering and effects. Capability flags in `DisplayInfo` tell the application which features are actually present. Keep the same interactions available even when pictures or effects are absent.
+
+See [terminals.md](terminals.md) for verified terminal behaviour and configuration.

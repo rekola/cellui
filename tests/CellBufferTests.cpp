@@ -2,7 +2,26 @@
 
 #include <cellui/CellBuffer.h>
 
+#include <climits>
+#include <stdexcept>
+
 using namespace cellui;
+
+TEST(cellbuffer_rejects_oversized_dimensions_before_allocation) {
+  const int limit = static_cast<int>(CellBuffer::kMaxCells);
+  for (const auto & [rows, cols] : { std::pair{INT_MAX, INT_MAX}, std::pair{65536, 65536},
+                                    std::pair{2048, 2049}, std::pair{0, limit + 1} }) {
+    bool rejected = false;
+    try {
+      CellBuffer buffer(rows, cols);
+    } catch (const std::length_error &) {
+      rejected = true;
+    }
+    CHECK(rejected);
+  }
+  CellBuffer empty(-1, 20);
+  CHECK(empty.rows() == 0 && empty.cols() == 20);
+}
 
 TEST(cellbuffer_writes_and_reads_back_plain_text) {
   CellBuffer b(3, 10);
