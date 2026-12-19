@@ -779,3 +779,19 @@ TEST(application_run_shows_a_tooltip_after_its_delay_with_no_other_input) {
   CHECK(f.shows());
   CHECK(shown_at >= std::chrono::milliseconds(30) && shown_at < std::chrono::milliseconds(1000));
 }
+
+TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
+  auto app = Application::adopt(std::make_unique<test::TestBackend>(8, 30));
+  int ran = 0;
+  CHECK(app->command("save", "Saves", "C-x C-s", [&] { ran++; }));
+  CHECK(app->commands().has("save"));
+  CHECK(app->commands().execute("save") && ran == 1);
+  CHECK(app->command("plain", "No keys", "", [] {}));
+  CHECK(!app->command("save", "Again", "C-x C-w", [] {}));       // name taken
+  CHECK(app->keymap().canBind("C-x C-w", "save"));               // the refused call bound nothing
+  CHECK(!app->command("other", "Clash", "C-x C-s", [] {}));      // key bound to another command
+  CHECK(!app->commands().has("other"));
+  CHECK(!app->command("bad", "Not a key", "C-x C-s C-d", [] {}));  // three strokes
+  CHECK(!app->command("pre", "Prefix as key", "C-x", [] {}));      // C-x is a prefix
+  CHECK(!app->commands().has("bad") && !app->commands().has("pre"));
+}

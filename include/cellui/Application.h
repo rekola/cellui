@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cellui {
@@ -73,8 +74,7 @@ struct ApplicationOptions {
 //   Table table(app->root(), app->charts());
 //   table.attach(app->widgets());
 //   auto resized = app->resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
-//   app->commands().define("quit", "Leave the program", [&] { app->quit(); });
-//   app->keymap().bind("C-x C-c", "quit");
+//   app->command("quit", "Leave the program", "C-x C-c", [&] { app->quit(); });
 //   return app->run();
 //
 // It also does what every program on cellui does with the display it got: the
@@ -200,6 +200,15 @@ class Application {
   // --- Commands
   // The program's named commands and the keys bound to them (see above).
   // Define a command with a description, which the palette shows.
+  // Defines `name` and binds `keys` to it in one step, checked: false, with nothing changed, when `name` is defined already
+  // or `keys` cannot be bound (not one key or a prefix and a key, taken by another command, or both a prefix and a
+  // shortcut). Empty `keys` defines the command alone. Returns true when both were done.
+  bool command(std::string name, std::string description, std::string_view keys, std::function<void()> fn) {
+    if (commands_.has(name) || (!keys.empty() && !keymap_.canBind(keys, name))) return false;
+    if (!keys.empty()) keymap_.bind(keys, name);
+    commands_.define(std::move(name), std::move(description), std::move(fn));
+    return true;
+  }
   CommandRegistry & commands() { return commands_; }
   Keymap & keymap() { return keymap_; }
   // Runs a command by name (commands(), then the command source's); false when there is none.
