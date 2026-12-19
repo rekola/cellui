@@ -177,6 +177,15 @@ class Widget {
   // command directly by name (e.g. from an command palette).
   bool executeCommand(std::string_view name) { return commands_.execute(std::string(name)); }
 
+  // Requests an application command by name, through the widget tree or the hosting plane.
+  // Unlike executeCommand(), this does not look in the widget's private registry.
+  bool invokeCommand(Command command) {
+    if (command.empty()) return false;
+    auto alive = life();
+    if (post(command) == Handled::yes) return true;
+    return !alive.expired() && plane_ && plane_->invokeCommand(command);
+  }
+
   // Read-only counterpart to executeCommand() - every name in this
   // element's own registry starting with `prefix` (autocomplete support
   // for a command prompt).
@@ -311,6 +320,12 @@ class Widget {
     if (plane_) return plane_->getPosition();
     else return std::pair(0, 0);
   }
+  // A pointer position (screen cells) in this widget's own cells: the one conversion, so no widget subtracts a parent-relative
+  // position by hand.
+  std::pair<int, int> localCell(int screen_row, int screen_col) const {
+    const auto [row, col] = screenPosition();
+    return {screen_row - row, screen_col - col};
+  }
   // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
   // with this, never with getPosition().
   std::pair<int, int> screenPosition() const {
@@ -395,7 +410,7 @@ protected:
     if (pending_prefix_) {
       auto prefix = *pending_prefix_;
       pending_prefix_.reset();
-      if (auto name = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(*name);
+      if (auto command = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(*command);
       return true;
     }
     if (keymap_.isPrefix(stroke, profile)) {
@@ -403,7 +418,7 @@ protected:
       return true;
     }
 
-    if (auto name = keymap_.lookup(stroke, profile)) return commands_.execute(*name);
+    if (auto command = keymap_.lookup(stroke, profile)) return commands_.execute(*command);
     return false;
   }
 

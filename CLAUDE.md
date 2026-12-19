@@ -6,8 +6,8 @@ and tests alone (`cmake -B build && ctest --test-dir build`). It knows nothing
 of the application: a ctest (`cellui_includes_nothing_from_src`) fails on any
 include that leaves the repository. Headers are `cellui/X.h`, in `namespace
 cellui`. Tests in `tests/` use a copy of the tiny test framework. cellui owns
-the Unicode (libunistring or utf8proc, `-DCELLUI_UNICODE=`; Windows and Linux
-ARM64 CI use utf8proc, which also keeps flags and emoji ZWJ sequences whole)
+the Unicode (utf8proc, installed or fetched at a pinned release; it keeps
+flags and emoji ZWJ sequences whole)
 and canvas dependencies. macOS needs 26.0 or newer (libc++'s floating-point
 `std::from_chars`).
 
@@ -60,7 +60,7 @@ carries the app's object as an opaque `getAppContext()`.
   drawing, keymap and prefix-key dispatch),
   `UIMenu`, `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,
   `ChoiceDialog` and `CommandPalette` share, `ChoiceList::thumb()` its geometry), the generic widgets (`ChoiceList`/`ChoiceDialog`,
-  `InlineEditor`, `Spinner` (`Spinner.h`: the one spinner, a wheel of ivory, ebony on a light theme, over a number in a range or a list of names; made in a WIDE form (double arrows, neighbours dimmed either side, a slide) or a COMPACT one (a one-cell arrow each side of the value, for a bar), so there is no second spinner to keep alike; both slide to a new value, the slots on a plane of their own shifted by the fraction of a cell where the display scrolls smoothly, by whole cells elsewhere; `FormModal`'s spinner fields are WIDE `Spinner` widgets on its plane, synth's octave control a COMPACT one), `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `Dial`, `Lamp`, `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
+  `InlineEditor`, `Spinner` (`Spinner.h`: the one spinner, a wheel of ivory, ebony on a light theme, over a number in a range or a list of names; made in a WIDE form (double arrows, neighbours dimmed either side, a slide) or a COMPACT one (a one-cell arrow each side of the value, for a bar), so there is no second spinner to keep alike; both slide to a new value, the slots on a plane of their own shifted by the fraction of a cell where the display scrolls smoothly, by whole cells elsewhere; `FormModal`'s spinner fields are WIDE `Spinner` widgets on its plane, synth's octave control a COMPACT one), `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `TextInput` (`TextInput.h`: the one-line input as a focusable widget over `TextField`; Enter says `submitted`, every change `changed`, Escape and Tab are left to the keymap and focus order; a `hint` shows while it is empty and unfocused; under the desktop keymap profile `LineEditor::key(e, DESKTOP)` gives a desktop's keys (Ctrl+A selects all, Shift extends by arrows/Home/End/words, Ctrl+Left/Right/Backspace/Delete by word; the Emacs Ctrl letters are not editing keys) and Ctrl+C/Ctrl+X post `CopyToClipboard` to the root, which `Application` hands to `Backend::setClipboardText()`; a press places the cursor and a drag selects, through `LineEditor::placeCursor()`; typing, a paste, Backspace and Delete replace or delete a selection under both profiles), `Dial`, `Lamp`, `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
   `CommandPalette` with `FuzzyMatch.h`, `ModalDialog`, `StatusLine`: the bottom row's message
   and its Emacs-style prompt with Tab completion; `Label`: a line of text on a background of its
   own, its colours fixed or theme roles (`&StyleProvider::info_line_fg_color`), drawn again on
@@ -91,9 +91,9 @@ valid when the display changes) and the loop (`run()`/`quit()`: `quit()` ends th
 names no platform: it builds widgets on `root()`, attaches them to
 `widgets()`, lays them out from `rows()`/`cols()` and on `resized`, and calls
 `run()` (`quit(status)` is what `run()` returns). It also runs the program's
-commands: `commands()` (`CommandRegistry`, `define(name, description, fn)`) and
-`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", "quit")`,
-`bind(KeymapProfile::DESKTOP, "Ctrl+Q", "quit")`; `KeyStroke::parse()` reads both
+commands: `commands()` (`CommandRegistry`, `define(Command{name}, description, fn)`; `command(Command{name}, description, Shortcut{keys}, fn)` (or `Shortcut{.terminal = emacs_keys, .desktop = desktop_keys}` for distinct profiles) defines and binds in one step and returns false, changing nothing, for a name already defined or keys that cannot be bound: unparsable, not one key or a prefix and a key, taken by another command, or both a prefix and a shortcut; `Keymap::canBind()` is that check) and
+`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", Command{"quit"})`,
+`bind(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"})`; `KeyStroke::parse()` reads both
 spellings `describe()` writes). A key goes to the focused widget first, then the
 keymap (a root bubble handler; on the terminal keymap Meta is Alt), and Tab or
 Shift+Tab that nothing took moves the focus; the key after a prefix is the
@@ -287,7 +287,7 @@ end of stdin too.
 - `Plane::placeChild(child, row, col)` puts a plane made from a plane at a place in the
   parent's own cells (it is `move()`), and `Widget::placeIn(parent, row, col)` a widget on
   the plane it was made on. A pointer position is in screen cells: turn it into a
-  widget's own cells with `screenPosition()` (`Plane`, `Widget`), never with
+  widget's own cells with `Widget::localCell()` (or `screenPosition()` on a `Plane`), never with
   `getPosition()`, which is a place in the parent. `TreeView` and `CardView` take their
   area in the cells of the plane they were made on. `Application::frame_started` says
   how long since the last frame, for what eases (`Table::tick()`, which moves
@@ -743,6 +743,22 @@ the blend, not images or blurs), and a blur by drawing the region small and
 large again offscreen. It draws cells itself, so `canvasRasterizer()` is null
 there. It lets go of held keys and buttons on focus loss and makes a face per
 other font weight on demand.
+
+## macOS
+
+Built natively (`ci-macos-arm64.yml`, `macos-26`, Apple clang, Homebrew's
+libunistring, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
+window backend (no Cocoa), so only the terminal backend (`term/`), the
+no-screen platforms and `TestBackend` exist. What a log of the job shows:
+`cellui_tests` (the unit suite, drawing through Quartz 2D; the checks tied to Cairo's pixels or to
+fontconfig in `CanvasRasterizerTests` and `DeflateTests` are `#ifdef`'d out),
+`cellui_pacing_harness` and `cellui_dumb_platform` (pty and signal tests, POSIX)
+run and pass; `cellui_no_locale_numbers` and `cellui_includes_nothing_from_src`
+too. `cellui_ptyscreen` needs `pyte`, which the job installs in a venv, and
+`CELLUI_REQUIRE_PYTE` makes a missing one a failure, not a skip. Not run: the
+GTK, Vulkan and Win32 tests (not built there), a Cocoa window (none), the
+kitty/sixel pictures on a real terminal, and the `utf8proc` Unicode backend
+(the job uses libunistring).
 
 ## `TestBackend` and the gallery
 

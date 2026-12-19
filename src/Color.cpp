@@ -377,6 +377,14 @@ std::array<float, 3> Color::toSrgbFloat() const {
   return {std::clamp(mapped.red, 0.0f, 1.0f), std::clamp(mapped.green, 0.0f, 1.0f), std::clamp(mapped.blue, 0.0f, 1.0f)};
 }
 
+float Color::shownLightness() const {
+  auto e = toSrgbFloat();
+  const Tables & t = tables();
+  float v[3] = {decodeFast(t, e[0]), decodeFast(t, e[1]), decodeFast(t, e[2])}, lab[3];
+  toOklab(v, lab);
+  return lab[0];
+}
+
 std::array<float, 3> Color::linearSrgb() const {
   float c[3] = {r_, g_, b_}, v[3];
   apply(tables().m2020to709, c, v);

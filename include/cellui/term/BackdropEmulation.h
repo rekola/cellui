@@ -4,7 +4,7 @@
 #include <cellui/CellRasterizer.h>
 #include <cellui/DisplayInfo.h>
 #include <cellui/Image.h>
-#include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 
 #include <memory>
 #include <vector>
@@ -22,7 +22,7 @@ namespace cellui::term {
 // How much work a backdrop is given, by what the link can carry: LIVE redraws the blur whenever what is
 // below changes; STATIC keeps the blur as it was when the backdrop appeared (until it goes); CELLS
 // blurs the cells, never as pictures (and keeps that too); FLAT only dims.
-enum class BackdropMode { LIVE, STATIC, CELLS, FLAT };
+using cellui::BackdropMode;
 
 // With pictures the blur is live at full speed, static from 30 Hz, cells at 5 Hz and flat at 1 Hz;
 // without them the cell blur is live to 30 Hz, static at 15 and 5 Hz, and flat at 1 Hz.

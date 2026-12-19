@@ -15,6 +15,7 @@
 #include <cellui/PlainConsole.h>
 #include <cellui/KeyReader.h>
 #include <cellui/Keymap.h>
+#include <cellui/Shortcut.h>
 #include <cellui/Signal.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/TooltipService.h>
@@ -26,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cellui {
@@ -73,8 +75,7 @@ struct ApplicationOptions {
 //   Table table(app->root(), app->charts());
 //   table.attach(app->widgets());
 //   auto resized = app->resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
-//   app->commands().define("quit", "Leave the program", [&] { app->quit(); });
-//   app->keymap().bind("C-x C-c", "quit");
+//   app->command(cellui::Command{"quit"}, "Leave the program", cellui::Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, [&] { app->quit(); });
 //   return app->run();
 //
 // It also does what every program on cellui does with the display it got: the
@@ -155,6 +156,7 @@ class Application {
   const Charts & charts() const;
   Backend & backend() { return *backend_; }
   const DisplayInfo & display() const { return backend_->display(); }
+  RenderingBudget renderingBudget() const { return backend_->renderingBudget(); }
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
@@ -199,11 +201,18 @@ class Application {
 
   // --- Commands
   // The program's named commands and the keys bound to them (see above).
-  // Define a command with a description, which the palette shows.
+  // Defines a named command and optionally binds a shortcut in one checked step. Returns false without changing
+  // anything if the command has no name, is already defined, or any of the shortcut's bindings cannot be made.
+  bool command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn) {
+    if (action.empty() || commands_.has(action) || !keymap_.bind(shortcut, action)) return false;
+    commands_.define(std::move(action), std::move(description), std::move(fn));
+    return true;
+  }
   CommandRegistry & commands() { return commands_; }
   Keymap & keymap() { return keymap_; }
   // Runs a command by name (commands(), then the command source's); false when there is none.
-  bool execute(const std::string & name);
+  bool execute(const Command & command);
+  bool execute(const std::string & name) { return execute(Command{name}); }
   // Text for the person using the program, the one way a command says something on every platform:
   // at a line prompt it is printed (ASCII, wrapped to the terminal's width), in a headless program it
   // goes to stderr with a time, and with a screen it is the echo line's `message`. Outside a
@@ -211,6 +220,7 @@ class Application {
   void print(const std::string & text);
   // How `command` is bound on this display ("C-x C-c", "Ctrl+Q"; the command source's, then keymap()'s); "" if it is not.
   std::string bindingFor(const std::string & command) const;
+  std::string bindingFor(const Command & command) const { return command.empty() ? std::string{} : bindingFor(command.name); }
 
   // Commands the program keeps itself, for one whose commands are not all in
   // commands(): spread over several registries, or run differently by what
@@ -385,7 +395,8 @@ class Application {
   CommandSource command_source_;
   KeymapOrder keymap_order_ = KeymapOrder::AFTER_FOCUS;
   // Runs what a key is bound to: commands(), then the source's.
-  bool runBinding(const std::string & name);
+  bool runBinding(Command command);
+  void executeOrReport(const Command & command);
   std::vector<Connection> root_handlers_;
   // The line prompt of the dumb platform.
   std::unique_ptr<LineShell> shell_;

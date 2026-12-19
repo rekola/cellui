@@ -26,14 +26,15 @@ namespace cellui {
 //     wheel between items (both wrap, skipping separators and disabled
 //     items), Escape closes, Enter or a click on an item activates it.
 //
-// It knows nothing of commands: takeActivated() says which item was
-// activated, and the owner runs whatever that item means.
+// An item with a command shows its effective shortcut and invokes the command after closing the menu.
+// Items without a command are reported by takeActivated().
 class MenuBar {
  public:
   struct Item {
-    std::string label;  // empty with `separator`
+    std::string label;     // empty with `separator`
     bool separator = false;
     bool enabled = true;
+    Command command{};  // application command, or empty for an index-only item
   };
   struct Section {
     std::string name;
@@ -73,7 +74,7 @@ class MenuBar {
   int openSection() const { return open_; }
   // The highlighted item of the open section, -1 if none.
   int selectedItem() const { return open_ >= 0 ? selected_ : -1; }
-  // The (section, item) the last offerInput() activated; cleared by the read.
+  // The (section, item) of the last activation without a command name; cleared by the read.
   std::optional<std::pair<int, int>> takeActivated();
 
   // Where each section's name starts on the header row.
@@ -81,10 +82,9 @@ class MenuBar {
 
  private:
   bool selectable(int section, int item) const;
+  void activate(int section, int item);
   void step(int delta);
   void stepSection(int delta);
-  int boxColumn() const;
-  int bodyWidth(int section) const;
 
   Plane & plane_;
   std::unique_ptr<Plane> panel_;  // the open section's

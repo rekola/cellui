@@ -14,7 +14,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake pkg-config libunistring-dev \
+          sudo apt-get install -y cmake pkg-config libutf8proc-dev \
             libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool \
             libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers \
             libsdl3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev

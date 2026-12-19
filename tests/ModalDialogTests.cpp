@@ -220,3 +220,22 @@ TEST(popupmenu_is_glass_where_the_display_blurs_pixels_and_opaque_elsewhere) {
   CHECK(terminal.layers == 0);
   CHECK(!terminal.unselected_see_through);
 }
+
+TEST(popup_menu_shows_the_commands_effective_shortcut) {
+  Fixture f;
+  f.screen.setCommandBindingProvider([](const Command & command) {
+    return command == Command{"open"} ? "Ctrl+O" : "";
+  });
+  class LayoutPopup : public PopupMenu {
+   public:
+    using PopupMenu::PopupMenu;
+    using PopupMenu::layout;
+  };
+  LayoutPopup menu(f.root, f.screen, f.loop, std::vector<PopupMenu::Item>{
+    {.label = "Open", .command = Command{"open"}},
+    {.label = "Choice"},
+  });
+  menu.layout(f.screen, 12, 40);
+  f.screen.refresh();
+  CHECK(f.buffer.toPlainText().find("Ctrl+O") != std::string::npos);
+}

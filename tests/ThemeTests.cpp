@@ -60,6 +60,26 @@ TEST(a_theme_changes_the_ramps_too) {
   CHECK(same(s.levelColor(0.0f), "#010203"));
 }
 
+TEST(a_lit_level_meter_brightens_evenly_with_height) {
+  Theme t = Theme::dark();
+  t.level_low = Color("#103010");
+  t.level_mid = Color("#208020");
+  t.level_active = Color("#30d030");
+  StyleProvider s(t);
+  // Equal steps of height are equal steps of shown lightness, through the light past white at the top too.
+  const int steps = 20;
+  float first = s.levelLitColor(0.0f).shownLightness(), last = s.levelLitColor(1.0f).shownLightness();
+  float step = (last - first) / steps;
+  CHECK(step > 0.0f);
+  for (int i = 1; i <= steps; i++) {
+    float rise = s.levelLitColor(static_cast<float>(i) / steps).shownLightness() - s.levelLitColor(static_cast<float>(i - 1) / steps).shownLightness();
+    CHECK_NEAR(rise, step, step * 0.1f);
+  }
+  // The top is lit past white, the bottom is the ramp's own colour.
+  CHECK(s.levelLitColor(1.0f).g() > 1.0f);
+  CHECK(same(s.levelLitColor(0.0f), "#103010"));
+}
+
 TEST(modern_themes_keep_text_readable) {
   for (auto t : {Theme::dark(), Theme::light()}) {
     CHECK(contrast(t.text_primary, t.surface_base) >= 4.5);

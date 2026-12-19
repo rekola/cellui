@@ -10,6 +10,8 @@ namespace {
 
 // Columns of padding each side of an item's label in the open panel.
 constexpr int kPad = 1;
+// Columns between the widest label and the widest shortcut.
+constexpr int kGap = 3;
 
 int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
@@ -17,6 +19,7 @@ int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
 void MenuBar::setSections(std::vector<Section> sections) {
   sections_ = std::move(sections);
+  activated_.reset();
   open_ = -1;
   selected_ = -1;
   draw();
@@ -27,19 +30,6 @@ int MenuBar::sectionColumn(int section) const {
   for (int i = 0; i < section && i < static_cast<int>(sections_.size()); i++) {
     x += utf8::displayWidth(sections_[static_cast<size_t>(i)].name) + 2;
   }
-  return x;
-}
-
-int MenuBar::bodyWidth(int section) const {
-  int w = 0;
-  for (const Item & item : sections_[static_cast<size_t>(section)].items) w = std::max(w, utf8::displayWidth(item.label));
-  return w;
-}
-
-int MenuBar::boxColumn() const {
-  int x = sectionColumn(open_);
-  int width = bodyWidth(open_) + 2 * kPad;
-  if (x + width > cols_) x = std::max(0, cols_ - width);
   return x;
 }
 
@@ -93,9 +83,16 @@ void MenuBar::draw() {
   // same whether a child is placed in the parent's coordinates or the
   // screen's.
   const Section & s = sections_[static_cast<size_t>(open_)];
-  int body = bodyWidth(open_);
+  std::vector<std::string> shortcuts;
+  int label_width = 0, shortcut_width = 0;
+  for (const Item & item : s.items) {
+    shortcuts.push_back(item.separator ? std::string{} : plane_.bindingFor(item.command));
+    label_width = std::max(label_width, utf8::displayWidth(item.label));
+    shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
+  }
+  int body = shortcut_width ? label_width + kGap + shortcut_width : label_width;
   int width = body + 2 * kPad;
-  int x0 = boxColumn();
+  int x0 = std::min(sectionColumn(open_), std::max(0, cols_ - width));
   int rows = static_cast<int>(s.items.size());
   if (!panel_) {
     panel_ = plane_.createChild();
@@ -133,7 +130,10 @@ void MenuBar::draw() {
       panelInk(item.enabled ? colors_.section_fg : colors_.disabled_fg, colors_.section_bg);
     }
     panel.putstr(y - 1, 0, std::string(static_cast<size_t>(width), ' '));
-    panel.putText(y - 1, kPad, body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+    const std::string & shortcut_text = shortcuts[static_cast<size_t>(i)];
+    const int shortcut = utf8::displayWidth(shortcut_text);
+    panel.putText(y - 1, kPad, shortcut ? body - shortcut - kGap : body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, shortcut_text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
   }
 }
 
@@ -175,6 +175,15 @@ void MenuBar::stepSection(int delta) {
   open(((open_ + delta) % n + n) % n);
 }
 
+void MenuBar::activate(int section, int item) {
+  const Command command = sections_[static_cast<size_t>(section)].items[static_cast<size_t>(item)].command;
+  activated_.reset();
+  if (command.empty()) activated_ = std::pair(section, item);
+  close();
+  // Run only when the menu is closed; the command may replace its sections or destroy the menu.
+  if (!command.empty()) plane_.invokeCommand(command);
+}
+
 std::optional<std::pair<int, int>> MenuBar::takeActivated() {
   auto a = activated_;
   activated_.reset();
@@ -196,11 +205,11 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
     if (open_ >= 0) close();
     return false;
   }
-  if (open_ >= 0) {
-    int item = y - 1, x0 = boxColumn();
-    if (x >= x0 && x < x0 + bodyWidth(open_) + 2 * kPad && selectable(open_, item)) {
-      activated_ = std::pair(open_, item);
-      close();
+  if (open_ >= 0 && panel_) {
+    auto [panel_y, panel_x] = panel_->screenPosition();
+    int item = screen_y - panel_y;
+    if (screen_x >= panel_x && screen_x < panel_x + panel_->getDim().second && selectable(open_, item)) {
+      activate(open_, item);
       return true;
     }
   }
@@ -230,8 +239,8 @@ bool MenuBar::keyDown(const KeyDown & e) {
   else if (id == Key::Down) step(1);
   else if (id == Key::Escape) close();
   else if (id == Key::Enter) {
-    if (selected_ >= 0) activated_ = std::pair(open_, selected_);
-    close();
+    if (selected_ >= 0) activate(open_, selected_);
+    else close();
   } else {
     return false;
   }

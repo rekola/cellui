@@ -142,3 +142,14 @@ TEST(a_button_and_a_tag_bar_take_the_pointer_where_they_are_on_the_screen) {
     CHECK(bar.selected() == 0);
   }
 }
+
+TEST(local_cell_turns_a_screen_position_into_the_widgets_own_cells_whatever_the_tree) {
+  Screen s;
+  Button button(*s.panel, ButtonFace{});
+  button.resize(1, 6);
+  button.placeIn(*s.panel, 2, 3);
+  CHECK(button.localCell(kPanelRow + 2, kPanelCol + 3) == std::pair(0, 0));
+  CHECK(button.localCell(kPanelRow + 2, kPanelCol + 5) == std::pair(0, 2));
+  // Not the position in the parent: that would give the same answer here only at the panel's own origin.
+  CHECK(button.localCell(2, 3) != std::pair(0, 0));
+}

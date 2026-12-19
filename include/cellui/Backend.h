@@ -7,6 +7,7 @@
 #include <cellui/Image.h>
 #include <cellui/LinkStatus.h>
 #include <cellui/PlaneInfo.h>
+#include <cellui/RenderingBudget.h>
 #include <cellui/TextStyle.h>
 #include <cellui/Utf8.h>
 
@@ -74,6 +75,11 @@ class Backend {
   // What the link to the display sustains (LinkStatus.h): a class, and the backend's own words for it.
   // A backend that cannot tell says FULL with no description.
   virtual LinkStatus linkStatus() const { return {}; }
+  // The current visual budget, using the same classification as linkStatus().
+  RenderingBudget renderingBudget() const {
+    const auto & d = display();
+    return renderingBudgetFor(linkStatus().cls, d.pictures && d.cell_px_height > 0);
+  }
   // `handler` is called on the UI thread when the class (or the pin) changes, not for every new
   // reading.
   using LinkHandler = std::function<void(const LinkStatus &)>;

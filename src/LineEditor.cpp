@@ -14,6 +14,7 @@ void LineEditor::setText(const std::string & text) {
   clusters_ = utf8::clusters(text);
   cursor_ = clusters_.size();
   scroll_ = 0;
+  anchor_.reset();
 }
 
 std::string LineEditor::text() const {
@@ -29,6 +30,7 @@ size_t LineEditor::cursorByte() const {
 }
 
 void LineEditor::insert(const std::string & text) {
+  deleteSelection();
   // Re-segment around the insertion, so a combining mark joins the cluster
   // before it.
   std::string before, after;
@@ -67,12 +69,99 @@ void LineEditor::kill(size_t from, size_t to) {
   killed() = text;
   clusters_.erase(clusters_.begin() + static_cast<long>(from), clusters_.begin() + static_cast<long>(to));
   cursor_ = from;
+  anchor_.reset();
 }
 
-bool LineEditor::key(const KeyDown & e) {
+std::pair<size_t, size_t> LineEditor::selection() const {
+  if (!anchor_) return {cursor_, cursor_};
+  return {std::min(*anchor_, cursor_), std::max(*anchor_, cursor_)};
+}
+
+std::string LineEditor::selectedText() const {
+  const auto [from, to] = selection();
+  std::string out;
+  for (size_t i = from; i < to && i < clusters_.size(); i++) out += clusters_[i];
+  return out;
+}
+
+void LineEditor::selectAll() {
+  anchor_ = 0;
+  cursor_ = clusters_.size();
+}
+
+bool LineEditor::deleteSelection() {
+  const auto [from, to] = selection();
+  anchor_.reset();
+  if (from == to) return false;
+  clusters_.erase(clusters_.begin() + static_cast<long>(from), clusters_.begin() + static_cast<long>(to));
+  cursor_ = from;
+  return true;
+}
+
+void LineEditor::moveTo(size_t to, bool extend) {
+  if (extend && !anchor_) anchor_ = cursor_;
+  if (!extend) anchor_.reset();
+  cursor_ = std::min(to, clusters_.size());
+}
+
+void LineEditor::placeCursor(int column, bool extend) {
+  size_t at = scroll_;
+  int used = 0;
+  while (at < clusters_.size()) {
+    const int w = std::max(0, utf8::displayWidth(clusters_[at]));
+    if (used + w > column) break;  // the cluster the column falls in
+    used += w;
+    at++;
+  }
+  moveTo(at, extend);
+}
+
+// The desktop's editing keys; false for any other key (the shared ones follow).
+bool LineEditor::desktopKey(const KeyDown & e) {
+  const int id = e.key;
+  const bool ctrl = e.mods.ctrl, shift = e.mods.shift, alt = e.mods.alt || e.mods.meta;
+  const size_t n = clusters_.size();
+  const auto [sel_from, sel_to] = selection();
+  const bool selected = sel_from != sel_to;
+  if (alt) return false;
+  if (ctrl && !shift && id == 'a') {
+    selectAll();
+  } else if (id == Key::Left) {
+    if (selected && !shift) moveTo(ctrl ? wordBackward(sel_from) : sel_from, false);
+    else moveTo(ctrl ? wordBackward(cursor_) : (cursor_ > 0 ? cursor_ - 1 : 0), shift);
+  } else if (id == Key::Right) {
+    if (selected && !shift) moveTo(ctrl ? wordForward(sel_to) : sel_to, false);
+    else moveTo(ctrl ? wordForward(cursor_) : std::min(cursor_ + 1, n), shift);
+  } else if (id == Key::Home) {
+    moveTo(0, shift);
+  } else if (id == Key::End) {
+    moveTo(n, shift);
+  } else if (ctrl && (id == Key::Backspace || id == 0x7f)) {
+    if (!deleteSelection()) kill(wordBackward(cursor_), cursor_);
+  } else if (ctrl && id == Key::Delete) {
+    if (!deleteSelection()) kill(cursor_, wordForward(cursor_));
+  } else if (!ctrl && id == Key::Backspace) {
+    if (!deleteSelection() && cursor_ > 0) {
+      clusters_.erase(clusters_.begin() + static_cast<long>(cursor_ - 1));
+      cursor_--;
+    }
+  } else if (!ctrl && id == Key::Delete) {
+    if (!deleteSelection() && cursor_ < n) clusters_.erase(clusters_.begin() + static_cast<long>(cursor_));
+  } else if (!ctrl && id >= 0x20 && id != 0x7f && id < Key::First) {
+    insert(e.text);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+bool LineEditor::key(const KeyDown & e, KeymapProfile profile) {
+  if (profile == KeymapProfile::DESKTOP) return desktopKey(e);
   int id = e.key;
   bool ctrl = e.mods.ctrl, alt = e.mods.alt || e.mods.meta;
   size_t n = clusters_.size();
+  const bool moves = (ctrl && (id == 'b' || id == 'f' || id == 'a' || id == 'e')) || (!ctrl && (id == Key::Left || id == Key::Right || id == Key::Home || id == Key::End)) || (alt && (id == 'b' || id == 'f'));
+  if (moves) anchor_.reset();
   if ((ctrl && id == 'b') || (!ctrl && !alt && id == Key::Left)) {
     if (cursor_ > 0) cursor_--;
   } else if ((ctrl && id == 'f') || (!ctrl && !alt && id == Key::Right)) {
@@ -88,12 +177,14 @@ bool LineEditor::key(const KeyDown & e) {
   } else if (alt && (id == Key::Backspace || id == 0x7f)) {
     kill(wordBackward(cursor_), cursor_);
   } else if (id == Key::Backspace || (ctrl && id == 'h')) {
-    if (cursor_ > 0) {
+    if (deleteSelection()) {
+    } else if (cursor_ > 0) {
       clusters_.erase(clusters_.begin() + static_cast<long>(cursor_ - 1));
       cursor_--;
     }
   } else if (id == Key::Delete || (ctrl && id == 'd')) {
-    if (cursor_ < n) clusters_.erase(clusters_.begin() + static_cast<long>(cursor_));
+    if (deleteSelection()) {
+    } else if (cursor_ < n) clusters_.erase(clusters_.begin() + static_cast<long>(cursor_));
   } else if (ctrl && id == 'k') {
     kill(cursor_, n);
   } else if (ctrl && id == 'u') {
@@ -133,6 +224,12 @@ LineEditor::View LineEditor::view(int field_width) {
   while (scroll_ < cursor_ && width(scroll_, cursor_) > usable) scroll_++;
   if (scroll_ > clusters_.size()) scroll_ = clusters_.size();
   v.cursor_column = width(scroll_, cursor_);
+  {
+    const auto [from, to] = selection();
+    const size_t a = std::clamp(from, scroll_, clusters_.size()), b = std::clamp(to, scroll_, clusters_.size());
+    v.selection_begin = width(scroll_, a);
+    v.selection_end = std::min(width(scroll_, b), field_width);
+  }
   for (size_t i = 0; i < scroll_; i++) v.first_byte += clusters_[i].size();
   int used = 0;
   for (size_t i = scroll_; i < clusters_.size(); i++) {

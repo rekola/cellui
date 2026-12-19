@@ -40,47 +40,27 @@ endif()
 option(CELLUI_BUILD_TESTS "Build cellui's tests, gallery and tools" ${CELLUI_STANDALONE})
 
 # cellui/Utf8.h's grapheme-cluster-aware width and truncation come from
-# libunistring or from utf8proc (CELLUI_UNICODE=unistring|utf8proc; auto takes
-# libunistring where it is found, else utf8proc). utf8proc is the installed one
-# or, where there is none (MSYS2 has no package), a pinned release built here. No pkg-config file ships
-# with libunistring-dev on Ubuntu.
-set(CELLUI_UNICODE "auto" CACHE STRING "Unicode backend: auto, unistring or utf8proc")
-set_property(CACHE CELLUI_UNICODE PROPERTY STRINGS auto unistring utf8proc)
-if(NOT CELLUI_UNICODE MATCHES "^(auto|unistring|utf8proc)$")
-  message(FATAL_ERROR "CELLUI_UNICODE must be auto, unistring or utf8proc")
-endif()
-set(CELLUI_USE_UTF8PROC OFF)
-if(NOT CELLUI_UNICODE STREQUAL "utf8proc")
-  find_library(UNISTRING_LIBRARY unistring)
-  find_path(UNISTRING_INCLUDE_DIR unigbrk.h)
-endif()
-if(CELLUI_UNICODE STREQUAL "utf8proc" OR (CELLUI_UNICODE STREQUAL "auto" AND NOT (UNISTRING_LIBRARY AND UNISTRING_INCLUDE_DIR)))
-  find_library(UTF8PROC_LIBRARY utf8proc)
-  find_path(UTF8PROC_INCLUDE_DIR utf8proc.h)
-  if(NOT (UTF8PROC_LIBRARY AND UTF8PROC_INCLUDE_DIR))
-    # Not installed (MSYS2 has no package): build a pinned release, static.
-    include(FetchContent)
-    FetchContent_Declare(utf8proc
-      GIT_REPOSITORY https://github.com/JuliaStrings/utf8proc
-      GIT_TAG v2.9.0)
-    set(BUILD_SHARED_LIBS_SAVED "${BUILD_SHARED_LIBS}")
-    set(BUILD_SHARED_LIBS OFF)
-    # Its CMakeLists asks for a minimum CMake that CMake 4 no longer accepts.
-    set(CMAKE_POLICY_VERSION_MINIMUM_SAVED "${CMAKE_POLICY_VERSION_MINIMUM}")
-    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
-    FetchContent_MakeAvailable(utf8proc)
-    set(CMAKE_POLICY_VERSION_MINIMUM "${CMAKE_POLICY_VERSION_MINIMUM_SAVED}")
-    set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVED}")
-    set(CELLUI_UTF8PROC_FETCHED ON)
-  endif()
-  set(CELLUI_USE_UTF8PROC ON)
-elseif(NOT (UNISTRING_LIBRARY AND UNISTRING_INCLUDE_DIR))
-  message(FATAL_ERROR "libunistring not found (install libunistring-dev, or use -DCELLUI_UNICODE=utf8proc)")
-endif()
-if(CELLUI_USE_UTF8PROC)
-  message(STATUS "cellui Unicode backend: utf8proc")
+# utf8proc (MIT): the installed one or, where there is none (MSYS2 has no
+# package), a pinned release built here, static.
+find_library(UTF8PROC_LIBRARY utf8proc)
+find_path(UTF8PROC_INCLUDE_DIR utf8proc.h)
+if(UTF8PROC_LIBRARY AND UTF8PROC_INCLUDE_DIR)
+  message(STATUS "cellui Unicode: installed utf8proc")
 else()
-  message(STATUS "cellui Unicode backend: libunistring")
+  include(FetchContent)
+  FetchContent_Declare(utf8proc
+    GIT_REPOSITORY https://github.com/JuliaStrings/utf8proc
+    GIT_TAG v2.9.0)
+  set(BUILD_SHARED_LIBS_SAVED "${BUILD_SHARED_LIBS}")
+  set(BUILD_SHARED_LIBS OFF)
+  # Its CMakeLists asks for a minimum CMake that CMake 4 no longer accepts.
+  set(CMAKE_POLICY_VERSION_MINIMUM_SAVED "${CMAKE_POLICY_VERSION_MINIMUM}")
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+  FetchContent_MakeAvailable(utf8proc)
+  set(CMAKE_POLICY_VERSION_MINIMUM "${CMAKE_POLICY_VERSION_MINIMUM_SAVED}")
+  set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVED}")
+  set(CELLUI_UTF8PROC_FETCHED ON)
+  message(STATUS "cellui Unicode: fetched utf8proc")
 endif()
 
 # canvas draws the scopes' pixel versions. Its warnings are its own, so it is
@@ -136,6 +116,7 @@ add_library(cellui STATIC
   src/CellBuffer.cpp
   src/BlendMode.cpp
   src/Color.cpp
+  src/StyleProvider.cpp
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
   src/ScrollBody.cpp
@@ -396,25 +377,31 @@ target_link_libraries(cellui PUBLIC canvas)
 target_compile_features(cellui PUBLIC cxx_std_20)
 target_include_directories(cellui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(cellui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-if(CELLUI_USE_UTF8PROC)
-  target_compile_definitions(cellui PRIVATE CELLUI_UTF8PROC=1)
-  if(CELLUI_UTF8PROC_FETCHED)
-    # The fetched target carries its include directory and UTF8PROC_STATIC.
-    target_link_libraries(cellui PUBLIC utf8proc)
-  else()
-    target_include_directories(cellui PRIVATE ${UTF8PROC_INCLUDE_DIR})
-    target_link_libraries(cellui PUBLIC ${UTF8PROC_LIBRARY})
-    # utf8proc's header declares dllimport symbols unless told it is static.
-    if(WIN32 AND UTF8PROC_LIBRARY MATCHES "\\.a$" AND NOT UTF8PROC_LIBRARY MATCHES "\\.dll\\.a$")
-      target_compile_definitions(cellui PRIVATE UTF8PROC_STATIC=1)
-    endif()
-  endif()
+if(CELLUI_UTF8PROC_FETCHED)
+  # The fetched target carries its include directory and UTF8PROC_STATIC.
+  target_link_libraries(cellui PUBLIC utf8proc)
 else()
-  target_include_directories(cellui PRIVATE ${UNISTRING_INCLUDE_DIR})
-  target_link_libraries(cellui PUBLIC ${UNISTRING_LIBRARY})
+  target_include_directories(cellui PRIVATE ${UTF8PROC_INCLUDE_DIR})
+  target_link_libraries(cellui PUBLIC ${UTF8PROC_LIBRARY})
+  # utf8proc's header declares dllimport symbols unless told it is static.
+  if(WIN32 AND UTF8PROC_LIBRARY MATCHES "\\.a$" AND NOT UTF8PROC_LIBRARY MATCHES "\\.dll\\.a$")
+    target_compile_definitions(cellui PRIVATE UTF8PROC_STATIC=1)
+  endif()
 endif()
 
 if(CELLUI_BUILD_TESTS)
+# Compile the README example itself so it stays usable as the public API evolves.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" cellui_readme)
+string(REPLACE "\r\n" "\n" cellui_readme "${cellui_readme}")
+string(REGEX MATCH "### A small application\n\n```cpp\n([^`]*)```" cellui_counter_example "${cellui_readme}")
+if(NOT cellui_counter_example)
+  message(FATAL_ERROR "README.md is missing the small application example")
+endif()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp" CONTENT "${CMAKE_MATCH_1}")
+add_executable(cellui_counter "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp")
+target_link_libraries(cellui_counter PRIVATE cellui)
+
 # Prints the gallery page (every style and widget the library has).
 add_executable(cellui_gallery gallery/main.cpp)
 target_link_libraries(cellui_gallery PRIVATE cellui)
@@ -439,6 +426,9 @@ if(NOT WIN32)
     add_test(NAME cellui_dumb_platform
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
     set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
+    add_test(NAME cellui_readme_counter
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/check_counter.py $<TARGET_FILE:cellui_counter>)
+    set_tests_properties(cellui_readme_counter PROPERTIES TIMEOUT 30)
     # Timing-based: parallel load on a busy machine would fail its checks.
     set_tests_properties(cellui_pacing_harness PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE)
     # tools/e2e/ptyscreen.py, the pty screen reader applications' end-to-end
@@ -502,6 +492,7 @@ add_executable(cellui_tests
   tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
+  tests/TextInputTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp

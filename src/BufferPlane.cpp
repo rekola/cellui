@@ -1,5 +1,6 @@
 #include <cellui/BufferPlane.h>
 
+#include "CellGridSize.h"
 #include "FrameState.h"
 #include "SceneMirror.h"
 
@@ -70,6 +71,7 @@ void BufferPlane::resize(int rows, int cols) {
   rows = std::max(0, rows);
   cols = std::max(0, cols);
   int extra = overscan_ ? 1 : 0;
+  if (extra) detail::checkedCellCount(rows, cols);
   CellBuffer resized(rows + extra, cols + extra);
   for (int r = 0; r < std::min(rows + extra, local_.rows()); r++) {
     for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
@@ -137,17 +139,35 @@ void BufferPlane::setVisible(bool visible) {
 
 void BufferPlane::setScrollOffset(double rows, double cols) {
   if (!root().smooth_scroll_) rows = cols = 0;
-  scroll_rows_ = std::clamp(rows, 0.0, 0.999);
-  scroll_cols_ = std::clamp(cols, 0.0, 0.999);
-  if ((scroll_rows_ > 0 || scroll_cols_ > 0) && !overscan_) {
+  rows = std::clamp(rows, 0.0, 0.999);
+  cols = std::clamp(cols, 0.0, 0.999);
+  if ((rows > 0 || cols > 0) && !overscan_) {
     overscan_ = true;
-    resize(getDim().first, getDim().second);
+    try {
+      resize(getDim().first, getDim().second);
+    } catch (...) {
+      overscan_ = false;
+      throw;
+    }
   }
+  scroll_rows_ = rows;
+  scroll_cols_ = cols;
   const scene::Scroll scroll{scroll_rows_, scroll_cols_};
   if (!(scroll == scroll_sent_) && node_) {
     if (SceneMirror * scene = sceneMirror()) scene->scroll(node_, scroll);
     scroll_sent_ = scroll;
   }
+}
+
+bool BufferPlane::invokeCommand(const Command & command) {
+  // The command can change the host or destroy the plane.
+  auto invoke = root().command_invoker_;
+  return !command.empty() && invoke && invoke(command);
+}
+
+std::string BufferPlane::bindingFor(const Command & command) const {
+  auto binding = root().command_binding_;
+  return !command.empty() && binding ? binding(command) : std::string{};
 }
 
 void BufferPlane::moveToTop() {

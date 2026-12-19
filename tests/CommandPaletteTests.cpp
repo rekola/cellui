@@ -157,8 +157,8 @@ TEST(keymap_finds_the_sequences_for_a_command_per_profile) {
   Keymap map;
   auto cx = KeyStroke::pack('x', true, false, false, false);
   auto cs = KeyStroke::pack('s', true, false, false, false);
-  map.bindPrefixed(P::TERMINAL, cx, cs, "save");
-  map.bind(P::DESKTOP, cs, "save");
+  map.bindPrefixed(P::TERMINAL, cx, cs, Command{"save"});
+  map.bind(P::DESKTOP, cs, Command{"save"});
   auto emacs = map.sequencesFor("save", P::TERMINAL);
   CHECK(emacs.size() == 1 && emacs[0] == std::vector<uint64_t>({cx, cs}));
   auto desktop = map.sequencesFor("save", P::DESKTOP);
