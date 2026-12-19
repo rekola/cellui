@@ -60,6 +60,12 @@ class ModalDialog {
   virtual void wheel(const Wheel &) {}
   // Removes the dialog's planes.
   virtual void close() = 0;
+  // Runs after the nested loop, input handlers and dialog planes are gone.
+  virtual void finished(int) {}
+  bool invokeCommand(const std::string & name) {
+    return root_.invokeCommand(name) || screen_.invokeCommand(name);
+  }
+
 
  private:
   void connect();

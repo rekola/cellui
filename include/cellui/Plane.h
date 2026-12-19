@@ -423,6 +423,10 @@ class Plane {
   // Gives the plane its object after it was made (planes made from it afterwards share it).
   void setAppContext(std::shared_ptr<void> app_context) { app_context_ = std::move(app_context); }
 
+  // Requests a named command from the application hosting this plane. True means the request was handled,
+  // including reporting an unknown command. A standalone drawing plane has no command host.
+  virtual bool invokeCommand(const std::string &) { return false; }
+
   // The widget that draws on this plane, or null for a plane no widget owns
   // (a root, a scrim). Set by the widget; used to find the widget under a
   // point from the plane that covers it.

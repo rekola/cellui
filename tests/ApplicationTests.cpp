@@ -6,6 +6,8 @@
 #include <cellui/Checkbox.h>
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
+#include <cellui/MenuBar.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/TestBackend.h>
 
 #include <thread>
@@ -386,6 +388,153 @@ void press(Application & app, int key, unsigned mods = 0) {
   app.present();
 }
 }  // namespace
+
+TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
+  Fixture f;
+  int count = 0, clicks = 0, observed = 0;
+  CHECK(f.app->command("increment", "Increase count", "C-x i", [&] { count++; }));
+  Button button(f.app->screen(), "Increment", "increment");
+  button.resize(1, 12);
+  button.move(2, 2);
+  auto listener = button.clicked.connect([&] { clicks++; observed = count; });
+  f.app->present();
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::PRESS)));
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::RELEASE)));
+  CHECK(count == 1 && clicks == 1 && observed == 1);
+  f.app->input().setFocus(&button);
+  press(*f.app, Key::Enter);
+  press(*f.app, Key::Space);
+  CHECK(count == 3 && clicks == 3 && observed == 3);
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'i');
+  CHECK(count == 4 && clicks == 3);
+  press(*f.app, 'x', kModAlt);
+  for (char c : std::string("increment")) press(*f.app, c);
+  press(*f.app, Key::Enter);
+  CHECK(count == 5 && clicks == 3);
+
+  button.setCommand("reset");
+  f.app->commands().define("reset", [&] { count = 0; });
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 4 && observed == 0);
+  button.setCommand("");
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 5);
+}
+
+TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
+  Fixture f;
+  Widget root;
+  f.app->setRootWidget(root);
+  struct KeyboardButton : Button {
+    using Button::Button;
+    using Widget::hasPlane;
+  };
+  KeyboardButton button(root, "Play", "play");
+  int count = 0;
+  Application::CommandSource source;
+  source.execute = [&](const std::string & name) {
+    if (name != "play") return false;
+    count++;
+    return true;
+  };
+  source.run_binding = [&](const std::string &) { CHECK(false); return false; };
+  f.app->setCommandSource(std::move(source));
+  CHECK(!button.hasPlane());
+  KeyDown e;
+  e.key = Key::Enter;
+  button.post(e);
+  CHECK(count == 1);
+  e.repeat = true;
+  button.post(e);
+  CHECK(count == 1);
+  // A command bound to a plane-based control can also be requested without attaching it to the widget tree.
+  Button detached(f.app->root(), "Play", "play");
+  e.repeat = false;
+  detached.post(e);
+  CHECK(count == 2);
+}
+
+TEST(application_named_button_reports_unknown_commands_and_survives_destruction_during_activation) {
+  Fixture f;
+  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", "missing");
+  std::vector<std::string> messages;
+  auto message = f.app->message.connect([&](const std::string & text) { messages.push_back(text); });
+  int clicks = 0;
+  auto clicked = button->clicked.connect([&] { clicks++; });
+  KeyDown e;
+  e.key = Key::Enter;
+  button->post(e);
+  CHECK(messages == std::vector<std::string>{"No command missing"});
+  CHECK(clicks == 1);
+  f.app->commands().define("remove", [&] { button.reset(); });
+  button->setCommand("remove");
+  button->post(e);
+  CHECK(!button && clicks == 1 && !clicked.connected());
+}
+
+TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_choices) {
+  Fixture f;
+  auto plane = f.app->root().createChild();
+  MenuBar bar(*plane);
+  bar.setSections({{"File", 'f', {
+    {.label = "Run", .shortcut = "", .command = "run"},
+    {.label = "Disabled", .enabled = false, .shortcut = "", .command = "run"},
+    {.label = "Choice", .shortcut = ""},
+    {.label = "Missing", .shortcut = "", .command = "missing"},
+  }}});
+  bar.layout(f.app->cols());
+  int runs = 0;
+  f.app->commands().define("run", [&] { CHECK(!bar.isOpen()); runs++; });
+  bar.open(0);
+  KeyDown down;
+  down.key = Key::Down;
+  KeyDown enter;
+  enter.key = Key::Enter;
+  CHECK(bar.keyDown(down));
+  CHECK(bar.keyDown(enter));
+  CHECK(runs == 1 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(bar.mouseUp(1, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(!bar.mouseUp(2, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && bar.isOpen());
+  CHECK(bar.mouseUp(3, bar.sectionColumn(0) + 1));
+  const auto choice = bar.takeActivated();
+  CHECK(choice && *choice == std::pair(0, 2));
+  std::string said;
+  auto message = f.app->message.connect([&](const std::string & text) { said = text; });
+  bar.open(0);
+  CHECK(bar.mouseUp(4, bar.sectionColumn(0) + 1));
+  CHECK(said == "No command missing" && !bar.takeActivated() && runs == 2);
+}
+
+TEST(application_named_popup_menu_runs_after_the_dialog_closes_and_cancellation_does_not_run_it) {
+  Fixture f;
+  int runs = 0;
+  auto & loop = f.app->backend().eventLoop();
+  f.app->commands().define("run", [&] {
+    CHECK(f.app->widgets().activeModal() == nullptr);
+    CHECK(f.app->root().describe().children.empty());
+    runs++;
+  });
+  const std::vector<PopupMenu::Item> items{{.label = "Run", .command = "run"}};
+  loop.setBefore([] { return 0; });
+  int turn = 0;
+  int key = Key::Enter;
+  auto frame = loop.onFrame([&] {
+    if (turn++ == 0) press(*f.app, key);
+    else loop.quit();
+  });
+  PopupMenu menu(f.app->widgets(), f.app->root(), loop, items);
+  CHECK(menu.showModal() == 0);
+  CHECK(runs == 1);
+  turn = 0;
+  key = Key::Escape;
+  CHECK(menu.showModal() == ModalDialog::kClosed);
+  CHECK(runs == 1);
+}
 
 TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   Fixture f;

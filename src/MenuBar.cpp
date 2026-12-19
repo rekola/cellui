@@ -19,6 +19,7 @@ int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
 void MenuBar::setSections(std::vector<Section> sections) {
   sections_ = std::move(sections);
+  activated_.reset();
   open_ = -1;
   selected_ = -1;
   draw();
@@ -182,6 +183,15 @@ void MenuBar::stepSection(int delta) {
   open(((open_ + delta) % n + n) % n);
 }
 
+void MenuBar::activate(int section, int item) {
+  const std::string command = sections_[static_cast<size_t>(section)].items[static_cast<size_t>(item)].command;
+  activated_.reset();
+  if (command.empty()) activated_ = std::pair(section, item);
+  close();
+  // Run only when the menu is closed; the command may replace its sections or destroy the menu.
+  if (!command.empty()) plane_.invokeCommand(command);
+}
+
 std::optional<std::pair<int, int>> MenuBar::takeActivated() {
   auto a = activated_;
   activated_.reset();
@@ -206,8 +216,7 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
   if (open_ >= 0) {
     int item = y - 1, x0 = boxColumn();
     if (x >= x0 && x < x0 + bodyWidth(open_) + 2 * kPad && selectable(open_, item)) {
-      activated_ = std::pair(open_, item);
-      close();
+      activate(open_, item);
       return true;
     }
   }
@@ -237,8 +246,8 @@ bool MenuBar::keyDown(const KeyDown & e) {
   else if (id == Key::Down) step(1);
   else if (id == Key::Escape) close();
   else if (id == Key::Enter) {
-    if (selected_ >= 0) activated_ = std::pair(open_, selected_);
-    close();
+    if (selected_ >= 0) activate(open_, selected_);
+    else close();
   } else {
     return false;
   }

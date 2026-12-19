@@ -217,6 +217,10 @@ class BufferPlane : public Plane {
   // What keymapProfile() reports, for the whole tree (root only).
   void setKeymapProfile(KeymapProfile profile) { keymap_profile_ = profile; }
   KeymapProfile keymapProfile() const override { return root().keymap_profile_; }
+  // The host for named commands invoked by controls on this plane tree (root only).
+  void setCommandInvoker(std::function<bool(const std::string &)> invoke) { root().command_invoker_ = std::move(invoke); }
+  bool invokeCommand(const std::string & name) override;
+
   // What displayScale() reports, for the whole tree (root only).
   void setDisplayScale(double scale) {
     if (scale != display_scale_) shared_images_.clear();
@@ -303,6 +307,7 @@ class BufferPlane : public Plane {
   double display_scale_ = 1.0;
   bool hdr_pictures_ = false;
   KeymapProfile keymap_profile_ = KeymapProfile::TERMINAL;
+  std::function<bool(const std::string &)> command_invoker_;
   bool smooth_scroll_ = false;
   std::function<double(const std::string &, const TextFace &)> text_measure_;
   bool cell_borders_ = false;

@@ -80,6 +80,12 @@ void BufferPlane::setScrollOffset(double rows, double cols) {
   }
 }
 
+bool BufferPlane::invokeCommand(const std::string & name) {
+  // The command can change the host or destroy the plane.
+  auto invoke = root().command_invoker_;
+  return !name.empty() && invoke && invoke(name);
+}
+
 void BufferPlane::moveToTop() {
   if (!parent_) return;
   auto & siblings = parent_->children_;

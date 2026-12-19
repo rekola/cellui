@@ -177,6 +177,15 @@ class Widget {
   // command directly by name (e.g. from an command palette).
   bool executeCommand(std::string_view name) { return commands_.execute(std::string(name)); }
 
+  // Requests an application command by name, through the widget tree or the hosting plane.
+  // Unlike executeCommand(), this does not look in the widget's private registry.
+  bool invokeCommand(std::string name) {
+    if (name.empty()) return false;
+    auto alive = life();
+    if (post(CommandRequest{name}) == Handled::yes) return true;
+    return !alive.expired() && plane_ && plane_->invokeCommand(name);
+  }
+
   // Read-only counterpart to executeCommand() - every name in this
   // element's own registry starting with `prefix` (autocomplete support
   // for a command prompt).

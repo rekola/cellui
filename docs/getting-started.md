@@ -14,13 +14,39 @@ See the [small button application in the README](../README.md#a-small-applicatio
 
 1. `Application` owns the event loop, the root widget and the display backend.
 2. Widgets attach to the widget hierarchy, receive focus and occupy rectangles measured in cells.
-3. `Signal` connects a widget event to application code. Keep the returned `Connection` alive.
-4. Commands are named actions; a `Keymap` binds them to keys independently of the widget that invokes them.
+3. Commands are named actions; a `Keymap` binds them to keys and a button or menu item can invoke them by name.
+4. `Signal` connects local notifications to observers. Keep the returned `Connection` alive.
 5. The event loop receives backend input, dispatches events and presents changed frames.
 
 ## Commands as the interaction model
 
 Define application actions as named commands. Bind keyboard shortcuts and menu items to those commands rather than implementing separate action handlers for each presentation. This also makes actions accessible through the command prompt on dumb terminals. Every application should expose its essential operations as commands.
+
+Register a command once, then refer to it by name:
+
+```cpp
+app->command("increment", "Increase the counter", "C-x i", [&] {
+  app->print("Count: " + std::to_string(++count));
+});
+```
+
+On a screen backend (`app->hasScreen()`), create a control bound to that command:
+
+```cpp
+cellui::Button button(app->screen(), "Increment", "increment");
+button.resize(1, 12);
+```
+
+Use `button.setCommand("increment")` to change the binding, or an empty name to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+
+For a menu bar or a popup menu, give an item its command name:
+
+```cpp
+cellui::MenuBar::Item increment{.label = "Increment", .command = "increment"};
+cellui::PopupMenu::Item quit{.label = "Quit", .command = "quit"};
+```
+
+Named menu items invoke their commands after the menu has closed. Items without a command remain ordinary selections by index. A menu bar reports only unnamed choices through `takeActivated()`; a popup returns the chosen index, whether or not its command ran. Do not execute a named item's command again when handling its selection.
 
 ## Drawing
 

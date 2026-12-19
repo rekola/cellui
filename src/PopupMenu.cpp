@@ -13,11 +13,17 @@ PopupMenu::PopupMenu(Widget & root, Plane & screen, EventLoop & loop, std::vecto
 
 PopupMenu::PopupMenu(Widget & root, Plane & screen, EventLoop & loop, const std::vector<std::string> & labels)
     : ModalDialog(root, screen, loop) {
-  for (const std::string & label : labels) items_.push_back({label});
+  for (const std::string & label : labels) items_.push_back({label, false, true, {}});
   init();
 }
 
 void PopupMenu::init() { selected_ = step(-1, 1); }
+
+void PopupMenu::finished(int result) {
+  if (!choosable(result)) return;
+  const std::string command = items_[static_cast<size_t>(result)].command;
+  if (!command.empty()) invokeCommand(command);
+}
 
 int PopupMenu::step(int from, int delta) const {
   const int count = static_cast<int>(items_.size());

@@ -48,7 +48,6 @@ int main(int argc, char **argv) {
 
   int count = 0;
   std::unique_ptr<cellui::Button> button;
-  cellui::Connection clicked;
 
   app->command("increment", "Increase the counter", "C-x i", [&] {
     std::string text = "Count: " + std::to_string(++count);
@@ -58,10 +57,9 @@ int main(int argc, char **argv) {
   app->command("quit", "Quit", "C-x C-c", [&] { app->quit(); });
 
   if (app->hasScreen()) {
-    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0");
+    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0", "increment");
     button->resize(1, 24);
     button->move(2, 2);
-    clicked = button->clicked.connect([&] { app->execute("increment"); });
   }
 
   return app->run();

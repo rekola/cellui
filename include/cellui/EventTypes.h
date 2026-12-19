@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace cellui {
@@ -27,6 +28,11 @@ struct EventContext {
   double time = 0;            // the loop clock when it was posted, in seconds
   Phase phase = Phase::bubble;
   bool accepted = false;      // some handler returned Handled::yes
+};
+
+// A request to run an application's named command (not a key binding or a private widget command).
+struct CommandRequest {
+  std::string name;
 };
 
 // A key for an event type: the address of one variable per type, so no RTTI.
