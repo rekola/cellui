@@ -40,7 +40,7 @@ class FrameRequester {
   std::shared_ptr<FrameRequestState> state_;
 };
 
-// The UI thread's end: turns the flag into a call of `wanted` (Backend::requestFrame()) at the start of a loop turn,
+// The UI thread's end: turns the flag into a call of `wanted` (Backend::requestAutonomousFrame() in Application) at the start of a loop turn,
 // and in the turn a wake started (as ThreadInbox drains). Must be destroyed before the loop; requesters that
 // outlive it do nothing. UI thread only.
 class FrameRequests {

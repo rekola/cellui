@@ -26,7 +26,7 @@ using cellui::BackdropMode;
 
 // With pictures the blur is live at full speed, static from 30 Hz, cells at 5 Hz and flat at 1 Hz;
 // without them the cell blur is live to 30 Hz, static at 15 and 5 Hz, and flat at 1 Hz.
-BackdropMode backdropModeFor(LinkClass cls, bool pictures);
+BackdropMode backdropModeFor(QualityLevel cls, bool pictures);
 
 class BackdropEmulation {
  public:

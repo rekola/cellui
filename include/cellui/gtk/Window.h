@@ -68,6 +68,7 @@ class Window : public Backend {
   // A frame is rendered in a tick of the window's frame clock, which runs
   // only while one is wanted: a static UI draws and ticks nothing.
   void requestFrame() override;
+  void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
 
   // The class comes from the frame rate the window really gets while frames are asked for one
@@ -75,7 +76,8 @@ class Window : public Backend {
   // vsync, 58 fps"). Idle, the last class holds.
   LinkStatus linkStatus() const override;
   void setLinkHandler(LinkHandler handler) override;
-  void setLinkPin(std::optional<LinkClass> pin) override;
+  void setQualityPin(std::optional<QualityLevel> pin) override;
+  void setCadencePin(std::optional<CadenceDivisor> pin) override;
 
   // The window selects text itself while this is on: a drag with the left button selects, Ctrl+C copies, and
   // the application sees neither the pointer nor the selection (a terminal does the same by itself).

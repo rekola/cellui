@@ -246,8 +246,8 @@ class BackdropSource {
 
 }  // namespace
 
-BackdropMode backdropModeFor(LinkClass cls, bool pictures) {
-  return renderingBudgetFor(cls, pictures).backdrop_mode;
+BackdropMode backdropModeFor(QualityLevel cls, bool pictures) {
+  return qualityBudgetFor(cls, pictures).backdrop_mode;
 }
 
 BackdropEmulation::BackdropEmulation(std::shared_ptr<CellRasterizer> rasterizer) : rasterizer_(std::move(rasterizer)) { }

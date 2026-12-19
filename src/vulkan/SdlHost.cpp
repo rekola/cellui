@@ -12,6 +12,8 @@
 #include <cstring>
 #include <atomic>
 #include <chrono>
+#include <ctime>
+#include <limits>
 #include <set>
 #include <thread>
 
@@ -133,6 +135,8 @@ struct SdlHost::Impl {
   VkExtent2D extent{};
   std::vector<VkImage> swap_images;
   bool dirty = true;
+  uint32_t next_present_id = 1, latest_present_id = 0, observed_present_id = 0;
+  std::optional<std::chrono::steady_clock::time_point> presentation_target;
   // Frames in flight: each owns what the GPU is still using for it (the 8-bit picture, a command buffer, the
   // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
   // when it comes round again.
@@ -383,11 +387,18 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     }
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
+      latest_present_id = observed_present_id = 0;
       measure();
       push(BackendEvent::makeDisplay());
       push(BackendEvent::makeResize(m.rows, m.cols));
       break;
     }
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+      if (event.display.displayID == SDL_GetDisplayForWindow(window)) {
+        latest_present_id = observed_present_id = 0;
+        push(BackendEvent::makeDisplay());
+      }
+      break;
     case SDL_EVENT_SYSTEM_THEME_CHANGED: measure(); push(BackendEvent::makeDisplay()); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: push(BackendEvent::makeFocus(true)); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -419,6 +430,7 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
 // ---------------------------------------------------------------- the swap chain
 
 void SdlHost::Impl::dropSwapchain() {
+  latest_present_id = observed_present_id = 0;
   if (!device || !swapchain) return;
   vkDeviceWaitIdle(device->vk());
   destroyFinished();
@@ -635,6 +647,57 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
 }
 
 HostMetrics SdlHost::metrics() const { return impl_->m; }
+
+double SdlHost::refreshHz() const {
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(impl_->window);
+  const SDL_DisplayMode * mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+  if (!mode) return 0;
+  if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
+    return static_cast<double>(mode->refresh_rate_numerator) / mode->refresh_rate_denominator;
+  return mode->refresh_rate > 0 ? mode->refresh_rate : 0;
+}
+
+namespace {
+
+// VK_GOOGLE_display_timing uses CLOCK_MONOTONIC on Linux. Translate
+// relative to a nearby steady_clock sample, not by assuming equal epochs.
+uint64_t monotonicNs() {
+  timespec ts{};
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(ts.tv_nsec);
+}
+
+}  // namespace
+
+std::optional<Host::PresentationTiming> SdlHost::presentationTiming() {
+  Impl & s = *impl_;
+  if (!s.device || !s.device->hasDisplayTiming() || !s.swapchain ||
+      !s.latest_present_id || s.latest_present_id == s.observed_present_id) return std::nullopt;
+  uint32_t count = 0;
+  if (vkGetPastPresentationTimingGOOGLE(s.device->vk(), s.swapchain, &count, nullptr) != VK_SUCCESS || !count) return std::nullopt;
+  std::vector<VkPastPresentationTimingGOOGLE> timings(count);
+  const VkResult result = vkGetPastPresentationTimingGOOGLE(s.device->vk(), s.swapchain, &count, timings.data());
+  if (result != VK_SUCCESS && result != VK_INCOMPLETE) return std::nullopt;
+  for (uint32_t i = 0; i < count; ++i) {
+    const auto & timing = timings[i];
+    if (timing.presentID != s.latest_present_id || !timing.actualPresentTime) continue;
+    s.observed_present_id = timing.presentID;
+    VkRefreshCycleDurationGOOGLE duration{};
+    if (vkGetRefreshCycleDurationGOOGLE(s.device->vk(), s.swapchain, &duration) != VK_SUCCESS ||
+        !duration.refreshDuration || duration.refreshDuration > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+      return std::nullopt;
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t ns = monotonicNs();
+    if (!ns || ns < timing.actualPresentTime || ns - timing.actualPresentTime > 5'000'000'000ULL) return std::nullopt;
+    const auto ago = std::chrono::nanoseconds(static_cast<int64_t>(ns - timing.actualPresentTime));
+    return PresentationTiming{now - ago, std::chrono::nanoseconds(static_cast<int64_t>(duration.refreshDuration))};
+  }
+  return std::nullopt;
+}
+
+void SdlHost::setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) {
+  impl_->presentation_target = target;
+}
 
 const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
 
@@ -864,7 +927,30 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     present.swapchainCount = 1;
     present.pSwapchains = &s.swapchain;
     present.pImageIndices = &index;
+    // When the driver exposes native timing, tag all frames for actual
+    // presentation feedback. A future target is only an earliest bound
+    // within the selected physical period; urgent and retry frames have 0.
+    VkPresentTimeGOOGLE timing{};
+    VkPresentTimesInfoGOOGLE times{};
+    if (s.device->hasDisplayTiming()) {
+      timing.presentID = s.next_present_id++;
+      if (s.next_present_id == 0) s.next_present_id = 1;
+      if (s.presentation_target) {
+        const auto now = std::chrono::steady_clock::now();
+        if (*s.presentation_target > now) {
+          const uint64_t ns = monotonicNs();
+          const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(*s.presentation_target - now).count();
+          if (ns && delay > 0) timing.desiredPresentTime = ns + static_cast<uint64_t>(delay);
+        }
+      }
+      times.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
+      times.swapchainCount = 1;
+      times.pTimes = &timing;
+      present.pNext = &times;
+    }
     r = vkQueuePresentKHR(s.device->queue(), &present);
+    if (s.device->hasDisplayTiming() && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR))
+      s.latest_present_id = timing.presentID;
     s.next_slot = (s.next_slot + 1) % Impl::kSlots;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
       s.dirty = true;

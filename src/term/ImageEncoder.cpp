@@ -1080,8 +1080,8 @@ int pictureColours(PictureQuality quality) {
   }
 }
 
-PictureQuality pictureQualityFor(LinkClass cls) {
-  return renderingBudgetFor(cls, true).picture_quality;
+PictureQuality pictureQualityFor(QualityLevel cls) {
+  return qualityBudgetFor(cls, true).picture_quality;
 }
 
 namespace {

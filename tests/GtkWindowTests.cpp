@@ -349,9 +349,9 @@ TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a
   BufferPlane root(screen, styles);
   root.putstr(0, 0, "link");
   root.refresh();
-  // Idle: the class is the default and the description says what the monitor does.
+  // Idle: supported full quality and the monitor description.
   LinkStatus idle = w->linkStatus();
-  CHECK(idle.cls == LinkClass::FULL && !idle.pinned);
+  CHECK(idle.quality_level == QualityLevel::FULL && !idle.quality_pinned);
   CHECK(idle.description.find("vsync") != std::string::npos);
   // Frames asked for one after the other for a while: the rate achieved is read.
   int calls = 0;
@@ -366,21 +366,23 @@ TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a
   LinkStatus busy = w->linkStatus();
   CHECK(busy.description.find("vsync") != std::string::npos);
   CHECK(calls >= 8);
-  // A pin holds, and clears.
+  // Independent pins hold and clear.
   int changes = 0;
   w->setLinkHandler([&](const LinkStatus &) { changes++; });
-  w->setLinkPin(LinkClass::HZ_15);
-  CHECK(w->linkStatus().cls == LinkClass::HZ_15 && w->linkStatus().pinned && changes == 1);
-  w->setLinkPin(std::nullopt);
-  CHECK(!w->linkStatus().pinned);
+  w->setCadencePin(7);
+  CHECK(w->linkStatus().cadence.requested_divisor == 7);
+  CHECK(w->linkStatus().quality_level == QualityLevel::FULL);
+  w->setQualityPin(QualityLevel::REDUCED);
+  CHECK(w->linkStatus().quality_level == QualityLevel::REDUCED && w->linkStatus().quality_pinned && changes == 2);
+  w->setQualityPin(std::nullopt);
+  CHECK(!w->linkStatus().quality_pinned && w->linkStatus().quality_level == QualityLevel::FULL);
+  w->setCadencePin(std::nullopt);
   w->setLinkHandler(nullptr);
-  w->setLinkPin(LinkClass::FULL);
-  w->setLinkPin(std::nullopt);
+  w->setQualityPin(QualityLevel::FULL);
+  w->setQualityPin(std::nullopt);
 }
 
-// An application capping its own rate asks for a frame only every so often, and the window's ticks
-// in between draw nothing; the frames it does draw are still measured, so a class it lowered can be
-// raised again.
+// The diagnostic meter still reads drawn ticks with sparse application demand.
 TEST(gtk_window_link_reads_the_frame_rate_of_an_application_capping_its_rate) {
   gtk::Window * w = theWindow();
   if (!w) return;
@@ -407,6 +409,7 @@ TEST(gtk_window_link_reads_the_frame_rate_of_an_application_capping_its_rate) {
   CHECK(read);
   CHECK(drawn >= 10);
   CHECK(w->linkStatus().description.find("fps") != std::string::npos);
+  CHECK(w->linkStatus().quality_level == QualityLevel::FULL);
 }
 
 TEST(gtk_window_draws_a_frame_over_a_backdrop_layer) {

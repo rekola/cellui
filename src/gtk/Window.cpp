@@ -1,6 +1,8 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
+
+#include <cellui/FrameGate.h>
 #include <format>
 #include <cctype>
 
@@ -146,7 +148,8 @@ struct Window::Impl {
   // Frame pacing: the handler runs in a tick callback, which is on the view
   // only while a frame is wanted.
   FrameHandler frame_handler;
-  bool frame_dirty = false;
+  NativeFrameGate frame_gate;
+  GdkMonitor * cadence_monitor = nullptr;
   // Ticks since one asked for another; the tick callback goes on for a few so
   // that a stream of requests (the scopes' results, between two ticks) finds
   // it still there, instead of adding it again each frame and paying the frame
@@ -158,20 +161,21 @@ struct Window::Impl {
   guint tick_id = 0;
   static gboolean onTick(GtkWidget *, GdkFrameClock * clock, gpointer data);
   void noteTick(GdkFrameClock * clock, bool drew);
+  void refreshCadence(GdkFrameClock * clock);
   // The frame clock's paint phase, which holds the snapshot and GSK's rendering of it: FrameStats::paint_ms_*.
   bool paint_watched = false;
   gint64 paint_start_us = 0;
   void watchPaint(GdkFrameClock * clock);
-  // The link: the frame rate the window keeps up with, against the rate its display refreshes at.
-  // A window that draws nothing reads nothing, and its class holds.
-  LinkMonitor link;
+  // Presentation information and diagnostic frame-clock readings, not quality evidence.
+  LinkMonitor link{{}, graphicalCadence()};
   FrameRateMeter frame_rate;
   bool last_tick_drew = false;
   gint64 last_tick_us = 0;
   // The frame clock's running time at the last reading, in microseconds.
   int64_t link_last_reading_us = 0;
-  // The monitor's refresh rate in Hz, 0 when it is not known.
-  double monitorHz() const;
+  // The current monitor, even while the frame clock is idle.
+  GdkMonitor * monitorAtWindow() const;
+  void watchMonitor(GdkMonitor * monitor);
   static std::string vsyncText(double hz);
   GtkWidget * window = nullptr;
   GtkWidget * view = nullptr;
@@ -483,19 +487,62 @@ static void cellui_view_init(CelluiView * self) {
 
 namespace cellui::gtk {
 
-double Window::Impl::monitorHz() const {
-  GdkMonitor * monitor = nullptr;
+GdkMonitor * Window::Impl::monitorAtWindow() const {
   if (window) {
-    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(window))) monitor = gdk_display_get_monitor_at_surface(gtk_widget_get_display(window), surface);
+    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(window)))
+      return gdk_display_get_monitor_at_surface(gtk_widget_get_display(window), surface);
   }
-  int milli_hz = monitor ? gdk_monitor_get_refresh_rate(monitor) : 0;
-  return milli_hz > 0 ? milli_hz / 1000.0 : 0.0;
+  return nullptr;
+}
+
+void Window::Impl::watchMonitor(GdkMonitor * monitor) {
+  if (monitor == cadence_monitor) return;
+  if (cadence_monitor) {
+    g_signal_handlers_disconnect_by_data(cadence_monitor, this);
+    g_object_unref(cadence_monitor);
+  }
+  cadence_monitor = monitor;
+  frame_gate.resetPhase();
+  if (cadence_monitor) {
+    g_object_ref(cadence_monitor);
+    g_signal_connect(cadence_monitor, "notify::refresh-rate", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer data) {
+      auto * self = static_cast<Impl *>(data);
+      self->refreshCadence(gtk_widget_get_frame_clock(self->view));
+    }), this);
+  }
 }
 
 std::string Window::Impl::vsyncText(double hz) {
   if (hz <= 0) return "vsync unknown";
-  if (std::fabs(hz - std::round(hz)) < 0.05) return std::format("{} Hz vsync", std::lround(hz));
-  return std::format("{:.2f} Hz vsync", hz);
+  if (hz == std::round(hz)) return std::format("{} Hz vsync", std::lround(hz));
+  return std::format("{:.3f} Hz vsync", hz);
+}
+
+void Window::Impl::refreshCadence(GdkFrameClock * clock) {
+  watchMonitor(monitorAtWindow());
+  const int milli_hz = cadence_monitor ? gdk_monitor_get_refresh_rate(cadence_monitor) : 0;
+  double hz = milli_hz > 0 ? milli_hz / 1000.0 : 0.0;
+  RefreshSource source = hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN;
+  if (source == RefreshSource::UNKNOWN && clock) {
+    gint64 refresh_us = 0;
+    gdk_frame_clock_get_refresh_info(clock, gdk_frame_clock_get_frame_time(clock), &refresh_us, nullptr);
+    if (refresh_us > 0) {
+      hz = 1e6 / static_cast<double>(refresh_us);
+      source = RefreshSource::ESTIMATED;
+    }
+  }
+  const auto & cadence = link.status().cadence;
+  // Do not turn tiny fluctuations of the clock-period estimate into mode changes.
+  if (source == cadence.refresh_source && cadence.refresh_hz &&
+      (hz == *cadence.refresh_hz || (source == RefreshSource::ESTIMATED && std::abs(hz / *cadence.refresh_hz - 1) < 0.001))) return;
+  if (source == RefreshSource::UNKNOWN && cadence.refresh_source == RefreshSource::UNKNOWN) return;
+  frame_rate = FrameRateMeter{};
+  link_last_reading_us = 0;
+  last_tick_us = 0;
+  last_tick_drew = false;
+  link.setDescription(vsyncText(hz) + (source == RefreshSource::ESTIMATED ? " (estimated)" : ""));
+  link.setGraphicalRefresh(hz, source);
+  frame_gate.setCadence(link.status().cadence);
 }
 
 void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {
@@ -505,24 +552,17 @@ void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {
   last_tick_drew = drew;
   last_tick_us = time;
   frame_rate.tick(time, drew);
-  // A reading a second of the clock's running time, so a static UI that draws now and then still reads
-  // its frames; the ticks before there are frames to read try again.
+  // A reading a second of running time, diagnostic only.
   int64_t running = frame_rate.runningUs();
   if (running - link_last_reading_us < 1'000'000) return;
   auto fps = frame_rate.rate();
   if (!fps) return;
   link_last_reading_us = running;
-  // The rate the display refreshes at: the monitor's, else the one the frame clock paces to.
-  double hz = monitorHz();
-  if (hz <= 0) {
-    gint64 refresh_us = 0;
-    gdk_frame_clock_get_refresh_info(clock, time, &refresh_us, nullptr);
-    if (refresh_us > 0) hz = 1e6 / static_cast<double>(refresh_us);
-  }
+  const auto & cadence = link.status().cadence;
   stats.link_readings++;
-  updateWindowLink(link, LinkMonitor::TimePoint{} + std::chrono::microseconds(running), fps, hz);
-  // The figure changes with every reading, and an info line shows it: the handler hears of it.
-  link.setDescription(vsyncText(hz) + ", " + std::to_string(static_cast<int>(*fps + 0.5)) + " fps", true);
+  link.setDescription(vsyncText(cadence.refresh_hz.value_or(0)) +
+                      (cadence.refresh_source == RefreshSource::ESTIMATED ? " (estimated)" : "") +
+                      ", " + std::to_string(static_cast<int>(*fps + 0.5)) + " frame-clock fps", true);
 }
 
 void Window::Impl::watchPaint(GdkFrameClock * clock) {
@@ -543,25 +583,35 @@ void Window::Impl::watchPaint(GdkFrameClock * clock) {
 gboolean Window::Impl::onTick(GtkWidget *, GdkFrameClock * clock, gpointer data) {
   auto * self = static_cast<Impl *>(data);
   self->watchPaint(clock);
+  self->refreshCadence(clock);
   // A tick that nobody asked for (one of the few that linger) runs nothing.
-  bool wanted = self->frame_dirty;
-  self->frame_dirty = false;
+  self->frame_gate.setCadence(self->link.status().cadence);
+  gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
+  if (GdkFrameTimings * timings = gdk_frame_clock_get_current_timings(clock)) {
+    const gint64 predicted = gdk_frame_timings_get_predicted_presentation_time(timings);
+    if (predicted > 0) frame_time = predicted;
+  }
+  const bool wanted = self->frame_gate.take(frame_time);
   self->in_tick = true;
   self->presented_in_tick = false;
   if (wanted) {
     self->stats.ticks++;
-    if (self->frame_handler) self->frame_handler(gdk_frame_clock_get_frame_time(clock));
+    if (self->frame_handler) self->frame_handler(frame_time);
   }
   self->in_tick = false;
-  bool keep = wanted || self->frame_dirty || ++self->idle_ticks <= kLingerTicks;
-  if (wanted || self->frame_dirty) self->idle_ticks = 0;
+  bool keep = wanted || self->frame_gate.dirty() || ++self->idle_ticks <= kLingerTicks;
+  if (wanted || self->frame_gate.dirty()) self->idle_ticks = 0;
   self->noteTick(clock, self->presented_in_tick);
   // Only a frame the handler presented is drawn; a tick that found nothing
   // new draws nothing.
-  if (self->presented_in_tick) gtk_widget_queue_draw(self->view);
+  if (self->presented_in_tick) {
+    self->frame_gate.presented(frame_time);
+    gtk_widget_queue_draw(self->view);
+  }
   if (keep) return G_SOURCE_CONTINUE;
   self->tick_id = 0;
   self->frame_rate.pause();
+  self->frame_gate.resetPhase();
   return G_SOURCE_REMOVE;
 }
 
@@ -2394,6 +2444,15 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
                    self);
 
   gtk_window_present(GTK_WINDOW(impl.window));
+  if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(impl.window))) {
+    auto changed = +[](GdkSurface *, GdkMonitor *, gpointer data) {
+      auto * state = static_cast<Impl *>(data);
+      state->refreshCadence(gtk_widget_get_frame_clock(state->view));
+    };
+    g_signal_connect(surface, "enter-monitor", G_CALLBACK(changed), self);
+    g_signal_connect(surface, "leave-monitor", G_CALLBACK(changed), self);
+  }
+  impl.refreshCadence(nullptr);
   gtk_widget_grab_focus(impl.view);
   return w;
 }
@@ -2415,6 +2474,11 @@ Window::~Window() {
       std::fclose(out);
     }
   }
+  if (impl_->window) {
+    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(impl_->window)))
+      g_signal_handlers_disconnect_by_data(surface, impl_.get());
+  }
+  impl_->watchMonitor(nullptr);
   if (impl_->tick_id) gtk_widget_remove_tick_callback(impl_->view, impl_->tick_id);
   if (impl_->view) reinterpret_cast<CelluiView *>(impl_->view)->impl = nullptr;
   if (impl_->window) gtk_window_destroy(GTK_WINDOW(impl_->window));
@@ -2480,7 +2544,13 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
 }
 
 void Window::requestFrame() {
-  impl_->frame_dirty = true;
+  impl_->frame_gate.request();
+  impl_->idle_ticks = 0;
+  if (!impl_->tick_id && impl_->view) impl_->tick_id = gtk_widget_add_tick_callback(impl_->view, Impl::onTick, impl_.get(), nullptr);
+}
+
+void Window::requestAutonomousFrame() {
+  impl_->frame_gate.requestAutonomous();
   impl_->idle_ticks = 0;
   if (!impl_->tick_id && impl_->view) impl_->tick_id = gtk_widget_add_tick_callback(impl_->view, Impl::onTick, impl_.get(), nullptr);
 }
@@ -2489,15 +2559,15 @@ void Window::setFrameHandler(FrameHandler handler) { impl_->frame_handler = std:
 
 LinkStatus Window::linkStatus() const {
   LinkStatus status = impl_->link.status();
-  if (status.description.empty()) {
-    // The monitor's rate is known at once; the frame rate follows when the window has run flat out.
-    status.description = Impl::vsyncText(impl_->monitorHz());
-    status.available = status.description != "vsync unknown";
-  }
+  if (status.description.empty()) status.description = Impl::vsyncText(status.cadence.refresh_hz.value_or(0));
   return status;
 }
 void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
-void Window::setLinkPin(std::optional<LinkClass> pin) { impl_->link.pin(pin); }
+void Window::setQualityPin(std::optional<QualityLevel> pin) { impl_->link.pinQuality(pin); }
+void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
+  impl_->link.pinCadence(pin);
+  impl_->frame_gate.setCadence(impl_->link.status().cadence);
+}
 
 double Window::textWidth(const std::string & text, const TextFace & face) const {
   const Impl & i = *impl_;
