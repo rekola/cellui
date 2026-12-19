@@ -6,8 +6,8 @@ and tests alone (`cmake -B build && ctest --test-dir build`). It knows nothing
 of the application: a ctest (`cellui_includes_nothing_from_src`) fails on any
 include that leaves the repository. Headers are `cellui/X.h`, in `namespace
 cellui`. Tests in `tests/` use a copy of the tiny test framework. cellui owns
-the Unicode (libunistring or utf8proc, `-DCELLUI_UNICODE=`; Windows and Linux
-ARM64 CI use utf8proc, which also keeps flags and emoji ZWJ sequences whole)
+the Unicode (utf8proc, installed or fetched at a pinned release; it keeps
+flags and emoji ZWJ sequences whole)
 and canvas dependencies. macOS needs 26.0 or newer (libc++'s floating-point
 `std::from_chars`).
 

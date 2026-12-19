@@ -17,8 +17,8 @@ at a pinned commit, but it builds on its own and knows nothing of the applicatio
     cmake --build build -j
     ctest --test-dir build --output-on-failure
 
-Only libunistring is needed to build it (the canvas drawing library is fetched
-at configure time, GTK is optional). Headers are `cellui/X.h` in
+Only utf8proc is needed to build it, and it is fetched when not installed
+(the canvas drawing library is fetched at configure time, GTK is optional). Headers are `cellui/X.h` in
 `namespace cellui`.
 
 ## What is in it
