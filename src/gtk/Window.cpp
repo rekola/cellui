@@ -332,6 +332,7 @@ struct Window::Impl {
   int last_row = -1, last_col = -1;
   // The pointer's position in cells, with the fraction.
   float last_fy = -1, last_fx = -1;
+  bool pointer_position_valid = false;
   double scroll_x = 0, scroll_y = 0;
 
   void signal(int fd) {
@@ -2221,7 +2222,8 @@ void Window::Impl::motionEvent(double x, double y, GdkModifierType state) {
   cellAt(x, y, row, col);
   float fy, fx;
   cellPosition(x, y, fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   // The pointer's place, for the wheel to be sent to.
   last_row = row;
   last_col = col;
@@ -2359,11 +2361,17 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   gtk_widget_add_controller(impl.view, GTK_EVENT_CONTROLLER(click));
 
   GtkEventController * motion = gtk_event_controller_motion_new();
-  g_signal_connect(motion, "motion", G_CALLBACK(+[](GtkEventControllerMotion * controller, gdouble x, gdouble y, gpointer data) {
-                     auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
-                     static_cast<Impl *>(data)->motionEvent(x, y, state);
-                   }),
-                   self);
+  auto pointer_motion = +[](GtkEventControllerMotion * controller, gdouble x, gdouble y, gpointer data) {
+    auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+    static_cast<Impl *>(data)->motionEvent(x, y, state);
+  };
+  g_signal_connect(motion, "enter", G_CALLBACK(pointer_motion), self);
+  g_signal_connect(motion, "motion", G_CALLBACK(pointer_motion), self);
+  g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion *, gpointer data) {
+                     auto * impl = static_cast<Impl *>(data);
+                     impl->pointer_position_valid = false;
+                     impl->push(BackendEvent::makePointerLeave());
+                   }), self);
   gtk_widget_add_controller(impl.view, motion);
 
   GtkEventController * scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);

@@ -142,8 +142,16 @@ class InputDispatcher {
 
   Handled wheel(const Wheel & event) { return target(hitTest(event.row, event.col)).post(event); }
 
-  // The pointer left the display: whatever it was over is left.
-  void pointerLeft() { updateHover(nullptr, 0, 0); }
+  // The pointer left the display: clear hover and the current drop target,
+  // but keep the grab and any drag session until the gesture ends.
+  void pointerLeft() {
+    updateHover(nullptr, 0, 0);
+    if (!drag_) return;
+    Ref over = drag_->over;
+    drag_->over.set(nullptr);
+    drag_->accepted = false;
+    if (Widget * widget = over.get()) widget->postDirect(DragLeave{});
+  }
 
   Handled resize(const Resize & event) {
     root_->broadcast(event);

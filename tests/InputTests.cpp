@@ -482,6 +482,18 @@ TEST(leaving_a_widget_during_a_drag_posts_drag_leave) {
   CHECK(d.log == (Log{ "a move refused", "a end cancelled" }));
 }
 
+TEST(pointer_leave_clears_a_drop_target_without_cancelling_the_drag) {
+  DragScreen d;
+  CHECK(d.begin());
+  d.s.dispatcher.mouseMove(move(1, 25, 1));
+  d.s.dispatcher.pointerLeft();
+  CHECK(d.log == (Log{ "b over", "a move accepted", "b leave" }));
+  CHECK(d.s.dispatcher.dragging());
+  d.s.dispatcher.mouseUp(up(1, 25));
+  CHECK(d.log == (Log{ "b over", "a move accepted", "b leave", "a end cancelled" }));
+  CHECK(!d.s.dispatcher.dragging());
+}
+
 TEST(escape_cancels_a_drag_and_the_rest_of_the_gesture_goes_nowhere) {
   DragScreen d;
   CHECK(d.begin());

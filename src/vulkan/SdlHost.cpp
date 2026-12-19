@@ -113,6 +113,7 @@ struct SdlHost::Impl {
   std::set<SDL_Scancode> held;
   double scroll_x = 0, scroll_y = 0;
   float last_fy = 0, last_fx = 0;
+  bool pointer_position_valid = false;
   int last_row = 0, last_col = 0;
 
   // The pointer's shape: what the frame asked for over each place, and the system cursors made for them.
@@ -332,7 +333,8 @@ void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
   int row, col;
   float fy, fx;
   cellPosition(e.x, e.y, row, col, fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   last_row = row;
   last_col = col;
   last_fy = fy;
@@ -397,6 +399,17 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     case SDL_EVENT_KEY_UP: key(event.key); break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: button(event.button); break;
+    case SDL_EVENT_WINDOW_MOUSE_ENTER:
+      if (SDL_GetMouseFocus() == window) {
+        SDL_MouseMotionEvent entered{};
+        SDL_GetMouseState(&entered.x, &entered.y);
+        motion(entered);
+      }
+      break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+      pointer_position_valid = false;
+      push(BackendEvent::makePointerLeave());
+      break;
     case SDL_EVENT_MOUSE_MOTION: motion(event.motion); break;
     case SDL_EVENT_MOUSE_WHEEL: wheel(event.wheel); break;
     default: break;
