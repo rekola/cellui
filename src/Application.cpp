@@ -851,6 +851,7 @@ void Application::present() {
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
+  root_widget_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {
