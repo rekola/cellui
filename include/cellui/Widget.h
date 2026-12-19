@@ -179,11 +179,11 @@ class Widget {
 
   // Requests an application command by name, through the widget tree or the hosting plane.
   // Unlike executeCommand(), this does not look in the widget's private registry.
-  bool invokeCommand(std::string name) {
-    if (name.empty()) return false;
+  bool invokeCommand(Command command) {
+    if (command.empty()) return false;
     auto alive = life();
-    if (post(CommandRequest{name}) == Handled::yes) return true;
-    return !alive.expired() && plane_ && plane_->invokeCommand(name);
+    if (post(command) == Handled::yes) return true;
+    return !alive.expired() && plane_ && plane_->invokeCommand(command);
   }
 
   // Read-only counterpart to executeCommand() - every name in this

@@ -4,11 +4,11 @@
 
 namespace cellui {
 
-Button::Button(Plane & parent, ButtonFace face, CommandName command)
-    : Widget(parent), face_(std::move(face)), command_(std::move(command.name)) { init(); }
+Button::Button(Plane & parent, ButtonFace face, Command command)
+    : Widget(parent), face_(std::move(face)), command_(std::move(command)) { init(); }
 
-Button::Button(ChildOf parent, ButtonFace face, CommandName command)
-    : Widget(parent), face_(std::move(face)), command_(std::move(command.name)) { init(); }
+Button::Button(ChildOf parent, ButtonFace face, Command command)
+    : Widget(parent), face_(std::move(face)), command_(std::move(command)) { init(); }
 
 void Button::init() {
   setFocusable(true);

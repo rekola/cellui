@@ -33,17 +33,17 @@ app->command("increment", "Increase the counter", "C-x i", [&] {
 On a screen backend (`app->hasScreen()`), create a control bound to that command:
 
 ```cpp
-cellui::Button button(app->screen(), "Increment", cellui::CommandName{"increment"});
+cellui::Button button(app->screen(), "Increment", cellui::Command{"increment"});
 button.resize(1, 12);
 ```
 
-`CommandName` distinguishes the command from the button face at construction. Use `button.setCommand("increment")` to change the binding, or an empty name to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+`Command` distinguishes the application action from the button face at construction. Use `button.setCommand(cellui::Command{"increment"})` to change the binding, or `button.setCommand({})` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
 
 For a menu bar or a popup menu, give an item its command name:
 
 ```cpp
-cellui::MenuBar::Item increment{.label = "Increment", .command = "increment"};
-cellui::PopupMenu::Item quit{.label = "Quit", .command = "quit"};
+cellui::MenuBar::Item increment{.label = "Increment", .command = cellui::Command{"increment"}};
+cellui::PopupMenu::Item quit{.label = "Quit", .command = cellui::Command{"quit"}};
 ```
 
 Named menu items invoke their commands after the menu has closed. Items without a command remain ordinary selections by index. A menu bar reports only unnamed choices through `takeActivated()`; a popup returns the chosen index, whether or not its command ran. Do not execute a named item's command again when handling its selection.

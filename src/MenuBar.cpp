@@ -184,7 +184,7 @@ void MenuBar::stepSection(int delta) {
 }
 
 void MenuBar::activate(int section, int item) {
-  const std::string command = sections_[static_cast<size_t>(section)].items[static_cast<size_t>(item)].command;
+  const Command command = sections_[static_cast<size_t>(section)].items[static_cast<size_t>(item)].command;
   activated_.reset();
   if (command.empty()) activated_ = std::pair(section, item);
   close();

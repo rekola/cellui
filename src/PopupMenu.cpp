@@ -21,7 +21,7 @@ void PopupMenu::init() { selected_ = step(-1, 1); }
 
 void PopupMenu::finished(int result) {
   if (!choosable(result)) return;
-  const std::string command = items_[static_cast<size_t>(result)].command;
+  const Command command = items_[static_cast<size_t>(result)].command;
   if (!command.empty()) invokeCommand(command);
 }
 

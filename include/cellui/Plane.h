@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Command.h>
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
@@ -425,7 +426,7 @@ class Plane {
 
   // Requests a named command from the application hosting this plane. True means the request was handled,
   // including reporting an unknown command. A standalone drawing plane has no command host.
-  virtual bool invokeCommand(const std::string &) { return false; }
+  virtual bool invokeCommand(const Command &) { return false; }
 
   // The widget that draws on this plane, or null for a plane no widget owns
   // (a root, a scrim). Set by the widget; used to find the widget under a

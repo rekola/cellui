@@ -322,8 +322,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", "redraw-screen");
   // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
-  root_plane_.setCommandInvoker([this](const std::string & name) {
-    if (!execute(name)) message.emit("No command " + name);
+  root_plane_.setCommandInvoker([this](const Command & command) {
+    if (!execute(command.name)) message.emit("No command " + command.name);
     return true;
   });
   installRootHandlers();
@@ -502,8 +502,8 @@ void Application::installRootHandlers() {
   root_handlers_.clear();
   Widget & root = *root_widget_;
   auto yes = [](bool taken) { return taken ? Handled::yes : Handled::no; };
-  root_handlers_.push_back(root.on<CommandRequest>([this, yes](const CommandRequest & request, EventContext &) {
-    return yes(root_plane_.invokeCommand(request.name));
+  root_handlers_.push_back(root.on<Command>([this, yes](const Command & command, EventContext &) {
+    return yes(root_plane_.invokeCommand(command));
   }));
 
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.

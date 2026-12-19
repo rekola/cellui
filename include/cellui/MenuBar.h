@@ -35,7 +35,7 @@ class MenuBar {
     bool separator = false;
     bool enabled = true;
     std::string shortcut;  // shown against the panel's right edge, apart from the label, so they line up
-    std::string command{}; // application command, or empty for an index-only item
+    Command command{}; // application command, or empty for an index-only item
   };
   struct Section {
     std::string name;

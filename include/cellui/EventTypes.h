@@ -30,11 +30,6 @@ struct EventContext {
   bool accepted = false;      // some handler returned Handled::yes
 };
 
-// A request to run an application's named command (not a key binding or a private widget command).
-struct CommandRequest {
-  std::string name;
-};
-
 // A key for an event type: the address of one variable per type, so no RTTI.
 using TypeKey = const void *;
 

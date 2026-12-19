@@ -393,7 +393,7 @@ TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
   Fixture f;
   int count = 0, clicks = 0, observed = 0;
   CHECK(f.app->command("increment", "Increase count", "C-x i", [&] { count++; }));
-  Button button(f.app->screen(), "Increment", CommandName{"increment"});
+  Button button(f.app->screen(), "Increment", Command{"increment"});
   button.resize(1, 12);
   button.move(2, 2);
   auto listener = button.clicked.connect([&] { clicks++; observed = count; });
@@ -413,11 +413,11 @@ TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
   press(*f.app, Key::Enter);
   CHECK(count == 5 && clicks == 3);
 
-  button.setCommand("reset");
+  button.setCommand(Command{"reset"});
   f.app->commands().define("reset", [&] { count = 0; });
   press(*f.app, Key::Enter);
   CHECK(count == 0 && clicks == 4 && observed == 0);
-  button.setCommand("");
+  button.setCommand({});
   press(*f.app, Key::Enter);
   CHECK(count == 0 && clicks == 5);
 }
@@ -430,8 +430,14 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
     using Button::Button;
     using Widget::hasPlane;
   };
-  KeyboardButton button(root, "Play", CommandName{"play"});
-  int count = 0;
+  KeyboardButton button(root, "Play", Command{"play"});
+  int count = 0, requests = 0;
+  CHECK(button.command().name == "play");
+  auto request = button.on<Command>([&](const Command & command, EventContext &) {
+    CHECK(command.name == "play");
+    requests++;
+    return Handled::no;
+  });
   Application::CommandSource source;
   source.execute = [&](const std::string & name) {
     if (name != "play") return false;
@@ -444,12 +450,12 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
   KeyDown e;
   e.key = Key::Enter;
   button.post(e);
-  CHECK(count == 1);
+  CHECK(count == 1 && requests == 1);
   e.repeat = true;
   button.post(e);
-  CHECK(count == 1);
+  CHECK(count == 1 && requests == 1);
   // A command bound to a plane-based control can also be requested without attaching it to the widget tree.
-  Button detached(f.app->root(), "Play", CommandName{"play"});
+  Button detached(f.app->root(), "Play", Command{"play"});
   e.repeat = false;
   detached.post(e);
   CHECK(count == 2);
@@ -457,7 +463,7 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
 
 TEST(application_named_button_reports_unknown_commands_and_survives_destruction_during_activation) {
   Fixture f;
-  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", CommandName{"missing"});
+  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", Command{"missing"});
   std::vector<std::string> messages;
   auto message = f.app->message.connect([&](const std::string & text) { messages.push_back(text); });
   int clicks = 0;
@@ -468,7 +474,7 @@ TEST(application_named_button_reports_unknown_commands_and_survives_destruction_
   CHECK(messages == std::vector<std::string>{"No command missing"});
   CHECK(clicks == 1);
   f.app->commands().define("remove", [&] { button.reset(); });
-  button->setCommand("remove");
+  button->setCommand(Command{"remove"});
   button->post(e);
   CHECK(!button && clicks == 1 && !clicked.connected());
 }
@@ -478,10 +484,10 @@ TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_c
   auto plane = f.app->root().createChild();
   MenuBar bar(*plane);
   bar.setSections({{"File", 'f', {
-    {.label = "Run", .shortcut = "", .command = "run"},
-    {.label = "Disabled", .enabled = false, .shortcut = "", .command = "run"},
+    {.label = "Run", .shortcut = "", .command = Command{"run"}},
+    {.label = "Disabled", .enabled = false, .shortcut = "", .command = Command{"run"}},
     {.label = "Choice", .shortcut = ""},
-    {.label = "Missing", .shortcut = "", .command = "missing"},
+    {.label = "Missing", .shortcut = "", .command = Command{"missing"}},
   }}});
   bar.layout(f.app->cols());
   int runs = 0;
@@ -519,7 +525,7 @@ TEST(application_named_popup_menu_runs_after_the_dialog_closes_and_cancellation_
     CHECK(f.app->root().describe().children.empty());
     runs++;
   });
-  const std::vector<PopupMenu::Item> items{{.label = "Run", .command = "run"}};
+  const std::vector<PopupMenu::Item> items{{.label = "Run", .command = Command{"run"}}};
   loop.setBefore([] { return 0; });
   int turn = 0;
   int key = Key::Enter;

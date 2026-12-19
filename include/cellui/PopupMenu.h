@@ -21,7 +21,7 @@ class PopupMenu : public ModalDialog {
     std::string label;  // empty with `separator`
     bool separator = false;
     bool enabled = true;
-    std::string command{};  // application command, or empty for a choice by index
+    Command command{};  // application command, or empty for a choice by index
   };
 
   PopupMenu(Widget & root, Plane & screen, EventLoop & loop, std::vector<Item> items);

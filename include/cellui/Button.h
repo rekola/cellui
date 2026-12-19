@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Command.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Signal.h>
 #include <cellui/Utf8.h>
@@ -28,20 +29,15 @@ struct ButtonFace {
   int width() const { return utf8::displayWidth(glyph); }
 };
 
-// An application command name, distinct from a button face in construction.
-struct CommandName {
-  std::string name;
-};
-
 // A small button on one row: its face, drawn in the accent colour, pressed while the left button is held on it, focused
 // with the theme's highlight. A press and release on it (or Space or Enter while it has the focus) emits `clicked`; a
 // release elsewhere does not. An activation can also invoke a named command. It lays out like any widget (resize it
 // to preferredWidth() x 1) and draws itself again whenever something changes.
 class Button : public Widget {
  public:
-  explicit Button(Plane & parent, ButtonFace face = {}, CommandName command = {});
+  explicit Button(Plane & parent, ButtonFace face = {}, Command command = {});
   // In a container widget: drawn and heard through it (Widget(ChildOf)).
-  Button(ChildOf parent, ButtonFace face = {}, CommandName command = {});
+  Button(ChildOf parent, ButtonFace face = {}, Command command = {});
 
   void setFace(ButtonFace face);
   const ButtonFace & face() const { return face_; }
@@ -49,8 +45,8 @@ class Button : public Widget {
   bool pressed() const { return pressed_; }
 
   // Activation requests this application command. An empty name leaves the button as a signal-only control.
-  void setCommand(std::string name) { command_ = std::move(name); }
-  const std::string & command() const { return command_; }
+  void setCommand(Command command) { command_ = std::move(command); }
+  const Command & command() const { return command_; }
 
   // Local notification, emitted after the command if the button still exists.
   Signal<> clicked;
@@ -66,7 +62,7 @@ class Button : public Widget {
   bool inside(int screen_row, int screen_col) const;
 
   ButtonFace face_;
-  std::string command_;
+  Command command_;
   bool pressed_ = false, focused_ = false;
 };
 
