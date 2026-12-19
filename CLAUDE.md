@@ -747,7 +747,7 @@ other font weight on demand.
 ## macOS
 
 Built natively (`ci-macos-arm64.yml`, `macos-26`, Apple clang, Homebrew's
-libunistring, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
+utf8proc, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
 window backend (no Cocoa), so only the terminal backend (`term/`), the
 no-screen platforms and `TestBackend` exist. What a log of the job shows:
 `cellui_tests` (the unit suite, drawing through Quartz 2D; the checks tied to Cairo's pixels or to
@@ -757,8 +757,8 @@ run and pass; `cellui_no_locale_numbers` and `cellui_includes_nothing_from_src`
 too. `cellui_ptyscreen` needs `pyte`, which the job installs in a venv, and
 `CELLUI_REQUIRE_PYTE` makes a missing one a failure, not a skip. Not run: the
 GTK, Vulkan and Win32 tests (not built there), a Cocoa window (none), the
-kitty/sixel pictures on a real terminal, and the `utf8proc` Unicode backend
-(the job uses libunistring).
+kitty/sixel pictures on a real terminal, and a utf8proc fetched and built
+rather than installed (the job installs Homebrew's).
 
 ## `TestBackend` and the gallery
 
