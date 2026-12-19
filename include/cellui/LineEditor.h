@@ -2,8 +2,11 @@
 
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
+#include <cellui/KeymapProfile.h>
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -21,6 +24,11 @@ namespace cellui {
 //   C-y                 yank (the kill text is shared by every field)
 //   C-t                 transpose the clusters around the cursor
 //
+// With KeymapProfile::DESKTOP the keys are a desktop's instead: Ctrl+A selects all, Shift extends a selection by
+// the arrows, Home and End, Ctrl+Left/Right move by a word, Ctrl+Backspace/Delete delete one, and the Emacs
+// Ctrl letters are not editing keys. A selection (from those keys or the pointer) is replaced by what is typed or
+// pasted and deleted by Backspace and Delete.
+//
 // Enter, C-g, Escape, Up, Down and Tab are left to the field's owner.
 class LineEditor {
  public:
@@ -30,11 +38,25 @@ class LineEditor {
   size_t cursor() const { return cursor_; }
   // The cursor as a byte offset into text(), what LineSyntax's analyzeLine() takes.
   size_t cursorByte() const;
-  void setCursor(size_t cursor) { cursor_ = std::min(cursor, clusters_.size()); }
+  void setCursor(size_t cursor) {
+    cursor_ = std::min(cursor, clusters_.size());
+    anchor_.reset();
+  }
+
+  // The selection, in clusters: [first, second), empty when there is none.
+  std::pair<size_t, size_t> selection() const;
+  bool hasSelection() const { return selection().first != selection().second; }
+  std::string selectedText() const;
+  void selectAll();
+  // Removes the selected text; false when there was none.
+  bool deleteSelection();
+  // Puts the cursor at `column` of the field as last drawn (0 is its first column), extending the selection from where
+  // the cursor was when `extend`.
+  void placeCursor(int column, bool extend);
 
   void insert(const std::string & text);
   // Returns whether the key was an editing key.
-  bool key(const KeyDown & e);
+  bool key(const KeyDown & e, KeymapProfile profile = KeymapProfile::TERMINAL);
 
   // What a field `width` columns wide shows: the text from the scroll
   // position, never splitting a wide cluster (a space stands in), and where
@@ -44,6 +66,8 @@ class LineEditor {
     int cursor_column = 0;
     // The byte offset in text() of the first cluster shown.
     size_t first_byte = 0;
+    // The selected columns of `text`, [begin, end); equal when nothing is selected.
+    int selection_begin = 0, selection_end = 0;
   };
   View view(int width);
 
@@ -55,11 +79,14 @@ class LineEditor {
   size_t wordBackward(size_t from) const;
   size_t wordForward(size_t from) const;
   void kill(size_t from, size_t to);
+  void moveTo(size_t to, bool extend);
+  bool desktopKey(const KeyDown & e);
   int width(size_t from, size_t to) const;
 
   std::vector<std::string> clusters_;
   size_t cursor_ = 0;
   size_t scroll_ = 0;  // the first cluster shown
+  std::optional<size_t> anchor_;  // where a selection started; the cursor is its other end
 };
 
 }  // namespace cellui

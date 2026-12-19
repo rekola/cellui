@@ -526,6 +526,10 @@ void Application::installRootHandlers() {
     return Handled::yes;
   },
                                             Phase::capture));
+  root_handlers_.push_back(root.on<CopyToClipboard>([this](const CopyToClipboard & e, EventContext &) {
+    backend_->setClipboardText(e.text);
+    return Handled::yes;
+  }));
   root_handlers_.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
   root_handlers_.push_back(root.on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;

@@ -66,3 +66,57 @@ TEST(text_input_shows_its_hint_only_while_empty_and_unfocused) {
   f.app->settle();
   CHECK(f.backend->text().find("name") == std::string::npos);
 }
+
+TEST(text_input_desktop_keys_select_replace_and_copy) {
+  Fixture f;
+  f.app->setKeymapProfile(KeymapProfile::DESKTOP);
+  TextInput in(f.app->screen());
+  in.resize(1, 12);
+  in.setText("hello world");
+  CHECK(f.app->input().focusNext());
+  f.backend->pushKey('a', kModCtrl);  // select all
+  f.backend->pushKey('c', kModCtrl);
+  f.app->settle();
+  CHECK(f.backend->clipboardText() == "hello world" && in.text() == "hello world");
+  f.backend->pushKey('x');  // replaces the selection
+  f.app->settle();
+  CHECK(in.text() == "x");
+  f.backend->pushKey(Key::Left, kModShift);
+  f.backend->pushKey('x', kModCtrl);  // cut
+  f.app->settle();
+  CHECK(in.text().empty() && f.backend->clipboardText() == "x");
+}
+
+TEST(text_input_terminal_keys_keep_the_emacs_meaning_of_ctrl_a) {
+  Fixture f;
+  TextInput in(f.app->screen());
+  in.resize(1, 12);
+  in.setText("ab");
+  CHECK(f.app->input().focusNext());
+  f.backend->pushKey('a', kModCtrl);  // beginning of line, no selection
+  f.backend->pushKey('z');
+  f.app->settle();
+  CHECK(in.text() == "zab");
+}
+
+TEST(text_input_a_click_places_the_cursor_and_a_drag_selects) {
+  Fixture f;
+  f.app->setKeymapProfile(KeymapProfile::DESKTOP);
+  TextInput in(f.app->screen());
+  in.resize(1, 12);
+  in.setText("abcdef");
+  f.app->settle();
+  f.backend->pushMouse(0, 2, Key::Button1);
+  f.backend->pushMouse(0, 2, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  f.backend->pushKey('X');
+  f.app->settle();
+  CHECK(in.text() == "abXcdef");
+  f.backend->pushMouse(0, 1, Key::Button1);
+  f.backend->pushMotion(0, 4);  // the pointer moving with the button held
+  f.backend->pushMouse(0, 4, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  f.backend->pushKey(Key::Backspace);
+  f.app->settle();
+  CHECK(in.text() == "adef");
+}
