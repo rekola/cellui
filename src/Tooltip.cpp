@@ -6,6 +6,8 @@
 namespace cellui {
 
 namespace {
+// How much of the tooltip's glass is its own colour; the rest is the blurred planes below.
+constexpr float kGlassTint = 0.8f;
 constexpr int kGap = 2;  // cells between the columns of a table
 }
 
@@ -38,8 +40,9 @@ void Tooltip::show(int row, int col, std::unique_ptr<TooltipContent> content) {
   plane_->setPanelBorder();
   const StyleProvider & styles = plane_->getStyles();
   for (int i = 0; i < height; i++) {
-    // Glass where the display blurs, else the opaque picker colour.
-    if (!plane_->setFrosted(styles.tooltip_bg_color)) {
+    // Glass where the display blurs, else the note's own colour. The tint is strong (the standard glass lets
+    // a dark table under a light tint through as a mid tone no ink stands out on), so the ink keeps its contrast.
+    if (!plane_->setFrosted(styles.tooltip_bg_color, kGlassTint)) {
       plane_->clearFrosted();
       plane_->setBgColor(styles.tooltip_bg_color);
     }
@@ -75,7 +78,7 @@ void TooltipTable::paint(Plane & plane, int row, int col, int rows, int cols) co
   for (int i = 0; i < rows && i < static_cast<int>(cells_.size()); i++) {
     const size_t r = static_cast<size_t>(i);
     const TooltipInk ink = static_cast<int>(r) < heading_rows_ ? TooltipInk::Quiet : inkOf(r);
-    plane.setFgColor(ink == TooltipInk::Quiet ? styles.tooltip_fg_color.blend(0.25f, styles.tooltip_bg_color)
+    plane.setFgColor(ink == TooltipInk::Quiet ? styles.tooltip_fg_color.blend(kQuietInk, styles.tooltip_bg_color)
                      : ink == TooltipInk::Emphasis ? styles.tooltip_emphasis_color
                                                    : styles.tooltip_fg_color);
     int at = col;
