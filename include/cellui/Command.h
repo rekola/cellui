@@ -9,6 +9,7 @@ struct Command {
   std::string name;
 
   bool empty() const { return name.empty(); }
+  bool operator==(const Command &) const = default;
 };
 
 }  // namespace cellui

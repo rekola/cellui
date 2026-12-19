@@ -312,15 +312,15 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     escape_given_to_widget_ = false;
   };
   commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
-  keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
-  keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
+  keymap_.bind(KeymapProfile::TERMINAL, "M-x", Command{"command-palette"});
+  keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", Command{"command-palette"});
   // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
   // resize that left debris), so the next frame is drawn whole, pictures included.
   commands_.define("redraw-screen", "Draw the whole screen again", [this] {
     backend_->redraw();
     backend_->requestFrame();
   });
-  keymap_.bind(KeymapProfile::TERMINAL, "C-l", "redraw-screen");
+  keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
   // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
   root_plane_.setCommandInvoker([this](const Command & command) {
     if (!execute(command.name)) message.emit("No command " + command.name);
@@ -575,9 +575,10 @@ bool Application::prefixedKey(const KeyDown & e) {
   pending_prefix_.reset();
   uint64_t stroke = strokeOf(e, profile());
   // A started sequence takes the key after it, bound or not, so a half-typed prefix never does something else.
-  if (const std::string * name = keymap_.lookupPrefixed(prefix, stroke, profile())) {
+  if (const Command * command = keymap_.lookupPrefixed(prefix, stroke, profile())) {
+    Command binding = *command;
     message.emit("");
-    runBinding(*name);
+    runBinding(std::move(binding));
   } else {
     message.emit(KeyStroke::describe({prefix, stroke}, profile()) + " is undefined");
   }
@@ -591,7 +592,7 @@ bool Application::keyBinding(const KeyDown & e) {
     message.emit(KeyStroke::describe({stroke}, profile()) + "-");
     return true;
   }
-  if (const std::string * name = keymap_.lookup(stroke, profile())) return runBinding(*name);
+  if (const Command * command = keymap_.lookup(stroke, profile())) return runBinding(*command);
   return false;
 }
 
@@ -600,10 +601,10 @@ bool Application::execute(const std::string & name) {
   return command_source_.execute && command_source_.execute(name);
 }
 
-bool Application::runBinding(const std::string & name) {
-  if (commands_.execute(name)) return true;
-  if (command_source_.run_binding) return command_source_.run_binding(name);
-  return command_source_.execute && command_source_.execute(name);
+bool Application::runBinding(Command command) {
+  if (commands_.execute(command.name)) return true;
+  if (command_source_.run_binding) return command_source_.run_binding(command.name);
+  return command_source_.execute && command_source_.execute(command.name);
 }
 
 std::string Application::bindingFor(const std::string & command) const {

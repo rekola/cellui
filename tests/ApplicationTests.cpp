@@ -549,8 +549,8 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   auto m = f.app->message.connect([&](std::string s) { said.push_back(std::move(s)); });
   f.app->commands().define("save", "Save", [&] { saves++; });
   f.app->commands().define("quit", "Quit", [&] { quits++; });
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   press(*f.app, 's', kModCtrl);
   CHECK(saves == 1);
   press(*f.app, 'x', kModCtrl);
@@ -572,7 +572,7 @@ TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {
   int widget_keys = 0, commands = 0;
   auto c = w.on<KeyDown>([&](const KeyDown & e, EventContext &) { return e.key == 'r' ? (widget_keys++, Handled::yes) : Handled::no; });
   f.app->commands().define("reload", [&] { commands++; });
-  f.app->keymap().bind("r", "reload");
+  f.app->keymap().bind("r", Command{"reload"});
   press(*f.app, 'r');
   CHECK(widget_keys == 1 && commands == 0);
   c.disconnect();
@@ -597,7 +597,7 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
   f.app->input().setFocus(&a);
   int quits = 0;
   f.app->commands().define("quit", "Leave", [&] { quits++; });
-  f.app->keymap().bind("q", "quit");
+  f.app->keymap().bind("q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   CHECK(f.app->commandPaletteOpen());
   CHECK(f.backend->text().find("command-palette") != std::string::npos);
@@ -620,7 +620,7 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
 TEST(application_run_returns_the_status_given_to_quit) {
   Fixture f;
   f.app->commands().define("fail", [&] { f.app->quit(3); });
-  f.app->keymap().bind("q", "fail");
+  f.app->keymap().bind("q", Command{"fail"});
   f.backend->pushKey('q');
   CHECK(f.app->run() == 3);
 }
@@ -648,7 +648,7 @@ TEST(application_palette_lists_runs_and_names_the_programs_own_commands) {
   };
   f.app->setCommandSource(std::move(source));
   f.app->commands().define("quit", "Leave", [&] { ran.push_back("own quit"); });
-  f.app->keymap().bind("C-q", "quit");
+  f.app->keymap().bind("C-q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   std::string text = f.backend->text();
   CHECK(text.find("play") != std::string::npos && text.find("SPC") != std::string::npos);
@@ -726,8 +726,8 @@ TEST(application_keymap_where_the_program_offers_it_runs_ahead_of_the_focused_wi
   source.run_binding = [&](const std::string & name) { return ran.push_back("key " + name), true; };
   source.binding = [](const std::string & name) { return name == "save" ? std::string("F2") : std::string(); };
   f.app->setCommandSource(std::move(source));
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   // The program's layer on the root, ahead of the focused widget.
   bool layer_open = true;
   auto layer = f.app->widgets().on<KeyDown>([&](const KeyDown & e, EventContext &) {
@@ -759,7 +759,7 @@ TEST(application_a_bare_escape_reaches_an_open_modal_at_once) {
     InfoModal box(f.app->widgets(), f.app->root(), f.app->backend().eventLoop(), "Title", "text");
     result = box.showModal();
   });
-  f.app->keymap().bind("i", "info");
+  f.app->keymap().bind("i", Command{"info"});
   f.app->backend().eventLoop().setBefore([] { return 0; });
   int turn = 0;
   auto frame = f.app->backend().eventLoop().onFrame([&] {
@@ -795,7 +795,7 @@ struct StackedModals {
       first = a.showModal();
       cleaned_up = f.app->widgets().activeModal() == nullptr;
     });
-    f.app->keymap().bind("i", "info");
+    f.app->keymap().bind("i", Command{"info"});
     loop.setBefore([] { return 0; });
     f.backend->pushKey('i');
   }
@@ -943,7 +943,7 @@ TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   CHECK(app->commands().execute("save") && ran == 1);
   CHECK(app->command("plain", "No keys", "", [] {}));
   CHECK(!app->command("save", "Again", "C-x C-w", [] {}));       // name taken
-  CHECK(app->keymap().canBind("C-x C-w", "save"));               // the refused call bound nothing
+  CHECK(app->keymap().canBind("C-x C-w", Command{"save"}));               // the refused call bound nothing
   CHECK(!app->command("other", "Clash", "C-x C-s", [] {}));      // key bound to another command
   CHECK(!app->commands().has("other"));
   CHECK(!app->command("bad", "Not a key", "C-x C-s C-d", [] {}));  // three strokes

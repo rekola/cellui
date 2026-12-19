@@ -204,8 +204,12 @@ class Application {
   // or `keys` cannot be bound (not one key or a prefix and a key, taken by another command, or both a prefix and a
   // shortcut). Empty `keys` defines the command alone. Returns true when both were done.
   bool command(std::string name, std::string description, std::string_view keys, std::function<void()> fn) {
-    if (commands_.has(name) || (!keys.empty() && !keymap_.canBind(keys, name))) return false;
-    if (!keys.empty()) keymap_.bind(keys, name);
+    if (commands_.has(name)) return false;
+    if (!keys.empty()) {
+      Command binding{name};
+      if (!keymap_.canBind(keys, binding)) return false;
+      keymap_.bind(keys, std::move(binding));
+    }
     commands_.define(std::move(name), std::move(description), std::move(fn));
     return true;
   }
@@ -394,7 +398,7 @@ class Application {
   CommandSource command_source_;
   KeymapOrder keymap_order_ = KeymapOrder::AFTER_FOCUS;
   // Runs what a key is bound to: commands(), then the source's.
-  bool runBinding(const std::string & name);
+  bool runBinding(Command command);
   std::vector<Connection> root_handlers_;
   // The line prompt of the dumb platform.
   std::unique_ptr<LineShell> shell_;

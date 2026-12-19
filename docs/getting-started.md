@@ -39,7 +39,13 @@ button.resize(1, 12);
 
 `Command` distinguishes the application action from the button face at construction. Use `button.bind(cellui::Command{"increment"})` to change the binding, or `button.unbind()` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
 
-For a menu bar or a popup menu, give an item its command name:
+Bind an additional keyboard shortcut to an existing command with the same `Command` type:
+
+```cpp
+app->keymap().bind("i", cellui::Command{"increment"});
+```
+
+For a menu bar or a popup menu, give an item its command:
 
 ```cpp
 cellui::MenuBar::Item increment{.label = "Increment", .command = cellui::Command{"increment"}};

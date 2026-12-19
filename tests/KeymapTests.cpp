@@ -6,6 +6,30 @@
 
 using namespace cellui;
 
+namespace {
+template <class... Args>
+concept BindsKeys = requires(Keymap & map, Args... args) { map.bind(args...); };
+
+template <class... Args>
+concept ChecksBinding = requires(const Keymap & map, Args... args) { map.canBind(args...); };
+
+template <class... Args>
+concept BindsPrefix = requires(Keymap & map, Args... args) { map.bindPrefixed(args...); };
+
+static_assert(BindsKeys<const char *, Command>);
+static_assert(BindsKeys<KeymapProfile, const char *, Command>);
+static_assert(BindsKeys<uint64_t, Command>);
+static_assert(!BindsKeys<const char *, const char *>);
+static_assert(!BindsKeys<std::string, std::string>);
+static_assert(!BindsKeys<Command, const char *>);
+static_assert(!BindsKeys<KeymapProfile, const char *, const char *>);
+static_assert(!BindsKeys<uint64_t, const char *>);
+static_assert(ChecksBinding<const char *, Command> && !ChecksBinding<const char *, const char *>);
+static_assert(ChecksBinding<KeymapProfile, const char *, Command> && !ChecksBinding<KeymapProfile, const char *, const char *>);
+static_assert(BindsPrefix<uint64_t, uint64_t, Command> && !BindsPrefix<uint64_t, uint64_t, const char *>);
+static_assert(BindsPrefix<KeymapProfile, uint64_t, uint64_t, Command> && !BindsPrefix<KeymapProfile, uint64_t, uint64_t, const char *>);
+}  // namespace
+
 TEST(keystroke_pack_tells_modifiers_apart) {
   CHECK(KeyStroke::pack('x', true, false, false, false) != KeyStroke::pack('x', false, false, false, false));
   CHECK(KeyStroke::pack('x', false, true, false, false) != KeyStroke::pack('x', false, false, true, false));
@@ -34,13 +58,13 @@ TEST(keymap_binds_prefixes_and_checks_names) {
   Keymap map;
   auto cx = KeyStroke::pack('x', true, false, false, false);
   auto cc = KeyStroke::pack('c', true, false, false, false);
-  map.bindPrefixed(cx, cc, "quit");
+  map.bindPrefixed(cx, cc, Command{"quit"});
   CHECK(map.isPrefix(cx, KeymapProfile::TERMINAL));
   CHECK(!map.isPrefix(cc, KeymapProfile::TERMINAL));
   CHECK(map.lookup(cx, KeymapProfile::TERMINAL) == nullptr);
-  CHECK(map.lookupPrefixed(cx, cc, KeymapProfile::TERMINAL) && *map.lookupPrefixed(cx, cc, KeymapProfile::TERMINAL) == "quit");
+  CHECK(map.lookupPrefixed(cx, cc, KeymapProfile::TERMINAL) && *map.lookupPrefixed(cx, cc, KeymapProfile::TERMINAL) == Command{"quit"});
   CHECK(map.allBoundIn(reg));
-  map.bind(cc, "typo");
+  map.bind(cc, Command{"typo"});
   CHECK(!map.allBoundIn(reg));
 }
 
@@ -49,8 +73,8 @@ TEST(keymap_all_bound_in_accepts_a_name_defined_in_any_of_several_registries) {
   app.define("command-palette", "Opens the palette", [] {});
   program.define("save", "Saves", [] {});
   Keymap map;
-  map.bind(KeyStroke::pack('x', false, true, false, false), "command-palette");
-  map.bind(KeyStroke::pack('s', true, false, false, false), "save");
+  map.bind(KeyStroke::pack('x', false, true, false, false), Command{"command-palette"});
+  map.bind(KeyStroke::pack('s', true, false, false, false), Command{"save"});
   CHECK(!map.allBoundIn(app) && !map.allBoundIn(program));
   CHECK(map.allBoundIn({&app, &program}));
 }
@@ -61,17 +85,17 @@ TEST(keymap_profiles_keep_their_own_bindings) {
   auto cy = KeyStroke::pack('y', true, false, false, false);
   auto cx = KeyStroke::pack('x', true, false, false, false);
   auto cs = KeyStroke::pack('s', true, false, false, false);
-  map.bind(cy, "shared");
-  map.bind(P::TERMINAL, cy, "yank");
-  map.bind(P::DESKTOP, cx, "cut");
-  map.bindPrefixed(P::TERMINAL, cx, cs, "save");
+  map.bind(cy, Command{"shared"});
+  map.bind(P::TERMINAL, cy, Command{"yank"});
+  map.bind(P::DESKTOP, cx, Command{"cut"});
+  map.bindPrefixed(P::TERMINAL, cx, cs, Command{"save"});
   // A profile's own binding wins over a shared one; the other profile still
   // sees the shared one.
-  CHECK(*map.lookup(cy, P::TERMINAL) == "yank");
-  CHECK(*map.lookup(cy, P::DESKTOP) == "shared");
+  CHECK(*map.lookup(cy, P::TERMINAL) == Command{"yank"});
+  CHECK(*map.lookup(cy, P::DESKTOP) == Command{"shared"});
   // A shortcut bound for one profile is unbound in the other, prefixes included.
   CHECK(map.lookup(cx, P::TERMINAL) == nullptr);
-  CHECK(*map.lookup(cx, P::DESKTOP) == "cut");
+  CHECK(*map.lookup(cx, P::DESKTOP) == Command{"cut"});
   CHECK(map.isPrefix(cx, P::TERMINAL));
   CHECK(!map.isPrefix(cx, P::DESKTOP));
   CHECK(map.lookupPrefixed(cx, cs, P::DESKTOP) == nullptr);
@@ -114,17 +138,23 @@ TEST(keystroke_parse_reads_both_spellings_back) {
 
 TEST(keymap_binds_keys_as_written_and_names_the_simplest_binding) {
   Keymap map;
-  CHECK(map.bind("q", "quit"));
-  CHECK(map.bind(KeymapProfile::TERMINAL, "C-x C-c", "quit"));
-  CHECK(map.bind(KeymapProfile::DESKTOP, "Ctrl+Q", "quit"));
-  CHECK(*map.lookup(KeyStroke::pack('q', false, false, false, false), KeymapProfile::DESKTOP) == "quit");
-  CHECK(*map.lookupPrefixed(KeyStroke::pack('x', true, false, false, false), KeyStroke::pack('c', true, false, false, false), KeymapProfile::TERMINAL) == "quit");
+  CHECK(map.bind("q", Command{"quit"}));
+  CHECK(map.bind(KeymapProfile::TERMINAL, "C-x C-c", Command{"quit"}));
+  CHECK(map.bind(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"}));
+  CHECK(*map.lookup(KeyStroke::pack('q', false, false, false, false), KeymapProfile::DESKTOP) == Command{"quit"});
+  CHECK(*map.lookupPrefixed(KeyStroke::pack('x', true, false, false, false), KeyStroke::pack('c', true, false, false, false), KeymapProfile::TERMINAL) == Command{"quit"});
   CHECK(map.bindingFor("quit", KeymapProfile::TERMINAL) == "q");
-  map.bind("C-s", "save");
-  map.bind("C-x C-s", "save");
+  map.bind("C-s", Command{"save"});
+  map.bind("C-x C-s", Command{"save"});
   CHECK(map.bindingFor("save", KeymapProfile::TERMINAL) == "C-s");
   CHECK(map.bindingFor("save", KeymapProfile::DESKTOP) == "Ctrl+S");
   CHECK(map.bindingFor("nothing", KeymapProfile::TERMINAL).empty());
+  CHECK(map.canBind("q", Command{"quit"}));
+  CHECK(!map.canBind("q", Command{"save"}));
+  CHECK(!map.canBind(KeymapProfile::TERMINAL, "C-x", Command{"quit"}));
+  CHECK(map.canBind(KeymapProfile::TERMINAL, "C-x C-s", Command{"save"}));
+  CHECK(!map.canBind(KeymapProfile::TERMINAL, "C-x C-s", Command{"quit"}));
+  CHECK(!map.canBind("q x", Command{"quit"}));
 }
 
 TEST(command_registry_keeps_descriptions_and_indexes_a_redefined_name_once) {

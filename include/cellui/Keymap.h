@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Command.h>
 #include <cellui/CommandRegistry.h>
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/KeymapProfile.h>
@@ -16,9 +17,9 @@
 
 namespace cellui {
 
-// Maps key shortcuts (see KeyStroke.h) to command names, not directly to
+// Maps key shortcuts (see KeyStroke.h) to named Commands, not directly to
 // callables - this indirection is what lets a bound command also be invoked
-// by name (e.g. from an command palette), mirroring how terminal keymaps
+// by name (e.g. from a command palette), mirroring how terminal keymaps
 // bind keys to command symbols rather than to functions directly.
 //
 // Also supports two-key Emacs-style prefix sequences (C-x C-s, C-x C-c, ...)
@@ -26,44 +27,44 @@ namespace cellui {
 // rather than folding the prefix into the plain shortcut space, since a prefix
 // shortcut (C-x) and a plain binding can coexist independently (nothing here
 // stops some other widget from binding plain C-x to something outright) and
-// because UIElement::dispatchCommand() needs to distinguish "this shortcut
+// because Widget::dispatchCommand() needs to distinguish "this shortcut
 // starts a sequence" from "this shortcut is itself a complete command" before
 // it knows whether to wait for a second key at all.
 class Keymap {
  public:
   // A binding made without a profile works in every profile; one made for a
   // profile only there, and wins over a shared binding of the same shortcut.
-  void bind(uint64_t stroke, std::string command_name) {
-    shared_.bindings[stroke] = std::move(command_name);
+  void bind(uint64_t stroke, Command command) {
+    shared_.bindings[stroke] = std::move(command);
   }
-  void bind(KeymapProfile profile, uint64_t stroke, std::string command_name) {
-    table(profile).bindings[stroke] = std::move(command_name);
+  void bind(KeymapProfile profile, uint64_t stroke, Command command) {
+    table(profile).bindings[stroke] = std::move(command);
   }
 
   // The same with the keys as a person writes them (KeyStroke::parse()): "q", "C-x C-c", "Ctrl+Shift+P". One key
   // or a prefix and a key; false (and an assertion) for anything else.
-  bool bind(std::string_view keys, std::string command_name) { return bindKeys(shared_, keys, std::move(command_name)); }
-  bool bind(KeymapProfile profile, std::string_view keys, std::string command_name) {
-    return bindKeys(table(profile), keys, std::move(command_name));
+  bool bind(std::string_view keys, Command command) { return bindKeys(shared_, keys, std::move(command)); }
+  bool bind(KeymapProfile profile, std::string_view keys, Command command) {
+    return bindKeys(table(profile), keys, std::move(command));
   }
 
-  // Whether bind(keys, command_name) would be a new, unambiguous binding: `keys` parses as one key or a prefix and a key,
+  // Whether bind(keys, command) would be a new, unambiguous binding: `keys` parses as one key or a prefix and a key,
   // is not bound to another command, and does not make a key both a prefix and a complete shortcut.
-  bool canBind(std::string_view keys, const std::string & command_name) const { return canBindIn(shared_, keys, command_name); }
-  bool canBind(KeymapProfile profile, std::string_view keys, const std::string & command_name) const {
-    return canBindIn(table(profile), keys, command_name) && canBindIn(shared_, keys, command_name);
+  bool canBind(std::string_view keys, const Command & command) const { return canBindIn(shared_, keys, command); }
+  bool canBind(KeymapProfile profile, std::string_view keys, const Command & command) const {
+    return canBindIn(table(profile), keys, command) && canBindIn(shared_, keys, command);
   }
 
-  const std::string * lookup(uint64_t stroke, KeymapProfile profile) const {
-    if (auto name = find(table(profile).bindings, stroke)) return name;
+  const Command * lookup(uint64_t stroke, KeymapProfile profile) const {
+    if (auto command = find(table(profile).bindings, stroke)) return command;
     return find(shared_.bindings, stroke);
   }
 
-  void bindPrefixed(uint64_t prefix, uint64_t stroke, std::string command_name) {
-    shared_.prefixed[prefix][stroke] = std::move(command_name);
+  void bindPrefixed(uint64_t prefix, uint64_t stroke, Command command) {
+    shared_.prefixed[prefix][stroke] = std::move(command);
   }
-  void bindPrefixed(KeymapProfile profile, uint64_t prefix, uint64_t stroke, std::string command_name) {
-    table(profile).prefixed[prefix][stroke] = std::move(command_name);
+  void bindPrefixed(KeymapProfile profile, uint64_t prefix, uint64_t stroke, Command command) {
+    table(profile).prefixed[prefix][stroke] = std::move(command);
   }
 
   bool isPrefix(uint64_t stroke, KeymapProfile profile) const {
@@ -71,8 +72,8 @@ class Keymap {
   }
 
   // `prefix` (e.g. C-x) then `shortcut` (e.g. C-s), as dispatchCommand() tracks them.
-  const std::string * lookupPrefixed(uint64_t prefix, uint64_t stroke, KeymapProfile profile) const {
-    if (auto name = findPrefixed(table(profile), prefix, stroke)) return name;
+  const Command * lookupPrefixed(uint64_t prefix, uint64_t stroke, KeymapProfile profile) const {
+    if (auto command = findPrefixed(table(profile), prefix, stroke)) return command;
     return findPrefixed(shared_, prefix, stroke);
   }
 
@@ -81,12 +82,12 @@ class Keymap {
   std::vector<std::vector<uint64_t>> sequencesFor(const std::string & command_name, KeymapProfile profile) const {
     std::vector<std::vector<uint64_t>> result;
     for (const Table * t : {&shared_, &table(profile)}) {
-      for (auto & [stroke, name] : t->bindings) {
-	if (name == command_name && lookup(stroke, profile) == &name) result.push_back({stroke});
+      for (auto & [stroke, command] : t->bindings) {
+	if (command.name == command_name && lookup(stroke, profile) == &command) result.push_back({stroke});
       }
       for (auto & [prefix, strokes] : t->prefixed) {
-	for (auto & [stroke, name] : strokes) {
-	  if (name == command_name && lookupPrefixed(prefix, stroke, profile) == &name) result.push_back({prefix, stroke});
+	for (auto & [stroke, command] : strokes) {
+	  if (command.name == command_name && lookupPrefixed(prefix, stroke, profile) == &command) result.push_back({prefix, stroke});
 	}
       }
     }
@@ -134,7 +135,7 @@ class Keymap {
   }
 
  private:
-  using Strokes = std::unordered_map<uint64_t, std::string>;
+  using Strokes = std::unordered_map<uint64_t, Command>;
   struct Table {
     Strokes bindings;
     std::unordered_map<uint64_t, Strokes> prefixed;
@@ -143,46 +144,46 @@ class Keymap {
   Table & table(KeymapProfile profile) { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
   const Table & table(KeymapProfile profile) const { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
 
-  static bool canBindIn(const Table & t, std::string_view keys, const std::string & command_name) {
+  static bool canBindIn(const Table & t, std::string_view keys, const Command & command) {
     const std::vector<uint64_t> sequence = KeyStroke::parse(keys);
     if (sequence.size() == 1) {
       if (t.prefixed.count(sequence[0])) return false;
-      const std::string * bound = find(t.bindings, sequence[0]);
-      return !bound || *bound == command_name;
+      const Command * bound = find(t.bindings, sequence[0]);
+      return !bound || *bound == command;
     }
     if (sequence.size() == 2) {
       if (t.bindings.count(sequence[0])) return false;
-      const std::string * bound = findPrefixed(t, sequence[0], sequence[1]);
-      return !bound || *bound == command_name;
+      const Command * bound = findPrefixed(t, sequence[0], sequence[1]);
+      return !bound || *bound == command;
     }
     return false;
   }
 
-  static bool bindKeys(Table & t, std::string_view keys, std::string command_name) {
+  static bool bindKeys(Table & t, std::string_view keys, Command command) {
     std::vector<uint64_t> sequence = KeyStroke::parse(keys);
     assert((sequence.size() == 1 || sequence.size() == 2) && "Keymap::bind: not one key or a prefix and a key");
-    if (sequence.size() == 1) t.bindings[sequence[0]] = std::move(command_name);
-    else if (sequence.size() == 2) t.prefixed[sequence[0]][sequence[1]] = std::move(command_name);
+    if (sequence.size() == 1) t.bindings[sequence[0]] = std::move(command);
+    else if (sequence.size() == 2) t.prefixed[sequence[0]][sequence[1]] = std::move(command);
     else return false;
     return true;
   }
 
-  static const std::string * find(const Strokes & strokes, uint64_t stroke) {
+  static const Command * find(const Strokes & strokes, uint64_t stroke) {
     auto it = strokes.find(stroke);
     return it != strokes.end() ? &it->second : nullptr;
   }
-  static const std::string * findPrefixed(const Table & t, uint64_t prefix, uint64_t stroke) {
+  static const Command * findPrefixed(const Table & t, uint64_t prefix, uint64_t stroke) {
     auto it = t.prefixed.find(prefix);
     return it == t.prefixed.end() ? nullptr : find(it->second, stroke);
   }
   template <class Defined>
   static bool allBound(const Table & t, const Defined & defined) {
-    for (auto & [stroke, name] : t.bindings) {
-      if (!defined(name)) return false;
+    for (auto & [stroke, command] : t.bindings) {
+      if (!defined(command.name)) return false;
     }
     for (auto & [prefix, strokes] : t.prefixed) {
-      for (auto & [stroke, name] : strokes) {
-        if (!defined(name)) return false;
+      for (auto & [stroke, command] : strokes) {
+        if (!defined(command.name)) return false;
       }
     }
     return true;
