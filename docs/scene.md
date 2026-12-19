@@ -31,5 +31,5 @@ Snapshots carry a generation number, so writers can redraw after a size, style o
 
 ## Constraints and failure semantics
 
-Only the owner/compositor thread should call owner-side operations that inspect or mutate its tree (`drain`, `consume`, `setPaused`, `describe`, etc.). Transaction calls enqueue instead of synchronously updating the displayed tree. A handle can become invalid between `alive()` and `commit()`; callers must handle an operation being dropped. A `publish()` failure does not guarantee its previous state is unchanged during a concurrent scene shutdown; use ownership and producer-stop protocols.
+Only the owner/compositor thread should call owner-side operations that inspect or mutate its tree (`drain`, `consume`, `setPaused`, `describe`, etc.). Transaction calls enqueue instead of synchronously updating the displayed tree. A handle can become invalid between `alive()` and `commit()`; callers must handle an operation being dropped. A refused `publish()` does not increment the publication counter. Stop producers when their scene is no longer needed.
 

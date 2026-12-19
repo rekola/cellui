@@ -1,7 +1,7 @@
 #pragma once
 
 // A scene tree that any thread may change and none can break: nodes are changed by commands in transactions, which
-// one compositor applies whole and in order; callers hold handles, never pointers into the tree, and read only
+// one compositor applies in order, rejecting invalid operations; callers hold handles, never pointers into the tree, and read only
 // immutable snapshots.
 
 #include <cellui/BackdropLayer.h>
