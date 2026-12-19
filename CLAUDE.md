@@ -744,6 +744,22 @@ large again offscreen. It draws cells itself, so `canvasRasterizer()` is null
 there. It lets go of held keys and buttons on focus loss and makes a face per
 other font weight on demand.
 
+## macOS
+
+Built natively (`ci-macos-arm64.yml`, `macos-26`, Apple clang, Homebrew's
+libunistring, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
+window backend (no Cocoa), so only the terminal backend (`term/`), the
+no-screen platforms and `TestBackend` exist. What a log of the job shows:
+`cellui_tests` (the unit suite, drawing through Quartz 2D; the checks tied to Cairo's pixels or to
+fontconfig in `CanvasRasterizerTests` and `DeflateTests` are `#ifdef`'d out),
+`cellui_pacing_harness` and `cellui_dumb_platform` (pty and signal tests, POSIX)
+run and pass; `cellui_no_locale_numbers` and `cellui_includes_nothing_from_src`
+too. `cellui_ptyscreen` needs `pyte`, which the job installs in a venv, and
+`CELLUI_REQUIRE_PYTE` makes a missing one a failure, not a skip. Not run: the
+GTK, Vulkan and Win32 tests (not built there), a Cocoa window (none), the
+kitty/sixel pictures on a real terminal, and the `utf8proc` Unicode backend
+(the job uses libunistring).
+
 ## `TestBackend` and the gallery
 
 `TestBackend` (`cellui/TestBackend.h`) has no tty or window: input is pushed
