@@ -6,6 +6,8 @@
 #include <cellui/Checkbox.h>
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
+#include <cellui/MenuBar.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/TestBackend.h>
 
 #include <thread>
@@ -13,6 +15,17 @@
 using namespace cellui;
 
 namespace {
+
+template <class... Args>
+concept RegistersCommand = requires(Application & app, Args... args) { app.command(args...); };
+
+using CommandHandler = std::function<void()>;
+static_assert(RegistersCommand<Command, const char *, Shortcut, CommandHandler>);
+static_assert(!RegistersCommand<const char *, const char *, Shortcut, CommandHandler>);
+static_assert(!RegistersCommand<Command, const char *, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Command, Shortcut, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Shortcut, const char *, Command, CommandHandler>);
+static_assert(!RegistersCommand<const char *, const char *, const char *, CommandHandler>);
 
 struct Fixture {
   test::TestBackend * backend;
@@ -387,6 +400,159 @@ void press(Application & app, int key, unsigned mods = 0) {
 }
 }  // namespace
 
+TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
+  Fixture f;
+  int count = 0, clicks = 0, observed = 0;
+  CHECK(f.app->command(Command{"increment"}, "Increase count", Shortcut{"C-x i"}, [&] { count++; }));
+  Button button(f.app->screen(), "Increment", Command{"increment"});
+  button.resize(1, 12);
+  button.move(2, 2);
+  auto listener = button.clicked.connect([&] { clicks++; observed = count; });
+  f.app->present();
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::PRESS)));
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::RELEASE)));
+  CHECK(count == 1 && clicks == 1 && observed == 1);
+  f.app->input().setFocus(&button);
+  press(*f.app, Key::Enter);
+  press(*f.app, Key::Space);
+  CHECK(count == 3 && clicks == 3 && observed == 3);
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'i');
+  CHECK(count == 4 && clicks == 3);
+  press(*f.app, 'x', kModAlt);
+  for (char c : std::string("increment")) press(*f.app, c);
+  press(*f.app, Key::Enter);
+  CHECK(count == 5 && clicks == 3);
+
+  button.bind(Command{"reset"});
+  f.app->commands().define("reset", [&] { count = 0; });
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 4 && observed == 0);
+  button.unbind();
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 5);
+}
+
+TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
+  Fixture f;
+  Widget root;
+  f.app->setRootWidget(root);
+  struct KeyboardButton : Button {
+    using Button::Button;
+    using Widget::hasPlane;
+  };
+  KeyboardButton button(root, "Play", Command{"play"});
+  int count = 0, requests = 0;
+  CHECK(button.command().name == "play");
+  auto request = button.on<Command>([&](const Command & command, EventContext &) {
+    CHECK(command.name == "play");
+    requests++;
+    return Handled::no;
+  });
+  Application::CommandSource source;
+  source.execute = [&](const std::string & name) {
+    if (name != "play") return false;
+    count++;
+    return true;
+  };
+  source.run_binding = [&](const std::string &) { CHECK(false); return false; };
+  f.app->setCommandSource(std::move(source));
+  CHECK(!button.hasPlane());
+  KeyDown e;
+  e.key = Key::Enter;
+  button.post(e);
+  CHECK(count == 1 && requests == 1);
+  e.repeat = true;
+  button.post(e);
+  CHECK(count == 1 && requests == 1);
+  // A command bound to a plane-based control can also be requested without attaching it to the widget tree.
+  Button detached(f.app->root(), "Play", Command{"play"});
+  e.repeat = false;
+  detached.post(e);
+  CHECK(count == 2);
+}
+
+TEST(application_named_button_reports_unknown_commands_and_survives_destruction_during_activation) {
+  Fixture f;
+  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", Command{"missing"});
+  std::vector<std::string> messages;
+  auto message = f.app->message.connect([&](const std::string & text) { messages.push_back(text); });
+  int clicks = 0;
+  auto clicked = button->clicked.connect([&] { clicks++; });
+  KeyDown e;
+  e.key = Key::Enter;
+  button->post(e);
+  CHECK(messages == std::vector<std::string>{"No command missing"});
+  CHECK(clicks == 1);
+  f.app->commands().define("remove", [&] { button.reset(); });
+  button->bind(Command{"remove"});
+  button->post(e);
+  CHECK(!button && clicks == 1 && !clicked.connected());
+}
+
+TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_choices) {
+  Fixture f;
+  auto plane = f.app->root().createChild();
+  MenuBar bar(*plane);
+  bar.setSections({{"File", 'f', {
+    {.label = "Run", .command = Command{"run"}},
+    {.label = "Disabled", .enabled = false, .command = Command{"run"}},
+    {.label = "Choice"},
+    {.label = "Missing", .command = Command{"missing"}},
+  }}});
+  bar.layout(f.app->cols());
+  int runs = 0;
+  f.app->commands().define("run", [&] { CHECK(!bar.isOpen()); runs++; });
+  bar.open(0);
+  KeyDown down;
+  down.key = Key::Down;
+  KeyDown enter;
+  enter.key = Key::Enter;
+  CHECK(bar.keyDown(down));
+  CHECK(bar.keyDown(enter));
+  CHECK(runs == 1 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(bar.mouseUp(1, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(!bar.mouseUp(2, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && bar.isOpen());
+  CHECK(bar.mouseUp(3, bar.sectionColumn(0) + 1));
+  const auto choice = bar.takeActivated();
+  CHECK(choice && *choice == std::pair(0, 2));
+  std::string said;
+  auto message = f.app->message.connect([&](const std::string & text) { said = text; });
+  bar.open(0);
+  CHECK(bar.mouseUp(4, bar.sectionColumn(0) + 1));
+  CHECK(said == "No command missing" && !bar.takeActivated() && runs == 2);
+}
+
+TEST(application_named_popup_menu_runs_after_the_dialog_closes_and_cancellation_does_not_run_it) {
+  Fixture f;
+  int runs = 0;
+  auto & loop = f.app->backend().eventLoop();
+  f.app->commands().define("run", [&] {
+    CHECK(f.app->widgets().activeModal() == nullptr);
+    CHECK(f.app->root().describe().children.empty());
+    runs++;
+  });
+  const std::vector<PopupMenu::Item> items{{.label = "Run", .command = Command{"run"}}};
+  loop.setBefore([] { return 0; });
+  int turn = 0;
+  int key = Key::Enter;
+  auto frame = loop.onFrame([&] {
+    if (turn++ == 0) press(*f.app, key);
+    else loop.quit();
+  });
+  PopupMenu menu(f.app->widgets(), f.app->root(), loop, items);
+  CHECK(menu.showModal() == 0);
+  CHECK(runs == 1);
+  turn = 0;
+  key = Key::Escape;
+  CHECK(menu.showModal() == ModalDialog::kClosed);
+  CHECK(runs == 1);
+}
+
 TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   Fixture f;
   int saves = 0, quits = 0;
@@ -394,8 +560,8 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   auto m = f.app->message.connect([&](std::string s) { said.push_back(std::move(s)); });
   f.app->commands().define("save", "Save", [&] { saves++; });
   f.app->commands().define("quit", "Quit", [&] { quits++; });
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   press(*f.app, 's', kModCtrl);
   CHECK(saves == 1);
   press(*f.app, 'x', kModCtrl);
@@ -417,7 +583,7 @@ TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {
   int widget_keys = 0, commands = 0;
   auto c = w.on<KeyDown>([&](const KeyDown & e, EventContext &) { return e.key == 'r' ? (widget_keys++, Handled::yes) : Handled::no; });
   f.app->commands().define("reload", [&] { commands++; });
-  f.app->keymap().bind("r", "reload");
+  f.app->keymap().bind("r", Command{"reload"});
   press(*f.app, 'r');
   CHECK(widget_keys == 1 && commands == 0);
   c.disconnect();
@@ -442,7 +608,7 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
   f.app->input().setFocus(&a);
   int quits = 0;
   f.app->commands().define("quit", "Leave", [&] { quits++; });
-  f.app->keymap().bind("q", "quit");
+  f.app->keymap().bind("q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   CHECK(f.app->commandPaletteOpen());
   CHECK(f.backend->text().find("command-palette") != std::string::npos);
@@ -465,7 +631,7 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
 TEST(application_run_returns_the_status_given_to_quit) {
   Fixture f;
   f.app->commands().define("fail", [&] { f.app->quit(3); });
-  f.app->keymap().bind("q", "fail");
+  f.app->keymap().bind("q", Command{"fail"});
   f.backend->pushKey('q');
   CHECK(f.app->run() == 3);
 }
@@ -493,7 +659,7 @@ TEST(application_palette_lists_runs_and_names_the_programs_own_commands) {
   };
   f.app->setCommandSource(std::move(source));
   f.app->commands().define("quit", "Leave", [&] { ran.push_back("own quit"); });
-  f.app->keymap().bind("C-q", "quit");
+  f.app->keymap().bind("C-q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   std::string text = f.backend->text();
   CHECK(text.find("play") != std::string::npos && text.find("SPC") != std::string::npos);
@@ -571,8 +737,8 @@ TEST(application_keymap_where_the_program_offers_it_runs_ahead_of_the_focused_wi
   source.run_binding = [&](const std::string & name) { return ran.push_back("key " + name), true; };
   source.binding = [](const std::string & name) { return name == "save" ? std::string("F2") : std::string(); };
   f.app->setCommandSource(std::move(source));
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   // The program's layer on the root, ahead of the focused widget.
   bool layer_open = true;
   auto layer = f.app->widgets().on<KeyDown>([&](const KeyDown & e, EventContext &) {
@@ -604,7 +770,7 @@ TEST(application_a_bare_escape_reaches_an_open_modal_at_once) {
     InfoModal box(f.app->widgets(), f.app->root(), f.app->backend().eventLoop(), "Title", "text");
     result = box.showModal();
   });
-  f.app->keymap().bind("i", "info");
+  f.app->keymap().bind("i", Command{"info"});
   f.app->backend().eventLoop().setBefore([] { return 0; });
   int turn = 0;
   auto frame = f.app->backend().eventLoop().onFrame([&] {
@@ -640,7 +806,7 @@ struct StackedModals {
       first = a.showModal();
       cleaned_up = f.app->widgets().activeModal() == nullptr;
     });
-    f.app->keymap().bind("i", "info");
+    f.app->keymap().bind("i", Command{"info"});
     loop.setBefore([] { return 0; });
     f.backend->pushKey('i');
   }
@@ -783,15 +949,54 @@ TEST(application_run_shows_a_tooltip_after_its_delay_with_no_other_input) {
 TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   auto app = Application::adopt(std::make_unique<test::TestBackend>(8, 30));
   int ran = 0;
-  CHECK(app->command("save", "Saves", "C-x C-s", [&] { ran++; }));
-  CHECK(app->commands().has("save"));
-  CHECK(app->commands().execute("save") && ran == 1);
-  CHECK(app->command("plain", "No keys", "", [] {}));
-  CHECK(!app->command("save", "Again", "C-x C-w", [] {}));       // name taken
-  CHECK(app->keymap().canBind("C-x C-w", "save"));               // the refused call bound nothing
-  CHECK(!app->command("other", "Clash", "C-x C-s", [] {}));      // key bound to another command
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"save"}, "Saves", Shortcut{.terminal = "C-x C-s", .desktop = "Ctrl+S"}, [&] { ran++; }));
+  CHECK(app->commands().has(Command{"save"}));
+  CHECK(app->commands().description(Command{"save"}) == "Saves");
+  CHECK(app->bindingFor("save") == "C-x C-s");
+  auto child = app->root().createChild();
+  CHECK(child->bindingFor(Command{"save"}) == "C-x C-s");
+  CHECK(!app->execute(Command{}));
+  CHECK(app->execute(Command{"save"}) && ran == 1);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 1);
+  press(*app, 'x', kModCtrl);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 2);
+  app->setKeymapProfile(KeymapProfile::DESKTOP);
+  CHECK(app->bindingFor("save") == "Ctrl+S");
+  CHECK(child->bindingFor(Command{"save"}) == "Ctrl+S");
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 3);
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"plain"}, "No keys", {}, [] {}));
+  CHECK(app->bindingFor("plain").empty());
+  CHECK(app->command(Command{"bare"}, "", {}, [] {}));
+  CHECK(app->commands().has("bare"));
+  CHECK(!app->command(Command{}, "", Shortcut{"z"}, [] {}));
+  CHECK(!app->commands().has("") && app->keymap().canBind("z", Command{"other"}));
+  CHECK(!app->command(Command{"save"}, "Again", Shortcut{"C-x C-w"}, [] {}));       // name taken
+  CHECK(app->keymap().canBind("C-x C-w", Command{"save"}));               // the refused call bound nothing
+  CHECK(!app->command(Command{"other"}, "Clash", Shortcut{"C-x C-s"}, [] {}));      // key bound to another command
   CHECK(!app->commands().has("other"));
-  CHECK(!app->command("bad", "Not a key", "C-x C-s C-d", [] {}));  // three strokes
-  CHECK(!app->command("pre", "Prefix as key", "C-x", [] {}));      // C-x is a prefix
+  CHECK(!app->command(Command{"collide"}, "Clash in desktop profile", Shortcut{.terminal = "M-z", .desktop = "Ctrl+S"}, [] {}));
+  CHECK(!app->commands().has("collide"));
+  CHECK(app->keymap().canBind(KeymapProfile::TERMINAL, "M-z", Command{"different"}));
+  CHECK(!app->command(Command{"bad"}, "Not a key", Shortcut{"C-x C-s C-d"}, [] {}));  // three strokes
+  CHECK(!app->command(Command{"pre"}, "Prefix as key", Shortcut{"C-x"}, [] {}));      // C-x is a prefix
   CHECK(!app->commands().has("bad") && !app->commands().has("pre"));
+}
+
+TEST(application_plane_command_binding_uses_the_command_source) {
+  Fixture f;
+  Application::CommandSource source;
+  source.binding = [](const std::string & name) { return name == "play" ? "F5" : ""; };
+  source.execute = [](const std::string & name) { return name == "play"; };
+  f.app->setCommandSource(std::move(source));
+  auto child = f.app->root().createChild();
+  CHECK(child->bindingFor(Command{"play"}) == "F5");
+  CHECK(child->bindingFor(Command{}).empty());
+  CHECK(child->bindingFor(Command{"unknown"}).empty());
+  CHECK(f.app->execute(Command{"play"}));
+  CHECK(!f.app->execute(Command{"unknown"}));
 }

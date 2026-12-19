@@ -41,9 +41,9 @@ class Probe : public Widget {
   explicit Probe(Plane & parent) : Widget(parent) {
     commands_.define("hello", [this] { hello++; });
     commands_.define("prefixed", [this] { prefixed++; });
-    keymap_.bind(KeyStroke::pack('h', false, false, false, false), "hello");
+    keymap_.bind(KeyStroke::pack('h', false, false, false, false), Command{"hello"});
     auto ctrl_x = KeyStroke::pack('x', true, false, false, false);
-    keymap_.bindPrefixed(ctrl_x, KeyStroke::pack('p', false, false, false, false), "prefixed");
+    keymap_.bindPrefixed(ctrl_x, KeyStroke::pack('p', false, false, false, false), Command{"prefixed"});
     assertCommandBindingsValid();
   }
   bool press(int id, bool ctrl = false) {

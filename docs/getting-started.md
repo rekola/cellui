@@ -14,13 +14,49 @@ See the [small button application in the README](../README.md#a-small-applicatio
 
 1. `Application` owns the event loop, the root widget and the display backend.
 2. Widgets attach to the widget hierarchy, receive focus and occupy rectangles measured in cells.
-3. `Signal` connects a widget event to application code. Keep the returned `Connection` alive.
-4. Commands are named actions; a `Keymap` binds them to keys independently of the widget that invokes them.
+3. Commands are named actions; a `Keymap` binds them to keys and a button or menu item can invoke them by name.
+4. `Signal` connects local notifications to observers. Keep the returned `Connection` alive.
 5. The event loop receives backend input, dispatches events and presents changed frames.
 
 ## Commands as the interaction model
 
 Define application actions as named commands. Bind keyboard shortcuts and menu items to those commands rather than implementing separate action handlers for each presentation. This also makes actions accessible through the command prompt on dumb terminals. Every application should expose its essential operations as commands.
+
+Register a command once, then refer to it by name:
+
+```cpp
+app->command(cellui::Command{"increment"}, "Increase the counter",
+             cellui::Shortcut{.terminal = "C-x i", .desktop = "Ctrl+I"}, [&] {
+  app->print("Count: " + std::to_string(++count));
+});
+```
+
+The description belongs to the command registry and appears in command help and the palette; the command itself is just its stable identifier. `Shortcut` accepts separate terminal (Emacs) and desktop shortcuts, or a single shared shortcut such as `cellui::Shortcut{"i"}`. Pass `{}` for no shortcut.
+
+On a screen backend (`app->hasScreen()`), create a control bound to that command:
+
+```cpp
+cellui::Button button(app->screen(), "Increment", cellui::Command{"increment"});
+button.resize(1, 12);
+```
+
+`Command` distinguishes the application action from the button face at construction. Use `button.bind(cellui::Command{"increment"})` to change the binding, or `button.unbind()` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+
+Bind an additional keyboard shortcut to an existing command with the same `Command` type:
+
+```cpp
+app->keymap().bind("i", cellui::Command{"increment"});
+```
+
+For a menu bar or a popup menu, give an item its command:
+
+```cpp
+cellui::MenuBar::Item increment{.label = "Increment",
+    .command = cellui::Command{"increment"}};
+cellui::PopupMenu::Item quit{.label = "Quit", .command = cellui::Command{"quit"}};
+```
+
+Menu items display their commands’ effective shortcuts in the active keymap profile, obtained from the application’s keymap or command source. Do not copy key bindings into menu items. For other controls, use `app->bindingFor(command)` to look up the effective binding or `shortcut.describe(profile)` to format a shortcut value. Named menu items invoke their commands after the menu has closed. Items without a command remain ordinary selections by index. A menu bar reports only unnamed choices through `takeActivated()`; a popup returns the chosen index, whether or not its command ran. Do not execute a named item's command again when handling its selection.
 
 ## Drawing
 

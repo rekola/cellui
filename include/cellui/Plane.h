@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Command.h>
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
@@ -422,6 +423,12 @@ class Plane {
   const std::shared_ptr<void> & getAppContext() const { return app_context_; }
   // Gives the plane its object after it was made (planes made from it afterwards share it).
   void setAppContext(std::shared_ptr<void> app_context) { app_context_ = std::move(app_context); }
+
+  // Requests a named command from the application hosting this plane. True means the request was handled,
+  // including reporting an unknown command. A standalone drawing plane has no command host.
+  virtual bool invokeCommand(const Command &) { return false; }
+  // The host's effective shortcut for this command, in the active profile; empty if unbound.
+  virtual std::string bindingFor(const Command &) const { return {}; }
 
   // The widget that draws on this plane, or null for a plane no widget owns
   // (a root, a scrim). Set by the widget; used to find the widget under a

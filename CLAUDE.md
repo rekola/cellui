@@ -91,9 +91,9 @@ valid when the display changes) and the loop (`run()`/`quit()`: `quit()` ends th
 names no platform: it builds widgets on `root()`, attaches them to
 `widgets()`, lays them out from `rows()`/`cols()` and on `resized`, and calls
 `run()` (`quit(status)` is what `run()` returns). It also runs the program's
-commands: `commands()` (`CommandRegistry`, `define(name, description, fn)`; `command(name, description, keys, fn)` defines and binds in one step and returns false, changing nothing, for a name already defined or keys that cannot be bound: unparsable, not one key or a prefix and a key, taken by another command, or both a prefix and a shortcut; `Keymap::canBind()` is that check) and
-`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", "quit")`,
-`bind(KeymapProfile::DESKTOP, "Ctrl+Q", "quit")`; `KeyStroke::parse()` reads both
+commands: `commands()` (`CommandRegistry`, `define(Command{name}, description, fn)`; `command(Command{name}, description, Shortcut{keys}, fn)` (or `Shortcut{.terminal = emacs_keys, .desktop = desktop_keys}` for distinct profiles) defines and binds in one step and returns false, changing nothing, for a name already defined or keys that cannot be bound: unparsable, not one key or a prefix and a key, taken by another command, or both a prefix and a shortcut; `Keymap::canBind()` is that check) and
+`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", Command{"quit"})`,
+`bind(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"})`; `KeyStroke::parse()` reads both
 spellings `describe()` writes). A key goes to the focused widget first, then the
 keymap (a root bubble handler; on the terminal keymap Meta is Alt), and Tab or
 Shift+Tab that nothing took moves the focus; the key after a prefix is the

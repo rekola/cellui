@@ -416,6 +416,18 @@ else()
 endif()
 
 if(CELLUI_BUILD_TESTS)
+# Compile the README example itself so it stays usable as the public API evolves.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" cellui_readme)
+string(REPLACE "\r\n" "\n" cellui_readme "${cellui_readme}")
+string(REGEX MATCH "### A small application\n\n```cpp\n([^`]*)```" cellui_counter_example "${cellui_readme}")
+if(NOT cellui_counter_example)
+  message(FATAL_ERROR "README.md is missing the small application example")
+endif()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp" CONTENT "${CMAKE_MATCH_1}")
+add_executable(cellui_counter "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp")
+target_link_libraries(cellui_counter PRIVATE cellui)
+
 # Prints the gallery page (every style and widget the library has).
 add_executable(cellui_gallery gallery/main.cpp)
 target_link_libraries(cellui_gallery PRIVATE cellui)
@@ -440,6 +452,9 @@ if(NOT WIN32)
     add_test(NAME cellui_dumb_platform
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
     set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
+    add_test(NAME cellui_readme_counter
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/check_counter.py $<TARGET_FILE:cellui_counter>)
+    set_tests_properties(cellui_readme_counter PROPERTIES TIMEOUT 30)
     # Timing-based: parallel load on a busy machine would fail its checks.
     set_tests_properties(cellui_pacing_harness PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE)
     # tools/e2e/ptyscreen.py, the pty screen reader applications' end-to-end

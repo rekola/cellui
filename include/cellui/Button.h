@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Command.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Signal.h>
 #include <cellui/Utf8.h>
@@ -30,19 +31,25 @@ struct ButtonFace {
 
 // A small button on one row: its face, drawn in the accent colour, pressed while the left button is held on it, focused
 // with the theme's highlight. A press and release on it (or Space or Enter while it has the focus) emits `clicked`; a
-// release elsewhere does not. It lays out like any widget (resize it to preferredWidth() x 1) and draws itself again
-// whenever something changes.
+// release elsewhere does not. An activation can also invoke a named command. It lays out like any widget (resize it
+// to preferredWidth() x 1) and draws itself again whenever something changes.
 class Button : public Widget {
  public:
-  explicit Button(Plane & parent, ButtonFace face = {});
+  explicit Button(Plane & parent, ButtonFace face = {}, Command command = {});
   // In a container widget: drawn and heard through it (Widget(ChildOf)).
-  Button(ChildOf parent, ButtonFace face = {});
+  Button(ChildOf parent, ButtonFace face = {}, Command command = {});
 
   void setFace(ButtonFace face);
   const ButtonFace & face() const { return face_; }
   int preferredWidth() const { return face_.width(); }
   bool pressed() const { return pressed_; }
 
+  // Bind an application action to activation, or leave the button as a signal-only control.
+  void bind(Command command) { command_ = std::move(command); }
+  void unbind() { bind({}); }
+  const Command & command() const { return command_; }
+
+  // Local notification, emitted after the command if the button still exists.
   Signal<> clicked;
 
   void render();
@@ -52,9 +59,11 @@ class Button : public Widget {
 
  private:
   void init();
+  void activate();
   bool inside(int screen_row, int screen_col) const;
 
   ButtonFace face_;
+  Command command_;
   bool pressed_ = false, focused_ = false;
 };
 

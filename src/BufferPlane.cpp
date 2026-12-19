@@ -89,6 +89,17 @@ void BufferPlane::setScrollOffset(double rows, double cols) {
   scroll_cols_ = cols;
 }
 
+bool BufferPlane::invokeCommand(const Command & command) {
+  // The command can change the host or destroy the plane.
+  auto invoke = root().command_invoker_;
+  return !command.empty() && invoke && invoke(command);
+}
+
+std::string BufferPlane::bindingFor(const Command & command) const {
+  auto binding = root().command_binding_;
+  return !command.empty() && binding ? binding(command) : std::string{};
+}
+
 void BufferPlane::moveToTop() {
   if (!parent_) return;
   auto & siblings = parent_->children_;

@@ -4,7 +4,19 @@
 #include <cellui/Button.h>
 #include <cellui/Utf8.h>
 
+#include <type_traits>
+
 using namespace cellui;
+
+// A command binding must be distinguished from the displayed face at construction.
+static_assert(std::is_constructible_v<Button, Plane &, const char *, Command>);
+static_assert(std::is_constructible_v<Button, ChildOf, const char *, Command>);
+static_assert(!std::is_constructible_v<Button, Plane &, const char *, const char *>);
+static_assert(!std::is_constructible_v<Button, ChildOf, const char *, const char *>);
+static_assert(!std::is_constructible_v<Button, Plane &, std::string, std::string>);
+static_assert(!std::is_constructible_v<Button, ChildOf, std::string, std::string>);
+static_assert(!std::is_constructible_v<Button, Plane &, Command, const char *>);
+static_assert(!std::is_constructible_v<Button, ChildOf, Command, const char *>);
 
 namespace {
 

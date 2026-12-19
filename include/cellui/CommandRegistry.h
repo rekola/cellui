@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cellui/Command.h>
+
 #include <algorithm>
 #include <functional>
 #include <string>
@@ -10,11 +12,26 @@ namespace cellui {
 
 // A name -> callable table for Emacs-style named UI actions (e.g.
 // "set-mark", "kill-region"), invoked either via a Keymap (see Keymap.h) or
-// directly by name (e.g. from an command palette). Not to be confused
-// with Command.h, the unrelated 4-character tracker effect-column
-// mini-language.
+// directly by name (e.g. from a command palette).
 class CommandRegistry {
  public:
+  // Descriptions belong to the registry, not the command's identity.
+  void define(Command command, std::function<void()> fn) {
+    if (!command.empty()) define(std::move(command.name), std::move(fn));
+  }
+  void define(Command command, std::string description, std::function<void()> fn) {
+    if (!command.empty()) define(std::move(command.name), std::move(description), std::move(fn));
+  }
+  void defineWithArgs(Command command, std::string description, std::function<void(const std::string &)> fn) {
+    if (!command.empty()) defineWithArgs(std::move(command.name), std::move(description), std::move(fn));
+  }
+  bool has(const Command & command) const { return !command.empty() && has(command.name); }
+  bool execute(const Command & command) const { return !command.empty() && execute(command.name); }
+  bool execute(const Command & command, const std::string & args) const {
+    return !command.empty() && execute(command.name, args);
+  }
+  const std::string & description(const Command & command) const { return description(command.name); }
+
   void define(std::string name, std::function<void()> fn) {
     // Defining a name again replaces what it does; it is indexed once.
     if (auto it = commands_.find(name); it != commands_.end()) {
