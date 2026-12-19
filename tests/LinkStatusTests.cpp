@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 #ifndef _WIN32
 #include <cellui/TestBackend.h>
 #endif
@@ -14,6 +15,48 @@ const LinkClassifier::TimePoint t0 = LinkClassifier::TimePoint{} + std::chrono::
 LinkClassifier::TimePoint at(int ms) { return t0 + Ms(ms); }
 
 }  // namespace
+
+TEST(rendering_budget_uses_the_link_class_and_picture_support) {
+  struct Expected {
+    LinkClass cls;
+    int fps;
+    bool reduced_motion, hover, shapes;
+    PictureQuality picture;
+    BackdropMode with_pictures, without_pictures;
+  };
+  const Expected expected[] = {
+    {LinkClass::FULL, 60, false, true, true, PictureQuality::FULL, BackdropMode::LIVE, BackdropMode::LIVE},
+    {LinkClass::HZ_30, 30, false, true, true, PictureQuality::FULL, BackdropMode::STATIC, BackdropMode::LIVE},
+    {LinkClass::HZ_15, 15, true, false, true, PictureQuality::REDUCED, BackdropMode::STATIC, BackdropMode::STATIC},
+    {LinkClass::HZ_5, 5, true, false, false, PictureQuality::LOW, BackdropMode::CELLS, BackdropMode::STATIC},
+    {LinkClass::HZ_1, 1, true, false, false, PictureQuality::LOW, BackdropMode::FLAT, BackdropMode::FLAT}
+  };
+  for (const auto & e : expected) {
+    for (bool pictures : {false, true}) {
+      const auto budget = renderingBudgetFor(e.cls, pictures);
+      CHECK(budget.autonomous_fps == e.fps);
+      CHECK(budget.reduced_motion == e.reduced_motion);
+      CHECK(budget.hover == e.hover);
+      CHECK(budget.pointer_shapes == e.shapes);
+      CHECK(budget.picture_quality == e.picture);
+      CHECK(budget.backdrop_mode == (pictures ? e.with_pictures : e.without_pictures));
+    }
+  }
+}
+
+TEST(rendering_budget_checks_autonomous_and_idle_update_intervals) {
+  using namespace std::chrono;
+  for (LinkClass cls : {LinkClass::FULL, LinkClass::HZ_30, LinkClass::HZ_15, LinkClass::HZ_5, LinkClass::HZ_1}) {
+    const auto budget = renderingBudgetFor(cls, true);
+    const auto interval = RenderingBudget::Duration(seconds(1)) / budget.autonomous_fps;
+    CHECK(budget.autonomousInterval() == interval);
+    CHECK(!budget.autonomousFrameDue(interval - RenderingBudget::Duration(1)));
+    CHECK(budget.autonomousFrameDue(interval));
+    CHECK(!budget.autonomousFrameDue(interval, seconds(2)));
+    CHECK(budget.autonomousFrameDue(seconds(2), seconds(2)));
+    CHECK(!budget.autonomousFrameDue(interval - RenderingBudget::Duration(1), milliseconds(1)));
+  }
+}
 
 TEST(link_status_text_reads_as_the_info_line_shows_it) {
   LinkStatus status;
