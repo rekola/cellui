@@ -10,11 +10,18 @@ The UI stays cell-based across backends. A backend changes **how** cells, pictur
 | Vulkan | GPU renderer with Linux SDL3 host | GPU pipelines for text, pictures, blending, scrolling, shadows, blur and bloom; requires hardware Vulkan by default. Current window output is SDR. |
 | Test | No window or terminal | Deterministic input/frame inspection in tests. |
 
-## Why a cell grid?
+## Cell-based layout in graphical applications
 
-A grid makes geometry, text, hit testing and fallback representations consistent. A text-only terminal can communicate the same application structure as a graphical renderer. Windows can add proportional text in a cell-sized box, sub-cell pointer coordinates, smooth fractional scrolling and pixel effects.
+A cell is a logical layout unit, not a restriction to monospace rendering. Graphical backends can draw proportional text, pixel images, fractional scrolling and sub-cell pointer input within the shared layout.
 
-The trade-off is that layout remains cell-aligned. Graphical effects cannot always be approximated faithfully in text. cellui has not published an apples-to-apples benchmark against a conventional toolkit.
+For desktop applications, a grid offers several practical advantages:
+
+- **Consistent alignment:** controls, labels, tables and editors share a typographic rhythm without independently chosen pixel dimensions.
+- **Predictable scaling:** changing cell metrics scales the layout with the font and display density; applications still need to handle limited space and reflow.
+- **Compact, inspectable geometry:** integer cell rectangles simplify layout, clipping and structural frame comparisons in tests.
+- **Useful fallbacks:** the same geometry can be represented as text when pixel rendering is unavailable, and cell changes can be transmitted incrementally.
+
+These advantages are particularly relevant to dense, keyboard-oriented applications such as trackers, editors and financial dashboards. They are design benefits, not measured performance claims. Free-form drawing, arbitrary widget geometry and typography-driven layouts may be better served by a conventional pixel-based toolkit.
 
 ## What Vulkan adds
 
