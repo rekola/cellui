@@ -39,6 +39,8 @@ BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std:
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
+  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {}, 0);
+  effectsChanged();
 }
 
 BufferPlane::BufferPlane(BufferPlane & parent)
@@ -47,12 +49,21 @@ BufferPlane::BufferPlane(BufferPlane & parent)
   setDim(parent.getDim());
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
+  if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
+    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
+  effectsChanged();
 }
 
 BufferPlane::~BufferPlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
   if (!slot_nodes_.empty()) {
     if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+  }
+  if (node_ && parent_) {
+    if (SceneMirror * scene = sceneMirror()) {
+      scene->destroy({node_});
+      scene->forget(this);
+    }
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;
@@ -69,7 +80,64 @@ void BufferPlane::resize(int rows, int cols) {
     for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
   }
   local_ = std::move(resized);
+  const bool same = getDim() == std::pair(rows, cols);
   Plane::resize(rows, cols);
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->resize(node_, {rows, cols});
+  }
+}
+
+scene::Effects BufferPlane::effectsNow() const {
+  scene::Effects effects;
+  effects.elevation = elevation_;
+  effects.corner_radius_px = corner_radius_;
+  if (border_px_ > 0) effects.border = scene::Border{border_color_, border_px_, border_alpha_};
+  effects.casts_shadow = casts_shadow_;
+  effects.covers_borders = covers_borders_;
+  effects.elevation_area = elevation_area_;
+  effects.scrim = scrim_;
+  if (band_) effects.bands.push_back(*band_);
+  effects.blend = blend_;
+  effects.blend_alpha = blend_alpha_;
+  effects.mouse_cursor = mouse_cursor_;
+  effects.hit = owner() != nullptr;
+  effects.base_bg = base_bg_;
+  effects.see_through = see_through_;
+  effects.label = name_;
+  return effects;
+}
+
+void BufferPlane::effectsChanged() {
+  if (!node_) return;
+  SceneMirror * scene = sceneMirror();
+  if (!scene) return;
+  scene::Effects now = effectsNow();
+  if (scene::sameEffects(now, effects_sent_)) return;
+  scene->effects(node_, now);
+  effects_sent_ = std::move(now);
+}
+
+void BufferPlane::setOwner(Widget * widget) {
+  Plane::setOwner(widget);
+  effectsChanged();
+}
+
+const scene::Owner & BufferPlane::sceneOwner() const { return root().mirror_->owner(); }
+
+void BufferPlane::move(int y, int x) {
+  const bool same = getPosition() == std::pair(y, x);
+  Plane::move(y, x);
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->place(node_, {y, x});
+  }
+}
+
+void BufferPlane::setVisible(bool visible) {
+  const bool same = visible_ == visible;
+  visible_ = visible;
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->show(node_, visible);
+  }
 }
 
 void BufferPlane::setScrollOffset(double rows, double cols) {
@@ -87,6 +155,11 @@ void BufferPlane::setScrollOffset(double rows, double cols) {
   }
   scroll_rows_ = rows;
   scroll_cols_ = cols;
+  const scene::Scroll scroll{scroll_rows_, scroll_cols_};
+  if (!(scroll == scroll_sent_) && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->scroll(node_, scroll);
+    scroll_sent_ = scroll;
+  }
 }
 
 bool BufferPlane::invokeCommand(const Command & command) {
@@ -105,6 +178,9 @@ void BufferPlane::moveToTop() {
   auto & siblings = parent_->children_;
   siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
   siblings.push_back(this);
+  if (node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->order(node_, ++parent_->next_child_order_);
+  }
 }
 
 void BufferPlane::putstr(int y, int x, const std::string & s, const TextFace & face) {
@@ -199,7 +275,10 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
 
 std::unique_ptr<Plane> BufferPlane::createChild() {
   auto child = makeChild();
-  if (root().themed_bases_) child->base_bg_ = getStyles().plane_base_bg_color;
+  if (root().themed_bases_) {
+    child->base_bg_ = getStyles().plane_base_bg_color;
+    child->effectsChanged();
+  }
   return child;
 }
 
@@ -528,6 +607,7 @@ void BufferPlane::showReader(const std::string & prompt, int y, int x, int rows,
   reader_color_ = text_color.value_or(getStyles().reader_text_color);
   reader_plane_ = makeChild();
   reader_plane_->mouse_cursor_ = MouseCursor::TEXT;
+  reader_plane_->effectsChanged();
   reader_plane_->move(y, reader_x_);
   reader_plane_->resize(std::max(1, reader_rows), reader_cols);
   editor_ = std::make_unique<TextField>();

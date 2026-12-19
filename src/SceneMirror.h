@@ -15,6 +15,11 @@
 
 namespace cellui {
 
+namespace scene {
+// Whether two effects are the same (the one place that says what they are made of).
+bool sameEffects(const Effects & a, const Effects & b);
+}  // namespace scene
+
 
 // A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
 // as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
@@ -36,6 +41,18 @@ class SceneMirror : public SlotHost {
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
   scene::Node attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
+  // A plane is gone: its entry goes with it, since another plane may be made at its address.
+  void forget(const BufferPlane * plane);
+  // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
+  scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order);
+  scene::Node rootNode() { return owner_.root(); }
+  // What a plane's setter changed, written at once (a change shows at the next frame, which asks for none).
+  void place(const scene::Node & node, scene::Position position);
+  void resize(const scene::Node & node, scene::Size size);
+  void show(const scene::Node & node, bool shown);
+  void order(const scene::Node & node, int order);
+  void scroll(const scene::Node & node, scene::Scroll scroll);
+  void effects(const scene::Node & node, const scene::Effects & effects);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
   // The style the writers draw with has changed (BufferPlane::restyleSlots()).
   void restyle(BufferPlane & root);
@@ -50,12 +67,6 @@ class SceneMirror : public SlotHost {
   struct Mirror {
     scene::Node node;
     const BufferPlane * parent = nullptr;
-    scene::Position position;
-    scene::Size size;
-    bool shown = true;
-    int order = 0;
-    scene::Effects effects;
-    scene::Scroll scroll;
     std::shared_ptr<const scene::CellGrid> grid;
     bool seen = false;
   };

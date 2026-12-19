@@ -15,17 +15,6 @@ namespace cellui {
 
 namespace {
 
-bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scene::Border> & b) {
-  if (a.has_value() != b.has_value()) return false;
-  return !a || (a->color == b->color && a->px == b->px && a->alpha == b->alpha);
-}
-
-bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
-  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
-         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
-         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
-}
-
 // Whether a grid holds exactly these cells and runs.
 bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std::vector<TextRun> & runs) {
   if (grid.rows() != cells.rows() || grid.cols() != cells.cols() || grid.runs() != runs) return false;
@@ -40,6 +29,20 @@ bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std:
 uint64_t tagOf(const BufferPlane * plane) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(plane)); }
 
 }  // namespace
+
+namespace scene {
+static bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scene::Border> & b) {
+  if (a.has_value() != b.has_value()) return false;
+  return !a || (a->color == b->color && a->px == b->px && a->alpha == b->alpha);
+}
+
+bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
+  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
+         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
+         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
+}
+
+}  // namespace scene
 
 SceneMirror::SceneMirror() : owner_(scene::makeScene()) { }
 
@@ -67,12 +70,13 @@ void SceneMirror::update(BufferPlane & root) {
     const bool is_root = !item.parent;
     if (found == mirrors_.end()) {
       Mirror fresh;
-      fresh.node = is_root ? owner_.root() : tx.create(mirrors_.at(item.parent).node);
-      // A new node's state is the default one, so everything differing from it is sent below.
-      fresh.shown = true;
-      if (is_root) fresh.size = {root.getDim().first, root.getDim().second};
+      // The plane made its node with itself; a node's other state is the default one, so what differs is sent below.
+      if (!plane.node_) {
+        plane.node_ = is_root ? owner_.root() : tx.create(mirrors_.at(item.parent).node);
+        tx.tag(plane.node_, tagOf(&plane));
+      }
+      fresh.node = plane.node_;
       found = mirrors_.emplace(&plane, std::move(fresh)).first;
-      tx.tag(found->second.node, tagOf(&plane));
       found->second.parent = item.parent;
     }
     Mirror & mirror = found->second;
@@ -80,52 +84,6 @@ void SceneMirror::update(BufferPlane & root) {
     if (mirror.parent != item.parent && !is_root) {
       tx.reparent(mirror.node, mirrors_.at(item.parent).node);
       mirror.parent = item.parent;
-    }
-
-    const scene::Position position{plane.getPosition().first, plane.getPosition().second};
-    if (!(position == mirror.position)) {
-      tx.place(mirror.node, position);
-      mirror.position = position;
-    }
-    const scene::Size size{plane.getDim().first, plane.getDim().second};
-    if (!(size == mirror.size) && !is_root) {
-      tx.resize(mirror.node, size);
-      mirror.size = size;
-    }
-    if (plane.visible_ != mirror.shown) {
-      tx.show(mirror.node, plane.visible_);
-      mirror.shown = plane.visible_;
-    }
-    if (item.order != mirror.order) {
-      tx.order(mirror.node, item.order);
-      mirror.order = item.order;
-    }
-
-    scene::Effects effects;
-    effects.elevation = plane.elevation_;
-    effects.corner_radius_px = plane.corner_radius_;
-    if (plane.border_px_ > 0) effects.border = scene::Border{plane.border_color_, plane.border_px_, plane.border_alpha_};
-    effects.casts_shadow = plane.casts_shadow_;
-    effects.covers_borders = plane.covers_borders_;
-    effects.elevation_area = plane.elevation_area_;
-    effects.scrim = plane.scrim_;
-    if (plane.band_) effects.bands.push_back(*plane.band_);
-    effects.blend = plane.blend_;
-    effects.blend_alpha = plane.blend_alpha_;
-    effects.mouse_cursor = plane.mouse_cursor_;
-    effects.hit = plane.owner() != nullptr;
-    effects.base_bg = plane.base_bg_;
-    effects.see_through = plane.see_through_;
-    effects.label = plane.name_;
-    if (!sameEffects(effects, mirror.effects)) {
-      tx.effects(mirror.node, effects);
-      mirror.effects = effects;
-    }
-
-    const scene::Scroll scroll{plane.scroll_rows_, plane.scroll_cols_};
-    if (!(scroll == mirror.scroll)) {
-      tx.scroll(mirror.node, scroll);
-      mirror.scroll = scroll;
     }
 
     // Compared only when something was written since the last look (or the runs changed).
@@ -226,7 +184,16 @@ std::vector<std::string> SceneMirror::verify() {
     if (!(info.position == scene::Position{plane.getPosition().first, plane.getPosition().second})) differ(plane, "position");
     if (!(info.size == scene::Size{plane.getDim().first, plane.getDim().second})) differ(plane, "size");
     if (info.shown != plane.visible_) differ(plane, "shown");
-    if (info.order != item.order) differ(plane, "order");
+    {
+      // Its children, bottom to top, are in drawing order: the scene breaks a tie by creation.
+      int last = INT_MIN;
+      for (const BufferPlane * child : plane.children_) {
+        const auto kid = infos.find(mirrors_.at(child).node.id());
+        if (kid == infos.end()) continue;
+        if (kid->second.order < last) differ(plane, "order of children");
+        last = kid->second.order;
+      }
+    }
     if (!(info.scroll == scene::Scroll{plane.scroll_rows_, plane.scroll_cols_})) differ(plane, "scroll");
     if (info.effects.elevation != plane.elevation_ || info.effects.corner_radius_px != plane.corner_radius_ || info.effects.casts_shadow != plane.casts_shadow_ ||
         info.effects.covers_borders != plane.covers_borders_ || info.effects.elevation_area != plane.elevation_area_ || info.effects.scrim != plane.scrim_ ||
@@ -328,6 +295,57 @@ scene::Node SceneMirror::attachSlot(BufferPlane & root, BufferPlane & plane, uin
   return node;
 }
 
+scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order) {
+  auto tx = owner_.begin();
+  scene::Node node = parent ? tx.create(parent) : owner_.root();
+  tx.tag(node, tag);
+  if (parent) {
+    if (!(position == scene::Position{})) tx.place(node, position);
+    tx.resize(node, size);
+    tx.order(node, order);
+  }
+  tx.commit(false);
+  return node;
+}
+
+void SceneMirror::effects(const scene::Node & node, const scene::Effects & effects) {
+  auto tx = owner_.begin();
+  tx.effects(node, effects);
+  tx.commit(false);
+}
+
+void SceneMirror::order(const scene::Node & node, int order) {
+  auto tx = owner_.begin();
+  tx.order(node, order);
+  tx.commit(false);
+}
+
+void SceneMirror::scroll(const scene::Node & node, scene::Scroll scroll) {
+  auto tx = owner_.begin();
+  tx.scroll(node, scroll);
+  tx.commit(false);
+}
+
+void SceneMirror::place(const scene::Node & node, scene::Position position) {
+  auto tx = owner_.begin();
+  tx.place(node, position);
+  tx.commit(false);
+}
+
+void SceneMirror::resize(const scene::Node & node, scene::Size size) {
+  auto tx = owner_.begin();
+  tx.resize(node, size);
+  tx.commit(false);
+}
+
+void SceneMirror::show(const scene::Node & node, bool shown) {
+  auto tx = owner_.begin();
+  tx.show(node, shown);
+  tx.commit(false);
+}
+
+void SceneMirror::forget(const BufferPlane * plane) { mirrors_.erase(plane); }
+
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {
   auto tx = owner_.begin();
   for (const scene::Node & node : nodes) tx.destroy(node);
@@ -389,3 +407,4 @@ void BufferPlane::composeFromScene() {
 }
 
 }  // namespace cellui
+
