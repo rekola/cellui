@@ -2,13 +2,11 @@
 
 **One user interface, from character terminals to GPU-accelerated windows.**
 
-cellui is a C++ UI toolkit built around a grid of character cells, with optional pixel images and graphical effects. An application describes its interface once. Backends adapt its presentation and input to the capabilities of the display, from text-only terminals to GTK, Win32 and Vulkan windows.
-
-Unlike a conventional toolkit that assumes a desktop window and adds a terminal mode later, cellui treats displays as different ways of interacting with the same application. It also provides a transactional scene tree designed for safe updates from multiple threads and machinery for measuring slow display links.
+cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurrent scene tree. It runs the same interface in terminals and GTK, Win32 or Vulkan windows.
 
 ## Why cellui?
 
-**The interface belongs to the application, not the display.** The same widgets, layout and commands are shared by terminal and window backends. Terminals can use ANSI text, colours and, where supported, Kitty, iTerm2 or Sixel pictures. Window backends add sub-cell pointer precision, smooth scrolling, typography and visual effects. Unsupported capabilities are represented explicitly rather than assumed.
+**One interface, many displays.** Shared widgets and commands work across text terminals and graphical windows, with presentation adapted to display capabilities.
 
 **Concurrency is part of the scene model.** Worker threads can submit ordered scene transactions and publish immutable content without directly mutating the compositor's tree. Node handles survive destruction safely, the compositor rejects invalid relationships such as cycles, and readers use immutable snapshots. This is stronger than asking every application to put the right lock around a mutable UI tree. The scene API is thread-safe; ordinary widget methods and signals still belong to the UI thread. See [Concurrent scene tree](docs/scene.md).
 
@@ -17,8 +15,6 @@ Unlike a conventional toolkit that assumes a desktop window and adds a terminal 
 **Keep the presentation testable.** A headless test backend accepts input and exposes the resulting frames, including cells, styles and images. Applications can test behaviour without opening a terminal or a window.
 
 **Use richer rendering when available.** The Vulkan renderer uses GPU pipelines for glyphs, images, blending, shadows, blur and bloom, with high-precision internal colour processing. The current SDL Vulkan window presents an **SDR** image; this is not yet a native HDR display backend. GTK uses its own GPU-capable scene graph instead. See [Backends and rendering](docs/backends.md).
-
-These are architectural capabilities, not a claim that cellui has been benchmarked faster than conventional toolkits. Not all backends offer the same effects or have the same maturity.
 
 ## Build and try it
 
@@ -76,6 +72,6 @@ The included `cellui_gallery` is a compact way to inspect rendering, controls an
 
 ## Scope and limitations
 
-The cell grid makes different display types practical, but imposes cell-aligned layout. Backend-specific typography and effects may be unavailable in terminals, and terminal support depends on what the emulator reports. The Win32 backend has been built and exercised with synthetic input in CI, but not validated as a complete desktop experience. Vulkan requires a suitable device and (for its window host) SDL3 on Linux. See the backend guide for details.
+Layout is cell-aligned. Backend capabilities and maturity vary; see [Backends and rendering](docs/backends.md).
 
 MIT licensed. Headers are in `include/cellui/` under `namespace cellui`.
