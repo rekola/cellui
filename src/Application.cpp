@@ -762,7 +762,12 @@ void Application::handle(const BackendEvent & event) {
       if (!root_plane_.insertIntoReader(event.text)) {
         std::string line = event.text;
         std::replace(line.begin(), line.end(), '\n', ' ');
-        dispatcher_->paste(Paste{ std::move(line) });
+        // Nothing wants text: Ctrl+V is the program's own key (its paste command).
+        if (dispatcher_->paste(Paste{ std::move(line) }) == Handled::no && event.from_shortcut) {
+          Input press = keyInput('v', kModCtrl, Input::Kind::PRESS);
+          offerInput(press);
+          offerInput(keyInput('v', kModCtrl, Input::Kind::RELEASE));
+        }
       }
       break;
     case BackendEvent::Type::LINE:

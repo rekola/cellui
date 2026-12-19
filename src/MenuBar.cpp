@@ -10,6 +10,8 @@ namespace {
 
 // Columns of padding each side of an item's label in the open panel.
 constexpr int kPad = 1;
+// Columns between the widest label and the widest shortcut.
+constexpr int kGap = 3;
 
 int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
@@ -31,9 +33,12 @@ int MenuBar::sectionColumn(int section) const {
 }
 
 int MenuBar::bodyWidth(int section) const {
-  int w = 0;
-  for (const Item & item : sections_[static_cast<size_t>(section)].items) w = std::max(w, utf8::displayWidth(item.label));
-  return w;
+  int label = 0, shortcut = 0;
+  for (const Item & item : sections_[static_cast<size_t>(section)].items) {
+    label = std::max(label, utf8::displayWidth(item.label));
+    shortcut = std::max(shortcut, utf8::displayWidth(item.shortcut));
+  }
+  return shortcut ? label + kGap + shortcut : label;
 }
 
 int MenuBar::boxColumn() const {
@@ -133,7 +138,9 @@ void MenuBar::draw() {
       panelInk(item.enabled ? colors_.section_fg : colors_.disabled_fg, colors_.section_bg);
     }
     panel.putstr(y - 1, 0, std::string(static_cast<size_t>(width), ' '));
-    panel.putText(y - 1, kPad, body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+    const int shortcut = utf8::displayWidth(item.shortcut);
+    panel.putText(y - 1, kPad, shortcut ? body - shortcut - kGap : body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, item.shortcut, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
   }
 }
 

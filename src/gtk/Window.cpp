@@ -389,7 +389,7 @@ struct Window::Impl {
     image_textures.clear();
   }
   void allocated(int width, int height);
-  void pasteClipboard();
+  void pasteClipboard(bool shortcut);
   // The display's own text selection (Backend::setNativeSelection): a drag with the left button selects the cells
   // between where it began and where it is, in reading order, and Ctrl+C copies their text. The application is
   // told nothing of the pointer or the selection meanwhile.
@@ -2090,18 +2090,24 @@ std::string Window::Impl::selectedText() const {
   return out;
 }
 
-void Window::Impl::pasteClipboard() {
+void Window::Impl::pasteClipboard(bool shortcut) {
   GdkClipboard * clipboard = gtk_widget_get_clipboard(view);
+  struct Request {
+    Impl * self;
+    bool shortcut;
+  };
   gdk_clipboard_read_text_async(
       clipboard, nullptr,
       [](GObject * source, GAsyncResult * result, gpointer data) {
-        auto * self = static_cast<Impl *>(data);
+        std::unique_ptr<Request> request(static_cast<Request *>(data));
         char * text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, nullptr);
-        if (!text) return;
-        self->push(BackendEvent::makePaste(text));
+        // An empty clipboard still counts for the shortcut: the program's paste command decides what to do.
+        BackendEvent event = BackendEvent::makePaste(text ? text : "");
+        event.from_shortcut = request->shortcut;
+        if (text || request->shortcut) request->self->push(std::move(event));
         g_free(text);
       },
-      this);
+      new Request{this, shortcut});
 }
 
 bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkModifierType state, bool pressed, guint keycode) {
@@ -2119,7 +2125,7 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     }
   }
   if (pressed && ((keyval == GDK_KEY_Insert && (mods & kModShift)) || ((keyval == GDK_KEY_V || keyval == GDK_KEY_v) && (mods & kModCtrl) && !(mods & kModAlt)))) {
-    pasteClipboard();
+    pasteClipboard(true);
     return true;
   }
   if (pressed && native_selection && selection.has && (keyval == GDK_KEY_c || keyval == GDK_KEY_C) && (mods & kModCtrl) && !(mods & (kModAlt | kModMeta))) {

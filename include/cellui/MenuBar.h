@@ -31,9 +31,10 @@ namespace cellui {
 class MenuBar {
  public:
   struct Item {
-    std::string label;  // empty with `separator`
+    std::string label;     // empty with `separator`
     bool separator = false;
     bool enabled = true;
+    std::string shortcut;  // shown against the panel's right edge, apart from the label, so they line up
   };
   struct Section {
     std::string name;
