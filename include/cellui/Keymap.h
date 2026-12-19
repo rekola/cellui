@@ -47,6 +47,13 @@ class Keymap {
     return bindKeys(table(profile), keys, std::move(command_name));
   }
 
+  // Whether bind(keys, command_name) would be a new, unambiguous binding: `keys` parses as one key or a prefix and a key,
+  // is not bound to another command, and does not make a key both a prefix and a complete shortcut.
+  bool canBind(std::string_view keys, const std::string & command_name) const { return canBindIn(shared_, keys, command_name); }
+  bool canBind(KeymapProfile profile, std::string_view keys, const std::string & command_name) const {
+    return canBindIn(table(profile), keys, command_name) && canBindIn(shared_, keys, command_name);
+  }
+
   const std::string * lookup(uint64_t stroke, KeymapProfile profile) const {
     if (auto name = find(table(profile).bindings, stroke)) return name;
     return find(shared_.bindings, stroke);
@@ -135,6 +142,21 @@ class Keymap {
 
   Table & table(KeymapProfile profile) { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
   const Table & table(KeymapProfile profile) const { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
+
+  static bool canBindIn(const Table & t, std::string_view keys, const std::string & command_name) {
+    const std::vector<uint64_t> sequence = KeyStroke::parse(keys);
+    if (sequence.size() == 1) {
+      if (t.prefixed.count(sequence[0])) return false;
+      const std::string * bound = find(t.bindings, sequence[0]);
+      return !bound || *bound == command_name;
+    }
+    if (sequence.size() == 2) {
+      if (t.bindings.count(sequence[0])) return false;
+      const std::string * bound = findPrefixed(t, sequence[0], sequence[1]);
+      return !bound || *bound == command_name;
+    }
+    return false;
+  }
 
   static bool bindKeys(Table & t, std::string_view keys, std::string command_name) {
     std::vector<uint64_t> sequence = KeyStroke::parse(keys);
