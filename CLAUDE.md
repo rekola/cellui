@@ -197,7 +197,7 @@ end of stdin too.
 ## Events and input dispatch
 
 - `EventTypes.h`: an event is any struct; widgets form a tree via
-  `attach()`/`detach()`; `Widget::on<E>()`, `post()` (targeted capture then
+  `attach()`/`detach()`; `Widget::on<E>()` (a `Connection` to keep; for a handler on another widget) and `handle<E>()` (a widget's own handler, kept as long as it is: no connection to hold), `post()` (targeted capture then
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
   registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
   order, but every handler hears it whatever the others return: `Resize`,

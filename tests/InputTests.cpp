@@ -339,6 +339,23 @@ TEST(a_handler_answering_yes_does_not_stop_a_broadcast) {
   CHECK(log == (Log{ "top" }));
 }
 
+TEST(handle_keeps_a_widgets_own_handler_with_no_connection_until_it_goes) {
+  Screen s;
+  int heard = 0;
+  {
+    Panel a(s.top.plane(), 0, 0, 4, 10);
+    a.attach(s.top);
+    a.handle<Resize>([&](const Resize &, EventContext &) {
+      heard++;
+      return Handled::no;
+    });
+    s.dispatcher.resize(Resize{ 30, 100 });
+    CHECK(heard == 1);
+  }
+  s.dispatcher.resize(Resize{ 30, 100 });
+  CHECK(heard == 1);
+}
+
 TEST(offer_translates_the_pointer_inputs) {
   Screen s;
   Panel a(s.top.plane(), 0, 0, 4, 10);

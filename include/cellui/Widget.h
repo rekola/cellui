@@ -108,11 +108,14 @@ class Widget {
   // also runs for a root post; `phase` only matters to a targeted one.
   template <class E>
   [[nodiscard]] Connection on(std::function<Handled(const E &, EventContext &)> fn, Phase phase = Phase::bubble) {
-    uint64_t id = table_->add(typeKey<E>(), phase, [fn = std::move(fn)](const void * event, EventContext & ctx) {
-      return fn(*static_cast<const E *>(event), ctx);
-    });
-    root().registry().add(typeKey<E>(), table_);
-    return detail::ConnectionAccess::make(table_, id);
+    return detail::ConnectionAccess::make(table_, install<E>(std::move(fn), phase));
+  }
+
+  // A handler for this widget's own events that lives as long as the widget: no Connection to keep, since the
+  // widget's table is killed with it. Not for a handler installed on another widget (that one needs on()'s Connection).
+  template <class E>
+  void handle(std::function<Handled(const E &, EventContext &)> fn, Phase phase = Phase::bubble) {
+    install<E>(std::move(fn), phase);
   }
 
   // Targeted: capture handlers from the root down to this widget (each may
@@ -541,6 +544,14 @@ private:
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focusable_ = false;
+  template <class E>
+  uint64_t install(std::function<Handled(const E &, EventContext &)> fn, Phase phase) {
+    uint64_t id = table_->add(typeKey<E>(), phase, [fn = std::move(fn)](const void * event, EventContext & ctx) {
+      return fn(*static_cast<const E *>(event), ctx);
+    });
+    root().registry().add(typeKey<E>(), table_);
+    return id;
+  }
   std::shared_ptr<detail::HandlerTable> table_ = std::make_shared<detail::HandlerTable>();
   Widget * parent_ = nullptr;
   std::vector<Widget *> children_;

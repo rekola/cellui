@@ -119,7 +119,6 @@ class Spinner : public Widget {
 
   bool focused_ = false, wrong_ = false;
   bool editing_ = false;
-  std::vector<Connection> connections_;
   std::unique_ptr<Plane> rim_plane_;  // the slots between the arrows, shifted by a fraction of a cell where the display can
   bool arrow_press_ = false;
   std::string edit_buffer_;
