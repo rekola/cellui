@@ -102,3 +102,31 @@ TEST(a_frame_the_pacer_holds_back_has_a_deadline_the_loop_waits_for) {
   CHECK(f.backend->frameCount() > before);
   CHECK(!f.backend->nextDeadline());
 }
+
+TEST(autonomous_application_requests_wait_for_cadence_but_input_does_not) {
+  Fixture f;
+  LinkStatus status;
+  status.cadence = graphicalCadence(50, RefreshSource::MODE, 50);
+  f.backend->setLinkStatus(status);
+  f.app->requestFrame();
+  f.app->settle();
+
+  // A continuous producer (including a worker) may not defeat the cadence.
+  f.app->requestAutonomousFrame();
+  f.app->frameRequester().request();
+  f.app->settle();
+  const auto due = f.backend->nextDeadline();
+  CHECK(due.has_value());
+  CHECK(due && *due > steady_clock::now());
+  const size_t before = f.backend->frameCount();
+
+  // A key arrives while that autonomous frame is pending. The next frame
+  // includes both updates, without waiting for the scheduled interval.
+  f.backend->pushKey('a');
+  f.app->settle();
+  CHECK(f.backend->frameCount() > before);
+  f.app->requestAutonomousFrame();
+  const auto next = f.backend->nextDeadline();
+  CHECK(next.has_value());
+  CHECK(next && *next > steady_clock::now());
+}

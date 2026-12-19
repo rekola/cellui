@@ -599,14 +599,21 @@ runs and glyphs laid out.
   `Backend::renderingBudget()` exposes `cadence` and `quality` separately:
   no visual profile depends on a refresh or divisor. GTK reads the monitor
   rate or a frame-clock estimate; the `FrameRateMeter` is diagnostic only,
-  never a CPU/GPU service-cost estimate. Win32/Vulkan use the unknown graphical
-  fallback until mode queries are implemented. The terminal's `QualityClassifier`
+  never a CPU/GPU service-cost estimate. GTK selects native frame-clock
+  opportunities with `NativeFrameGate`; Win32 reads the rational active
+  DisplayConfig path, SDL/Vulkan the current display mode. Their shared
+  `FrameGate` uses fractional deadlines; Vulkan uses actual presentation
+  feedback and earliest targets when `VK_GOOGLE_display_timing` is supported.
+  Timer-only paths are estimated, not physical-vblank measurements.
+  `requestAutonomousFrame()` (including worker frame requests) obeys cadence;
+  `requestFrame()` bypasses cadence but not physical backpressure.
+  The terminal's `QualityClassifier`
   keeps the existing bandwidth thresholds and hysteresis (2 s down, 15 s up,
   1.5x recovery margin) and no-fence fallback; the `FramePacer` independently
   handles byte/credit timing. `setQualityPin()` and `setCadencePin()` are
   independent; basic hover and tooltips are capability-driven, not quality
-  switches. Native autonomous request scheduling, adaptive graphics resource
-  evidence and external application migrations are follow-ups (see
+  switches. Adaptive graphics resource evidence, physical-display validation
+  and external application migrations are follow-ups (see
   `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
   `tools/pacing/run_assertions.py` (ctest `cellui_pacing_harness`) runs
   `cellui_pacing_probe` on a shaped pty.

@@ -1,10 +1,13 @@
 #include "Backend.h"
 
+#include <format>
+
 namespace cellui::vulkan {
 
 std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error) {
   std::unique_ptr<Backend> backend(new Backend);
   backend->host_ = std::move(host);
+  if (!backend->host_->surface()) backend->link_ = LinkMonitor{};
   backend->device_ = Device::create(allow_cpu, error, backend->host_->surface());
   if (!backend->device_) return nullptr;
   if (!backend->host_->attach(*backend->device_, error)) return nullptr;
@@ -12,6 +15,8 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   if (!backend->renderer_) return nullptr;
   Backend * self = backend.get();
   backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
+    if (auto feedback = self->host_->presentationTiming())
+      self->gate_.observePresentation(feedback->presented, feedback->physical_period);
     const FrameGate::TimePoint now = FrameGate::Clock::now();
     self->gate_.run(now);
     self->retryShow(now);
@@ -28,6 +33,14 @@ Backend::~Backend() {
 // What the host says now: the size of a cell, the colours, the display's own features.
 void Backend::refresh() {
   const HostMetrics m = host_->metrics();
+  if (host_->surface()) {
+    const double hz = host_->refreshHz();
+    link_.setDescription(hz > 0 ?
+        std::format("{:.3f} Hz, {}", hz, device_->hasDisplayTiming() ? "presentation feedback supported" : "estimated scheduling") :
+        "refresh unknown, estimated scheduling");
+    link_.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
+    gate_.setCadence(link_.status().cadence);
+  }
   params_.cell_w = m.cell_w;
   params_.cell_h = m.cell_h;
   params_.default_fg = m.default_fg;
@@ -56,12 +69,14 @@ void Backend::refresh() {
 std::vector<BackendEvent> Backend::poll() {
   std::vector<BackendEvent> events = host_->poll();
   for (const BackendEvent & event : events) {
+    if (event.type == BackendEvent::Type::DISPLAY) gate_.resetPhase();
     if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) refresh();
   }
   // A window that was resized, restored or exposed shows the last scene again at once; the application's next
   // frame, if the grid changed, replaces it.
   if (host_->takeRepaint() && scene_ && !dead_) {
     retries_ = 0;
+    gate_.resetPhase();
     showScene();
   }
   return events;
@@ -140,7 +155,11 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
     fail(false);
     return;
   }
+  // Only the frame built in this gate dispatch uses its target. Retries
+  // and explicit repaint of the old scene must never wait for it.
+  host_->setPresentationTarget(gate_.presentationTarget());
   if (showScene()) frames_++;
+  host_->setPresentationTarget(std::nullopt);
 }
 
 double Backend::textWidth(const std::string & text, const TextFace & face) const {

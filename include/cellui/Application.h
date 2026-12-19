@@ -303,7 +303,10 @@ class Application {
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived).
   void requestFrame() { backend_->requestFrame(); }
-  // The same from any thread (a thread that has drawn something a plane shows): coalesced, and the frame is asked
+  // An animation, meter, scope or other optional update. Does not bypass
+  // the backend's selected cadence; a pending explicit frame includes it.
+  void requestAutonomousFrame() { backend_->requestAutonomousFrame(); }
+  // An autonomous update from any thread (e.g. a thread drawing an image slot): coalesced, and the frame is asked
   // for on the UI thread, so the backend's pacing and the program's own frame rate decide when it is made. Copy
   // it to the thread; it does nothing once the application is gone.
   FrameRequester frameRequester() const { return frame_requests_.requester(); }
@@ -380,7 +383,9 @@ class Application {
   std::function<std::string()> focus_name_;
   bool quit_on_close_ = true;
   std::string theme_name_;
-  std::optional<std::chrono::steady_clock::time_point> last_frame_;
+  std::optional<int64_t> last_frame_us_;
+  bool rendering_frame_ = false;
+  void presentFrame(int64_t frame_time_us);
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;

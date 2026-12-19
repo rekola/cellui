@@ -45,6 +45,7 @@ class Window : public Backend {
   int wakeFd() const override { return -1; }
   std::optional<TimePoint> nextDeadline() const override;
   void requestFrame() override;
+  void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
   LinkStatus linkStatus() const override;
   void setLinkHandler(LinkHandler handler) override;

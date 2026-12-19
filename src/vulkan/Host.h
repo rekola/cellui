@@ -11,6 +11,8 @@
 #include <cellui/EventLoop.h>
 #include <cellui/PlaneInfo.h>
 
+#include <chrono>
+
 namespace cellui::vulkan {
 
 struct HostMetrics {
@@ -27,6 +29,19 @@ class Host {
   virtual ~Host() = default;
 
   virtual HostMetrics metrics() const = 0;
+  // Configured fractional refresh rate for the window's current display;
+  // zero when unknown. Never inferred from submission speed.
+  virtual double refreshHz() const { return 0; }
+
+  struct PresentationTiming {
+    std::chrono::steady_clock::time_point presented;
+    std::chrono::nanoseconds physical_period;
+  };
+  // Only new feedback for the most recently queued frame, when supported.
+  virtual std::optional<PresentationTiming> presentationTiming() { return std::nullopt; }
+  // An optional earliest presentation time for the next (autonomous)
+  // frame. Urgent frames pass no target; never hold an image far ahead.
+  virtual void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point>) { }
   // What the display says of its colour: unset when the host shows nothing beyond SDR white and says so.
   virtual std::optional<HdrInfo> hdr() const { return HdrInfo{}; }
 

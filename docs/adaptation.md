@@ -36,19 +36,31 @@ as divisor strings. Divisors are limited to the largest representable
 power of two to ensure rounding cannot overflow. The budget reports the
 physical swap interval separately from the preserved requested divisor.
 
-GTK reports the current monitor rate or a frame-clock estimate. When a
-graphical mode is unknown, the fallback producer interval is about
+The native backends schedule autonomous frames using the physical swap
+interval, independently of explicit requests:
+
+| Backend | Refresh information | Scheduling |
+| --- | --- | --- |
+| GTK | Monitor millihertz, or frame-clock estimate | Selects whole GDK frame-clock opportunities; skips unused ticks without drawing |
+| Win32 | Active DisplayConfig rational mode rate | Fractional monotonic deadlines; Direct2D retains synchronized presentation |
+| Vulkan/SDL | Current display mode, rational rate where available | FIFO presentation; optional `VK_GOOGLE_display_timing` feedback and earliest-presentation bounds; fractional monotonic deadlines otherwise |
+
+The scheduler coalesces pending requests. Keyboard, mouse and other
+explicit requests bypass the cadence skips, but never bypass physical
+presentation backpressure. Spacing resumes from the urgent frame. Missed
+opportunities do not trigger catch-up bursts. Entering a new mode resets
+the scheduling phase. When no frame is requested no autonomous drawing
+takes place.
+
+GDK's clock describes opportunities supplied by the window compositor,
+not necessarily direct scanout. The Direct2D and Vulkan timer-only paths
+are estimated schedules, not guarantees about which physical vblank
+actually displays a frame. Even native timing cannot guarantee an on-time
+presentation under load or on a variable-refresh display. When a
+graphical mode is unknown, the fallback autonomous interval is about
 16.667 ms, with no claimed refresh, reference or effective divisor.
-Win32 and Vulkan currently report unknown refresh. This is the first
-stage of [the relative cadence plan](../plans/relative-frame-cadence.md):
-the budget provides producer targets; native-clock enforcement and
-resource-aware automatic adaptation are follow-up work. Explicit frame
-requests continue through the existing backend frame gates. In the
-native scheduler, autonomous frames will land every Nth physical
-refresh; urgent input will force the next available presentation and
-resume the autonomous spacing from that frame. Use native presentation
-timing where supported, never a global blocking interval that delays
-input; keep vblank synchronization and physical backpressure.
+Resource-aware automatic adaptation and physical-display validation
+remain follow-up work in [the relative cadence plan](../plans/relative-frame-cadence.md).
 
 ## Transport pacing
 
@@ -85,6 +97,23 @@ available.
 `auto`, `full`, `economy`, `reduced`, `low` and `minimal`.
 
 ## Application producers
+
+Ask for frames according to the purpose of the update:
+
+```cpp
+app->requestAutonomousFrame();  // Animation, meters, scopes, previews.
+app->requestFrame();            // Essential state change or explicit interaction.
+```
+
+The backend selects the next suitable opportunity. Input already requests
+an explicit frame; widgets invalidating themselves during a frame and
+the application palette animation request autonomous continuations.
+`app->frameRequester()` is the coalesced, thread-safe autonomous
+requester (useful for image slots and other optional worker-produced
+content). Use the UI poster for essential changes from a worker.
+
+A producer with its own update cost or useful rate may also throttle its
+work independently of the backend, without quantizing the display clock:
 
 ```cpp
 const auto budget = app->renderingBudget();

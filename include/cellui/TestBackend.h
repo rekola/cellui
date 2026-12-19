@@ -49,6 +49,7 @@ class TestBackend : public Backend {
   // Frames are handed out at the start of the next loop turn, with no
   // minimum interval.
   void requestFrame() override { gate_.request(); }
+  void requestAutonomousFrame() override { gate_.requestAutonomous(); }
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
   // No frame sooner than this after the last (a pacer's rate); a frame held back starts in the first turn after.
   void setMinFrameInterval(std::chrono::microseconds interval) { gate_.setMinInterval(interval); }
@@ -58,9 +59,9 @@ class TestBackend : public Backend {
   LinkStatus linkStatus() const override { return link_.status(); }
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
   void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
-  void setCadencePin(std::optional<CadenceDivisor> pin) override { link_.pinCadence(pin); }
+  void setCadencePin(std::optional<CadenceDivisor> pin) override { link_.pinCadence(pin); gate_.setCadence(link_.status().cadence); }
   // The link is this from now on; the handler is told if its class changed.
-  void setLinkStatus(const LinkStatus & status) { link_.set(status); }
+  void setLinkStatus(const LinkStatus & status) { link_.set(status); gate_.setCadence(status.cadence); }
   void setNativeSelection(bool on) override { native_selection_ = on; }
   void setClipboardText(const std::string & text) override { clipboard_ = text; }
   const std::string & clipboardText() const { return clipboard_; }

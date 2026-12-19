@@ -67,10 +67,14 @@ class Backend {
   // the frame starts make one frame), and the backend calls the handler when
   // it is time to render the *current* state, on the UI thread, with a time
   // in microseconds: the frame clock's presentation time in a window, the
-  // monotonic clock in a terminal. The handler asks again to go on animating.
+  // monotonic clock in a terminal. The handler requests an autonomous frame
+  // to continue animating. Input/essential requests bypass autonomous skips.
   // Frames are coalesced, never queued. UI thread only.
   using FrameHandler = std::function<void(int64_t frame_time_us)>;
   virtual void requestFrame() = 0;
+  // Optional work, coalesced with explicit requests. On graphical hosts
+  // it is paced by the physical swap interval; terminals keep their pacer.
+  virtual void requestAutonomousFrame() { requestFrame(); }
   virtual void setFrameHandler(FrameHandler handler) = 0;
   // Presentation cadence, independent quality and the backend's diagnostics.
   virtual LinkStatus linkStatus() const { return {}; }

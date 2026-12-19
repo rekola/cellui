@@ -270,7 +270,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       keymap_override_(options.keymap),
       app_name_(options.title),
       app_version_(options.version),
-      frame_requests_(backend_->eventLoop(), [this] { backend_->requestFrame(); }) {
+      frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
   poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
   task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
@@ -509,7 +509,8 @@ void Application::installRootHandlers() {
 
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
   root_handlers_.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
-    backend_->requestFrame();
+    if (rendering_frame_) backend_->requestAutonomousFrame();
+    else backend_->requestFrame();
     return Handled::no;
   }));
   root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
@@ -844,10 +845,33 @@ void Application::dispatchInput(const Input & in) {
   }
 }
 
+namespace {
+
+// Invalidation while preparing/rendering a frame is a continuation, not a
+// new explicit request. Preserve the state across nested frame dispatch.
+struct RenderingFrame {
+  bool & flag;
+  bool previous;
+  explicit RenderingFrame(bool & f) : flag(f), previous(f) { flag = true; }
+  ~RenderingFrame() { flag = previous; }
+};
+
+}  // namespace
+
 void Application::present() {
-  auto now = std::chrono::steady_clock::now();
-  double seconds = last_frame_ ? std::min(0.1, std::chrono::duration<double>(now - *last_frame_).count()) : 0.0;
-  last_frame_ = now;
+  const auto now = std::chrono::steady_clock::now();
+  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+}
+
+void Application::presentFrame(int64_t frame_time_us) {
+  RenderingFrame rendering(rendering_frame_);
+  const auto now = std::chrono::steady_clock::now();
+  // Retain the idle-jump guard but allow the elapsed time of a deliberately
+  // slow cadence, so an animation does not slow down merely because of a pin.
+  const auto interval = backend_->linkStatus().cadence.autonomousInterval();
+  const double max_step = interval ? std::max(0.1, std::chrono::duration<double>(*interval).count()) : 0.1;
+  const double seconds = last_frame_us_ ? std::clamp(static_cast<double>(frame_time_us - *last_frame_us_) / 1e6, 0.0, max_step) : 0.0;
+  last_frame_us_ = frame_time_us;
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
@@ -857,7 +881,7 @@ void Application::present() {
   if (palette_.isOpen() && palette_.animating()) {
     palette_.tick(seconds);
     layoutPalette();
-    if (palette_.animating()) backend_->requestFrame();
+    if (palette_.animating()) backend_->requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
   root_plane_.refresh();
@@ -879,11 +903,12 @@ void Application::present() {
 
 void Application::wireLoop() {
   EventLoop & loop = backend_->eventLoop();
-  backend_->setFrameHandler([this](int64_t) {
+  backend_->setFrameHandler([this](int64_t frame_time_us) {
+    RenderingFrame rendering(rendering_frame_);
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
     if (!frame_hook_ || frame_hook_() || tooltip_changed) {
-      present();
+      presentFrame(frame_time_us);
       frames_presented_++;
     }
   });

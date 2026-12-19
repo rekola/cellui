@@ -9,7 +9,7 @@ quality is relative to the resources and responsiveness needed to serve
 the application. Neither an unneeded vblank nor a slow monitor is
 evidence that visual features must be disabled.
 
-## Current implementation
+## Original implementation (before this plan)
 
 - `LinkClass` in `include/cellui/LinkStatus.h` has FULL, HZ_30, HZ_15,
   HZ_5 and HZ_1. `src/LinkStatus.cpp` uses absolute FPS thresholds of
@@ -446,11 +446,21 @@ settings where useful. Migrate existing combined link settings explicitly.
 
 ## Implementation steps
 
-First PR: shared divisor and quality API, quality-only terminal classifier,
-GTK mode reporting and unknown graphical fallback, consumer migrations within
-cellui, deterministic unit tests. Subsequent PRs implement the autonomous
-scheduling and feedback controllers and migrate external applications; this
-first PR does not yet enforce a divisor on the native frame clock.
+The shared divisor/quality API and the native scheduling pass are implemented
+in the current PR. This includes the shared autonomous request path, GTK
+clock-opportunity selection, Win32 rational mode reporting and fractional
+deadlines, and SDL/Vulkan rational mode reporting plus optional
+`VK_GOOGLE_display_timing` presentation feedback. The latter is conditional
+on device support; Win32's existing Direct2D target and Vulkan without
+feedback have estimated scheduling, not hardware-phase guarantees. Keep
+the physical synchronization and transport backpressure in place.
+
+The native scheduling pass includes deterministic clock tests; native
+backend CI and real fractional/high-refresh/multiple-display hardware
+must validate the integration. Resource cost instrumentation and the
+automatic quality/cadence policy, as well as external consumer
+migrations, remain separate follow-up work. Neither a low cadence pin
+nor a slow physical refresh selects a reduced visual profile.
 
 Each step should build, preserve line-mode commands, and have tests.
 
