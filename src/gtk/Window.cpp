@@ -2368,9 +2368,9 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   g_signal_connect(motion, "enter", G_CALLBACK(pointer_motion), self);
   g_signal_connect(motion, "motion", G_CALLBACK(pointer_motion), self);
   g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion *, gpointer data) {
-                     auto * impl = static_cast<Impl *>(data);
-                     impl->pointer_position_valid = false;
-                     impl->push(BackendEvent::makePointerLeave());
+                     auto * window_impl = static_cast<Impl *>(data);
+                     window_impl->pointer_position_valid = false;
+                     window_impl->push(BackendEvent::makePointerLeave());
                    }), self);
   gtk_widget_add_controller(impl.view, motion);
 
