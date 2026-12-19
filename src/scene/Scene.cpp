@@ -103,17 +103,12 @@ bool Publisher::publish(Content content) {
   if (!s.ready.load(std::memory_order_acquire) || s.closed.load() || !s.allowed.load() || s.paused.load()) return false;
   std::shared_ptr<Core> core = s.core.lock();
   if (!core) return false;
-  // The flag goes up before the commit is queued, so the writer's next wanted() is already false.
-  const uint64_t count = s.published.fetch_add(1) + 1;
-  s.unconsumed.store(true);
-  s.fresh.store(true);
   Commit commit;
   Op op;
   op.kind = Op::Kind::CONTENT;
   op.node = s.id;
   op.state = state_;
   op.content = std::move(content);
-  op.publish = count;
   commit.ops.push_back(std::move(op));
   if (core->append(std::move(commit)) == 0) return false;
   core->requestFrame();
@@ -299,6 +294,14 @@ Core::Core(SceneOptions options) : frames(std::move(options.frames)), max_nodes(
 uint64_t Core::append(Commit commit) {
   std::lock_guard<std::mutex> lock(queue_mutex);
   if (gone) return 0;
+  // Number publications in queue order, before the compositor can take them.
+  if (commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT && !commit.ops[0].by_application) {
+    Op & op = commit.ops[0];
+    NodeState & state = *op.state;
+    op.publish = state.published.fetch_add(1) + 1;
+    state.unconsumed.store(true);
+    state.fresh.store(true);
+  }
   const uint64_t sequence = ++next_sequence;
   commit.sequence = sequence;
   const bool pure_content = commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT;

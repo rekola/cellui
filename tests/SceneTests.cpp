@@ -666,3 +666,42 @@ TEST(threads_changing_the_scene_at_random_leave_a_consistent_tree) {
   }
   CHECK(f.owner.counters().applied > 0);
 }
+
+TEST(publication_numbers_follow_commit_order_for_concurrent_writers) {
+  Fixture f;
+  Node node = f.make(f.root);
+  Publisher p = node.publisher();
+  std::atomic<int> accepted{0};
+  auto write = [&] {
+    for (int i = 0; i < 1000; ++i) {
+      if (p.publish(grid(1, 1))) accepted.fetch_add(1);
+    }
+  };
+  std::thread a(write), b(write);
+  a.join();
+  b.join();
+  CHECK(accepted.load() == 2000);
+  CHECK(p.published() == 2000);
+  f.owner.drain();
+  f.owner.consume(node);
+  CHECK(p.wanted());
+}
+
+TEST(refused_publications_during_shutdown_do_not_increment_the_counter) {
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    auto f = std::make_unique<Fixture>();
+    Publisher p = f->make(f->root).publisher();
+    auto content = grid(1, 1);
+    std::atomic<bool> start{false};
+    uint64_t accepted = 0;
+    std::thread writer([&] {
+      while (!start.load()) std::this_thread::yield();
+      for (int i = 0; i < 100; ++i) if (p.publish(content)) ++accepted;
+    });
+    start.store(true);
+    f.reset();
+    writer.join();
+    CHECK(p.published() == accepted);
+    CHECK(!p.alive());
+  }
+}
