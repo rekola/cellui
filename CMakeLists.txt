@@ -492,6 +492,7 @@ add_executable(cellui_tests
   tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
+  tests/TextInputTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp
