@@ -4,6 +4,7 @@ The UI stays cell-based across backends. A backend changes **how** cells, pictur
 
 | Backend | Presentation | Notable capabilities and limits |
 | --- | --- | --- |
+| Dumb terminal / teleprinter | Line-oriented command prompt | Named commands without cursor-addressed screen rendering. |
 | Terminal | Text and ANSI escapes; optional image protocols | Wide terminal compatibility, colour fallback, optional Kitty/iTerm2/Sixel pictures. Key release and pointer precision depend on the emulator. |
 | GTK | Custom `GtkWidget`, GTK scene graph and Pango | Native window management, text shaping, image textures, blur and shadows; caches changed text/background bands. Not a tree of native GTK controls. |
 | Win32 | Custom Windows window | Built and given synthetic input in CI; full desktop behaviour, IME and native controls are not yet established. |
@@ -27,6 +28,10 @@ These advantages are particularly relevant to dense, keyboard-oriented applicati
 ## Colour and graphics
 
 Colours use linear Rec.2020 internally. Backends map colours to the display's capabilities, including HDR where supported. The Vulkan renderer supports GPU composition of text, images, blending, shadows, blur and bloom. Its SDL3 window host runs on Linux and presents SDR output. An offscreen host supports rendering tests without a window.
+
+## Dumb terminals
+
+Set `TERM=dumb` and select the terminal backend to use the line-oriented command prompt. Applications expose their operations through named commands, allowing the same actions to be invoked without a full-screen interface. For example, synth supports `TERM=dumb synth song.xml --ui terminal`.
 
 ## Choosing a backend
 
