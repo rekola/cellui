@@ -136,6 +136,7 @@ add_library(cellui STATIC
   src/CellBuffer.cpp
   src/BlendMode.cpp
   src/Color.cpp
+  src/StyleProvider.cpp
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
   src/ScrollBody.cpp

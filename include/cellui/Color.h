@@ -88,6 +88,9 @@ class Color {
   // quantised to 8 bits (HdrBloom.h). Rounded to the nearest level it is toSrgb8(), to within one level
   // at a rounding boundary.
   std::array<float, 3> toSrgbFloat() const;
+  // The OKLab lightness (0..1) of what toSrgbFloat() shows: how light the colour looks on an sRGB display,
+  // light past white included as the mapping brings it in.
+  float shownLightness() const;
   // The same, one channel at a time. Prefer toSrgb8() when you need more than
   // one.
   int getRed() const { return toSrgb8()[0]; }

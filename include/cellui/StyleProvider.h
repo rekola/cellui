@@ -129,10 +129,14 @@ class StyleProvider {
     fraction = std::clamp(fraction, 0.0f, 1.0f);
     return fraction < 0.5f ? level_low_color.blend(fraction * 2.0f, level_mid_color) : level_mid_color.blend((fraction - 0.5f) * 2.0f, level_active_color);
   }
-  // levelColor() with its top lit past white from kLevelHdrStart of the height (see lineColor()), for a meter
-  // drawn as a picture: the loud end glows in the bar's own green on a display that can show it.
-  Color levelLitColor(float fraction) const { return levelColor(fraction) * litGain(fraction, kLevelHdrStart, kLevelHdrGain); }
-  static constexpr float kLevelHdrStart = 0.55f, kLevelHdrGain = 8.0f;
+  // levelColor() continued past level_active_color into light past white (the active colour times up to
+  // 1 + kLevelHdrGain), for a meter drawn as a picture: the loud end glows in the bar's own green on a display
+  // that can show it. Each height gets the colour on that path whose shown lightness (OKLab L of what an sRGB
+  // display shows, Color::shownLightness()) is the same fraction of the way from the bottom's to the top's, so
+  // the bar brightens evenly. Multiplying light by a fixed gain from a height on would not: a gain is far
+  // brighter than its share of the height, and the mapping into sRGB holds everything past white near white.
+  Color levelLitColor(float fraction) const;
+  static constexpr float kLevelHdrGain = 8.0f;
   // The colour of a Lamp (Lamp.h): colourless while off, a grey a little way from the background toward the text
   // (so there is no doubt whether it is lit), and when lit the alarm colour well past white, so it glows like an
   // LED.
