@@ -75,7 +75,8 @@ class Window : public Backend {
   // vsync, 58 fps"). Idle, the last class holds.
   LinkStatus linkStatus() const override;
   void setLinkHandler(LinkHandler handler) override;
-  void setLinkPin(std::optional<LinkClass> pin) override;
+  void setQualityPin(std::optional<QualityLevel> pin) override;
+  void setCadencePin(std::optional<CadenceDivisor> pin) override;
 
   // The window selects text itself while this is on: a drag with the left button selects, Ctrl+C copies, and
   // the application sees neither the pointer nor the selection (a terminal does the same by itself).

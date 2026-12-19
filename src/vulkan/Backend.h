@@ -33,7 +33,8 @@ class Backend : public cellui::Backend {
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
   LinkStatus linkStatus() const override { return link_.status(); }
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
-  void setLinkPin(std::optional<LinkClass> pin) override { link_.pin(pin); }
+  void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
+  void setCadencePin(std::optional<CadenceDivisor> pin) override { link_.pinCadence(pin); }
   double textWidth(const std::string & text, const TextFace & face) const override;
   void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
@@ -68,7 +69,7 @@ class Backend : public cellui::Backend {
   std::unique_ptr<Renderer> renderer_;
   std::unique_ptr<Host> host_;
   FrameGate gate_;
-  LinkMonitor link_;
+  LinkMonitor link_{{}, graphicalCadence()};
   Connection frames_hook_;
   DisplayInfo display_;
   FrameParams params_;

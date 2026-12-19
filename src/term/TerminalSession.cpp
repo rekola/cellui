@@ -186,7 +186,7 @@ bool TerminalSession::start(SessionOptions & options, std::string * error) {
   dither_ = options.dither;
   parser_.setGrace(options.grace);
   pacer_config_ = options.pacer;
-  link_ = LinkMonitor(options.link);
+  link_ = LinkMonitor(options.link, transportCadence());
   link_thresholds_ = options.link_thresholds;
   link_opened_ = std::chrono::steady_clock::now();
   if (const char * path = std::getenv("SYNTH_LINK_STATS")) {
@@ -524,7 +524,7 @@ void TerminalSession::logPacerFrame(std::chrono::steady_clock::time_point at) {
   const std::string line =
       std::format("t={:.3f} S={} D={:.1f}ms Dmin={:.1f}ms B={:.0f} class={} in_flight={} grade={} sample={:.0f}\n",
                   std::chrono::duration<double>(at - pacer_log_start_).count(), s.last_payload, s.delay_typ_us / 1000.0, s.rtt_min_us / 1000.0,
-                  s.bandwidth, static_cast<int>(link_.status().cls), s.bytes_in_flight, s.last_grade, s.last_sample);
+                  s.bandwidth, static_cast<int>(link_.status().quality_level), s.bytes_in_flight, s.last_grade, s.last_sample);
   std::fputs(line.c_str(), pacer_log_);
   std::fflush(pacer_log_);
 }
@@ -590,8 +590,8 @@ void TerminalSession::updateLink(std::chrono::steady_clock::time_point now) {
   PacerStats s = pacerStats();
   if (!s.fences) {
     // No answers to the cursor queries: the pacer sends at a fixed rate and measures nothing.
-    link_.setDescription("no cursor reports, " + std::to_string(static_cast<int>(pacer_config_.fallback_fps)) + " Hz");
-    link_.update(now, LinkClass::HZ_5, LinkClass::HZ_5);
+    link_.setDescription("no cursor reports, " + std::to_string(static_cast<int>(pacer_config_.fallback_fps)) + " updates/s");
+    link_.updateQuality(now, QualityLevel::LOW, QualityLevel::LOW);
     return;
   }
   if (s.stalls != link_stalls_seen_) {
@@ -612,13 +612,13 @@ void TerminalSession::updateLink(std::chrono::steady_clock::time_point now) {
     std::string text = figure ? "~" + formatRate(s.bandwidth) : "not limiting";
     if (!rtt.empty()) text += ", " + rtt;
     link_.setDescription(std::move(text));
-    link_.setAvailable(true);
+    link_.setQualityAvailable(true);
     return;
   }
   std::string text = formatRate(s.bandwidth);
   if (!rtt.empty()) text += ", " + rtt;
   link_.setDescription(std::move(text));
-  link_.update(now, linkClassForBandwidth(link_thresholds_, s.bandwidth), linkClassForBandwidth(link_thresholds_, s.bandwidth, link_.classifierConfig().up_margin));
+  link_.updateQuality(now, qualityLevelForBandwidth(link_thresholds_, s.bandwidth), qualityLevelForBandwidth(link_thresholds_, s.bandwidth, link_.classifierConfig().up_margin));
 }
 
 void TerminalSession::pumpFrame() {
@@ -709,7 +709,7 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   else flattened_.clear();
   const std::vector<ImagePlacement> & images = any_hdr ? flat : raw_images;
   const auto budget = renderingBudget();
-  images_.setPictureQuality(budget.picture_quality);
+  images_.setPictureQuality(budget.quality.picture_quality);
   // Sixel pictures that are moving are left out until they have settled.
   CellBuffer settled_frame{0, 0};
   std::vector<ImagePlacement> settled_images;
@@ -732,7 +732,7 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   if (!layers.empty() || backdrops_.holdsState()) {
     CellBuffer shown = base;
     std::vector<ImagePlacement> placements = drawn;
-    backdrops_.setMode(budget.backdrop_mode);
+    backdrops_.setMode(budget.quality.backdrop_mode);
     backdrops_.apply(shown, placements, layers, caps_.display);
     std::string pixels = images_.encode(shown, placements, encoder_.willClear(shown), borders);
     body = encoder_.encode(shown, cursor, pixels);

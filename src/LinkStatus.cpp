@@ -1,47 +1,72 @@
 #include <cellui/LinkStatus.h>
 
 #include <algorithm>
+#include <charconv>
+#include <string_view>
 
 namespace cellui {
 
-const char * linkClassName(LinkClass cls) {
+const char * qualityLevelName(QualityLevel cls) {
   switch (cls) {
-    case LinkClass::FULL: return "full";
-    case LinkClass::HZ_30: return "30";
-    case LinkClass::HZ_15: return "15";
-    case LinkClass::HZ_5: return "5";
-    case LinkClass::HZ_1: return "1";
+    case QualityLevel::FULL: return "full";
+    case QualityLevel::ECONOMY: return "economy";
+    case QualityLevel::REDUCED: return "reduced";
+    case QualityLevel::LOW: return "low";
+    case QualityLevel::MINIMAL: return "minimal";
   }
   return "full";
 }
 
-std::string linkClassLabel(LinkClass cls) {
+std::string qualityLevelLabel(QualityLevel cls) {
   switch (cls) {
-    case LinkClass::FULL: return "Full speed";
-    case LinkClass::HZ_30: return "30 Hz";
-    case LinkClass::HZ_15: return "15 Hz";
-    case LinkClass::HZ_5: return "5 Hz";
-    case LinkClass::HZ_1: return "1 Hz";
+    case QualityLevel::FULL: return "Full";
+    case QualityLevel::ECONOMY: return "Economy";
+    case QualityLevel::REDUCED: return "Reduced";
+    case QualityLevel::LOW: return "Low";
+    case QualityLevel::MINIMAL: return "Minimal";
   }
   return "";
 }
 
 std::string linkStatusText(const LinkStatus & status) {
   std::string text = "Link: ";
-  if (!status.available && !status.pinned) return text + "n/a";
-  text += linkClassLabel(status.cls);
+  if (!status.quality_available && !status.quality_pinned && status.cadence.kind == PresentationKind::NONE && status.description.empty())
+    return text + "n/a";
+  text += "Quality: " + qualityLevelLabel(status.quality_level);
+  if (status.quality_pinned) text += " (pinned)";
+  else if (!status.quality_available) text += " (unmeasured)";
+  if (status.cadence.kind == PresentationKind::GRAPHICAL) {
+    text += ", cadence ";
+    if (status.cadence.effective_divisor) text += "1/" + std::to_string(*status.cadence.effective_divisor);
+    else text += "unknown";
+    if (status.cadence.requested_divisor) text += " (requested 1/" + std::to_string(*status.cadence.requested_divisor) + ")";
+  }
   if (!status.description.empty()) text += ", " + status.description;
-  if (status.pinned) text += " (pinned)";
   return text;
 }
 
-bool parseLinkClass(const std::string & name, std::optional<LinkClass> & pin) {
+bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin) {
   if (name == "auto") {
     pin.reset();
     return true;
   }
-  for (LinkClass cls : {LinkClass::FULL, LinkClass::HZ_30, LinkClass::HZ_15, LinkClass::HZ_5, LinkClass::HZ_1}) {
-    if (name == linkClassName(cls)) {
+  std::string_view value(name);
+  if (value.starts_with("1/")) value.remove_prefix(2);
+  if (value.empty()) return false;
+  CadenceDivisor divisor = 0;
+  auto result = std::from_chars(value.data(), value.data() + value.size(), divisor);
+  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || divisor == 0) return false;
+  pin = divisor;
+  return true;
+}
+
+bool parseQualityLevel(const std::string & name, std::optional<QualityLevel> & pin) {
+  if (name == "auto") {
+    pin.reset();
+    return true;
+  }
+  for (QualityLevel cls : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+    if (name == qualityLevelName(cls)) {
       pin = cls;
       return true;
     }
@@ -49,31 +74,13 @@ bool parseLinkClass(const std::string & name, std::optional<LinkClass> & pin) {
   return false;
 }
 
-LinkClass linkClassForBandwidth(const LinkThresholds & t, double bytes_per_sec, double margin) {
+QualityLevel qualityLevelForBandwidth(const QualityThresholds & t, double bytes_per_sec, double margin) {
   double b = bytes_per_sec / std::max(margin, 1e-9);
-  if (b >= t.full) return LinkClass::FULL;
-  if (b >= t.hz30) return LinkClass::HZ_30;
-  if (b >= t.hz15) return LinkClass::HZ_15;
-  if (b >= t.hz5) return LinkClass::HZ_5;
-  return LinkClass::HZ_1;
-}
-
-LinkClass linkClassForFps(double fps, double margin) {
-  double f = fps / std::max(margin, 1e-9);
-  if (f >= 50) return LinkClass::FULL;
-  if (f >= 25) return LinkClass::HZ_30;
-  if (f >= 12) return LinkClass::HZ_15;
-  if (f >= 4) return LinkClass::HZ_5;
-  return LinkClass::HZ_1;
-}
-
-LinkClass linkClassForFrameRate(double fps, double refresh_hz, double margin) {
-  double shown = refresh_hz > 0 ? std::min(refresh_hz, 60.0) : 60.0;
-  double rate = fps * 60.0 / shown;
-  // A window cannot draw faster than its display refreshes, so FULL has no headroom to show: a rate
-  // that is FULL is FULL with any margin.
-  if (linkClassForFps(rate) == LinkClass::FULL) return LinkClass::FULL;
-  return linkClassForFps(rate, margin);
+  if (b >= t.full) return QualityLevel::FULL;
+  if (b >= t.economy) return QualityLevel::ECONOMY;
+  if (b >= t.reduced) return QualityLevel::REDUCED;
+  if (b >= t.low) return QualityLevel::LOW;
+  return QualityLevel::MINIMAL;
 }
 
 void FrameRateMeter::tick(int64_t time_us, bool drew) {
@@ -105,7 +112,7 @@ std::optional<double> FrameRateMeter::rate() const {
   return static_cast<double>(count) * 1e6 / static_cast<double>(total);
 }
 
-LinkClass LinkClassifier::update(TimePoint now, LinkClass indicated, LinkClass indicated_with_margin) {
+QualityLevel QualityClassifier::update(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin) {
   if (pin_) return current_ = *pin_;
   // Down: every reading for a while said worse; take the best of what they said.
   if (indicated > current_) {
@@ -127,7 +134,7 @@ LinkClass LinkClassifier::update(TimePoint now, LinkClass indicated, LinkClass i
   if (indicated_with_margin < current_) {
     if (!above_since_) above_since_ = now;
     if (now - *above_since_ >= config_.up_after) {
-      current_ = static_cast<LinkClass>(static_cast<int>(current_) - 1);
+      current_ = static_cast<QualityLevel>(static_cast<int>(current_) - 1);
       above_since_ = now;
     }
   } else {
@@ -137,14 +144,18 @@ LinkClass LinkClassifier::update(TimePoint now, LinkClass indicated, LinkClass i
 }
 
 void LinkMonitor::notifyIfChanged(const LinkStatus & before) {
-  if ((before.cls != status_.cls || before.pinned != status_.pinned || before.available != status_.available) && handler_) handler_(status_);
+  if ((before.quality_level != status_.quality_level || before.quality_pinned != status_.quality_pinned || before.quality_available != status_.quality_available || before.cadence != status_.cadence) && handler_) handler_(status_);
 }
 
-void LinkMonitor::pin(std::optional<LinkClass> pin) {
+void LinkMonitor::pinQuality(std::optional<QualityLevel> pin) {
   LinkStatus before = status_;
+  // Uninstrumented graphical hosts have no resource evidence to retain a
+  // degraded quality once a user removes their pin.
+  if (!pin && status_.cadence.kind == PresentationKind::GRAPHICAL && !status_.quality_available)
+    classifier_ = QualityClassifier(classifier_.config());
   classifier_.pin(pin);
-  status_.cls = classifier_.current();
-  status_.pinned = pin.has_value();
+  status_.quality_level = classifier_.current();
+  status_.quality_pinned = pin.has_value();
   notifyIfChanged(before);
 }
 
@@ -154,23 +165,36 @@ void LinkMonitor::setDescription(std::string description, bool tell) {
   if (tell && handler_) handler_(status_);
 }
 
-void LinkMonitor::update(TimePoint now, LinkClass indicated, LinkClass indicated_with_margin) {
+void LinkMonitor::updateQuality(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin) {
   LinkStatus before = status_;
-  status_.cls = classifier_.update(now, indicated, indicated_with_margin);
-  status_.pinned = classifier_.pinned();
-  status_.available = true;
+  status_.quality_level = classifier_.update(now, indicated, indicated_with_margin);
+  status_.quality_pinned = classifier_.pinned();
+  status_.quality_available = true;
   notifyIfChanged(before);
 }
 
-void LinkMonitor::setAvailable(bool available) {
+void LinkMonitor::setQualityAvailable(bool available) {
   LinkStatus before = status_;
-  status_.available = available;
+  status_.quality_available = available;
   notifyIfChanged(before);
 }
 
-void updateWindowLink(LinkMonitor & link, LinkMonitor::TimePoint now, std::optional<double> fps, double refresh_hz) {
-  if (!fps) return;
-  link.update(now, linkClassForFrameRate(*fps, refresh_hz), linkClassForFrameRate(*fps, refresh_hz, link.classifierConfig().up_margin));
+void LinkMonitor::pinCadence(std::optional<CadenceDivisor> divisor) {
+  const auto & cadence = status_.cadence;
+  if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && *divisor == 0)) return;
+  LinkStatus before = status_;
+  status_.cadence = graphicalCadence(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor, cadence.fallback_interval);
+  notifyIfChanged(before);
+}
+
+void LinkMonitor::setGraphicalRefresh(double hz, RefreshSource source) {
+  if (status_.cadence.kind != PresentationKind::GRAPHICAL) return;
+  const auto & current = status_.cadence;
+  auto next = graphicalCadence(hz, source, current.requested_divisor, current.fallback_interval);
+  if (next == current) return;
+  LinkStatus before = status_;
+  status_.cadence = next;
+  notifyIfChanged(before);
 }
 
 void LinkMonitor::set(const LinkStatus & status) {

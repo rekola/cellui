@@ -258,15 +258,15 @@ TEST(backdropemulation_a_layer_between_two_backdrops_is_dimmed_by_the_upper_one)
 
 TEST(backdropemulation_mode_follows_the_link_and_whether_there_are_pictures) {
   using term::BackdropMode;
-  CHECK(term::backdropModeFor(LinkClass::FULL, true) == BackdropMode::LIVE);
-  CHECK(term::backdropModeFor(LinkClass::HZ_30, true) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_30, false) == BackdropMode::LIVE);
-  CHECK(term::backdropModeFor(LinkClass::HZ_15, true) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_15, false) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_5, true) == BackdropMode::CELLS);
-  CHECK(term::backdropModeFor(LinkClass::HZ_5, false) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_1, true) == BackdropMode::FLAT);
-  CHECK(term::backdropModeFor(LinkClass::HZ_1, false) == BackdropMode::FLAT);
+  CHECK(term::backdropModeFor(QualityLevel::FULL, true) == BackdropMode::LIVE);
+  CHECK(term::backdropModeFor(QualityLevel::ECONOMY, true) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::ECONOMY, false) == BackdropMode::LIVE);
+  CHECK(term::backdropModeFor(QualityLevel::REDUCED, true) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::REDUCED, false) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::LOW, true) == BackdropMode::CELLS);
+  CHECK(term::backdropModeFor(QualityLevel::LOW, false) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::MINIMAL, true) == BackdropMode::FLAT);
+  CHECK(term::backdropModeFor(QualityLevel::MINIMAL, false) == BackdropMode::FLAT);
 }
 
 TEST(backdropemulation_static_pictures_keep_the_blur_as_it_was_until_the_backdrop_goes) {

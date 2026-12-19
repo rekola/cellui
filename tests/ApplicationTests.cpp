@@ -48,24 +48,23 @@ TEST(application_root_starts_at_the_display_size) {
   CHECK(f.app->arguments().empty());
 }
 
-TEST(application_rendering_budget_follows_the_backend_without_owning_its_handler) {
+TEST(application_rendering_budget_follows_independent_backend_policies) {
   Fixture f;
-  CHECK(f.app->renderingBudget().autonomous_fps == 60);
   int notifications = 0;
   f.backend->setLinkHandler([&](const LinkStatus &) { notifications++; });
   LinkStatus measured;
-  measured.cls = LinkClass::HZ_15;
-  measured.available = true;
+  measured.cadence = graphicalCadence(240, RefreshSource::MODE);
   f.backend->setLinkStatus(measured);
-  CHECK(f.app->renderingBudget().autonomous_fps == 15);
-  CHECK(f.app->renderingBudget().reduced_motion);
-  f.backend->setLinkPin(LinkClass::HZ_5);
-  CHECK(f.app->renderingBudget().autonomous_fps == 5);
-  CHECK(f.app->renderingBudget().backdrop_mode == BackdropMode::STATIC);
-  f.backend->setLinkPin(LinkClass::FULL);
-  CHECK(f.app->renderingBudget().autonomous_fps == 60);
-  CHECK(!f.app->renderingBudget().reduced_motion);
-  CHECK(notifications == 3);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 240);
+  f.backend->setCadencePin(4);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  f.backend->setQualityPin(QualityLevel::LOW);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.backdrop_mode == BackdropMode::STATIC);
+  f.backend->setQualityPin(std::nullopt);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  CHECK(notifications == 4);
   f.backend->setLinkHandler({});
 }
 
@@ -76,8 +75,8 @@ TEST(application_rendering_budget_accounts_for_picture_support) {
   display.cell_px_width = 8;
   auto owned = std::make_unique<test::TestBackend>(10, 40, display);
   auto app = Application::adopt(std::move(owned));
-  app->backend().setLinkPin(LinkClass::HZ_5);
-  CHECK(app->renderingBudget().backdrop_mode == BackdropMode::CELLS);
+  app->backend().setQualityPin(QualityLevel::LOW);
+  CHECK(app->renderingBudget().quality.backdrop_mode == BackdropMode::CELLS);
 }
 
 TEST(application_runs_draws_a_widget_and_keeps_it_filling_after_a_resize) {

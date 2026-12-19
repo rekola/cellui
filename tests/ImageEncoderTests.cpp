@@ -601,10 +601,10 @@ TEST(a_palette_png_of_more_colours_than_the_limit_has_no_more_than_the_limit) {
   }
 }
 
-TEST(the_picture_quality_follows_the_link_class) {
-  CHECK(pictureQualityFor(LinkClass::FULL) == PictureQuality::FULL && pictureQualityFor(LinkClass::HZ_30) == PictureQuality::FULL);
-  CHECK(pictureQualityFor(LinkClass::HZ_15) == PictureQuality::REDUCED);
-  CHECK(pictureQualityFor(LinkClass::HZ_5) == PictureQuality::LOW && pictureQualityFor(LinkClass::HZ_1) == PictureQuality::LOW);
+TEST(the_picture_quality_follows_the_quality_level) {
+  CHECK(pictureQualityFor(QualityLevel::FULL) == PictureQuality::FULL && pictureQualityFor(QualityLevel::ECONOMY) == PictureQuality::FULL);
+  CHECK(pictureQualityFor(QualityLevel::REDUCED) == PictureQuality::REDUCED);
+  CHECK(pictureQualityFor(QualityLevel::LOW) == PictureQuality::LOW && pictureQualityFor(QualityLevel::MINIMAL) == PictureQuality::LOW);
   CHECK(pictureColours(PictureQuality::FULL) == 0 && pictureColours(PictureQuality::REDUCED) == 64 && pictureColours(PictureQuality::LOW) == 16);
 }
 

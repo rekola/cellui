@@ -74,7 +74,7 @@ using cellui::PictureQuality;
 // The palette size at a quality; 0 for FULL (no palette: the pixels as they are).
 int pictureColours(PictureQuality quality);
 // The quality a link class gets: FULL down to 30 Hz, REDUCED at 15 Hz, LOW below.
-PictureQuality pictureQualityFor(LinkClass cls);
+PictureQuality pictureQualityFor(QualityLevel cls);
 
 // The bytes that show a frame's images, by kitty graphics, iTerm2's inline
 // images or Sixel. Only

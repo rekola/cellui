@@ -1,50 +1,94 @@
 # Adaptive displays and slow links
 
-An interface on a local GPU window and one over a slow terminal session should not have to send the same amount of visual data. cellui measures **what the display path can sustain** and exposes a performance class to the application.
+An interface on a local GPU window and one over a slow terminal session
+have different limits. cellui reports presentation cadence and visual
+quality independently through `Backend::linkStatus()` and
+`app->renderingBudget()`.
 
-## Link capacity
+## Graphical cadence
 
-The terminal backend includes a `FramePacer` with bandwidth and round-trip measurements. Window-side measurements can classify the rate of frames the display can sustain. `LinkMonitor` exposes `LinkStatus`, including a human-readable backend description, availability, and a class:
+A graphical display's refresh rate is a fractional number, if known.
+The reference is the reported rate for modes at or above 45 Hz; lower
+rates are doubled until the reference reaches that range. The autonomous
+target is the reference divided by a positive integer, clamped to the
+physical refresh ceiling. There are no named cadence tiers.
 
-| Class | Intended capacity |
-| --- | --- |
-| `FULL` | High-rate rendering |
-| `HZ_30` | Around 30 updates/sec |
-| `HZ_15` | Around 15 updates/sec |
-| `HZ_5` | Around 5 updates/sec |
-| `HZ_1` | Around 1 update/sec |
+| Refresh (Hz) | Reference (Hz) | Requested divisor | Effective divisor | Target (updates/s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 59.997 | 59.997 | 1 | 1 | 59.997 |
+| 30 | 60 | 1 | 2 | 30 |
+| 25 | 50 | 4 | 4 | 12.5 |
+| 120 | 120 | 2 | 2 | 60 |
+| 240 | 240 | 4 | 4 | 60 |
+| 144 | 144 | 3 | 3 | 48 |
 
-The classifier moves down after sustained poorer readings and recovers more slowly to prevent oscillation. Users can pin a class for testing or preference. The terminal implementation also supports avoiding redundant cell transfers and reusing uploaded pictures.
+A divisor does not reduce visual features. Use
+`backend.setCadencePin(4)` for a quarter-reference target or
+`backend.setCadencePin(std::nullopt)` for automatic policy.
+`parseCadenceDivisor()` accepts `auto`, `1/N` or a positive integer N;
+old absolute-rate menu options should be explicitly migrated, not passed
+as divisor strings.
 
-These classes **report capacity**; they do not themselves disable application functionality.
+GTK reports the current monitor rate or a frame-clock estimate. When a
+graphical mode is unknown, the fallback producer interval is about
+16.667 ms, with no claimed refresh, reference or effective divisor.
+Win32 and Vulkan currently report unknown refresh. This is the first
+stage of [the relative cadence plan](../plans/relative-frame-cadence.md):
+the budget provides producer targets; native-clock enforcement and
+resource-aware automatic adaptation are follow-up work. Explicit frame
+requests continue through the existing backend frame gates.
 
-## Rendering budget
+## Transport pacing
 
-`app->renderingBudget()` gives applications a common visual policy, derived from the current link class (including a user pin):
+A terminal has no graphical refresh, reference or cadence divisor.
+`FramePacer` remains responsible for bandwidth, acknowledgements,
+round-trip delay, outstanding bytes and delivery deadlines. There is no
+fixed display-derived producer interval. A producer may request updates
+more slowly according to its own useful update interval.
 
-| Class | Autonomous updates/sec | Reduced motion | Hover | Pointer shapes | Picture quality | Backdrop with pictures |
-| --- | ---: | --- | --- | --- | --- | --- |
-| `FULL` | 60 | No | Yes | Yes | Full | Live |
-| `HZ_30` | 30 | No | Yes | Yes | Full | Static |
-| `HZ_15` | 15 | Yes | No | Yes | Reduced | Static |
-| `HZ_5` | 5 | Yes | No | No | Low | Cell blur |
-| `HZ_1` | 1 | Yes | No | No | Low | Dim only |
+## Quality budget
 
-Without pictures, the backdrop remains live at 30 Hz and uses static cell blur at 5 Hz. The terminal backend applies the picture and backdrop choices automatically.
+Quality profiles are independent of cadence. Terminal bandwidth thresholds
+and the conservative no-fence fallback continue to select a profile.
+Graphical hosts have full visual quality by default until independent
+resource instrumentation is available.
 
-Applications can use the budget for custom visual producers such as meters and charts. In a frame handler:
+| Quality | Reduced motion | Optional hover previews | Pointer shapes | Picture quality | Backdrop with pictures |
+| --- | --- | --- | --- | --- | --- |
+| `FULL` | No | Yes | Yes | Full | Live |
+| `ECONOMY` | No | Yes | Yes | Full | Static |
+| `REDUCED` | Yes | No | Yes | Reduced | Static |
+| `LOW` | Yes | No | No | Low | Cell blur |
+| `MINIMAL` | Yes | No | No | Low | Dim only |
+
+Without pictures, economy uses live cell blur and low uses static cell
+blur. The terminal backend applies picture and backdrop choices.
+Basic hover detection and tooltips are capabilities, not optional
+previews; do not disable them because of quality or cadence.
+Essential information, keyboard access and explicit interaction remain
+available.
+
+`backend.setQualityPin(QualityLevel::REDUCED)` selects a profile;
+`std::nullopt` returns to automatic. `parseQualityLevel()` accepts
+`auto`, `full`, `economy`, `reduced`, `low` and `minimal`.
+
+## Application producers
 
 ```cpp
 const auto budget = app->renderingBudget();
-if (requested || budget.autonomousFrameDue(elapsed)) {
-    // Update the display from the current state.
+if (requested || budget.cadence.autonomousFrameDue(elapsed, preferred_interval)) {
+    // Update from current state.
 }
+const auto picture_quality = budget.quality.picture_quality;
 ```
 
-Here `requested` is an input-driven or otherwise explicit update, and `elapsed` is the time since the last update. A producer can pass a longer interval to `autonomousFrameDue` when idle. Combine the reduced-motion recommendation with the user's preference, and use `Backend::setPointerDetail` to apply the hover and pointer-shape recommendations. The budget does not replace backend frame pacing.
+Here `requested` is an explicit update; `elapsed` is time since the last
+update and `preferred_interval` is the application's own useful minimum
+interval (e.g. 1/60 s for meters even on a 240 Hz display). The quality
+recommendations are separate, and the budget does not replace backend
+pacing. No-screen backends have no autonomous presentation budget.
 
-## Responding to link changes
-
-Applications can respond to the `LinkStatus` callback by reducing update frequency and optional visual effects while preserving keyboard access and essential information.
-
-For terminal configuration and image-protocol support, see [terminals.md](terminals.md).
+Use the link-status callback for changes to either policy. Applications
+previously using the combined `LinkClass` API must migrate their quality
+and cadence settings independently. See [terminals.md](terminals.md)
+for terminal configuration and image-protocol support.

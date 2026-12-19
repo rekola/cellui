@@ -587,30 +587,24 @@ runs and glyphs laid out.
   at B so a slow link keeps working) so a terminal that answers in 0.2 ms cannot grade small frames) can lower the estimate or back it off; an app-limited one can only raise
   it. `--pacer-log FILE` writes a line per frame; `tools/pacing/real_terminals.py`
   runs the app in VTE, gnome-terminal, kitty and xterm on a virtual display.
-- `Backend::linkStatus()` (`cellui/LinkStatus.h`): a `LinkClass` (`FULL`,
-  `HZ_30`, `HZ_15`, `HZ_5`, `HZ_1`) from a `LinkClassifier` (down after 2 s, up
-  one class after 15 s with a 1.5x margin; pinnable with `--link-class` or
-  `set-link-class`) plus a description the backend writes. The terminal
-  classifies only on seconds the link held frames back
-  (`FramePacer::linkBound()`, which needs the gap the estimate asks for to be
-  `link_bound_margin` times the floor between frames: small frames settle at the
-  floor rate whatever the link could take), since otherwise the estimate only
-  says what the app sent; with the link not limiting the description is a
-  rough `~rate` and the round trip, or just `not limiting` when the estimate is
-  near the floor rate of the last frame (`PacerStats::floor_rate`). A window
-  classifies on the frame rate it keeps up with (`FrameRateMeter`: each frame
-  drawn lasts until the frame clock's next tick, drawn or not, so an app capping
-  its own rate is still measured) as a share of its refresh rate capped at 60 Hz
-  (`linkClassForFrameRate()`: a 30 Hz monitor at 30 fps is FULL); FULL needs no
-  up margin. The meter and the classifier run on the clock's running time (the
-  pauses of a static UI left out, and the frame drawn on the first tick after a
-  pause not measured, being mostly the clock starting up), a reading a second of
-  it when there are frames to read; with too little drawn there is no reading and
-  the class and its trend hold. Its description is `60 Hz vsync, 58 fps`, which
-  the handler is told of (`setDescription(..., true)`) so an info line keeps up.
-  `InfoLine` shows `Link: ...` (`n/a` until available). The app chooses what to draw by
-  link class (synth's `PerformanceProfile.h`). `tools/pacing/run_assertions.py`
-  (ctest `cellui_pacing_harness`) runs `cellui_pacing_probe` on a shaped pty.
+- `Backend::linkStatus()` (`cellui/LinkStatus.h`) separately reports
+  `CadenceBudget` (graphical positive integer divisor, fractional refresh and
+  reference, unknown/estimated provenance; absent divisor on terminals) and
+  `QualityLevel` (`FULL`, `ECONOMY`, `REDUCED`, `LOW`, `MINIMAL`).
+  `Backend::renderingBudget()` exposes `cadence` and `quality` separately:
+  no visual profile depends on a refresh or divisor. GTK reads the monitor
+  rate or a frame-clock estimate; the `FrameRateMeter` is diagnostic only,
+  never a CPU/GPU service-cost estimate. Win32/Vulkan use the unknown graphical
+  fallback until mode queries are implemented. The terminal's `QualityClassifier`
+  keeps the existing bandwidth thresholds and hysteresis (2 s down, 15 s up,
+  1.5x recovery margin) and no-fence fallback; the `FramePacer` independently
+  handles byte/credit timing. `setQualityPin()` and `setCadencePin()` are
+  independent; basic hover and tooltips are capability-driven, not quality
+  switches. Native autonomous request scheduling, adaptive graphics resource
+  evidence and external application migrations are follow-ups (see
+  `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
+  `tools/pacing/run_assertions.py` (ctest `cellui_pacing_harness`) runs
+  `cellui_pacing_probe` on a shaped pty.
 - `tools/e2e/ptyscreen.py`: runs a terminal program under a pty and reads its
   screen through `pyte`, answering the start-up queries (cursor position, pixel
   geometry, kitty keyboard, colours) a plain pty never does, so an application's
@@ -621,7 +615,7 @@ runs and glyphs laid out.
   `pyte`) checks the replies.
 - Sixel pictures are hidden while they scroll (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget
   knows): Sixel resends a whole picture on every move, which costs the encoder and the terminal as well as the
-  link, so this is done whatever the link class. A single move (a step, a page jump) hides nothing. A second
+  link, so this is done whatever the quality level. A single move (a step, a page jump) hides nothing. A second
   move within `kMaxMoveGap` (600 ms: a terminal slow at Sixel spaces its frames more than 250 ms apart) of
   the previous one starts a run, and then the pictures that moved, and
   those that appear during the run, are left out of the frame with their cells unmarked (a cell under a picture keeps
@@ -631,7 +625,7 @@ runs and glyphs laid out.
   The run ends after the last move once the quiet time has passed, `kSettleDelay` (250 ms) or one and a half
   times the gap between the last two moves if that is longer: `nextDeadline()` and `pumpFrame()` send the kept frame, which
   has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full register count
-  whatever the link class: it is only ever sent once it has settled.
+  whatever the quality level: it is only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
   their neighbours with glyphs faded out, or with pictures draws, blurs and
   stretches the cells in 4x16-cell tiles redrawn only when changed. The link

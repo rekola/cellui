@@ -47,8 +47,8 @@ struct SessionOptions {
   // How frames are paced to the link (see FramePacer).
   PacerConfig pacer;
   // How the link is classified (LinkStatus.h).
-  LinkClassifierConfig link;
-  LinkThresholds link_thresholds;
+  QualityClassifierConfig link;
+  QualityThresholds link_thresholds;
 };
 
 // A full-screen session on a POSIX terminal: the terminal put into the
@@ -99,7 +99,7 @@ class TerminalSession : public Backend {
   // The link's class and description, from what the pacer has learned (see updateLink()).
   LinkStatus linkStatus() const override { return link_.status(); }
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
-  void setLinkPin(std::optional<LinkClass> pin) override { link_.pin(pin); }
+  void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
 
   // Every event available now, as the application sees them. A resize is
   // reported with the new size, already read from the terminal.
@@ -246,7 +246,7 @@ class TerminalSession : public Backend {
   // the first seconds, while the estimate is still a lower bound.
   void updateLink(std::chrono::steady_clock::time_point now);
   LinkMonitor link_;
-  LinkThresholds link_thresholds_;
+  QualityThresholds link_thresholds_;
   std::chrono::steady_clock::time_point link_opened_{}, link_last_pump_{}, link_last_update_{};
   double link_blocked_seconds_ = 0;
   bool link_was_blocked_ = false;  // at the last turn: the link held the next frame back

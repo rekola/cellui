@@ -155,6 +155,7 @@ struct Window::Impl {
   Window * owner = nullptr;
   Win32EventLoop loop;
   FrameGate gate{ std::chrono::milliseconds(16) };
+  LinkMonitor link{{}, graphicalCadence()};
   Connection frames_hook;
   HWND hwnd = nullptr;
   HANDLE input_event = nullptr, wake_event = nullptr;
@@ -1230,6 +1231,10 @@ Window::Window() : impl_(new Impl) {
 std::optional<Backend::TimePoint> Window::nextDeadline() const { return impl_->gate.deadline(); }
 void Window::requestFrame() { impl_->gate.request(); }
 void Window::setFrameHandler(FrameHandler handler) { impl_->gate.setHandler(std::move(handler)); }
+LinkStatus Window::linkStatus() const { return impl_->link.status(); }
+void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
+void Window::setQualityPin(std::optional<QualityLevel> pin) { impl_->link.pinQuality(pin); }
+void Window::setCadencePin(std::optional<CadenceDivisor> pin) { impl_->link.pinCadence(pin); }
 
 Window::~Window() {
   if (!impl_) return;

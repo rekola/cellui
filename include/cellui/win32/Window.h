@@ -46,6 +46,10 @@ class Window : public Backend {
   std::optional<TimePoint> nextDeadline() const override;
   void requestFrame() override;
   void setFrameHandler(FrameHandler handler) override;
+  LinkStatus linkStatus() const override;
+  void setLinkHandler(LinkHandler handler) override;
+  void setQualityPin(std::optional<QualityLevel> pin) override;
+  void setCadencePin(std::optional<CadenceDivisor> pin) override;
   std::vector<BackendEvent> poll() override;
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
