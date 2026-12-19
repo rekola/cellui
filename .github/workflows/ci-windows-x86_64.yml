@@ -32,7 +32,7 @@ jobs:
             git
 
       - name: Configure
-        run: cmake -G Ninja -B build -DCELLUI_UNICODE=utf8proc
+        run: cmake -G Ninja -B build
 
       - name: Build
         run: cmake --build build
