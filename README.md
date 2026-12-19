@@ -58,9 +58,7 @@ int main(int argc, char **argv) {
   app->command("quit", "Quit", "C-x C-c", [&] { app->quit(); });
 
   if (app->hasScreen()) {
-    button = std::make_unique<cellui::Button>(app->root(), "Count: 0");
-    button->attach(app->widgets());
-    button->setFocusable(true);
+    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0");
     button->resize(1, 24);
     button->move(2, 2);
     clicked = button->clicked.connect([&] { app->execute("increment"); });
@@ -70,12 +68,12 @@ int main(int argc, char **argv) {
 }
 ```
 
-Click the button, press `C-x i`, or run `increment` from the command palette. All three invoke the same command.
+Run `./build/cellui_counter`. Click the button, press `C-x i`, or run `increment` from the command palette (`M-x` or `Ctrl+Shift+P`). All three invoke the same command.
 
-If the executable is named `counter`, run it on a line-oriented terminal with:
+To run it on a line-oriented terminal:
 
 ```sh
-TERM=dumb ./counter --ui terminal
+TERM=dumb ./build/cellui_counter --ui terminal
 ```
 
 Type `increment` and press Enter to increase the counter and print its new value. Type `help` to list commands or `quit` to exit. No widgets are needed in this mode.
