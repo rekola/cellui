@@ -1,5 +1,7 @@
 #include <cellui/CellBuffer.h>
 
+#include "CellGridSize.h"
+
 #include <cellui/Utf8.h>
 
 #include <algorithm>
@@ -33,7 +35,7 @@ uint32_t decode(const std::string & s, size_t & i) {
 
 CellBuffer::CellBuffer(int rows, int cols)
   : rows_(std::max(0, rows)), cols_(std::max(0, cols)),
-    cells_(static_cast<size_t>(rows_) * static_cast<size_t>(cols_)) { }
+    cells_(detail::checkedCellCount(rows_, cols_)) { }
 
 void CellBuffer::write(int row, int col, const std::string & text, const Style & style,
                        int clip_row, int clip_col, int clip_rows, int clip_cols) {

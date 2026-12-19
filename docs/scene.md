@@ -17,11 +17,11 @@ The owner calls `drain()` on its compositor thread. Multiple threads may enqueue
 
 The compositor alone mutates parent/child links. It prevents reparent cycles, rejects roots being moved or destroyed, checks that nodes belong to the same scene, bounds sizes and positions, and refuses creations past a node limit. Invalid operations are counted or, when using `StrictScope`, reported as programming errors; the default strict failure handler aborts.
 
-This is a strong *structural safety* property, not general immunity from every bug. A failed operation does not roll back earlier successful operations in the commit. Callback lifetimes, external state, and widget-thread affinity remain application responsibilities.
+This is a strong *structural safety* property, not general immunity from every bug. A failed operation does not roll back earlier successful operations; subsequent operations are applied if the failure handler returns. Callback lifetimes, external state, and widget-thread affinity remain application responsibilities.
 
 ## Immutable publication and backpressure
 
-`CellGrid::make()` normalises dimensions and run references and returns a shared immutable grid; a scene node may also hold an immutable image. Writers can check `Publisher::wanted()` to avoid producing a replacement before the previous content has been consumed. `publish()` returns whether the submission was accepted *at the call*: a node could die before the compositor applies it. Pure content updates can be coalesced when a newer update supersedes an unprocessed one.
+`CellGrid::make()` normalises dimensions and run references and returns a shared immutable grid. Both `CellGrid` and `CellBuffer` limit each dimension and the total cell count to `CellBuffer::kMaxCells` (4,194,304); exceeding the limit throws `std::length_error` before allocating the cells. A scene node may also hold an immutable image. Writers can check `Publisher::wanted()` to avoid producing a replacement before the previous content has been consumed. `publish()` returns whether the submission was accepted *at the call*: a node could die before the compositor applies it. Pure content updates can be coalesced when a newer update supersedes an unprocessed one.
 
 Snapshots carry a generation number, so writers can redraw after a size, style or visibility change without reading the mutable tree. These signals are advisory snapshots, not synchronous locks on the compositor.
 
