@@ -311,6 +311,12 @@ class Widget {
     if (plane_) return plane_->getPosition();
     else return std::pair(0, 0);
   }
+  // A pointer position (screen cells) in this widget's own cells: the one conversion, so no widget subtracts a parent-relative
+  // position by hand.
+  std::pair<int, int> localCell(int screen_row, int screen_col) const {
+    const auto [row, col] = screenPosition();
+    return {screen_row - row, screen_col - col};
+  }
   // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
   // with this, never with getPosition().
   std::pair<int, int> screenPosition() const {
