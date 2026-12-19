@@ -14,7 +14,7 @@ namespace cellui {
 // separators and disabled items and round the ends, Home and End go to the first and last, Enter or Space chooses, Escape (or q,
 // Ctrl+G) closes; the pointer highlights the item under it and a click on an item chooses it; a click anywhere else closes it
 // (and goes no further). showModal() invokes a chosen item's named command after the menu has closed, then returns
-// its index (or kClosed if cancelled). Items without a command simply return their index.
+// its index (or kClosed if cancelled). Named items show their effective shortcuts; items without a command simply return their index.
 class PopupMenu : public ModalDialog {
  public:
   struct Item {

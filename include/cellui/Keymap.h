@@ -4,6 +4,7 @@
 #include <cellui/CommandRegistry.h>
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/KeymapProfile.h>
+#include <cellui/Shortcut.h>
 
 #include <cassert>
 
@@ -55,6 +56,26 @@ class Keymap {
     return canBindIn(table(profile), keys, command) && canBindIn(shared_, keys, command);
   }
 
+  // Check all of a shortcut's profile bindings before making any change. A shared shortcut must work in both profiles.
+  bool canBind(const Shortcut & shortcut, const Command & command) const {
+    if (!shortcut.shared.empty()) {
+      return shortcut.terminal.empty() && shortcut.desktop.empty() &&
+             canBind(KeymapProfile::TERMINAL, shortcut.shared, command) &&
+             canBind(KeymapProfile::DESKTOP, shortcut.shared, command);
+    }
+    return (shortcut.terminal.empty() || canBind(KeymapProfile::TERMINAL, shortcut.terminal, command)) &&
+           (shortcut.desktop.empty() || canBind(KeymapProfile::DESKTOP, shortcut.desktop, command));
+  }
+
+  // Binds a complete shortcut in one checked step. An empty shortcut binds nothing.
+  bool bind(const Shortcut & shortcut, Command command) {
+    if (!canBind(shortcut, command)) return false;
+    if (!shortcut.shared.empty()) return bind(shortcut.shared, std::move(command));
+    if (!shortcut.terminal.empty()) bind(KeymapProfile::TERMINAL, shortcut.terminal, command);
+    if (!shortcut.desktop.empty()) bind(KeymapProfile::DESKTOP, shortcut.desktop, std::move(command));
+    return true;
+  }
+
   const Command * lookup(uint64_t stroke, KeymapProfile profile) const {
     if (auto command = find(table(profile).bindings, stroke)) return command;
     return find(shared_.bindings, stroke);
@@ -83,7 +104,7 @@ class Keymap {
     std::vector<std::vector<uint64_t>> result;
     for (const Table * t : {&shared_, &table(profile)}) {
       for (auto & [stroke, command] : t->bindings) {
-	if (command.name == command_name && lookup(stroke, profile) == &command) result.push_back({stroke});
+	if (command.name == command_name && !isPrefix(stroke, profile) && lookup(stroke, profile) == &command) result.push_back({stroke});
       }
       for (auto & [prefix, strokes] : t->prefixed) {
 	for (auto & [stroke, command] : strokes) {
@@ -120,14 +141,18 @@ class Keymap {
     return best.empty() ? std::string() : KeyStroke::describe(best, profile);
   }
 
+  std::string bindingFor(const Command & command, KeymapProfile profile) const {
+    return command.empty() ? std::string{} : bindingFor(command.name, profile);
+  }
+
   // Startup-time safety net: a typo'd command name is an assertion failure
   // instead of a silently dead keybinding.
   bool allBoundIn(const CommandRegistry & registry) const { return allBoundIn({&registry}); }
   // The same where a name may be in any of several registries (the application's own and a program's).
   bool allBoundIn(std::initializer_list<const CommandRegistry *> registries) const {
-    auto defined = [&](const std::string & name) {
+    auto defined = [&](const Command & command) {
       for (const CommandRegistry * registry : registries) {
-        if (registry->has(name)) return true;
+        if (registry->has(command)) return true;
       }
       return false;
     };
@@ -179,11 +204,11 @@ class Keymap {
   template <class Defined>
   static bool allBound(const Table & t, const Defined & defined) {
     for (auto & [stroke, command] : t.bindings) {
-      if (!defined(command.name)) return false;
+      if (!defined(command)) return false;
     }
     for (auto & [prefix, strokes] : t.prefixed) {
       for (auto & [stroke, command] : strokes) {
-        if (!defined(command.name)) return false;
+        if (!defined(command)) return false;
       }
     }
     return true;

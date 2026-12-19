@@ -16,6 +16,17 @@ using namespace cellui;
 
 namespace {
 
+template <class... Args>
+concept RegistersCommand = requires(Application & app, Args... args) { app.command(args...); };
+
+using CommandHandler = std::function<void()>;
+static_assert(RegistersCommand<Command, const char *, Shortcut, CommandHandler>);
+static_assert(!RegistersCommand<const char *, const char *, Shortcut, CommandHandler>);
+static_assert(!RegistersCommand<Command, const char *, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Command, Shortcut, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Shortcut, const char *, Command, CommandHandler>);
+static_assert(!RegistersCommand<const char *, const char *, const char *, CommandHandler>);
+
 struct Fixture {
   test::TestBackend * backend;
   std::unique_ptr<Application> app;
@@ -392,7 +403,7 @@ void press(Application & app, int key, unsigned mods = 0) {
 TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
   Fixture f;
   int count = 0, clicks = 0, observed = 0;
-  CHECK(f.app->command("increment", "Increase count", "C-x i", [&] { count++; }));
+  CHECK(f.app->command(Command{"increment"}, "Increase count", Shortcut{"C-x i"}, [&] { count++; }));
   Button button(f.app->screen(), "Increment", Command{"increment"});
   button.resize(1, 12);
   button.move(2, 2);
@@ -484,10 +495,10 @@ TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_c
   auto plane = f.app->root().createChild();
   MenuBar bar(*plane);
   bar.setSections({{"File", 'f', {
-    {.label = "Run", .shortcut = "", .command = Command{"run"}},
-    {.label = "Disabled", .enabled = false, .shortcut = "", .command = Command{"run"}},
-    {.label = "Choice", .shortcut = ""},
-    {.label = "Missing", .shortcut = "", .command = Command{"missing"}},
+    {.label = "Run", .command = Command{"run"}},
+    {.label = "Disabled", .enabled = false, .command = Command{"run"}},
+    {.label = "Choice"},
+    {.label = "Missing", .command = Command{"missing"}},
   }}});
   bar.layout(f.app->cols());
   int runs = 0;
@@ -938,15 +949,54 @@ TEST(application_run_shows_a_tooltip_after_its_delay_with_no_other_input) {
 TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   auto app = Application::adopt(std::make_unique<test::TestBackend>(8, 30));
   int ran = 0;
-  CHECK(app->command("save", "Saves", "C-x C-s", [&] { ran++; }));
-  CHECK(app->commands().has("save"));
-  CHECK(app->commands().execute("save") && ran == 1);
-  CHECK(app->command("plain", "No keys", "", [] {}));
-  CHECK(!app->command("save", "Again", "C-x C-w", [] {}));       // name taken
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"save"}, "Saves", Shortcut{.terminal = "C-x C-s", .desktop = "Ctrl+S"}, [&] { ran++; }));
+  CHECK(app->commands().has(Command{"save"}));
+  CHECK(app->commands().description(Command{"save"}) == "Saves");
+  CHECK(app->bindingFor("save") == "C-x C-s");
+  auto child = app->root().createChild();
+  CHECK(child->bindingFor(Command{"save"}) == "C-x C-s");
+  CHECK(!app->execute(Command{}));
+  CHECK(app->execute(Command{"save"}) && ran == 1);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 1);
+  press(*app, 'x', kModCtrl);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 2);
+  app->setKeymapProfile(KeymapProfile::DESKTOP);
+  CHECK(app->bindingFor("save") == "Ctrl+S");
+  CHECK(child->bindingFor(Command{"save"}) == "Ctrl+S");
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 3);
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"plain"}, "No keys", {}, [] {}));
+  CHECK(app->bindingFor("plain").empty());
+  CHECK(app->command(Command{"bare"}, "", {}, [] {}));
+  CHECK(app->commands().has("bare"));
+  CHECK(!app->command(Command{}, "", Shortcut{"z"}, [] {}));
+  CHECK(!app->commands().has("") && app->keymap().canBind("z", Command{"other"}));
+  CHECK(!app->command(Command{"save"}, "Again", Shortcut{"C-x C-w"}, [] {}));       // name taken
   CHECK(app->keymap().canBind("C-x C-w", Command{"save"}));               // the refused call bound nothing
-  CHECK(!app->command("other", "Clash", "C-x C-s", [] {}));      // key bound to another command
+  CHECK(!app->command(Command{"other"}, "Clash", Shortcut{"C-x C-s"}, [] {}));      // key bound to another command
   CHECK(!app->commands().has("other"));
-  CHECK(!app->command("bad", "Not a key", "C-x C-s C-d", [] {}));  // three strokes
-  CHECK(!app->command("pre", "Prefix as key", "C-x", [] {}));      // C-x is a prefix
+  CHECK(!app->command(Command{"collide"}, "Clash in desktop profile", Shortcut{.terminal = "M-z", .desktop = "Ctrl+S"}, [] {}));
+  CHECK(!app->commands().has("collide"));
+  CHECK(app->keymap().canBind(KeymapProfile::TERMINAL, "M-z", Command{"different"}));
+  CHECK(!app->command(Command{"bad"}, "Not a key", Shortcut{"C-x C-s C-d"}, [] {}));  // three strokes
+  CHECK(!app->command(Command{"pre"}, "Prefix as key", Shortcut{"C-x"}, [] {}));      // C-x is a prefix
   CHECK(!app->commands().has("bad") && !app->commands().has("pre"));
+}
+
+TEST(application_plane_command_binding_uses_the_command_source) {
+  Fixture f;
+  Application::CommandSource source;
+  source.binding = [](const std::string & name) { return name == "play" ? "F5" : ""; };
+  source.execute = [](const std::string & name) { return name == "play"; };
+  f.app->setCommandSource(std::move(source));
+  auto child = f.app->root().createChild();
+  CHECK(child->bindingFor(Command{"play"}) == "F5");
+  CHECK(child->bindingFor(Command{}).empty());
+  CHECK(child->bindingFor(Command{"unknown"}).empty());
+  CHECK(f.app->execute(Command{"play"}));
+  CHECK(!f.app->execute(Command{"unknown"}));
 }

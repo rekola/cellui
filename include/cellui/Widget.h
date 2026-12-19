@@ -410,7 +410,7 @@ protected:
     if (pending_prefix_) {
       auto prefix = *pending_prefix_;
       pending_prefix_.reset();
-      if (auto command = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(command->name);
+      if (auto command = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(*command);
       return true;
     }
     if (keymap_.isPrefix(stroke, profile)) {
@@ -418,7 +418,7 @@ protected:
       return true;
     }
 
-    if (auto command = keymap_.lookup(stroke, profile)) return commands_.execute(command->name);
+    if (auto command = keymap_.lookup(stroke, profile)) return commands_.execute(*command);
     return false;
   }
 

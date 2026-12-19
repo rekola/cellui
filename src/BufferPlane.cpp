@@ -86,6 +86,11 @@ bool BufferPlane::invokeCommand(const Command & command) {
   return !command.empty() && invoke && invoke(command);
 }
 
+std::string BufferPlane::bindingFor(const Command & command) const {
+  auto binding = root().command_binding_;
+  return !command.empty() && binding ? binding(command) : std::string{};
+}
+
 void BufferPlane::moveToTop() {
   if (!parent_) return;
   auto & siblings = parent_->children_;

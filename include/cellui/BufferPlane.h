@@ -220,6 +220,8 @@ class BufferPlane : public Plane {
   // The host for named commands invoked by controls on this plane tree (root only).
   void setCommandInvoker(std::function<bool(const Command &)> invoke) { root().command_invoker_ = std::move(invoke); }
   bool invokeCommand(const Command & command) override;
+  void setCommandBindingProvider(std::function<std::string(const Command &)> binding) { root().command_binding_ = std::move(binding); }
+  std::string bindingFor(const Command & command) const override;
 
   // What displayScale() reports, for the whole tree (root only).
   void setDisplayScale(double scale) {
@@ -308,6 +310,7 @@ class BufferPlane : public Plane {
   bool hdr_pictures_ = false;
   KeymapProfile keymap_profile_ = KeymapProfile::TERMINAL;
   std::function<bool(const Command &)> command_invoker_;
+  std::function<std::string(const Command &)> command_binding_;
   bool smooth_scroll_ = false;
   std::function<double(const std::string &, const TextFace &)> text_measure_;
   bool cell_borders_ = false;

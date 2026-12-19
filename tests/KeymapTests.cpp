@@ -17,6 +17,8 @@ template <class... Args>
 concept BindsPrefix = requires(Keymap & map, Args... args) { map.bindPrefixed(args...); };
 
 static_assert(BindsKeys<const char *, Command>);
+static_assert(BindsKeys<Shortcut, Command> && !BindsKeys<Shortcut, const char *>);
+static_assert(ChecksBinding<Shortcut, Command> && !ChecksBinding<Shortcut, const char *>);
 static_assert(BindsKeys<KeymapProfile, const char *, Command>);
 static_assert(BindsKeys<uint64_t, Command>);
 static_assert(!BindsKeys<const char *, const char *>);
@@ -157,6 +159,60 @@ TEST(keymap_binds_keys_as_written_and_names_the_simplest_binding) {
   CHECK(!map.canBind("q x", Command{"quit"}));
 }
 
+TEST(shortcut_describes_the_same_sequence_in_both_notations) {
+  using P = KeymapProfile;
+  const Shortcut save{"C-x C-s"};
+  CHECK(save.describe(P::TERMINAL) == "C-x C-s");
+  CHECK(save.describe(P::DESKTOP) == "Ctrl+X Ctrl+S");
+  const Shortcut copy{"Ctrl+C"};
+  CHECK(copy.describe(P::TERMINAL) == "C-c");
+  CHECK(copy.describe(P::DESKTOP) == "Ctrl+C");
+  const Shortcut profiles{.terminal = "Ctrl+X Ctrl+S", .desktop = "C-s"};
+  CHECK(profiles.describe(P::TERMINAL) == "C-x C-s");
+  CHECK(profiles.describe(P::DESKTOP) == "Ctrl+S");
+  const Shortcut desktop_only{.desktop = "C-q"};
+  CHECK(desktop_only.describe(P::TERMINAL).empty());
+  CHECK(desktop_only.describe(P::DESKTOP) == "Ctrl+Q");
+  CHECK(Shortcut{}.describe(P::TERMINAL).empty());
+  CHECK(Shortcut{"invalid-key"}.describe(P::DESKTOP).empty());
+  CHECK(Shortcut{"C-x C-s C-d"}.describe(P::TERMINAL).empty());
+}
+
+TEST(keymap_binds_profile_shortcuts_in_one_checked_step) {
+  using P = KeymapProfile;
+  Keymap map;
+  const Command save{"save"}, quit{"quit"};
+  CHECK(map.bind(Shortcut{.terminal = "C-x C-s", .desktop = "Ctrl+S"}, save));
+  CHECK(map.bindingFor(save.name, P::TERMINAL) == "C-x C-s");
+  CHECK(map.bindingFor(save.name, P::DESKTOP) == "Ctrl+S");
+  const auto cs = KeyStroke::pack('s', true, false, false, false);
+  const auto cx = KeyStroke::pack('x', true, false, false, false);
+  CHECK(map.lookup(cs, P::TERMINAL) == nullptr);
+  CHECK(map.lookup(cs, P::DESKTOP) && *map.lookup(cs, P::DESKTOP) == save);
+  CHECK(map.lookupPrefixed(cx, cs, P::DESKTOP) == nullptr);
+  CHECK(map.lookupPrefixed(cx, cs, P::TERMINAL) && *map.lookupPrefixed(cx, cs, P::TERMINAL) == save);
+
+  // A conflict or invalid sequence in the second profile must not bind the first one.
+  CHECK(!map.bind(Shortcut{.terminal = "q", .desktop = "Ctrl+S"}, quit));
+  CHECK(!map.bind(Shortcut{.terminal = "q", .desktop = "invalid-key"}, quit));
+  CHECK(map.bindingFor(quit.name, P::TERMINAL).empty());
+  CHECK(map.bindingFor(quit.name, P::DESKTOP).empty());
+  // Shared shortcuts must not be hidden by or conflict with a profile's binding or prefix.
+  CHECK(!map.bind(Shortcut{"C-s"}, quit));
+  CHECK(!map.bind(Shortcut{"C-x"}, quit));
+  CHECK(!map.bind(Shortcut{.shared = "q", .desktop = "Ctrl+Q"}, quit));
+  CHECK(map.bind(Shortcut{"q"}, quit));
+  CHECK(map.bindingFor(quit.name, P::TERMINAL) == "q");
+  CHECK(map.bindingFor(quit.name, P::DESKTOP) == "Q");
+
+  const Command help{"help"};
+  CHECK(map.bind(Shortcut{.desktop = "F1"}, help));
+  CHECK(map.bindingFor(help.name, P::TERMINAL).empty());
+  CHECK(map.bindingFor(help.name, P::DESKTOP) == "F1");
+  CHECK(map.bind(Shortcut{}, Command{"unbound"}));
+  CHECK(map.bindingFor("unbound", P::TERMINAL).empty());
+}
+
 TEST(command_registry_keeps_descriptions_and_indexes_a_redefined_name_once) {
   CommandRegistry registry;
   int runs = 0;
@@ -170,4 +226,30 @@ TEST(command_registry_keeps_descriptions_and_indexes_a_redefined_name_once) {
   CHECK(registry.description("a-command").empty());
   registry.undefine("b-command");
   CHECK(registry.description("b-command").empty() && registry.names().size() == 1u);
+}
+
+TEST(command_registry_accepts_typed_actions_and_keeps_metadata_separate) {
+  CommandRegistry registry;
+  const Command open{"open"};
+  std::string argument;
+  registry.defineWithArgs(open, "Open a file", [&](const std::string & args) { argument = args; });
+  CHECK(registry.has(open));
+  CHECK(registry.description(open) == "Open a file");
+  CHECK(registry.execute(open, "music.xml") && argument == "music.xml");
+  CHECK(registry.execute(open) && argument.empty());
+  registry.define(open, "Avaa tiedosto", [&] { argument = "opened"; });
+  CHECK(registry.description(open) == "Avaa tiedosto");
+  CHECK(registry.matching("op").size() == 1);
+  CHECK(registry.execute(open) && argument == "opened");
+  CHECK(!registry.execute(open, "music.xml"));
+  registry.define(Command{}, [] {});
+  CHECK(!registry.has(Command{}) && !registry.execute(Command{}));
+}
+
+TEST(keymap_binding_for_ignores_single_keys_that_are_used_as_prefixes) {
+  Keymap map;
+  map.bind("C-x", Command{"unreachable-in-terminal"});
+  map.bind(KeymapProfile::TERMINAL, "C-x C-s", Command{"save"});
+  CHECK(map.bindingFor(Command{"unreachable-in-terminal"}, KeymapProfile::TERMINAL).empty());
+  CHECK(map.bindingFor(Command{"unreachable-in-terminal"}, KeymapProfile::DESKTOP) == "Ctrl+X");
 }

@@ -33,22 +33,6 @@ int MenuBar::sectionColumn(int section) const {
   return x;
 }
 
-int MenuBar::bodyWidth(int section) const {
-  int label = 0, shortcut = 0;
-  for (const Item & item : sections_[static_cast<size_t>(section)].items) {
-    label = std::max(label, utf8::displayWidth(item.label));
-    shortcut = std::max(shortcut, utf8::displayWidth(item.shortcut));
-  }
-  return shortcut ? label + kGap + shortcut : label;
-}
-
-int MenuBar::boxColumn() const {
-  int x = sectionColumn(open_);
-  int width = bodyWidth(open_) + 2 * kPad;
-  if (x + width > cols_) x = std::max(0, cols_ - width);
-  return x;
-}
-
 void MenuBar::layout(int parent_cols) {
   cols_ = parent_cols;
   size_t longest = 0;
@@ -99,9 +83,16 @@ void MenuBar::draw() {
   // same whether a child is placed in the parent's coordinates or the
   // screen's.
   const Section & s = sections_[static_cast<size_t>(open_)];
-  int body = bodyWidth(open_);
+  std::vector<std::string> shortcuts;
+  int label_width = 0, shortcut_width = 0;
+  for (const Item & item : s.items) {
+    shortcuts.push_back(item.separator ? std::string{} : plane_.bindingFor(item.command));
+    label_width = std::max(label_width, utf8::displayWidth(item.label));
+    shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
+  }
+  int body = shortcut_width ? label_width + kGap + shortcut_width : label_width;
   int width = body + 2 * kPad;
-  int x0 = boxColumn();
+  int x0 = std::min(sectionColumn(open_), std::max(0, cols_ - width));
   int rows = static_cast<int>(s.items.size());
   if (!panel_) {
     panel_ = plane_.createChild();
@@ -139,9 +130,10 @@ void MenuBar::draw() {
       panelInk(item.enabled ? colors_.section_fg : colors_.disabled_fg, colors_.section_bg);
     }
     panel.putstr(y - 1, 0, std::string(static_cast<size_t>(width), ' '));
-    const int shortcut = utf8::displayWidth(item.shortcut);
+    const std::string & shortcut_text = shortcuts[static_cast<size_t>(i)];
+    const int shortcut = utf8::displayWidth(shortcut_text);
     panel.putText(y - 1, kPad, shortcut ? body - shortcut - kGap : body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
-    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, item.shortcut, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
+    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, shortcut_text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
   }
 }
 
@@ -213,9 +205,10 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
     if (open_ >= 0) close();
     return false;
   }
-  if (open_ >= 0) {
-    int item = y - 1, x0 = boxColumn();
-    if (x >= x0 && x < x0 + bodyWidth(open_) + 2 * kPad && selectable(open_, item)) {
+  if (open_ >= 0 && panel_) {
+    auto [panel_y, panel_x] = panel_->screenPosition();
+    int item = screen_y - panel_y;
+    if (screen_x >= panel_x && screen_x < panel_x + panel_->getDim().second && selectable(open_, item)) {
       activate(open_, item);
       return true;
     }

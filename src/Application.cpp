@@ -311,21 +311,22 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeStood();
     escape_given_to_widget_ = false;
   };
-  commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
+  commands_.define(Command{"command-palette"}, "Search the commands and run one", [this] { openCommandPalette(); });
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", Command{"command-palette"});
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", Command{"command-palette"});
   // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
   // resize that left debris), so the next frame is drawn whole, pictures included.
-  commands_.define("redraw-screen", "Draw the whole screen again", [this] {
+  commands_.define(Command{"redraw-screen"}, "Draw the whole screen again", [this] {
     backend_->redraw();
     backend_->requestFrame();
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
   // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
   root_plane_.setCommandInvoker([this](const Command & command) {
-    if (!execute(command.name)) message.emit("No command " + command.name);
+    executeOrReport(command);
     return true;
   });
+  root_plane_.setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
   installRootHandlers();
   if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
@@ -596,13 +597,19 @@ bool Application::keyBinding(const KeyDown & e) {
   return false;
 }
 
-bool Application::execute(const std::string & name) {
-  if (commands_.execute(name)) return true;
-  return command_source_.execute && command_source_.execute(name);
+bool Application::execute(const Command & command) {
+  if (command.empty()) return false;
+  if (commands_.execute(command)) return true;
+  return command_source_.execute && command_source_.execute(command.name);
+}
+
+void Application::executeOrReport(const Command & command) {
+  if (!command.empty() && !execute(command)) message.emit("No command " + command.name);
 }
 
 bool Application::runBinding(Command command) {
-  if (commands_.execute(command.name)) return true;
+  if (command.empty()) return false;
+  if (commands_.execute(command)) return true;
   if (command_source_.run_binding) return command_source_.run_binding(command.name);
   return command_source_.execute && command_source_.execute(command.name);
 }
@@ -640,11 +647,11 @@ void Application::paletteResult(CommandPalette::Result result) {
     layoutPalette();  // the new query or selection
     return;
   }
-  std::string name;
-  if (result == CommandPalette::Result::CHOSEN && palette_.chosen()) name = palette_.chosen()->name;
+  Command command;
+  if (result == CommandPalette::Result::CHOSEN && palette_.chosen()) command = Command{palette_.chosen()->name};
   // Closed before the command runs, which may open something of its own.
   palette_.close();
-  if (!name.empty() && !execute(name)) message.emit("No command " + name);
+  executeOrReport(command);
 }
 
 Application::~Application() {

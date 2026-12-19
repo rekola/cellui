@@ -25,10 +25,13 @@ Define application actions as named commands. Bind keyboard shortcuts and menu i
 Register a command once, then refer to it by name:
 
 ```cpp
-app->command("increment", "Increase the counter", "C-x i", [&] {
+app->command(cellui::Command{"increment"}, "Increase the counter",
+             cellui::Shortcut{.terminal = "C-x i", .desktop = "Ctrl+I"}, [&] {
   app->print("Count: " + std::to_string(++count));
 });
 ```
+
+The description belongs to the command registry and appears in command help and the palette; the command itself is just its stable identifier. `Shortcut` accepts separate terminal (Emacs) and desktop shortcuts, or a single shared shortcut such as `cellui::Shortcut{"i"}`. Pass `{}` for no shortcut.
 
 On a screen backend (`app->hasScreen()`), create a control bound to that command:
 
@@ -48,11 +51,12 @@ app->keymap().bind("i", cellui::Command{"increment"});
 For a menu bar or a popup menu, give an item its command:
 
 ```cpp
-cellui::MenuBar::Item increment{.label = "Increment", .command = cellui::Command{"increment"}};
+cellui::MenuBar::Item increment{.label = "Increment",
+    .command = cellui::Command{"increment"}};
 cellui::PopupMenu::Item quit{.label = "Quit", .command = cellui::Command{"quit"}};
 ```
 
-Named menu items invoke their commands after the menu has closed. Items without a command remain ordinary selections by index. A menu bar reports only unnamed choices through `takeActivated()`; a popup returns the chosen index, whether or not its command ran. Do not execute a named item's command again when handling its selection.
+Menu items display their commands’ effective shortcuts in the active keymap profile, obtained from the application’s keymap or command source. Do not copy key bindings into menu items. For other controls, use `app->bindingFor(command)` to look up the effective binding or `shortcut.describe(profile)` to format a shortcut value. Named menu items invoke their commands after the menu has closed. Items without a command remain ordinary selections by index. A menu bar reports only unnamed choices through `takeActivated()`; a popup returns the chosen index, whether or not its command ran. Do not execute a named item's command again when handling its selection.
 
 ## Drawing
 

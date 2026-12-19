@@ -47,8 +47,15 @@ void PopupMenu::select(int i) {
 }
 
 void PopupMenu::layout(Plane & screen, int screen_rows, int screen_cols) {
-  int widest = 0;
-  for (const Item & item : items_) widest = std::max(widest, utf8::displayWidth(item.label));
+  int widest = 0, shortcut_width = 0;
+  std::vector<std::string> shortcuts;
+  for (const Item & item : items_) {
+    widest = std::max(widest, utf8::displayWidth(item.label));
+    shortcuts.push_back(item.separator ? std::string{} : screen.bindingFor(item.command));
+    shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
+  }
+  constexpr int gap = 3;
+  if (shortcut_width) widest += gap + shortcut_width;
   rows_ = std::min(static_cast<int>(items_.size()), std::max(1, screen_rows));
   width_ = std::min(widest + 4, screen_cols);  // a cell of margin and a cell of breathing room either side
   if (anchor_row_ < 0) {
@@ -83,7 +90,14 @@ void PopupMenu::layout(Plane & screen, int screen_rows, int screen_cols) {
       for (int c = 1; c < width_ - 1; c++) line += "\xE2\x94\x80";  // a light horizontal line
       plane_->putstr(i, 1, line);
     } else {
-      plane_->putText(i, 2, width_ - 4, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+      const std::string & shortcut = shortcuts[static_cast<size_t>(i)];
+      const int available = std::max(0, width_ - 4);
+      const int shortcut_cols = utf8::displayWidth(shortcut);
+      const bool show_shortcut = shortcut_cols > 0 && shortcut_cols + gap < available;
+      const int label_cols = show_shortcut ? available - gap - shortcut_cols : available;
+      plane_->putText(i, 2, label_cols, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
+      if (show_shortcut) plane_->putText(i, width_ - 2 - shortcut_cols, shortcut_cols, shortcut,
+                                        TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
     }
   }
   screen.placeChild(*plane_, y_, x_);
