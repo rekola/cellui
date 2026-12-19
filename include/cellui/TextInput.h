@@ -12,10 +12,12 @@
 
 namespace cellui {
 
-// A one-line text input as a widget: focusable, on one row, editing through a TextField (typing and the Emacs
-// keys, a paste made one line). Enter emits `submitted`; every change of the text emits `changed`; Escape, Tab
-// and the other keys the field does not use go on to the keymap and the focus order. While it has the focus its
-// cursor cell is drawn in the highlight; with no focus and no text it shows `hint` quietly.
+// A one-line text input as a widget: focusable, on one row, editing through a TextField (typing, a paste made one
+// line, the keys of the application's keymap profile). Enter emits `submitted`; every change of the text emits
+// `changed`; Escape, Tab and the other keys the field does not use go on to the keymap and the focus order.
+// Under the desktop profile Ctrl+A selects all, Shift with the arrows selects, Ctrl+C and Ctrl+X copy and cut (a
+// paste arrives as a Paste), and a press or drag of the left button places the cursor or selects. While it has
+// the focus the cursor cell is drawn in the highlight; with no focus and no text it shows `hint` quietly.
 class TextInput : public Widget {
  public:
   explicit TextInput(Plane & parent) : Widget(parent) { init(); }
@@ -52,6 +54,17 @@ class TextInput : public Widget {
     if (view.text.empty() && !here && !hint_.empty()) {
       setFgColor(styles.theme.text_secondary);
       putstr(0, 0, utf8::truncateToWidth(hint_, cols));
+    } else if (view.selection_begin < view.selection_end) {
+      // The selected cells, in the highlight (the focused one's look, quieter without the focus).
+      setFgColor(styles.highlight_fg_color);
+      setBgColor(here ? styles.highlight_bg_color : styles.theme.text_secondary);
+      std::string shown;
+      int at = 0;
+      for (const std::string & cluster : utf8::clusters(view.text)) {
+        if (at >= view.selection_begin && at < view.selection_end) shown += cluster;
+        at += utf8::displayWidth(cluster);
+      }
+      putstr(0, view.selection_begin, shown);
     } else if (here) {
       setFgColor(styles.highlight_fg_color);
       setBgColor(styles.highlight_bg_color);
@@ -70,6 +83,23 @@ class TextInput : public Widget {
     handle<FocusOut>([this](const FocusOut &, EventContext &) { return setFocused(false); });
     handle<StylesChanged>([this](const StylesChanged &, EventContext &) { render(); return Handled::no; });
     handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
+    handle<MouseDown>([this](const MouseDown & e, EventContext &) {
+      if (e.button != 1) return Handled::no;
+      dragging_ = true;
+      field_.editor().placeCursor(localCell(e.row, e.col).second, e.mods.shift);
+      render();
+      return Handled::yes;
+    });
+    handle<MouseMove>([this](const MouseMove & e, EventContext &) {
+      if (!dragging_ || !(e.buttons & 1u)) return Handled::no;
+      field_.editor().placeCursor(localCell(e.row, e.col).second, true);
+      render();
+      return Handled::yes;
+    });
+    handle<MouseUp>([this](const MouseUp &, EventContext &) {
+      dragging_ = false;
+      return Handled::no;
+    });
     handle<Paste>([this](const Paste & e, EventContext &) {
       const std::string before = field_.text();
       field_.paste(e.text);
@@ -90,8 +120,19 @@ class TextInput : public Widget {
       if (!e.repeat) submitted.emit();
       return true;
     }
+    const KeymapProfile profile = keymapProfile();
+    if (profile == KeymapProfile::DESKTOP && e.mods.ctrl && !e.mods.alt && !e.mods.shift && (e.key == 'c' || e.key == 'x') &&
+        field_.editor().hasSelection()) {
+      postToRoot(CopyToClipboard{field_.editor().selectedText()});
+      if (e.key == 'x') {
+        field_.editor().deleteSelection();
+        render();
+        changed.emit();
+      }
+      return true;
+    }
     const std::string before = field_.text();
-    if (!field_.key(e)) return false;
+    if (!field_.key(e, profile)) return false;
     render();
     if (field_.text() != before) changed.emit();
     return true;
@@ -100,6 +141,7 @@ class TextInput : public Widget {
   TextField field_;
   std::string hint_;
   bool focused_ = false;
+  bool dragging_ = false;
 };
 
 }  // namespace cellui

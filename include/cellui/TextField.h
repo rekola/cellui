@@ -28,7 +28,10 @@ class TextField {
   std::string text() const { return editor_.text(); }
 
   // Typing and the editing keys; false for a key the field leaves to its owner.
-  bool key(const KeyDown & e) { return editor_.key(e); }
+  bool key(const KeyDown & e, KeymapProfile profile = KeymapProfile::TERMINAL) { return editor_.key(e, profile); }
+  // The selection and pointer placement of the LineEditor under it.
+  LineEditor & editor() { return editor_; }
+  const LineEditor & editor() const { return editor_; }
   // Inserts pasted text at the cursor: a line break, tab or other control character becomes
   // a space (a field is one line), and a CR LF pair one space.
   void paste(const std::string & text);
@@ -38,6 +41,8 @@ class TextField {
   struct Drawn {
     std::string text;
     int cursor_column = 0;
+    // The selected columns, [begin, end); equal when nothing is.
+    int selection_begin = 0, selection_end = 0;
   };
   // The colours the plain text is drawn in, which a highlighted span returns to when it is done (a plane
   // cannot be asked what it is writing with).
