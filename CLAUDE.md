@@ -287,7 +287,7 @@ end of stdin too.
 - `Plane::placeChild(child, row, col)` puts a plane made from a plane at a place in the
   parent's own cells (it is `move()`), and `Widget::placeIn(parent, row, col)` a widget on
   the plane it was made on. A pointer position is in screen cells: turn it into a
-  widget's own cells with `screenPosition()` (`Plane`, `Widget`), never with
+  widget's own cells with `Widget::localCell()` (or `screenPosition()` on a `Plane`), never with
   `getPosition()`, which is a place in the parent. `TreeView` and `CardView` take their
   area in the cells of the plane they were made on. `Application::frame_started` says
   how long since the last frame, for what eases (`Table::tick()`, which moves

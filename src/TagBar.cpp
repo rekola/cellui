@@ -11,7 +11,8 @@ TagBar::TagBar(Plane & parent) : Widget(parent) {
   setFocusable(true);
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
-    int tag = tagAt(e.row - screenPosition().first, e.col - screenPosition().second);
+    const auto [local_row, local_col] = localCell(e.row, e.col);
+    int tag = tagAt(local_row, local_col);
     if (tag >= 0) select(tag);
     return Handled::yes;
   });

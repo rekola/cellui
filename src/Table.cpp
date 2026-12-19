@@ -51,7 +51,7 @@ void Table::init() {
     pressing_ = true;
     press_on_heading_ = heading >= 0;
     press_position_ = position;
-    press_button_ = position >= 0 ? buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
+    press_button_ = position >= 0 ? buttonAt(localCell(e.row, e.col).second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
     setPressed(heading, position);
     return Handled::yes;
   });
@@ -97,11 +97,11 @@ void Table::init() {
       // A press on a button acts only if it is released on the same button of the same row.
       int under = -1, over = -1;
       hitAt(e.row, e.col, under, over);
-      if (over >= 0 && over == pressed && buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(over)]) == press_button_) {
+      if (over >= 0 && over == pressed && buttonAt(localCell(e.row, e.col).second, order_[static_cast<size_t>(over)]) == press_button_) {
         button_clicked.emit(order_[static_cast<size_t>(over)], press_button_.first, press_button_.second);
       }
     } else if (position >= 0) {
-      const int column = columnAt(e.col - screenPosition().second);
+      const int column = columnAt(localCell(e.row, e.col).second);
       const bool plain_cell = column >= 0 && columns_[static_cast<size_t>(column)].buttons.empty();
       if (plain_cell) {
         cursor_column_ = column;
@@ -329,7 +329,7 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
 void Table::dragThumb(int screen_row) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
-  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), screen_row - screenPosition().first - 1));
+  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), localCell(screen_row, 0).first - 1));
   render();
 }
 
@@ -337,7 +337,7 @@ int Table::dragPosition(int screen_row, bool scroll) {
   const int count = static_cast<int>(order_.size());
   if (count == 0) return -1;
   rows_.setExtent(count, visibleRows());
-  const int y = screen_row - screenPosition().first;
+  const int y = localCell(screen_row, 0).first;
   if (y < 1 || (y - 1) / row_height_ < 0) {
     if (scroll && rows_.offset() > 0) {
       rows_.scrollBy(-1);
