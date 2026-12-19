@@ -393,7 +393,7 @@ TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
   Fixture f;
   int count = 0, clicks = 0, observed = 0;
   CHECK(f.app->command("increment", "Increase count", "C-x i", [&] { count++; }));
-  Button button(f.app->screen(), "Increment", "increment");
+  Button button(f.app->screen(), "Increment", CommandName{"increment"});
   button.resize(1, 12);
   button.move(2, 2);
   auto listener = button.clicked.connect([&] { clicks++; observed = count; });
@@ -430,7 +430,7 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
     using Button::Button;
     using Widget::hasPlane;
   };
-  KeyboardButton button(root, "Play", "play");
+  KeyboardButton button(root, "Play", CommandName{"play"});
   int count = 0;
   Application::CommandSource source;
   source.execute = [&](const std::string & name) {
@@ -449,7 +449,7 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
   button.post(e);
   CHECK(count == 1);
   // A command bound to a plane-based control can also be requested without attaching it to the widget tree.
-  Button detached(f.app->root(), "Play", "play");
+  Button detached(f.app->root(), "Play", CommandName{"play"});
   e.repeat = false;
   detached.post(e);
   CHECK(count == 2);
@@ -457,7 +457,7 @@ TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
 
 TEST(application_named_button_reports_unknown_commands_and_survives_destruction_during_activation) {
   Fixture f;
-  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", "missing");
+  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", CommandName{"missing"});
   std::vector<std::string> messages;
   auto message = f.app->message.connect([&](const std::string & text) { messages.push_back(text); });
   int clicks = 0;

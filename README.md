@@ -57,7 +57,7 @@ int main(int argc, char **argv) {
   app->command("quit", "Quit", "C-x C-c", [&] { app->quit(); });
 
   if (app->hasScreen()) {
-    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0", "increment");
+    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0", cellui::CommandName{"increment"});
     button->resize(1, 24);
     button->move(2, 2);
   }

@@ -33,11 +33,11 @@ app->command("increment", "Increase the counter", "C-x i", [&] {
 On a screen backend (`app->hasScreen()`), create a control bound to that command:
 
 ```cpp
-cellui::Button button(app->screen(), "Increment", "increment");
+cellui::Button button(app->screen(), "Increment", cellui::CommandName{"increment"});
 button.resize(1, 12);
 ```
 
-Use `button.setCommand("increment")` to change the binding, or an empty name to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+`CommandName` distinguishes the command from the button face at construction. Use `button.setCommand("increment")` to change the binding, or an empty name to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
 
 For a menu bar or a popup menu, give an item its command name:
 

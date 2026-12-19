@@ -28,15 +28,20 @@ struct ButtonFace {
   int width() const { return utf8::displayWidth(glyph); }
 };
 
+// An application command name, distinct from a button face in construction.
+struct CommandName {
+  std::string name;
+};
+
 // A small button on one row: its face, drawn in the accent colour, pressed while the left button is held on it, focused
 // with the theme's highlight. A press and release on it (or Space or Enter while it has the focus) emits `clicked`; a
 // release elsewhere does not. An activation can also invoke a named command. It lays out like any widget (resize it
 // to preferredWidth() x 1) and draws itself again whenever something changes.
 class Button : public Widget {
  public:
-  explicit Button(Plane & parent, ButtonFace face = {}, std::string command = {});
+  explicit Button(Plane & parent, ButtonFace face = {}, CommandName command = {});
   // In a container widget: drawn and heard through it (Widget(ChildOf)).
-  Button(ChildOf parent, ButtonFace face = {}, std::string command = {});
+  Button(ChildOf parent, ButtonFace face = {}, CommandName command = {});
 
   void setFace(ButtonFace face);
   const ButtonFace & face() const { return face_; }
