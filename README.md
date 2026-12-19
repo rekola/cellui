@@ -39,30 +39,46 @@ The standalone build requires libunistring; the drawing dependency is fetched by
 ```cpp
 #include <cellui/Application.h>
 #include <cellui/Button.h>
+#include <memory>
 #include <string>
 
 int main(int argc, char **argv) {
   auto app = cellui::Application::open(argc, argv);
   if (!app) return 1;
 
-  cellui::Button button(app->root(), "Clicked 0 times");
-  button.attach(app->widgets());
-  button.setFocusable(true);
-  button.resize(1, 24);
-  button.move(2, 2);
+  int count = 0;
+  std::unique_ptr<cellui::Button> button;
+  cellui::Connection clicked;
 
-  int clicks = 0;
-  cellui::Connection connection = button.clicked.connect([&] {
-    button.setFace("Clicked " + std::to_string(++clicks) + " times");
+  app->command("increment", "Increase the counter", "C-x i", [&] {
+    std::string text = "Count: " + std::to_string(++count);
+    if (button) button->setFace(text);
+    app->print(text);
   });
+  app->command("quit", "Quit", "C-x C-c", [&] { app->quit(); });
 
-  app->commands().define("quit", "Quit", [&] { app->quit(); });
-  app->keymap().bind("C-x C-c", "quit");
+  if (app->hasScreen()) {
+    button = std::make_unique<cellui::Button>(app->root(), "Count: 0");
+    button->attach(app->widgets());
+    button->setFocusable(true);
+    button->resize(1, 24);
+    button->move(2, 2);
+    clicked = button->clicked.connect([&] { app->execute("increment"); });
+  }
+
   return app->run();
 }
 ```
 
-This example uses the ordinary UI-thread widget API. Background rendering and scene transactions use a separate API described in the concurrency guide.
+Click the button, press `C-x i`, or run `increment` from the command palette. All three invoke the same command.
+
+If the executable is named `counter`, run it on a line-oriented terminal with:
+
+```sh
+TERM=dumb ./counter --ui terminal
+```
+
+Type `increment` and press Enter to increase the counter and print its new value. Type `help` to list commands or `quit` to exit. No widgets are needed in this mode.
 
 ## Documentation
 
