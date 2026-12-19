@@ -156,6 +156,7 @@ class Application {
   const Charts & charts() const;
   Backend & backend() { return *backend_; }
   const DisplayInfo & display() const { return backend_->display(); }
+  RenderingBudget renderingBudget() const { return backend_->renderingBudget(); }
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
