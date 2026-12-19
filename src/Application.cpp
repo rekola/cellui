@@ -794,6 +794,12 @@ void Application::handle(const BackendEvent & event) {
     case BackendEvent::Type::LINE:
       if (shell_ && !quitting_) runLine(event.text);
       break;
+    case BackendEvent::Type::POINTER_LEAVE:
+      tooltips_->pointerLeft();
+      dispatcher_->pointerLeft();
+      pointer_left.emit();
+      backend_->requestFrame();
+      break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
       focus_changed.emit(event.focused);

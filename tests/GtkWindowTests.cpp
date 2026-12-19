@@ -827,6 +827,27 @@ TEST(gtk_window_input_from_the_display) {
   }
   CHECK(w->display().precise_mouse && w->display().hover);
 
+  // Move completely outside the view and return to the same cell.
+  // Position the window away from the screen origin first.
+  xdotool("search --name cellui-test windowmove 60 60");
+  const std::string there = "search --name cellui-test mousemove --window %1 " +
+      std::to_string(margin + cw * 7 + cw / 2) + " " + std::to_string(margin + ch * 4 + ch / 2);
+  xdotool(there);
+  pumpUntil(*w, [] { return false; }, 150);
+  w->poll();
+  xdotool("mousemove 0 0");
+  CHECK(pumpUntil(*w, [&] {
+    for (const auto & e : w->poll())
+      if (e.type == BackendEvent::Type::POINTER_LEAVE) return true;
+    return false;
+  }));
+  xdotool(there);
+  CHECK(pumpUntil(*w, [&] {
+    for (const auto & e : w->poll())
+      if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::Motion && e.input.getY() == 4 && e.input.getX() == 7) return true;
+    return false;
+  }));
+
   // A new window size is a resize in cells.
   got.clear();
   xdotool("search --name cellui-test windowsize " + std::to_string(cw * 40 + 2 * margin) + " " + std::to_string(ch * 10 + 2 * margin));

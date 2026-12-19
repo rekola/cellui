@@ -205,6 +205,7 @@ struct Window::Impl {
   int last_row = -1, last_col = -1;
   // The pointer's position in cells, with the fraction.
   float last_fy = -1, last_fx = -1;
+  bool pointer_position_valid = false;
   double wheel_x = 0, wheel_y = 0;
   bool tracking = false;
 
@@ -981,7 +982,8 @@ void Window::Impl::mouseMove(LPARAM lparam) {
   cellAt(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), row, col);
   float fy, fx;
   cellPosition(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   last_row = row;
   last_col = col;
   last_fy = fy;
@@ -1089,7 +1091,11 @@ LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_RBUTTONDOWN: mouseButton(3, true, lparam); return 0;
     case WM_RBUTTONUP: mouseButton(3, false, lparam); return 0;
     case WM_MOUSEMOVE: mouseMove(lparam); return 0;
-    case WM_MOUSELEAVE: tracking = false; return 0;
+    case WM_MOUSELEAVE:
+      tracking = false;
+      pointer_position_valid = false;
+      push(BackendEvent::makePointerLeave());
+      return 0;
     case WM_MOUSEWHEEL: mouseWheel(false, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_MOUSEHWHEEL: mouseWheel(true, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_SETCURSOR:

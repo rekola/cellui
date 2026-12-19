@@ -921,6 +921,59 @@ TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointe
   }
 }
 
+TEST(application_pointer_leave_clears_hover_and_tooltip_and_allows_reentry) {
+  TipFixture f;
+  int enters = 0, leaves = 0, departures = 0, keys = 0;
+  auto enter = f.w.on<Enter>([&](const Enter &, EventContext &) {
+    enters++;
+    return Handled::no;
+  });
+  auto leave = f.w.on<Leave>([&](const Leave &, EventContext &) {
+    leaves++;
+    return Handled::no;
+  });
+  auto departure = f.app->pointer_left.connect([&] { departures++; });
+  f.app->setInputHook([&](const Input &) { keys++; return false; });
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 1 && leaves == 0);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  f.app->present();
+  CHECK(!f.shows() && leaves == 1 && departures == 1);
+  CHECK(keys == 1);  // departure is not a key or a motion at an invented position
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 2 && leaves == 1);
+}
+
+TEST(application_pointer_leave_does_not_change_focus_or_cancel_a_held_button) {
+  TipFixture f;
+  int releases = 0;
+  auto up = f.w.on<MouseUp>([&](const MouseUp &, EventContext &) {
+    releases++;
+    return Handled::yes;
+  });
+  f.backend->pushMouse(3, 6, Key::Button1);
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u && releases == 0);
+
+  f.backend->pushMouse(8, 30, Key::Button1, 0, Input::Kind::RELEASE);
+  f.pump();
+  CHECK(f.app->input().pressedButtons() == 0u && releases == 1);
+}
+
 TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_widget_that_takes_it_as_a_key_has_the_focus) {
   TipFixture f;
   Widget inner{ChildOf(f.w)};  // a widget inside the one that takes the key

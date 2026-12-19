@@ -190,6 +190,8 @@ class Application {
   Signal<double> frame_started;
   // The window got or lost the keyboard focus (styles().window_focused is set).
   Signal<bool> focus_changed;
+  // The backend reports that the pointer left the display. Keyboard focus is unchanged.
+  Signal<> pointer_left;
   // The display went away: the end of input, or the window was closed.
   Signal<> closed;
 
