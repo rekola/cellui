@@ -13,6 +13,8 @@ cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurre
 
 **One interface, many displays.** Shared widgets and commands work across text terminals and graphical windows, with presentation adapted to display capabilities.
 
+**Commands are independent of presentation.** Named application commands can be invoked from a plain command prompt, keyboard shortcuts or graphical menus. With `TERM=dumb`, the command prompt provides an interface even on line-oriented terminals.
+
 **Concurrency is part of the scene model.** Worker threads can submit ordered scene transactions and publish immutable content without directly mutating the compositor's tree. Node handles survive destruction safely, the compositor rejects invalid relationships such as cycles, and readers use immutable snapshots. This is stronger than asking every application to put the right lock around a mutable UI tree. The scene API is thread-safe; ordinary widget methods and signals still belong to the UI thread. See [Concurrent scene tree](docs/scene.md).
 
 **Adapt to the connection, not just the screen.** A terminal backend measures its link; windows can measure delivered frame rates. cellui classifies available update capacity and exposes it to the application, so an application can reduce demanding effects or redraws as conditions deteriorate. See [Adaptive displays](docs/adaptation.md).
