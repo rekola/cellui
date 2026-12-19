@@ -2125,7 +2125,7 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     }
   }
   if (pressed && ((keyval == GDK_KEY_Insert && (mods & kModShift)) || ((keyval == GDK_KEY_V || keyval == GDK_KEY_v) && (mods & kModCtrl) && !(mods & kModAlt)))) {
-    pasteClipboard(keyval != GDK_KEY_Insert && !(mods & kModShift));
+    pasteClipboard(true);
     return true;
   }
   if (pressed && native_selection && selection.has && (keyval == GDK_KEY_c || keyval == GDK_KEY_C) && (mods & kModCtrl) && !(mods & (kModAlt | kModMeta))) {
