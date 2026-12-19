@@ -7,6 +7,7 @@
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/FrameRequest.h>
+#include <cellui/Grow.h>
 #include <cellui/Image.h>
 #include <cellui/SlotGeometry.h>
 #include <cellui/MouseCursor.h>
@@ -73,6 +74,7 @@ struct Effects {
   bool elevation_area = true;
   bool scrim = false;
   std::vector<Band> bands;
+  std::optional<CellRect> clip_rect;  // only this part of the node and its children shows (node cells)
   BlendMode blend = BlendMode::NORMAL;
   float blend_alpha = 1.0f;
   MouseCursor mouse_cursor = MouseCursor::INHERIT;

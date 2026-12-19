@@ -101,6 +101,19 @@ class Widget {
   ModalDialog * activeModal() { return root().modal_; }
   void setActiveModal(ModalDialog * dialog) { root().modal_ = dialog; }
 
+  // The screen cell the pointer last acted on (kept on the root; the application notes each press and release), for
+  // a dialog or menu that grows out of the cell that opened it. Only a recent one counts: a dialog opened from the
+  // keyboard long after has no cell to grow from.
+  void noteActivation(int row, int col) {
+    root().activation_ = CellRect{row, col, 1, 1};
+    root().activation_time_ = std::chrono::steady_clock::now();
+  }
+  std::optional<CellRect> recentActivation(std::chrono::milliseconds within = std::chrono::milliseconds(1000)) {
+    Widget & top = root();
+    if (!top.activation_ || std::chrono::steady_clock::now() - top.activation_time_ > within) return std::nullopt;
+    return top.activation_;
+  }
+
   // --- Posted events (see EventTypes.h). An event is any struct.
 
   // Installs a handler for events of type E; it stays until the Connection
@@ -564,6 +577,8 @@ private:
   // On a root: bumped whenever its tree changes shape.
   uint64_t epoch_ = 0;
   ModalDialog * modal_ = nullptr;
+  std::optional<CellRect> activation_;
+  std::chrono::steady_clock::time_point activation_time_;
   std::unique_ptr<Registry> registry_;
   std::function<double()> clock_;
 };

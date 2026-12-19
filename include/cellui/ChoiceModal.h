@@ -15,7 +15,7 @@ class ChoiceModal : public ModalDialog {
   // `current` is marked and where the selection starts, -1 for none.
   ChoiceModal(Widget & root, Plane & screen, EventLoop & loop, std::string title, std::vector<std::string> labels, int current);
 
-  bool animating() const override { return dialog_.animating(); }
+  bool movesItself() const override { return dialog_.animating(); }
 
  protected:
   void layout(Plane & screen, int rows, int cols) override;

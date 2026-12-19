@@ -31,6 +31,7 @@ Input click(int y, int x) { return Input(cellui::Key::Button1, y, x, false, fals
 
 TEST(menubar_header_and_open_section) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   BufferPlane root(b, styles);
   auto plane = root.createChild();
@@ -65,6 +66,7 @@ TEST(menubar_header_and_open_section) {
 
 TEST(menubar_mouse) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   BufferPlane root(b, styles);
   auto plane = root.createChild();
@@ -87,6 +89,7 @@ TEST(menubar_mouse) {
 
 TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(4, 12);
   BufferPlane root(b, styles);
   root.setBgColor(0x80, 0x80, 0x80);
@@ -107,6 +110,7 @@ TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
 
 TEST(menubar_open_section_floats_over_the_planes_below) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   BufferPlane root(b, styles);
   auto plane = root.createChild();
@@ -127,4 +131,40 @@ TEST(menubar_open_section_floats_over_the_planes_below) {
   menu.close();
   root.refresh();
   CHECK(root.takeElevations().empty());
+}
+
+TEST(menubar_section_grows_out_of_its_name_and_shrinks_back_into_it) {
+  StyleProvider styles;
+  CellBuffer b(8, 30);
+  BufferPlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(offer(menu, key('f', true)));
+  CHECK(menu.animating());
+  root.refresh();
+  // Begun: only the header and a sliver of the panel under the name.
+  CHECK(b.toPlainText().find("Open") == std::string::npos);
+  menu.tick(start + std::chrono::milliseconds(80));
+  root.refresh();
+  CHECK(menu.animating());
+  menu.tick(start + std::chrono::seconds(1));
+  root.refresh();
+  CHECK(!menu.animating());
+  CHECK(b.toPlainText() == "  File  Help\n   Open\n   ────\n   Quit\n");
+  // Closing keeps the panel on the way down and then removes it; the section reads as closed at once.
+  const auto closing = std::chrono::steady_clock::now();
+  offer(menu, key(cellui::Key::Escape));
+  CHECK(!menu.isOpen() && menu.animating());
+  menu.tick(closing + std::chrono::seconds(1));
+  root.refresh();
+  CHECK(!menu.animating());
+  CHECK(b.toPlainText() == "  File  Help\n");
+  // Moving to the next section does not animate.
+  offer(menu, key('f', true));
+  menu.tick(std::chrono::steady_clock::now() + std::chrono::seconds(1));
+  offer(menu, key(cellui::Key::Right));
+  CHECK(!menu.animating());
 }

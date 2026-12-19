@@ -31,6 +31,7 @@ class PopupMenu : public ModalDialog {
   void setAnchor(int row, int col) {
     anchor_row_ = row;
     anchor_col_ = col;
+    setOrigin(CellRect{row, col, 1, 1});
   }
 
   // Starts with this item highlighted (the one in use), where it can be chosen.
@@ -45,6 +46,8 @@ class PopupMenu : public ModalDialog {
 
  protected:
   bool dimsScreen() const override { return false; }
+  // It hangs from the cell it was opened from: the edge nearest that cell stays at it.
+  std::pair<double, double> growAnchor() const override;
   void layout(Plane & screen, int rows, int cols) override;
   void keyDown(const KeyDown & e) override;
   void mouseDown(const MouseDown & e) override;

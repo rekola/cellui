@@ -22,7 +22,7 @@ bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scen
 
 bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
   return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
-         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
+         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.clip_rect == b.clip_rect && a.blend == b.blend &&
          a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
 }
 
@@ -110,6 +110,7 @@ void SceneMirror::update(BufferPlane & root) {
     effects.elevation_area = plane.elevation_area_;
     effects.scrim = plane.scrim_;
     if (plane.band_) effects.bands.push_back(*plane.band_);
+    effects.clip_rect = plane.clip_rect_;
     effects.blend = plane.blend_;
     effects.blend_alpha = plane.blend_alpha_;
     effects.mouse_cursor = plane.mouse_cursor_;
@@ -231,7 +232,7 @@ std::vector<std::string> SceneMirror::verify() {
     if (info.effects.elevation != plane.elevation_ || info.effects.corner_radius_px != plane.corner_radius_ || info.effects.casts_shadow != plane.casts_shadow_ ||
         info.effects.covers_borders != plane.covers_borders_ || info.effects.elevation_area != plane.elevation_area_ || info.effects.scrim != plane.scrim_ ||
         info.effects.blend != plane.blend_ || info.effects.blend_alpha != plane.blend_alpha_ || info.effects.mouse_cursor != plane.mouse_cursor_ ||
-        info.effects.bands.size() != (plane.band_ ? 1u : 0u) || (plane.band_ && !(info.effects.bands[0] == *plane.band_)) ||
+        info.effects.clip_rect != plane.clip_rect_ || info.effects.bands.size() != (plane.band_ ? 1u : 0u) || (plane.band_ && !(info.effects.bands[0] == *plane.band_)) ||
         info.effects.border.has_value() != (plane.border_px_ > 0) || info.effects.hit != (plane.owner() != nullptr) || info.effects.base_bg != plane.base_bg_ ||
         info.effects.see_through != plane.see_through_ || info.effects.label != plane.name_)
       differ(plane, "effects");

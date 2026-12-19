@@ -84,6 +84,11 @@ void PopupMenu::layout(Plane & screen, int screen_rows, int screen_cols) {
   plane_->moveToTop();
 }
 
+std::pair<double, double> PopupMenu::growAnchor() const {
+  if (anchor_row_ < 0) return {0.0, 0.0};
+  return {y_ > anchor_row_ ? 0.0 : 1.0, std::clamp(static_cast<double>(anchor_col_ - x_ + 1) / std::max(1, width_), 0.0, 1.0)};
+}
+
 void PopupMenu::keyDown(const KeyDown & e) {
   const bool ctrl = e.mods.ctrl;
   const int id = e.key;

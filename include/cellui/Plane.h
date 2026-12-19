@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Grow.h>
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
@@ -338,6 +339,13 @@ class Plane {
   // A translucent band over the plane (see Band), where the display scrolls
   // smoothly; it stays until cleared. Default no-op.
   virtual void setBand(const Band & band) { (void)band; }
+  // Shows only `rect` (in the plane's own cells) of the plane and the planes on it, as if the rest were cut away: the
+  // frame's areas, shadows, backdrops and hit areas follow it. Where it lies outside the plane nothing shows. It stays
+  // until cleared. Default no-op.
+  virtual void setClipRect(const CellRect & rect) { (void)rect; }
+  virtual void clearClipRect() { }
+  // The planes made on this one, bottom to top. Default none.
+  virtual std::vector<Plane *> childPlanes() const { return {}; }
   virtual void clearBand() { }
   // How the plane combines with the planes below it: instead of replacing
   // their cells, the colours its cells set (backgrounds; its text is not drawn)

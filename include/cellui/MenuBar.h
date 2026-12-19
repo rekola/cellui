@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cellui/Color.h>
+#include <cellui/Grow.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -25,6 +27,10 @@ namespace cellui {
 //   - While one is open: Left/Right move between sections, Up/Down and the
 //     wheel between items (both wrap, skipping separators and disabled
 //     items), Escape closes, Enter or a click on an item activates it.
+//
+// A section opens out of its name in the header, downward, and closes back into it; tick() moves that along (the owner
+// calls it each frame while animating() and asks for the next), by whole cells where the display shows no part of one.
+// Switching from one open section to another does not animate, and nothing does under reduced motion.
 //
 // It knows nothing of commands: takeActivated() says which item was
 // activated, and the owner runs whatever that item means.
@@ -77,15 +83,24 @@ class MenuBar {
   // The (section, item) the last offerInput() activated; cleared by the read.
   std::optional<std::pair<int, int>> takeActivated();
 
+  // Whether a section is still opening or closing, so another frame is due.
+  bool animating() const { return grow_ != Grow::NONE; }
+  // Moves the opening or closing along to `now` and draws it.
+  void tick(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+  void setGrowDuration(std::chrono::milliseconds duration) { grow_duration_ = duration; }
+
   // Where each section's name starts on the header row.
   int sectionColumn(int section) const;
 
  private:
+  // A section opening or, once it is closed, still shrinking into its name.
+  enum class Grow { NONE, OPENING, CLOSING };
   bool selectable(int section, int item) const;
   void step(int delta);
   void stepSection(int delta);
-  int boxColumn() const;
+  int boxColumn(int section) const;
   int bodyWidth(int section) const;
+  void startGrow(Grow direction);
 
   Plane & plane_;
   std::unique_ptr<Plane> panel_;  // the open section's
@@ -95,6 +110,11 @@ class MenuBar {
   int open_ = -1;
   int selected_ = -1;
   std::optional<std::pair<int, int>> activated_;
+  Grow grow_ = Grow::NONE;
+  int growing_section_ = -1;
+  double progress_ = 1.0;  // 0: at the name, 1: whole
+  std::chrono::steady_clock::time_point last_tick_;
+  std::chrono::milliseconds grow_duration_{160};
 };
 
 }  // namespace cellui

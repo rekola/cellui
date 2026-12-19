@@ -352,6 +352,7 @@ TEST(form_a_click_focuses_a_field_and_ok_and_cancel_are_pressed_by_the_mouse) {
 
 TEST(form_a_choice_field_is_a_drop_down_and_steps_with_arrows_and_a_letter) {
   Fixture f;
+  f.styles.reduced_motion = true;  // what the list shows, not how it gets there
   FormField mode{"Mode", FieldKind::CHOICE, "minor"};
   mode.options = {"major", "minor", "dorian"};
   FormField other{"Name", FieldKind::TEXT, "x"};
@@ -373,6 +374,7 @@ TEST(form_a_choice_field_is_a_drop_down_and_steps_with_arrows_and_a_letter) {
 
 TEST(form_escape_in_a_drop_down_keeps_the_choice_and_the_form) {
   Fixture f;
+  f.styles.reduced_motion = true;  // what the list shows, not how it gets there
   FormField mode{"Mode", FieldKind::CHOICE, "minor"};
   mode.options = {"major", "minor"};
   FormModal form(f.root, f.screen, f.loop, "Song", {mode});
@@ -386,6 +388,7 @@ TEST(form_escape_in_a_drop_down_keeps_the_choice_and_the_form) {
 
 TEST(form_a_drop_down_list_floats_above_the_dialog) {
   Fixture f;
+  f.styles.reduced_motion = true;  // what the list shows, not how it gets there
   FormField mode{"Mode", FieldKind::CHOICE, "alpha"};
   mode.options = {"alpha", "beta", "gamma"};
   FormModal form(f.root, f.screen, f.loop, "Song", {mode});
