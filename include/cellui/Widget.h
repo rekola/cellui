@@ -108,11 +108,14 @@ class Widget {
   // also runs for a root post; `phase` only matters to a targeted one.
   template <class E>
   [[nodiscard]] Connection on(std::function<Handled(const E &, EventContext &)> fn, Phase phase = Phase::bubble) {
-    uint64_t id = table_->add(typeKey<E>(), phase, [fn = std::move(fn)](const void * event, EventContext & ctx) {
-      return fn(*static_cast<const E *>(event), ctx);
-    });
-    root().registry().add(typeKey<E>(), table_);
-    return detail::ConnectionAccess::make(table_, id);
+    return detail::ConnectionAccess::make(table_, install<E>(std::move(fn), phase));
+  }
+
+  // A handler for this widget's own events that lives as long as the widget: no Connection to keep, since the
+  // widget's table is killed with it. Not for a handler installed on another widget (that one needs on()'s Connection).
+  template <class E>
+  void handle(std::function<Handled(const E &, EventContext &)> fn, Phase phase = Phase::bubble) {
+    install<E>(std::move(fn), phase);
   }
 
   // Targeted: capture handlers from the root down to this widget (each may
@@ -131,6 +134,14 @@ class Widget {
   template <class E>
   Handled postToRoot(const E & event) {
     return root().dispatchRoot(typeKey<E>(), &event);
+  }
+
+  // A notice, not a request: every handler for E in the tree hears it, in the same order as postToRoot(), whatever
+  // the others return. For what has happened (the display changed size, the style changed, cells were drawn), where
+  // an unrelated handler answering Handled::yes must not keep a later widget from hearing it.
+  template <class E>
+  void broadcast(const E & event) {
+    root().dispatchRoot(typeKey<E>(), &event, true);
   }
 
   // Only this widget's own handlers, capture and bubble alike, no ancestors:
@@ -182,6 +193,11 @@ class Widget {
     if (plane_) plane_->putText(y, x, cols, text, style);
     return *this;
   }
+  // See Plane::putEmphasisedText().
+  Widget & putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
+    if (plane_) plane_->putEmphasisedText(y, x, cols, text, style, emphasis);
+    return *this;
+  }
   Widget & putstr(int y, int x, char c, const TextFace & face = {}) {
     if (plane_) {
       std::string s;
@@ -222,13 +238,20 @@ class Widget {
     static const std::string none;
     return plane_ ? plane_->tooltip() : none;
   }
+  // Caps Lock is a key of this widget's (Plane::setCapsLockKey()): while it, or a widget inside it, has the focus, a press of
+  // Caps Lock does not leave the lock on where the display can prevent that.
+  Widget & setCapsLockKey(bool key) {
+    if (plane_) plane_->setCapsLockKey(key);
+    return *this;
+  }
+  bool capsLockKey() const { return plane_ && plane_->capsLockKey(); }
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
     return *this;
   }
   // Says the application that what this widget shows changed, so a frame is presented: call it after drawing. The
   // widgets of this library do it themselves. Reaches the application only through the widget tree it is attached to.
-  void invalidate() { root().postToRoot(Invalidated{}); }
+  void invalidate() { broadcast(Invalidated{}); }
   // Whether the widget is drawn: its plane and the planes above it are visible, and so are those of the widgets above
   // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
   bool shown() const {
@@ -266,6 +289,10 @@ class Widget {
     if (plane_) plane_->setBgColor(color);
     return *this;
   }
+  Widget & setFgDefault() {
+    if (plane_) plane_->setFgDefault();
+    return *this;
+  }
   Widget & setBgDefault() {
     if (plane_) plane_->setBgDefault();
     return *this;
@@ -283,6 +310,12 @@ class Widget {
   std::pair<int, int> getPosition() const {
     if (plane_) return plane_->getPosition();
     else return std::pair(0, 0);
+  }
+  // A pointer position (screen cells) in this widget's own cells: the one conversion, so no widget subtracts a parent-relative
+  // position by hand.
+  std::pair<int, int> localCell(int screen_row, int screen_col) const {
+    const auto [row, col] = screenPosition();
+    return {screen_row - row, screen_col - col};
   }
   // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
   // with this, never with getPosition().
@@ -501,12 +534,12 @@ private:
     return Handled::no;
   }
 
-  Handled dispatchRoot(TypeKey type, const void * event) {
+  Handled dispatchRoot(TypeKey type, const void * event, bool to_all = false) {
     auto tables = handlersInOrder(type);
     EventContext ctx;
     ctx.time = now();
     for (auto & table : tables) {
-      if (table->widget && table->run(type, std::nullopt, event, ctx) == Handled::yes) {
+      if (table->widget && table->run(type, std::nullopt, event, ctx) == Handled::yes && !to_all) {
         ctx.accepted = true;
         return Handled::yes;
       }
@@ -517,6 +550,14 @@ private:
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focusable_ = false;
+  template <class E>
+  uint64_t install(std::function<Handled(const E &, EventContext &)> fn, Phase phase) {
+    uint64_t id = table_->add(typeKey<E>(), phase, [fn = std::move(fn)](const void * event, EventContext & ctx) {
+      return fn(*static_cast<const E *>(event), ctx);
+    });
+    root().registry().add(typeKey<E>(), table_);
+    return id;
+  }
   std::shared_ptr<detail::HandlerTable> table_ = std::make_shared<detail::HandlerTable>();
   Widget * parent_ = nullptr;
   std::vector<Widget *> children_;

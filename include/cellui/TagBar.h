@@ -67,7 +67,6 @@ class TagBar : public Widget {
   std::vector<std::unique_ptr<Plane>> chip_planes_;
   int selected_ = -1;
   bool focused_ = false;
-  std::vector<Connection> connections_;
 };
 
 }  // namespace cellui

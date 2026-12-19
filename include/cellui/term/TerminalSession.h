@@ -116,6 +116,8 @@ class TerminalSession : public Backend {
   void redraw() override { encoder_.invalidate(); }
   // Only when the session was opened with the mouse (SessionOptions::mouse).
   void setNativeSelection(bool on) override;
+  // OSC 52: the terminal puts the text on its clipboard if it lets programs.
+  void setClipboardText(const std::string & text) override;
   void setPointerDetail(bool hover, bool shapes) override;
   // Queues raw bytes and writes what the terminal takes now; the rest goes
   // as it can (never blocks).

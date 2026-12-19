@@ -1,7 +1,7 @@
 #include <cellui/BufferPlane.h>
 
-#include "Compositor.h"
-#include "SceneShadow.h"
+#include "FrameState.h"
+#include "SceneMirror.h"
 
 #include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
@@ -33,8 +33,9 @@ uint64_t nextKey() {
 
 BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
-  compositor_ = std::make_unique<Compositor>();
-  if (sceneShadowDefaultOn()) shadow_ = std::make_unique<SceneShadow>();
+  frame_ = std::make_unique<FrameState>();
+  mirror_ = std::make_shared<SceneMirror>();
+  check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
 }
@@ -49,7 +50,9 @@ BufferPlane::BufferPlane(BufferPlane & parent)
 
 BufferPlane::~BufferPlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
-  for (SlotAttachment & slot : slots_) slot.state->close();
+  if (!slot_nodes_.empty()) {
+    if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+  }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
@@ -109,16 +112,20 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
     int gap = std::max(0, cols - utf8::displayWidth(cut));
     int column = style.align == TextAlign::RIGHT ? gap : style.align == TextAlign::CENTER ? gap / 2 : 0;
     std::optional<Color> saved = style_.fg;
-    style_.fg = emphasis->fg;
     TextFace bold = style.face;
-    bold.weight = kWeightBold;
+    if (emphasis->bold) bold.weight = kWeightBold;
     for (size_t at = 0; at < cut.size();) {
       size_t next = at + 1;
       while (next < cut.size() && (static_cast<unsigned char>(cut[next]) & 0xC0) == 0x80) next++;
-      bool marked = false;
-      for (auto & [from, to] : emphasis->ranges) marked = marked || (static_cast<int>(at) >= from && static_cast<int>(at) < to);
+      std::optional<size_t> marked;
+      for (size_t r = 0; r < emphasis->ranges.size() && !marked; r++) {
+        if (static_cast<int>(at) >= emphasis->ranges[r].first && static_cast<int>(at) < emphasis->ranges[r].second) marked = r;
+      }
       std::string glyph = cut.substr(at, next - at);
-      if (marked) putstr(y, x + column, glyph, bold);
+      if (marked) {
+        style_.fg = emphasis->colorOf(*marked);
+        putstr(y, x + column, glyph, bold);
+      }
       column += utf8::displayWidth(glyph);
       at = next;
     }
@@ -142,7 +149,9 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
   run.align = style.align;
   if (emphasis) {
     run.emphasis = emphasis->ranges;
-    run.emphasis_fg = emphasis->fg;
+    run.emphasis_fg = emphasis->colorOf(0);
+    run.emphasis_bold = emphasis->bold;
+    if (!emphasis->colors.empty()) run.emphasis_colors = emphasis->colors;
   }
   // The same run again (a widget redrawing without an erase) is the same one.
   auto same = [&](const TextRun & o) {
@@ -174,56 +183,23 @@ std::unique_ptr<Plane> BufferPlane::createChild() {
   return child;
 }
 
-bool BufferPlane::attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
-  for (SlotAttachment & existing : slots_) {
-    if (existing.state != slot) continue;
-    existing.row = row, existing.col = col, existing.rows = rows, existing.cols = cols;
-    return true;
-  }
-  slots_.push_back(SlotAttachment{ slot, row, col, rows, cols, nextKey() });
+bool BufferPlane::attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
   BufferPlane & top = root();
-  if (!top.style_snapshot_) top.style_snapshot_ = top.getStyles().snapshot();
-  top.live_slots_.push_back(slot);
-  slot->setStyle(top.style_snapshot_);
+  if (!top.mirror_) return false;
+  if (frame) top.mirror_->setFrameRequester(std::move(frame));
+  link.key = nextKey();
+  link.node = top.mirror_->attachSlot(top, *this, link.key, row, col, rows, cols);
+  if (!link.node) return false;
+  link.host = top.mirror_;
+  std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
+  slot_nodes_.push_back(link.node);
   return true;
 }
 
 void BufferPlane::restyleSlots() {
   BufferPlane & top = root();
   top.style_snapshot_ = top.getStyles().snapshot();
-  auto & live = top.live_slots_;
-  live.erase(std::remove_if(live.begin(), live.end(),
-                            [&](const std::weak_ptr<ImageSlotState> & w) {
-                              auto s = w.lock();
-                              if (!s || s->closed.load(std::memory_order_acquire)) return true;
-                              s->setStyle(top.style_snapshot_);
-                              return false;
-                            }),
-             live.end());
-}
-
-void BufferPlane::detachImageSlot(const ImageSlotState * slot) {
-  slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&](const SlotAttachment & s) { return s.state.get() == slot; }), slots_.end());
-}
-
-// The pictures other threads have published, one load of each for the frame. Placed as a picture drawn with
-// drawImageAt() is, under a key of the slot's own, but covering no more than the slot's rectangle.
-std::vector<BufferPlane::PlacedImage> BufferPlane::loadSlots() const {
-  std::vector<PlacedImage> out;
-  for (const SlotAttachment & slot : slots_) {
-    std::shared_ptr<const Image> image = slot.state->load();
-    if (!image || slot.rows <= 0 || slot.cols <= 0) continue;
-    PlacedImage placed;
-    placed.row = slot.row;
-    placed.col = slot.col;
-    placed.image = std::move(image);
-    placed.key = slot.key;
-    placed.max_rows = slot.rows;
-    placed.max_cols = slot.cols;
-    placed.slot = slot.state.get();
-    out.push_back(std::move(placed));
-  }
-  return out;
+  if (top.mirror_) top.mirror_->restyle(top);
 }
 
 void BufferPlane::drawBorder() {
@@ -241,9 +217,7 @@ void BufferPlane::drawBorder() {
 
 void BufferPlane::refresh() {
   BufferPlane & top = root();
-  top.checkSceneShadow();
-  if (top.compositor_) top.compositor_->run(top);
-  top.checkSceneShadowFrame();
+  top.composeFromScene();
 }
 
 bool BufferPlane::pixelSize(int & height, int & width) const {
@@ -612,12 +586,12 @@ bool BufferPlane::offerKey(const KeyDown & e) {
   return false;
 }
 
-std::vector<TextRun> BufferPlane::takeTextRuns() { return root().compositor_->takeTextRuns(); }
-const std::vector<ImagePlacement> & BufferPlane::images() const { return root().compositor_->images(); }
-std::vector<BackdropLayer> BufferPlane::takeBackdropLayers() { return root().compositor_->takeBackdropLayers(); }
-std::vector<ElevatedArea> BufferPlane::takeElevations() { return root().compositor_->takeElevations(); }
-std::vector<CursorArea> BufferPlane::takeMouseCursors() { return root().compositor_->takeMouseCursors(); }
-std::vector<CellBorder> BufferPlane::takeBorders() { return root().compositor_->takeBorders(); }
-std::vector<HitArea> BufferPlane::takeHitAreas() { return root().compositor_->takeHitAreas(); }
+std::vector<TextRun> BufferPlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
+const std::vector<ImagePlacement> & BufferPlane::images() const { return root().frame_->images(); }
+std::vector<BackdropLayer> BufferPlane::takeBackdropLayers() { return root().frame_->takeBackdropLayers(); }
+std::vector<ElevatedArea> BufferPlane::takeElevations() { return root().frame_->takeElevations(); }
+std::vector<CursorArea> BufferPlane::takeMouseCursors() { return root().frame_->takeMouseCursors(); }
+std::vector<CellBorder> BufferPlane::takeBorders() { return root().frame_->takeBorders(); }
+std::vector<HitArea> BufferPlane::takeHitAreas() { return root().frame_->takeHitAreas(); }
 
 }  // namespace cellui

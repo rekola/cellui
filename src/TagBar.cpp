@@ -9,13 +9,14 @@ namespace cellui {
 
 TagBar::TagBar(Plane & parent) : Widget(parent) {
   setFocusable(true);
-  connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
-    int tag = tagAt(e.row - screenPosition().first, e.col - screenPosition().second);
+    const auto [local_row, local_col] = localCell(e.row, e.col);
+    int tag = tagAt(local_row, local_col);
     if (tag >= 0) select(tag);
     return Handled::yes;
-  }));
-  connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) {
+  });
+  handle<KeyDown>([this](const KeyDown & e, EventContext &) {
     if (e.mods.ctrl || e.mods.alt || e.mods.meta || tags_.empty()) return Handled::no;
     if (e.key == Key::Left) select(std::max(0, selected_ < 0 ? 0 : selected_ - 1));
     else if (e.key == Key::Right) select(std::min(static_cast<int>(tags_.size()) - 1, selected_ + 1));
@@ -25,17 +26,17 @@ TagBar::TagBar(Plane & parent) : Widget(parent) {
       select(beside);
     } else return Handled::no;
     return Handled::yes;
-  }));
-  connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) {
+  });
+  handle<FocusIn>([this](const FocusIn &, EventContext &) {
     focused_ = true;
     render();
     return Handled::no;
-  }));
-  connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) {
+  });
+  handle<FocusOut>([this](const FocusOut &, EventContext &) {
     focused_ = false;
     render();
     return Handled::no;
-  }));
+  });
 }
 
 void TagBar::setTags(std::vector<std::string> tags) {

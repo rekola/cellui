@@ -56,7 +56,6 @@ class Button : public Widget {
 
   ButtonFace face_;
   bool pressed_ = false, focused_ = false;
-  std::vector<Connection> connections_;
 };
 
 }  // namespace cellui

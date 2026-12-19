@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -401,12 +402,16 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
     Com<ID2D1SolidColorBrush> emphasis_brush;
     if (run.emphasis_fg) rt_->CreateSolidColorBrush(colorOf(tinted(*run.emphasis_fg, x, y, w, h)), emphasis_brush.put());
     auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
-    for (const auto & [from, to] : run.emphasis) {
+    for (size_t r = 0; r < run.emphasis.size(); r++) {
+      const auto [from, to] = run.emphasis[r];
       UINT32 start = utf16_at(from), end = utf16_at(to);
       if (end <= start) continue;
       DWRITE_TEXT_RANGE range{ start, end - start };
-      layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
-      if (emphasis_brush) layout->SetDrawingEffect(emphasis_brush.get(), range);
+      if (run.emphasis_bold) layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+      Com<ID2D1SolidColorBrush> own;
+      if (r < run.emphasis_colors.size()) rt_->CreateSolidColorBrush(colorOf(tinted(run.emphasis_colors[r], x, y, w, h)), own.put());
+      if (own) layout->SetDrawingEffect(own.get(), range);
+      else if (emphasis_brush) layout->SetDrawingEffect(emphasis_brush.get(), range);
     }
   }
   if (run.align == TextAlign::RIGHT) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -1264,6 +1269,29 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
   if (info) impl_->mouse_cursors = info->mouse_cursors;
   impl_->text_runs = info ? info->text_runs : std::vector<TextRun>();
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
+}
+
+void Window::setClipboardText(const std::string & text) {
+  if (text.empty() || !OpenClipboard(impl_->hwnd)) return;
+  EmptyClipboard();
+  // CF_UNICODETEXT wants CR LF line ends.
+  std::string crlf;
+  for (char c : text) {
+    if (c == '\n') crlf += '\r';
+    crlf += c;
+  }
+  const std::wstring wide = widen(crlf);
+  const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+  if (HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+    if (auto * out = static_cast<wchar_t *>(GlobalLock(data))) {
+      std::memcpy(out, wide.c_str(), bytes);
+      GlobalUnlock(data);
+      if (!SetClipboardData(CF_UNICODETEXT, data)) GlobalFree(data);
+    } else {
+      GlobalFree(data);
+    }
+  }
+  CloseClipboard();
 }
 
 bool Window::setFullscreen(bool on) {

@@ -2,6 +2,7 @@
 
 #include <cellui/Application.h>
 #include <cellui/Button.h>
+#include <cellui/Table.h>
 #include <cellui/Checkbox.h>
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
@@ -250,6 +251,15 @@ TEST(application_a_child_made_on_the_screen_is_drawn_focused_and_clicked_with_no
   CHECK(runWhile(f, [&] { return f.backend->frameCount() == 0; }) == 0);
   CHECK(f.backend->text().find("A") != std::string::npos);
   CHECK(f.backend->text().find("x") != std::string::npos);
+}
+
+TEST(application_a_table_made_on_the_screen_takes_the_focus_with_no_attach) {
+  Fixture f(6, 30);
+  Table table(f.app->screen(), f.app->charts());
+  table.setColumns({{"Name", 10, Align::LEFT, true, false}});
+  table.resize(4, 30);
+  CHECK(f.app->input().focusNext());
+  CHECK(f.app->input().focused() == &table);
 }
 
 TEST(application_the_screen_widget_follows_the_display_size) {
@@ -711,6 +721,32 @@ TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointe
     f.app->present();
     CHECK(!f.shows());
   }
+}
+
+TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_widget_that_takes_it_as_a_key_has_the_focus) {
+  TipFixture f;
+  Widget inner{ChildOf(f.w)};  // a widget inside the one that takes the key
+  inner.setFocusable(true);
+  auto press = [&] {
+    f.backend->pushKey(Key::CapsLock);
+    f.backend->pushKey(Key::CapsLock, 0, Input::Kind::RELEASE);
+    f.pump();
+  };
+  f.app->input().setFocus(&f.w);
+  press();
+  CHECK(f.backend->capsLockReleases() == 0);  // a lock for a widget that says nothing
+  f.w.setCapsLockKey(true);
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);  // once for the press, not the release
+  f.app->input().setFocus(&inner);
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);  // the widget around the focus counts
+  f.backend->pushKey('x');
+  f.pump();
+  CHECK(f.backend->capsLockReleases() == 2);  // only for Caps Lock
+  f.w.setCapsLockKey(false);
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);
 }
 
 TEST(application_shows_the_focused_widgets_tooltip_without_any_pointer) {

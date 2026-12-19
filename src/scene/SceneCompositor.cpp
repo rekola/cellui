@@ -46,10 +46,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     View & view = views[info.id];
     view.info = &info;
     if (const auto * grid = std::get_if<std::shared_ptr<const CellGrid>>(&info.content); grid && *grid) {
-      view.cells = CellBuffer((*grid)->rows(), (*grid)->cols());
-      for (int r = 0; r < (*grid)->rows(); r++) {
-        for (int c = 0; c < (*grid)->cols(); c++) view.cells.put(r, c, (*grid)->at(r, c));
-      }
+      view.grid = grid->get();
       view.texts = &(*grid)->runs();
     } else {
       static const std::vector<TextRun> none;
@@ -67,6 +64,14 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   // The areas made so far that have a border, which a view painted after them may cover.
   std::vector<size_t> bordered_areas;
   collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
+  // The slots on a view that is composed: the frame takes what they hold.
+  for (const Paint & p : paints) {
+    for (const View * pic : p.view->pictures) {
+      if (!pic->info->effects.picture || !pic->info->effects.picture->slot) continue;
+      const uint64_t key = pic->info->effects.picture->key;
+      frame_.slots.push_back(key);
+    }
+  }
   std::stable_sort(paints.begin(), paints.end(), [](const Paint & a, const Paint & b) { return a.elevation < b.elevation; });
   for (const Paint & p : paints) {
     bool elevated = p.elevation > 0.0f;
@@ -94,7 +99,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
         for (int r = or0; r < or1; r++) {
           for (int c = oc0; c < oc1; c++) {
             int lr = r - p.row, lc = c - p.col;
-            if (!elevated && (lr < 0 || lc < 0 || lr >= p.view->cells.rows() || lc >= p.view->cells.cols() || CellBuffer::isBlank(p.view->cells.at(lr, lc)))) continue;
+            if (!elevated && (lr < 0 || lc < 0 || lr >= p.view->rows() || lc >= p.view->cols() || CellBuffer::isBlank(p.view->at(lr, lc)))) continue;
             lo_r = std::min(lo_r, r);
             hi_r = std::max(hi_r, r + 1);
             lo_c = std::min(lo_c, c);
@@ -186,7 +191,7 @@ void SceneCompositor::collect(const View & view, std::vector<Paint> & paints, in
   float height = base + view.info->effects.elevation;
   paints.push_back(Paint{ &view, row, col, clip_row, clip_col, clip_rows, clip_cols, height });
   // Children are clipped to the view's own rectangle.
-  int view_rows = std::min(view.cells.rows(), view.info->size.rows), view_cols = std::min(view.cells.cols(), view.info->size.cols);
+  int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);
   int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + view_rows);
   int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
   if (row_lo >= row_hi || col_lo >= col_hi) return;
@@ -211,13 +216,17 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   if (!view.info->shown) return;
   std::vector<Shown> shown_images;
   for (const View * pic : view.pictures) {
-    const auto * image = std::get_if<std::shared_ptr<const Image>>(&pic->info->content);
-    if (!image || !*image || !pic->info->effects.picture) continue;
+    if (!pic->info->effects.picture || !pic->info->shown) continue;
     const PicturePlacement & place = *pic->info->effects.picture;
-    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, *image, place.key, place.shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
+    std::shared_ptr<const Image> image;
+    if (const auto * own = std::get_if<std::shared_ptr<const Image>>(&pic->info->content)) {
+      image = *own;
+    }
+    if (!image) continue;
+    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, image, place.key, place.shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
   }
   // The view's own rectangle, inside the clip.
-  int view_rows = std::min(view.cells.rows(), view.info->size.rows), view_cols = std::min(view.cells.cols(), view.info->size.cols);
+  int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);
   int row_lo = std::max(clip_row, row), row_hi = std::min(clip_row + clip_rows, row + view_rows);
   int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
   // A view shifted by a fraction of a cell is the display's to draw: what is
@@ -226,7 +235,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     // A parent's edge may cut off the row or column a smoothly scrolled view keeps beyond its area: the layer is what shows.
     const int shown_rows = row_hi - row, shown_cols = col_hi - col;
     ScrollContent content;
-    content.cells = view.cells;
+    content.cells = view.buffer();
     {
       std::vector<int> map;
       for (int r = 0; r < content.cells.rows(); r++) {
@@ -305,7 +314,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     const Backdrop * found = nullptr;
     for (int r = row_lo; r < row_hi; r++) {
       for (int c = col_lo; c < col_hi; c++) {
-        const Backdrop & b = view.cells.at(r - row, c - col).backdrop;
+        const Backdrop & b = view.at(r - row, c - col).backdrop;
         if (!b.active()) continue;
         if (!found) found = &b;
         r_min = std::min(r_min, r), r_max = std::max(r_max, r + 1);
@@ -319,7 +328,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       // sharp through the blur: they go where it covers them.
       for (int r = r_min; r < r_max; r++) {
         for (int c = c_min; c < c_max; c++) {
-          if (view.cells.at(r - row, c - col).backdrop.active()) coverBorders(r, c);
+          if (view.at(r - row, c - col).backdrop.active()) coverBorders(r, c);
         }
       }
     }
@@ -327,7 +336,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   std::vector<int> run_map;
   for (int r = row_lo; r < row_hi; r++) {
     for (int c = col_lo; c < col_hi; c++) {
-      const CellBuffer::Cell * shown = &view.cells.at(r - row, c - col);
+      const CellBuffer::Cell * shown = &view.at(r - row, c - col);
       CellBuffer::Cell without_backdrop;
       bool backdrop_cell = shown->backdrop.active();
       if (backdrop_cell) {
@@ -361,7 +370,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       }
       // A double-width character is drawn whole or not at all.
       if (cell.continuation && c - 1 < col_lo) continue;
-      if (c + 1 < col + view.cells.cols() && view.cells.at(r - row, c + 1 - col).continuation && c + 1 >= col_hi) continue;
+      if (c + 1 < col + view.cols() && view.at(r - row, c + 1 - col).continuation && c + 1 >= col_hi) continue;
       CellBuffer::Cell below = out.at(r, c);
       CellBuffer::Cell put = cell;
       if (cell.bg_blend) {

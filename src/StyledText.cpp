@@ -92,6 +92,9 @@ int putStyledLine(Widget & into, int y, int x, const StyledLine & line, int colu
     into.putstr(y, col, span.text, look.bold ? kBoldFace : TextFace{});
     col += utf8::displayWidth(span.text);
   }
+  // The pen is the caller's again: the next text drawn is not in the last span's colour.
+  into.setFgDefault();
+  into.setUnderline(false);
   return col - x;
 }
 

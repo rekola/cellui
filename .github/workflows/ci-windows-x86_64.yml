@@ -38,4 +38,5 @@ jobs:
         run: cmake --build build
 
       - name: Test
+        # The hosted runner has no desktop (CreateWindowExW fails), so cellui_win32_tests is reported skipped.
         run: ctest --test-dir build --output-on-failure

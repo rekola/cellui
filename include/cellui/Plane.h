@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
 #include <cellui/Backdrop.h>
@@ -25,7 +26,7 @@
 namespace cellui {
 
 class Widget;
-struct ImageSlotState;
+struct SlotLink;
 
 // A rectangle of character cells that a widget draws into: its own position
 // and size under a parent plane, one current style (colours and attributes)
@@ -104,6 +105,11 @@ class Plane {
     static const std::string none;
     return none;
   }
+  // Whether Caps Lock is a key of this plane's widget and not a lock: while the widget (or one inside it) has the keyboard
+  // focus, the application has the display leave the lock off after each press (Backend::releaseCapsLock()). A declared
+  // property like the pointer's shape. Default no-op, for a plane that takes no keys.
+  virtual void setCapsLockKey(bool) {}
+  virtual bool capsLockKey() const { return false; }
   // A name for the plane in a test's or an inspector's view of the tree
   // (PlaneInfo); default no-op.
   virtual void setName(const std::string &) {}
@@ -148,15 +154,15 @@ class Plane {
   // (row, col), `rows` x `cols` of them: the latest picture at its own size from the rectangle's corner, cut off at
   // its edges. Says whether the plane can; a plane that draws nothing (the default) cannot, and the slot is closed.
   // Use ImageSlot, which calls these.
-  virtual bool attachImageSlot(const std::shared_ptr<ImageSlotState> & slot, int row, int col, int rows, int cols) {
-    (void)slot;
+  virtual bool attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
     (void)row;
     (void)col;
     (void)rows;
     (void)cols;
+    (void)frame;
+    (void)link;
     return false;
   }
-  virtual void detachImageSlot(const ImageSlotState * slot) { (void)slot; }
   // Whether drawHdrImage() shows anything (DisplayInfo::hdr_pictures); a widget asks first and draws
   // with drawImage() when it is false.
   virtual bool hdrPictures() const { return false; }
@@ -257,6 +263,8 @@ class Plane {
   // always draw to its end (the last cell of the last row) must not differ
   // from the rest of it. Default no-ops for a plane with no display default.
   virtual void setBgDefault() { }
+  // The default text colour again, after text drawn in colours of its own.
+  virtual void setFgDefault() { }
   virtual void makeTransparent() { }
   virtual void setUnderline(bool b) = 0;
   // What putstr() writes next is drawn over what lies below with its

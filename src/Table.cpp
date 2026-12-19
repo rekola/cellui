@@ -37,9 +37,13 @@ int TableModel::compare(int a, int b, int column) const {
   return lower(text(a, column)).compare(lower(text(b, column)));
 }
 
-Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(charts) {
+Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(charts) { init(); }
+
+Table::Table(ChildOf parent, const Charts & charts) : Widget(parent), charts_(charts) { init(); }
+
+void Table::init() {
   setFocusable(true);
-  connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     if (beginThumbDrag(e.row, e.col)) return Handled::yes;
     int heading = -1, position = -1;
@@ -47,12 +51,12 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
     pressing_ = true;
     press_on_heading_ = heading >= 0;
     press_position_ = position;
-    press_button_ = position >= 0 ? buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
+    press_button_ = position >= 0 ? buttonAt(localCell(e.row, e.col).second, order_[static_cast<size_t>(position)]) : std::pair<int, int>{-1, -1};
     setPressed(heading, position);
     return Handled::yes;
-  }));
+  });
   // The pointer is grabbed from the press to the release, so a drag is still ours: the pressed look moves with it.
-  connections_.push_back(on<MouseMove>([this](const MouseMove & e, EventContext &) {
+  handle<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!e.buttons && !thumb_drag_.active()) hoverAt(e.row, e.col);
     else hoverAt(-1, -1);  // a drag is not a rest on a cell
     if (thumb_drag_.active()) {
@@ -69,12 +73,12 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
       setPressed(-1, dragPosition(e.row, true));
     }
     return Handled::yes;
-  }));
-  connections_.push_back(on<Leave>([this](const Leave &, EventContext &) {
+  });
+  handle<Leave>([this](const Leave &, EventContext &) {
     hoverAt(-1, -1);
     return Handled::no;
-  }));
-  connections_.push_back(on<MouseUp>([this](const MouseUp & e, EventContext &) {
+  });
+  handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button == 1 && thumb_drag_.active()) {
       dragThumb(e.row);
       thumb_drag_.end();
@@ -93,11 +97,11 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
       // A press on a button acts only if it is released on the same button of the same row.
       int under = -1, over = -1;
       hitAt(e.row, e.col, under, over);
-      if (over >= 0 && over == pressed && buttonAt(e.col - screenPosition().second, order_[static_cast<size_t>(over)]) == press_button_) {
+      if (over >= 0 && over == pressed && buttonAt(localCell(e.row, e.col).second, order_[static_cast<size_t>(over)]) == press_button_) {
         button_clicked.emit(order_[static_cast<size_t>(over)], press_button_.first, press_button_.second);
       }
     } else if (position >= 0) {
-      const int column = columnAt(e.col - screenPosition().second);
+      const int column = columnAt(localCell(e.row, e.col).second);
       const bool plain_cell = column >= 0 && columns_[static_cast<size_t>(column)].buttons.empty();
       if (plain_cell) {
         cursor_column_ = column;
@@ -109,25 +113,25 @@ Table::Table(Plane & parent, const Charts & charts) : Widget(parent), charts_(ch
       if (plain_cell && position == press_position_) cell_clicked.emit(order_[static_cast<size_t>(position)], column);
     }
     return Handled::yes;
-  }));
-  connections_.push_back(on<Wheel>([this](const Wheel & e, EventContext &) {
+  });
+  handle<Wheel>([this](const Wheel & e, EventContext &) {
     if (e.dy == 0) return Handled::no;
     rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
     rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep));
     render();
     return Handled::yes;
-  }));
-  connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; }));
-  connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) {
+  });
+  handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
+  handle<FocusIn>([this](const FocusIn &, EventContext &) {
     focused_ = true;
     render();
     return Handled::no;
-  }));
-  connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) {
+  });
+  handle<FocusOut>([this](const FocusOut &, EventContext &) {
     focused_ = false;
     render();
     return Handled::no;
-  }));
+  });
 }
 
 void Table::setColumns(std::vector<TableColumn> columns) {
@@ -144,16 +148,35 @@ void Table::setColumns(std::vector<TableColumn> columns) {
 
 void Table::setModel(std::shared_ptr<TableModel> model) {
   model_ = std::move(model);
-  selected_ = -1;
+  const int before = selected_;
+  setSelected(-1);
   rows_ = ScrollAxis();
   resort();
   render();
+  if (before >= 0) selection_changed.emit(selected_);
+}
+
+void Table::setSelected(int model_row) {
+  selected_ = model_row;
+  selected_key_ = model_ && model_row >= 0 ? model_->rowKey(model_row) : std::nullopt;
 }
 
 void Table::modelChanged() {
-  if (model_ && selected_ >= model_->rowCount()) selected_ = -1;
+  const int before = selected_;
+  if (selected_ >= 0) {
+    int found = -1;
+    if (model_ && selected_key_) {
+      for (int row = 0; row < model_->rowCount() && found < 0; row++) {
+        if (model_->rowKey(row) == selected_key_) found = row;
+      }
+    } else if (model_ && selected_ < model_->rowCount()) {
+      found = selected_;
+    }
+    setSelected(found);
+  }
   resort();
   render();
+  if (selected_ != before) selection_changed.emit(selected_);
 }
 
 void Table::setFont(TextFont font) {
@@ -217,7 +240,7 @@ int Table::selectedPosition() const {
 void Table::reselect(int model_row) {
   if (!model_ || model_row < 0 || model_row >= model_->rowCount()) model_row = -1;
   if (model_row == selected_) return;
-  selected_ = model_row;
+  setSelected(model_row);
   render();
   selection_changed.emit(selected_);
 }
@@ -225,7 +248,7 @@ void Table::reselect(int model_row) {
 void Table::select(int model_row) {
   if (!model_ || model_row < 0 || model_row >= model_->rowCount()) model_row = -1;
   if (model_row == selected_) return;
-  selected_ = model_row;
+  setSelected(model_row);
   rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
   if (selected_ >= 0) rows_.reveal(selectedPosition());
   render();
@@ -306,7 +329,7 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
 void Table::dragThumb(int screen_row) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
-  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), screen_row - screenPosition().first - 1));
+  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), localCell(screen_row, 0).first - 1));
   render();
 }
 
@@ -314,7 +337,7 @@ int Table::dragPosition(int screen_row, bool scroll) {
   const int count = static_cast<int>(order_.size());
   if (count == 0) return -1;
   rows_.setExtent(count, visibleRows());
-  const int y = screen_row - screenPosition().first;
+  const int y = localCell(screen_row, 0).first;
   if (y < 1 || (y - 1) / row_height_ < 0) {
     if (scroll && rows_.offset() > 0) {
       rows_.scrollBy(-1);

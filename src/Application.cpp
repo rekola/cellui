@@ -679,7 +679,7 @@ Widget & Application::screen() {
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
-  root_widget_->postToRoot(StylesChanged{});
+  root_widget_->broadcast(StylesChanged{});
   backend_->requestFrame();
 }
 
@@ -734,7 +734,7 @@ void Application::resizeTo(int rows, int cols) {
   if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
-  root_widget_->postToRoot(Resize{rows, cols});
+  root_widget_->broadcast(Resize{rows, cols});
   resized.emit(rows, cols);
 }
 
@@ -762,7 +762,12 @@ void Application::handle(const BackendEvent & event) {
       if (!root_plane_.insertIntoReader(event.text)) {
         std::string line = event.text;
         std::replace(line.begin(), line.end(), '\n', ' ');
-        dispatcher_->paste(Paste{ std::move(line) });
+        // Nothing wants text: Ctrl+V is the program's own key (its paste command).
+        if (dispatcher_->paste(Paste{ std::move(line) }) == Handled::no && event.from_shortcut) {
+          Input press = keyInput('v', kModCtrl, Input::Kind::PRESS);
+          offerInput(press);
+          offerInput(keyInput('v', kModCtrl, Input::Kind::RELEASE));
+        }
       }
       break;
     case BackendEvent::Type::LINE:
@@ -791,6 +796,15 @@ void Application::offerInput(const Input & in) {
     tooltips_->dismiss();  // a key, a button or the wheel
   }
   dispatchInput(in);
+  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE) {
+    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off.
+    for (Widget * w = dispatcher_->focused(); w; w = w->parent()) {
+      if (w->capsLockKey()) {
+        backend_->releaseCapsLock();
+        break;
+      }
+    }
+  }
   tooltips_->focusMayHaveChanged(now, id >= Key::Button1 && id <= Key::Button11);
 }
 

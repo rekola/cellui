@@ -31,14 +31,14 @@ class Checkbox : public Widget {
   }
   void init() {
     setFocusable(true);
-    connections_.push_back(on<FocusIn>([this](const FocusIn &, EventContext &) { setFocused(true); return Handled::no; }));
-    connections_.push_back(on<FocusOut>([this](const FocusOut &, EventContext &) { setFocused(false); return Handled::no; }));
-    connections_.push_back(on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+    handle<FocusIn>([this](const FocusIn &, EventContext &) { setFocused(true); return Handled::no; });
+    handle<FocusOut>([this](const FocusOut &, EventContext &) { setFocused(false); return Handled::no; });
+    handle<StylesChanged>([this](const StylesChanged &, EventContext &) {
       if (hasPlane() && getDim().first > 0 && getDim().second > 0) render(getPlane().getStyles(), true);
       return Handled::no;
-    }));
-    connections_.push_back(on<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; }));
-    connections_.push_back(on<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && toggle() ? Handled::yes : Handled::no; }));
+    });
+    handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
+    handle<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && toggle() ? Handled::yes : Handled::no; });
   }
 
   // The columns the box and its label need.
@@ -100,7 +100,6 @@ class Checkbox : public Widget {
   bool drawn_ = false;
   bool drawn_value_ = false;
   bool drawn_focus_ = false;
-  std::vector<Connection> connections_;
 };
 
 }  // namespace cellui

@@ -23,6 +23,9 @@ struct BackendEvent {
   int rows = 0, cols = 0;
   std::string text;
   bool focused = true;
+  // A paste asked for with the paste shortcut (Ctrl+V in a window): where nothing takes the text, the key is
+  // offered as an ordinary one, so a program's own paste command runs.
+  bool from_shortcut = false;
 
   static BackendEvent makeInput(const Input & input) {
     BackendEvent e;

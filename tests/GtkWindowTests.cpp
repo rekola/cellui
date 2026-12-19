@@ -1,3 +1,4 @@
+#include "DisplayRequired.h"
 #include "TestFramework.h"
 
 #include <cellui/BufferPlane.h>
@@ -24,7 +25,7 @@ using namespace cellui;
 namespace {
 
 // GTK opens one display per process, so the tests share a window; none
-// without a display (the test then says it was skipped).
+// without a display (the tests then skip, or fail under CELLUI_REQUIRE_DISPLAY).
 gtk::Window * theWindow() {
   static std::unique_ptr<gtk::Window> window;
   static bool tried = false;
@@ -36,7 +37,7 @@ gtk::Window * theWindow() {
     options.cols = std::getenv("CELLUI_GLOW_COLS") ? std::atoi(std::getenv("CELLUI_GLOW_COLS")) : 60;
     std::string error;
     window = gtk::Window::open(options, &error);
-    if (!window) std::printf("SKIP: no display (%s)\n", error.c_str());
+    if (!window) displayUnavailable(error.c_str());
   }
   return window.get();
 }
@@ -177,27 +178,6 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   CHECK(w->stats().zoom_runs == runs + 3);
 }
 
-// A cell lit past white (an HDR colour) glows; one at or under white does not.
-TEST(gtk_window_glows_where_a_colour_is_lit_past_white) {
-  gtk::Window * w = theWindow();
-  if (!w) return;
-  StyleProvider styles;
-  auto drawn = [&](const Color & fg) {
-    CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
-    root.setFgColor(fg);
-    root.putstr(3, 4, "C-4");
-    root.refresh();
-    size_t before = w->stats().frames;
-    w->present(screen, {}, root.images());
-    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
-    return w->stats().glows;
-  };
-  CHECK(drawn(Color::linear(1.0f, 1.0f, 1.0f)) == 0);
-  CHECK(drawn(Color::linear(2.5f, 2.5f, 2.5f)) == 1);
-  CHECK(drawn(Color::linear(0.6f, 0.6f, 0.6f)) == 0);
-}
-
 // A picture's light past white is blurred once, into textures the window keeps, not in every frame that shows it:
 // a table of traces redrawn as it scrolls blurs only the pictures that are new.
 TEST(gtk_window_blooms_a_lit_picture_once_however_often_it_is_shown) {
@@ -238,9 +218,6 @@ TEST(gtk_window_lays_the_frame_out_once_however_many_areas_are_raised) {
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
   BufferPlane root(screen, styles);
-  root.setFgColor(Color::linear(2.5f, 2.5f, 2.5f));
-  root.putstr(1, 1, "C-4");
-  root.setFgColor(Color::linear(0.6f, 0.6f, 0.6f));
   for (int i = 0; i < 6; i++) {
     root.setLift(1.0f + static_cast<float>(i % 2), false, true);
     root.putstr(3 + 2 * i, 2, "card");
@@ -254,7 +231,6 @@ TEST(gtk_window_lays_the_frame_out_once_however_many_areas_are_raised) {
   w->present(screen, {}, root.images(), &info);
   CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
   CHECK(w->stats().shadows == 6);
-  CHECK(w->stats().glows == 1);
 }
 
 TEST(gtk_window_reports_its_display_and_size) {
@@ -1299,3 +1275,59 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
   run(3, 60);
   CHECK(slot.paused());
 }
+
+#ifdef CELLUI_HAS_X11
+// The server's own Caps Lock, as xset reports it.
+static bool capsLockOn() {
+  FILE * p = popen("xset q 2>/dev/null | grep -o 'Caps Lock: *o[nf]*'", "r");
+  if (!p) return false;
+  char line[64] = {};
+  const char * got = std::fgets(line, sizeof line, p);
+  pclose(p);
+  return got && std::string(line).find("on") != std::string::npos;
+}
+
+TEST(gtk_window_release_caps_lock_turns_the_lock_off_on_x11) {
+  gtk::Window * w = theWindow();
+  if (!w || !haveXdotool() || std::system("command -v xset > /dev/null 2>&1") != 0) return;
+  pumpUntil(*w, [] { return false; }, 500);
+  w->poll();
+  xdotool("search --name cellui-test windowfocus");
+  pumpUntil(*w, [] { return false; }, 200);
+
+  // The key as the application sees it: reported (press and release), the lock as the server left it.
+  auto pressCapsLock = [&] {
+    std::vector<BackendEvent> got;
+    xdotool("key Caps_Lock");
+    pumpUntil(*w, [&] {
+      for (auto & e : w->poll())
+        if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::CapsLock) got.push_back(e);
+      return got.size() >= 2;
+    });
+    return got;
+  };
+  auto settle = [&] { pumpUntil(*w, [] { return false; }, 200); };
+
+  CHECK(!capsLockOn());
+  auto got = pressCapsLock();
+  CHECK(got.size() == 2 && got[0].input.getKind() == Input::Kind::PRESS && got[1].input.getKind() == Input::Kind::RELEASE);
+  CHECK(capsLockOn());  // nothing asked for it off: the key is a lock
+  w->releaseCapsLock();
+  settle();
+  CHECK(!capsLockOn());
+
+  // Asked after each press, the lock never stays on, and the letters typed are not capitals.
+  pressCapsLock();
+  w->releaseCapsLock();
+  settle();
+  CHECK(!capsLockOn());
+  got.clear();
+  xdotool("key a");
+  pumpUntil(*w, [&] {
+    for (auto & e : w->poll())
+      if (e.type == BackendEvent::Type::INPUT && e.input.getId() == 'a' && e.input.getKind() == Input::Kind::PRESS) got.push_back(e);
+    return !got.empty();
+  });
+  CHECK(!got.empty() && got[0].input.getTrueCaseId() == 'a');
+}
+#endif

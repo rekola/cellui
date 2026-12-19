@@ -668,6 +668,10 @@ size_t SdlHost::presentCount() const { return impl_->presented; }
 
 MouseCursor SdlHost::shownCursor() const { return impl_->shown_cursor; }
 
+void SdlHost::setClipboardText(const std::string & text) {
+  if (!text.empty()) SDL_SetClipboardText(text.c_str());
+}
+
 bool SdlHost::setFullscreen(bool on) { return SDL_SetWindowFullscreen(impl_->window, on); }
 
 bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }

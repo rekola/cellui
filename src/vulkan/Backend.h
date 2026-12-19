@@ -35,6 +35,7 @@ class Backend : public cellui::Backend {
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
   void setLinkPin(std::optional<LinkClass> pin) override { link_.pin(pin); }
   double textWidth(const std::string & text, const TextFace & face) const override;
+  void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }
   void setFailureHandler(FailureHandler handler) override { failure_handler_ = std::move(handler); }

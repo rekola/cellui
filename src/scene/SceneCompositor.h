@@ -7,6 +7,7 @@
 #include <cellui/scene/Scene.h>
 
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -27,6 +28,7 @@ struct SceneFrame {
   std::vector<Hit> hits;
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
+  std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)
 };
 
 // Composes the nodes of a scene (Owner::describe()) at a display's size into a frame. It reads the nodes and writes
@@ -38,8 +40,18 @@ class SceneCompositor {
  private:
   struct View {
     const NodeInfo * info = nullptr;
-    CellBuffer cells{0, 0};
+    const CellGrid * grid = nullptr;  // its cells, as the node's content holds them
     const std::vector<TextRun> * texts = nullptr;
+    int rows() const { return grid ? grid->rows() : 0; }
+    int cols() const { return grid ? grid->cols() : 0; }
+    const CellBuffer::Cell & at(int row, int col) const { return grid->at(row, col); }
+    CellBuffer buffer() const {
+      CellBuffer out(rows(), cols());
+      for (int r = 0; r < rows(); r++) {
+        for (int c = 0; c < cols(); c++) out.put(r, c, at(r, c));
+      }
+      return out;
+    }
     std::vector<const View *> children;  // bottom to top
     std::vector<const View *> pictures;  // the pictures on it, in order
   };
