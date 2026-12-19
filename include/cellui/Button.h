@@ -44,8 +44,9 @@ class Button : public Widget {
   int preferredWidth() const { return face_.width(); }
   bool pressed() const { return pressed_; }
 
-  // Activation requests this application command. An empty name leaves the button as a signal-only control.
-  void setCommand(Command command) { command_ = std::move(command); }
+  // Bind an application action to activation, or leave the button as a signal-only control.
+  void bind(Command command) { command_ = std::move(command); }
+  void unbind() { bind({}); }
   const Command & command() const { return command_; }
 
   // Local notification, emitted after the command if the button still exists.

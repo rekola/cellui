@@ -37,7 +37,7 @@ cellui::Button button(app->screen(), "Increment", cellui::Command{"increment"});
 button.resize(1, 12);
 ```
 
-`Command` distinguishes the application action from the button face at construction. Use `button.setCommand(cellui::Command{"increment"})` to change the binding, or `button.setCommand({})` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+`Command` distinguishes the application action from the button face at construction. Use `button.bind(cellui::Command{"increment"})` to change the binding, or `button.unbind()` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
 
 For a menu bar or a popup menu, give an item its command name:
 

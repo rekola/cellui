@@ -413,11 +413,11 @@ TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
   press(*f.app, Key::Enter);
   CHECK(count == 5 && clicks == 3);
 
-  button.setCommand(Command{"reset"});
+  button.bind(Command{"reset"});
   f.app->commands().define("reset", [&] { count = 0; });
   press(*f.app, Key::Enter);
   CHECK(count == 0 && clicks == 4 && observed == 0);
-  button.setCommand({});
+  button.unbind();
   press(*f.app, Key::Enter);
   CHECK(count == 0 && clicks == 5);
 }
@@ -474,7 +474,7 @@ TEST(application_named_button_reports_unknown_commands_and_survives_destruction_
   CHECK(messages == std::vector<std::string>{"No command missing"});
   CHECK(clicks == 1);
   f.app->commands().define("remove", [&] { button.reset(); });
-  button->setCommand(Command{"remove"});
+  button->bind(Command{"remove"});
   button->post(e);
   CHECK(!button && clicks == 1 && !clicked.connected());
 }
