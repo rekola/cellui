@@ -42,6 +42,11 @@ struct FrameStarted {
   double seconds = 0;
 };
 
+// A widget asks for `text` to go on the system clipboard (a copy). Posted to the root; the application passes it to the display.
+struct CopyToClipboard {
+  std::string text;
+};
+
 // Only where DisplayInfo::key_release.
 struct KeyUp {
   int key = 0;
