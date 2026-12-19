@@ -83,6 +83,9 @@ class Backend {
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }
+  // Puts `text` (UTF-8) on the system clipboard, for a program that selects and copies by itself. A terminal asks its
+  // own terminal to (OSC 52, which one may refuse); default no-op.
+  virtual void setClipboardText(const std::string &) { }
   // Turns the display's Caps Lock off after a press of the key that the application took as a key (Application does it
   // for a focused widget with Widget::setCapsLockKey()). Default no-op: a terminal is told nothing of the lock and cannot
   // change it, and a Wayland client cannot either.

@@ -51,6 +51,7 @@ class Window : public Backend {
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
   void redraw() override;
+  void setClipboardText(const std::string & text) override;
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
 

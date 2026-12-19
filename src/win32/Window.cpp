@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -1268,6 +1269,29 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
   if (info) impl_->mouse_cursors = info->mouse_cursors;
   impl_->text_runs = info ? info->text_runs : std::vector<TextRun>();
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
+}
+
+void Window::setClipboardText(const std::string & text) {
+  if (text.empty() || !OpenClipboard(impl_->hwnd)) return;
+  EmptyClipboard();
+  // CF_UNICODETEXT wants CR LF line ends.
+  std::string crlf;
+  for (char c : text) {
+    if (c == '\n') crlf += '\r';
+    crlf += c;
+  }
+  const std::wstring wide = widen(crlf);
+  const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+  if (HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+    if (auto * out = static_cast<wchar_t *>(GlobalLock(data))) {
+      std::memcpy(out, wide.c_str(), bytes);
+      GlobalUnlock(data);
+      if (!SetClipboardData(CF_UNICODETEXT, data)) GlobalFree(data);
+    } else {
+      GlobalFree(data);
+    }
+  }
+  CloseClipboard();
 }
 
 bool Window::setFullscreen(bool on) {

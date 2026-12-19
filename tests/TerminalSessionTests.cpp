@@ -159,6 +159,22 @@ TEST(session_negotiates_draws_reads_and_restores) {
   CHECK(after.c_lflag == before.c_lflag && after.c_iflag == before.c_iflag);
 }
 
+TEST(session_asks_the_terminal_to_copy_text_with_osc_52) {
+  FakeTerminal term(readFixture("kitty"));
+  std::string error;
+  auto session = TerminalSession::open(testOptions(term.slave()), &error);
+  CHECK(session != nullptr);
+  if (!session) return;
+  // Every padding case of base64: one, two and three bytes.
+  session->setClipboardText("a");
+  CHECK(term.waitFor("\x1b]52;c;YQ==\x07"));
+  session->setClipboardText("ab");
+  CHECK(term.waitFor("\x1b]52;c;YWI=\x07"));
+  session->setClipboardText("abc\n");
+  CHECK(term.waitFor("\x1b]52;c;YWJjCg==\x07"));
+  session->close();
+}
+
 TEST(session_does_not_wait_for_a_silent_terminal_past_the_deadline) {
   FakeTerminal term("");
   auto start = std::chrono::steady_clock::now();

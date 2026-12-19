@@ -80,6 +80,7 @@ class Window : public Backend {
   // The window selects text itself while this is on: a drag with the left button selects, Ctrl+C copies, and
   // the application sees neither the pointer nor the selection (a terminal does the same by itself).
   void setNativeSelection(bool on) override;
+  void setClipboardText(const std::string & text) override;
   // On X11 clears the server's Caps Lock, after the press has been reported. Elsewhere (Wayland, where a client cannot
   // change the lock) nothing happens.
   void releaseCapsLock() override;
