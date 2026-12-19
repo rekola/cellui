@@ -19,7 +19,7 @@ const char * qualityLevelName(QualityLevel level);
 std::string qualityLevelLabel(QualityLevel level);
 // "auto" clears the pin; invalid input leaves it unchanged.
 bool parseQualityLevel(const std::string & name, std::optional<QualityLevel> & pin);
-// "auto", "1/N" or a positive integer divisor; zero and overflow are invalid.
+// "auto", "1/N" or a positive integer divisor up to kMaxCadenceDivisor.
 bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin);
 
 struct LinkStatus {

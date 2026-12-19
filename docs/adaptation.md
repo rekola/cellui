@@ -10,24 +10,31 @@ quality independently through `Backend::linkStatus()` and
 A graphical display's refresh rate is a fractional number, if known.
 The reference is the reported rate for modes at or above 45 Hz; lower
 rates are doubled until the reference reaches that range. The autonomous
-target is the reference divided by a positive integer, clamped to the
-physical refresh ceiling. There are no named cadence tiers.
+target is the physical refresh divided by a whole number of refresh
+periods. The requested reference divisor rounds **up** to the next
+multiple of the harmonic normalization factor. For example, on a
+30 Hz display with a 60 Hz reference, requesting divisor 3 gives
+effective divisor 4, not a 1.5-refresh interval. This avoids alternating
+short and long animation intervals. There are no named cadence tiers.
 
-| Refresh (Hz) | Reference (Hz) | Requested divisor | Effective divisor | Target (updates/s) |
-| ---: | ---: | ---: | ---: | ---: |
-| 59.997 | 59.997 | 1 | 1 | 59.997 |
-| 30 | 60 | 1 | 2 | 30 |
-| 25 | 50 | 4 | 4 | 12.5 |
-| 120 | 120 | 2 | 2 | 60 |
-| 240 | 240 | 4 | 4 | 60 |
-| 144 | 144 | 3 | 3 | 48 |
+| Refresh (Hz) | Reference (Hz) | Requested divisor | Effective divisor | Physical swap interval | Target (updates/s) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 59.997 | 59.997 | 1 | 1 | 1 | 59.997 |
+| 30 | 60 | 1 | 2 | 1 | 30 |
+| 30 | 60 | 3 | 4 | 2 | 15 |
+| 25 | 50 | 4 | 4 | 2 | 12.5 |
+| 120 | 120 | 2 | 2 | 2 | 60 |
+| 240 | 240 | 4 | 4 | 4 | 60 |
+| 144 | 144 | 3 | 3 | 3 | 48 |
 
 A divisor does not reduce visual features. Use
 `backend.setCadencePin(4)` for a quarter-reference target or
 `backend.setCadencePin(std::nullopt)` for automatic policy.
 `parseCadenceDivisor()` accepts `auto`, `1/N` or a positive integer N;
 old absolute-rate menu options should be explicitly migrated, not passed
-as divisor strings.
+as divisor strings. Divisors are limited to the largest representable
+power of two to ensure rounding cannot overflow. The budget reports the
+physical swap interval separately from the preserved requested divisor.
 
 GTK reports the current monitor rate or a frame-clock estimate. When a
 graphical mode is unknown, the fallback producer interval is about
@@ -36,7 +43,12 @@ Win32 and Vulkan currently report unknown refresh. This is the first
 stage of [the relative cadence plan](../plans/relative-frame-cadence.md):
 the budget provides producer targets; native-clock enforcement and
 resource-aware automatic adaptation are follow-up work. Explicit frame
-requests continue through the existing backend frame gates.
+requests continue through the existing backend frame gates. In the
+native scheduler, autonomous frames will land every Nth physical
+refresh; urgent input will force the next available presentation and
+resume the autonomous spacing from that frame. Use native presentation
+timing where supported, never a global blocking interval that delays
+input; keep vblank synchronization and physical backpressure.
 
 ## Transport pacing
 

@@ -41,7 +41,8 @@ Represent graphical cadence as a positive integer divisor, not an enum.
 The divisor is relative to the reference cadence B; 1 means every reference
 opportunity, 2 means 1/2, 3 means 1/3, and so on. There is no fixed list
 of allowed divisors or named cadence tiers. Use a single unsigned integral
-type; reject zero and unrepresentable values. The user-facing syntax is
+type; reject zero and values above its largest representable power of
+two, so upward harmonic rounding cannot overflow. The user-facing syntax is
 `auto` or `1/N` (including `1/1`); the CLI can accept a plain positive
 integer meaning a divisor. Do not silently interpret legacy absolute-Hz
 pins as divisors. Migrate the old combined setting explicitly, separating
@@ -52,9 +53,10 @@ For a graphical display, keep the following quantities separate:
 
 1. Reported refresh R, preserving fractional precision, or unknown.
 2. Reference cadence B.
-3. Requested and effective integer divisors, including the physical ceiling.
-4. Fractional autonomous target, at most B divided by the effective
-   divisor and subject to physical and rendering limits.
+3. Requested reference divisor D and effective reference divisor E.
+4. Physical swap interval N: a positive integer number of actual refresh
+   periods between autonomous presentations.
+5. Autonomous target R/N = B/E, subject to resource and demand limits.
 
 Ordinary and high-refresh modes use their reported rate as B. Lower
 refresh modes use an exact harmonic: double the rate until it enters
@@ -79,14 +81,36 @@ renderer can also retain full quality at its physical ceiling. No
 cadence determines whether hover, scopes, effects or antialiasing are
 allowed.
 
-Clamp the requested divisor to at least the harmonic normalization
-factor B/R. With physical ceiling respected, the target is B / effective
-divisor. For unusual low modes continue doubling while the result and
-normalization factor remain representable; reject invalid/nonfinite rates
-and an unrepresentable factor as unknown. For graphical displays with no
-refresh information use a configurable scheduling interval (default
-1/60 s), without claiming a known refresh, target rate or effective
-divisor. A requested pin can be stored until the mode becomes known.
+**Always select a whole physical swap interval.** Define the harmonic
+normalization factor H = B/R (an integer power of two), then:
+
+- N = ceil(D/H), with a minimum of 1.
+- E = H × N.
+- Autonomous target = R/N = B/E.
+
+A request is an upper bound on update frequency, so round the divisor
+up, never down. Keep the requested divisor for future mode changes;
+report the effective divisor and physical swap interval separately.
+For example:
+
+| Physical refresh | Reference | Requested divisor | Effective divisor | Physical interval | Target |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | 60 | 1 | 2 | 1 | 30 |
+| 30 | 60 | 3 | 4 | 2 | 15 |
+| 25 | 50 | 5 | 6 | 3 | 8.333… |
+| 12.5 | 50 | 5 | 8 | 2 | 6.25 |
+| 144 | 144 | 3 | 3 | 3 | 48 |
+| 240 | 240 | 4 | 4 | 4 | 60 |
+
+Never alternate between different numbers of physical vblanks to
+approximate an incompatible requested rate; the idle animation must
+have a uniform presentation rhythm. For unusual low modes continue
+doubling while the normalization factor remains representable;
+invalid/nonfinite rates and an unrepresentable factor are unknown.
+For graphical displays with no refresh information use a configurable
+scheduling interval (default 1/60 s), without claiming a known refresh,
+target rate, effective divisor or physical swap interval. Preserve a
+requested pin until the mode becomes known.
 
 **Terminal pacing is not display cadence.** The terminal's remote or
 local monitor refresh is irrelevant to the byte stream. Do not query or
@@ -320,6 +344,7 @@ enum class QualityLevel { FULL, ECONOMY, REDUCED, LOW, MINIMAL };
 
 struct CadenceBudget {
     std::optional<CadenceDivisor> effective_divisor; // only for a known graphical reference
+    std::optional<CadenceDivisor> physical_swap_interval; // number of actual refresh periods
     std::optional<double> autonomous_hz; // known target; absent for unknown/transport/no-screen
     using Duration = std::chrono::steady_clock::duration;
     // unknown graphical uses a fallback; transport/no-screen have no fixed interval
@@ -360,7 +385,7 @@ A mode change updates cadence immediately, even when its divisor is
 unchanged. Reset timing samples/phase from the old presentation clock.
 Preserve quality unless there is new resource evidence (e.g. a
 resolution change changes render cost). Cadence and quality pins are
-independent; pinning divisor 1 at 30 Hz still clamps to divisor 2. A
+independent; pinning divisor 1 at 30 Hz rounds to divisor 2, and divisor 3 rounds to divisor 4. A
 quality pin cannot override unsupported capabilities or hard
 transport limits. User-facing menus should distinguish cadence from
 quality; omit graphical cadence controls on terminals and expose transport
@@ -368,19 +393,44 @@ settings where useful. Migrate existing combined link settings explicitly.
 
 ## Scheduling
 
-- Native frame clocks select eligible vblanks. An exact divisor of
-  the physical cadence uses every Nth refresh; divisor 2 on a 30 Hz monitor
-  uses every tick, not every second tick. Use tick timestamps and
-  a bounded phase accumulator when needed; avoid cumulative
-  timer-rounding drift, missed alternate ticks at fractional rates,
-  multiple catch-up renders, or busy waiting. Reset phase on mode
-  changes or resume. Follow actual presentation opportunities with
-  VRR without treating idle or variable intervals as slow rendering.
-- Without native timing, use a fractional monotonic deadline/cumulative
-  phase rather than rounding each interval to milliseconds. Win32 can
-  initially use the reported period in its gate. Vulkan must not treat
-  queue submission as proof of presentation; retain FIFO backpressure
-  and separate retry policy from timing.
+- For autonomous work on a known graphical display, select every Nth
+  physical presentation opportunity. Use native frame-clock/presentation
+  feedback rather than a free-running millisecond timer wherever
+  available. GTK can select ticks without requesting a repaint on the
+  intervening ticks. Animate from the predicted presentation timestamp
+  and render in time for the selected opportunity; do not generate or
+  submit autonomous frames solely to discard them.
+- Prefer backend-native interval or target presentation functionality
+  where supported (EGL swap interval on an EGL host, DXGI Present interval
+  1–4 if a swap-chain-based Win32 host is introduced, Vulkan
+  VK_EXT_present_timing or VK_GOOGLE_display_timing when supported).
+  Use the **physical** interval N, not the reference divisor E.
+  Validate support and retain a software tick/deadline fallback.
+  Direct2D's current HWND target has no arbitrary swap interval; SDL's
+  OpenGL/renderer swap interval APIs do not control the Vulkan swapchain.
+- Input and explicit essential state changes can force an extra frame
+  at the next available physical presentation opportunity, irrespective
+  of the autonomous skip phase. They do not disable vblank synchronization
+  or bypass hard GPU/transport backpressure. Do not queue autonomous
+  presents so far ahead, or select a global blocking swap interval, that
+  a newly arrived input frame has to wait N refreshes. Coalesce pending
+  autonomous work into an urgent frame; restart the autonomous spacing
+  from that frame's presentation opportunity. A single input event
+  should not trigger catch-up frames. Once input stops, autonomous
+  presents are again exactly N refresh periods apart when work is ready.
+- With native timing, skip whole physical opportunities; if a deadline is
+  missed, present at the next eligible opportunity, then resume spacing
+  from it. Avoid cumulative timer-rounding drift, double presents and
+  catch-up bursts. Reset phase on mode changes, resume and idle; no dummy
+  animation ticks when there is no demand. On variable-refresh displays,
+  use reported mode as reference, follow available native timing rather
+  than assuming fixed absolute vblank times, and label estimated timing.
+- Without native timing, use a fractional monotonic deadline anchored
+  to observed presentation timing where possible, rather than rounding
+  each interval to milliseconds. Win32 can initially use the reported
+  physical period times N in its gate. Vulkan must not treat queue
+  submission as proof of presentation; retain FIFO backpressure and
+  separate retry policy from timing.
 - Retain the terminal pacer's actual byte, RTT, credit and queue
   deadlines. Report an update-rate estimate only where useful and
   supported by transport measurements. Do not impose a display-derived
@@ -421,8 +471,8 @@ Each step should build, preserve line-mode commands, and have tests.
    Document cadence/quality controls in `docs/adaptation.md` and
    relevant internal notes in `CLAUDE.md`.
 2. **Native cadence and GTK.** Query actual mode at creation/change,
-   add typed cadence and notifications, normalize low modes and clamp
-   requested/automatic cadence. Modify `src/gtk/Window.cpp`,
+   add typed cadence and notifications, normalize low modes and resolve
+   requested/automatic cadence to whole physical intervals. Modify `src/gtk/Window.cpp`,
    `include/cellui/gtk/Window.h`, status/budget files and GTK/link
    tests. Keep frame-clock meter for cadence; add independent
    application/paint/snapshot cost instrumentation. Test service
@@ -464,7 +514,11 @@ Each step should build, preserve line-mode commands, and have tests.
 
 - Exact/fractional rates in the table; arbitrary divisors including 3, 5, 7, 8 and 13; zero and overflow rejected; also 120 and 240 Hz, invalid,
   unknown and unusual low modes. 30 Hz is physically capped at divisor 2.
-  240 / 4 and 120 / 2 both target 60. No pin can exceed hardware. Non-harmonic divisors on a low-mode reference select fractional physical-tick patterns, e.g. 30 Hz, reference 60, divisor 3 gives 20 updates/s.
+  240 / 4 and 120 / 2 both target 60. No pin can exceed hardware or
+  its requested rate. Non-harmonic requests round up: 30 Hz / reference
+  60 / requested divisor 3 uses divisor 4, every second physical
+  vblank, 15 updates/s; never alternate one/two vblanks. Test requested
+  pin preservation across mode changes, and overflow boundaries.
 - Independent policy matrix: hold CPU/GPU/transport evidence and normal
   workload objective constant across 25, 30, 50, 59.997, 120 and 240 Hz
   and every cadence pin; quality is unchanged. With ample resources
@@ -479,9 +533,14 @@ Each step should build, preserve line-mode commands, and have tests.
   can reduce quality regardless of monitor rate. Verify quality
   recovery trials, rollback, hysteresis and no forced idle work.
 - Simulated time over thousands of native ticks at 59.997, 50, 119.88,
-  240, 30 and 25 Hz; divisors select intended ticks. Check fractional
-  drift, missed ticks, variable intervals, resume, no catch-up bursts,
-  immediate input redraws, and cadence recovery on 30 Hz.
+  240, 30 and 25 Hz; autonomous presents select exactly every Nth
+  physical refresh when work is ready, including fractional rates.
+  Verify no alternating skip pattern, no drift, missed ticks, variable
+  intervals, resume and no catch-up bursts. Inject mouse clicks and
+  keyboard input on normally skipped ticks: force the next available
+  presentation without tearing or waiting on a cadence skip, coalesce
+  work and resume spacing N ticks from the urgent frame. Verify cadence
+  recovery on 30 Hz; test native API unsupported fallback.
 - Live monitor/mode changes including 59.997 to 120 with unchanged
   divisor 1, 240 / 4 to 60 / 1, and 60 to 30 while divisor 1 is pinned.
   Cadence updates promptly; no spurious quality drop or stale samples.

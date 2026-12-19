@@ -589,7 +589,12 @@ runs and glyphs laid out.
   runs the app in VTE, gnome-terminal, kitty and xterm on a virtual display.
 - `Backend::linkStatus()` (`cellui/LinkStatus.h`) separately reports
   `CadenceBudget` (graphical positive integer divisor, fractional refresh and
-  reference, unknown/estimated provenance; absent divisor on terminals) and
+  reference, unknown/estimated provenance; absent divisor on terminals).
+  The effective reference divisor rounds up to an integer physical swap
+  interval: 30 Hz with reference 60 and requested 3 resolves to divisor 4,
+  every second physical refresh. Native scheduling must select whole
+  refresh opportunities and allow urgent input at the next available one.
+  Also reports
   `QualityLevel` (`FULL`, `ECONOMY`, `REDUCED`, `LOW`, `MINIMAL`).
   `Backend::renderingBudget()` exposes `cadence` and `quality` separately:
   no visual profile depends on a refresh or divisor. GTK reads the monitor

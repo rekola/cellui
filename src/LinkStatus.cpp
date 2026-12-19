@@ -55,7 +55,7 @@ bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor>
   if (value.empty()) return false;
   CadenceDivisor divisor = 0;
   auto result = std::from_chars(value.data(), value.data() + value.size(), divisor);
-  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || divisor == 0) return false;
+  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !validCadenceDivisor(divisor)) return false;
   pin = divisor;
   return true;
 }
@@ -181,7 +181,7 @@ void LinkMonitor::setQualityAvailable(bool available) {
 
 void LinkMonitor::pinCadence(std::optional<CadenceDivisor> divisor) {
   const auto & cadence = status_.cadence;
-  if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && *divisor == 0)) return;
+  if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && !validCadenceDivisor(*divisor))) return;
   LinkStatus before = status_;
   status_.cadence = graphicalCadence(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor, cadence.fallback_interval);
   notifyIfChanged(before);

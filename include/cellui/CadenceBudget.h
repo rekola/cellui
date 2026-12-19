@@ -9,6 +9,14 @@
 namespace cellui {
 
 using CadenceDivisor = unsigned;
+
+// The largest power of two representable by CadenceDivisor. Every valid
+// request can be rounded up to a multiple of any representable harmonic
+// normalization factor without overflow or exceeding the requested rate.
+inline constexpr CadenceDivisor kMaxCadenceDivisor = std::numeric_limits<CadenceDivisor>::max() / 2 + 1;
+constexpr bool validCadenceDivisor(CadenceDivisor divisor) {
+  return divisor > 0 && divisor <= kMaxCadenceDivisor;
+}
 enum class PresentationKind { NONE, GRAPHICAL, TRANSPORT };
 enum class RefreshSource { UNKNOWN, MODE, ESTIMATED };
 
@@ -24,6 +32,9 @@ struct CadenceBudget {
   std::optional<double> reference_hz;
   std::optional<CadenceDivisor> requested_divisor;
   std::optional<CadenceDivisor> effective_divisor;
+  // Number of actual refresh periods between autonomous presentations;
+  // never fractional, including on harmonically normalized low modes.
+  std::optional<CadenceDivisor> physical_swap_interval;
   std::optional<double> autonomous_hz;
   // Only for unknown graphical refresh; it does not invent a reference rate.
   Duration fallback_interval = kDefaultFallback;
@@ -45,29 +56,34 @@ struct CadenceBudget {
 };
 
 // Low refresh modes are normalized by powers of two to at least 45 Hz.
-// A divisor of 1 on a 30 Hz display is therefore clamped to 2. Invalid or
-// unrepresentable refresh information is unknown, not a fictional 60 Hz mode.
+// A request of 1 on a 30 Hz display becomes 2; a request of 3 becomes 4.
+// Round up to a multiple of the harmonic factor so the swap interval is
+// always an integer number of physical vblanks. Invalid or unrepresentable
+// refresh information is unknown, not a fictional 60 Hz mode.
 inline CadenceBudget graphicalCadence(double refresh_hz = 0, RefreshSource source = RefreshSource::UNKNOWN,
                                       std::optional<CadenceDivisor> requested = {},
                                       CadenceBudget::Duration fallback = CadenceBudget::kDefaultFallback) {
   CadenceBudget budget;
   budget.kind = PresentationKind::GRAPHICAL;
-  if (requested && *requested != 0) budget.requested_divisor = requested;
+  if (requested && validCadenceDivisor(*requested)) budget.requested_divisor = requested;
   if (fallback > CadenceBudget::Duration{}) budget.fallback_interval = fallback;
   if (source == RefreshSource::UNKNOWN || !std::isfinite(refresh_hz) || refresh_hz <= 0) return budget;
   double reference = refresh_hz;
   CadenceDivisor minimum = 1;
   while (reference < 45.0) {
-    if (minimum > std::numeric_limits<CadenceDivisor>::max() / 2) return budget;
+    if (minimum >= kMaxCadenceDivisor) return budget;
     reference *= 2;
     minimum *= 2;
   }
-  const auto effective = std::max(minimum, budget.requested_divisor.value_or(1));
+  // ceil(requested / minimum), avoiding overflow in the addition.
+  const auto physical = (budget.requested_divisor.value_or(1) - 1) / minimum + 1;
+  const auto effective = minimum * physical;
   budget.refresh_source = source;
   budget.refresh_hz = refresh_hz;
   budget.reference_hz = reference;
   budget.effective_divisor = effective;
-  budget.autonomous_hz = std::min(refresh_hz, reference / effective);
+  budget.physical_swap_interval = physical;
+  budget.autonomous_hz = refresh_hz / physical;
   return budget;
 }
 

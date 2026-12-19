@@ -60,13 +60,20 @@ TEST(cadence_reference_preserves_fractional_modes_and_physical_ceiling) {
     CHECK(fastest.refresh_hz == e.hz);
     CHECK(fastest.reference_hz == e.reference);
     CHECK(fastest.effective_divisor == e.minimum);
+    CHECK(fastest.physical_swap_interval == 1);
     CHECK(fastest.autonomous_hz == e.hz);
     CHECK(!fastest.requested_divisor);
-    for (unsigned divisor : {1u, 2u, 3u, 4u, 5u, 7u, 8u, 13u, 60u, std::numeric_limits<unsigned>::max()}) {
+    for (unsigned divisor : {1u, 2u, 3u, 4u, 5u, 7u, 8u, 13u, 60u, kMaxCadenceDivisor - 1, kMaxCadenceDivisor}) {
       auto budget = graphicalCadence(e.hz, RefreshSource::MODE, divisor);
-      unsigned effective = std::max(e.minimum, divisor);
+      const unsigned physical = (divisor - 1) / e.minimum + 1;
+      const unsigned effective = e.minimum * physical;
       CHECK(budget.requested_divisor == divisor);
       CHECK(budget.effective_divisor == effective);
+      CHECK(budget.physical_swap_interval == physical);
+      CHECK(effective % e.minimum == 0);
+      CHECK(effective >= divisor);
+      CHECK(effective - divisor < e.minimum);
+      CHECK(effective <= kMaxCadenceDivisor);
       CHECK_NEAR(*budget.autonomous_hz, e.reference / effective, 1e-10);
       CHECK(*budget.autonomous_hz <= e.hz);
     }
@@ -74,7 +81,19 @@ TEST(cadence_reference_preserves_fractional_modes_and_physical_ceiling) {
   CHECK(graphicalCadence(240, RefreshSource::MODE, 4).autonomous_hz == 60);
   CHECK(graphicalCadence(120, RefreshSource::MODE, 2).autonomous_hz == 60);
   CHECK(graphicalCadence(144, RefreshSource::MODE, 3).autonomous_hz == 48);
-  CHECK(graphicalCadence(30, RefreshSource::MODE, 3).autonomous_hz == 20);
+  const auto thirty = graphicalCadence(30, RefreshSource::MODE, 3);
+  CHECK(thirty.requested_divisor == 3);
+  CHECK(thirty.effective_divisor == 4);
+  CHECK(thirty.physical_swap_interval == 2);
+  CHECK(thirty.autonomous_hz == 15);
+  const auto twenty_five = graphicalCadence(25, RefreshSource::MODE, 5);
+  CHECK(twenty_five.effective_divisor == 6);
+  CHECK(twenty_five.physical_swap_interval == 3);
+  CHECK_NEAR(*twenty_five.autonomous_hz, 25.0 / 3, 1e-10);
+  const auto twelve = graphicalCadence(12.5, RefreshSource::MODE, 5);
+  CHECK(twelve.effective_divisor == 8);
+  CHECK(twelve.physical_swap_interval == 2);
+  CHECK(twelve.autonomous_hz == 6.25);
 }
 
 TEST(cadence_unknown_and_transport_do_not_invent_refresh) {
@@ -83,7 +102,7 @@ TEST(cadence_unknown_and_transport_do_not_invent_refresh) {
     auto budget = graphicalCadence(hz, RefreshSource::MODE, 3, milliseconds(20));
     CHECK(budget.kind == PresentationKind::GRAPHICAL);
     CHECK(budget.refresh_source == RefreshSource::UNKNOWN);
-    CHECK(!budget.refresh_hz && !budget.reference_hz && !budget.effective_divisor && !budget.autonomous_hz);
+    CHECK(!budget.refresh_hz && !budget.reference_hz && !budget.effective_divisor && !budget.physical_swap_interval && !budget.autonomous_hz);
     CHECK(budget.requested_divisor == 3);
     CHECK(budget.autonomousInterval() == milliseconds(20));
   }
@@ -91,7 +110,7 @@ TEST(cadence_unknown_and_transport_do_not_invent_refresh) {
   CHECK(graphicalCadence().autonomousInterval() == CadenceBudget::kDefaultFallback);
   auto transport = transportCadence();
   CHECK(transport.kind == PresentationKind::TRANSPORT);
-  CHECK(!transport.refresh_hz && !transport.reference_hz && !transport.effective_divisor && !transport.autonomous_hz && !transport.autonomousInterval());
+  CHECK(!transport.refresh_hz && !transport.reference_hz && !transport.effective_divisor && !transport.physical_swap_interval && !transport.autonomous_hz && !transport.autonomousInterval());
   CHECK(transport.autonomousFrameDue(milliseconds(20)));
   CHECK(!transport.autonomousFrameDue(milliseconds(20), milliseconds(50)));
   CHECK(!CadenceBudget{}.autonomousFrameDue(milliseconds(20)));
@@ -114,6 +133,8 @@ TEST(cadence_pins_parse_positive_divisors_without_named_tiers) {
   CHECK(parseCadenceDivisor("13", pin) && pin == 13);
   for (const char * invalid : {"0", "1/0", "-2", "1/-2", "1/", "2/3", "1/2Hz", "half", "full", "99999999999999999999", "", " 2", "+2"})
     CHECK(!parseCadenceDivisor(invalid, pin) && pin == 13);
+  CHECK(parseCadenceDivisor(std::to_string(kMaxCadenceDivisor), pin) && pin == kMaxCadenceDivisor);
+  CHECK(!parseCadenceDivisor(std::to_string(kMaxCadenceDivisor + 1), pin) && pin == kMaxCadenceDivisor);
   CHECK(parseCadenceDivisor("auto", pin) && !pin);
 }
 
@@ -266,6 +287,26 @@ TEST(graphical_mode_and_divisor_changes_notify_without_changing_quality) {
   monitor.setGraphicalRefresh(0, RefreshSource::UNKNOWN);
   CHECK(calls == 8 && !monitor.status().cadence.effective_divisor);
   CHECK(monitor.status().cadence.requested_divisor == 1);
+}
+
+TEST(cadence_pin_rounds_up_on_low_mode_and_restores_on_high_mode) {
+  LinkMonitor monitor({}, graphicalCadence(120, RefreshSource::MODE));
+  monitor.pinCadence(3);
+  CHECK(monitor.status().cadence.effective_divisor == 3);
+  CHECK(monitor.status().cadence.physical_swap_interval == 3);
+  monitor.setGraphicalRefresh(30, RefreshSource::MODE);
+  CHECK(monitor.status().cadence.requested_divisor == 3);
+  CHECK(monitor.status().cadence.effective_divisor == 4);
+  CHECK(monitor.status().cadence.physical_swap_interval == 2);
+  CHECK(monitor.status().cadence.autonomous_hz == 15);
+  const auto before = monitor.status();
+  monitor.pinCadence(0);
+  monitor.pinCadence(kMaxCadenceDivisor + 1);
+  CHECK(monitor.status() == before);
+  monitor.setGraphicalRefresh(120, RefreshSource::MODE);
+  CHECK(monitor.status().cadence.effective_divisor == 3);
+  CHECK(monitor.status().cadence.autonomous_hz == 40);
+  CHECK(monitor.status().quality_level == QualityLevel::FULL);
 }
 
 TEST(transport_quality_does_not_create_graphical_cadence) {
