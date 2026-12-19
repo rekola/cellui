@@ -275,3 +275,27 @@ TEST(dial_widget_a_paste_into_the_editor_replaces_the_value_and_enter_sets_it) {
   key(f.dial, Key::Enter);
   CHECK_NEAR(f.dial.value(), -6.5f, 0.001f);
 }
+
+TEST(dial_widget_typed_text_is_a_layer_over_the_picture_not_part_of_it) {
+  StyleProvider styles;
+  CellBuffer buffer{12, 30};
+  BufferPlane plane{buffer, styles};
+  plane.setCellPixelSize(16, 8);
+  Dial dial{plane, DialSpec{"A"}};
+  dial.setPosition(2, 3);
+  dial.setValue(-20.0f);
+  dial.startEdit();
+  key(dial, '7');
+  dial.draw();
+  plane.refresh();
+  if (plane.images().empty()) return;  // no pixel backend in this build
+  const auto before = plane.images()[0].image->pixels;
+  std::string row;
+  for (int c = 3; c < 8; c++) row += buffer.at(3, c).text;
+  CHECK(row.find("7") != std::string::npos && row.find("▏") != std::string::npos);
+  // More typed changes the text layer, not the picture.
+  key(dial, '8');
+  dial.draw();
+  plane.refresh();
+  CHECK(plane.images().size() == 1 && plane.images()[0].image->pixels == before);
+}
