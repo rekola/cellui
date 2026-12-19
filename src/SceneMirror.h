@@ -15,6 +15,11 @@
 
 namespace cellui {
 
+namespace scene {
+// Whether two effects are the same (the one place that says what they are made of).
+bool sameEffects(const Effects & a, const Effects & b);
+}  // namespace scene
+
 
 // A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
 // as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
@@ -43,6 +48,7 @@ class SceneMirror : public SlotHost {
   void place(const scene::Node & node, scene::Position position);
   void resize(const scene::Node & node, scene::Size size);
   void show(const scene::Node & node, bool shown);
+  void effects(const scene::Node & node, const scene::Effects & effects);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
   // The style the writers draw with has changed (BufferPlane::restyleSlots()).
   void restyle(BufferPlane & root);
@@ -58,7 +64,6 @@ class SceneMirror : public SlotHost {
     scene::Node node;
     const BufferPlane * parent = nullptr;
     int order = 0;
-    scene::Effects effects;
     scene::Scroll scroll;
     std::shared_ptr<const scene::CellGrid> grid;
     bool seen = false;

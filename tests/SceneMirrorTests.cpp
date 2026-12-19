@@ -233,3 +233,33 @@ TEST(scenemirror_place_size_and_shown_reach_the_node_when_set_not_at_the_next_re
   for (const scene::NodeInfo & info2 : root.sceneOwner().describe()) found = found || info2.id == id;
   CHECK(!found);
 }
+
+TEST(scenemirror_effects_reach_the_node_when_set_not_at_the_next_refresh) {
+  StyleProvider styles;
+  CellBuffer b(20, 40);
+  BufferPlane root(b, styles);
+  root.refresh();
+  auto child = root.createChild();
+  auto & plane = static_cast<BufferPlane &>(*child);
+  plane.setElevation(3);
+  plane.setBorder(Color(255, 0, 0), 2.0);
+  plane.setName("panel");
+  plane.setMouseCursor(MouseCursor::POINTER);
+  auto look = [&] {
+    const_cast<scene::Owner &>(root.sceneOwner()).drain();
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.id == plane.sceneNode().id()) return info;
+    }
+    return scene::NodeInfo{};
+  };
+  scene::NodeInfo info = look();
+  CHECK(info.effects.elevation == 3);
+  CHECK(info.effects.border.has_value());
+  CHECK(info.effects.label == "panel");
+  CHECK(info.effects.mouse_cursor == MouseCursor::POINTER);
+  plane.setBorder(Color(255, 0, 0), 0.0);
+  plane.setMouseCursor(MouseCursor::INHERIT);
+  info = look();
+  CHECK(!info.effects.border.has_value());
+  CHECK(info.effects.mouse_cursor == MouseCursor::INHERIT);
+}

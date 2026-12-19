@@ -49,18 +49,37 @@ class BufferPlane : public Plane {
   void moveToTop() override;
   void move(int y, int x) override;
   void setVisible(bool visible) override;
-  void setElevation(float elevation) override { elevation_ = elevation; }
+  void setElevation(float elevation) override {
+    elevation_ = elevation;
+    effectsChanged();
+  }
   float elevation() const override { return elevation_; }
-  void setCornerRadius(double radius) override { corner_radius_ = radius; }
+  void setCornerRadius(double radius) override {
+    corner_radius_ = radius;
+    effectsChanged();
+  }
   void setBorder(const Color & color, double px, float alpha = 1.0f) override {
     border_px_ = px;
     border_color_ = color;
     border_alpha_ = alpha;
+    effectsChanged();
   }
-  void setCastsShadow(bool casts) override { casts_shadow_ = casts; }
-  void setScrim(bool scrim) override { scrim_ = scrim; }
-  void setElevationArea(bool area) override { elevation_area_ = area; }
-  void setMouseCursor(MouseCursor cursor) override { mouse_cursor_ = cursor; }
+  void setCastsShadow(bool casts) override {
+    casts_shadow_ = casts;
+    effectsChanged();
+  }
+  void setScrim(bool scrim) override {
+    scrim_ = scrim;
+    effectsChanged();
+  }
+  void setElevationArea(bool area) override {
+    elevation_area_ = area;
+    effectsChanged();
+  }
+  void setMouseCursor(MouseCursor cursor) override {
+    mouse_cursor_ = cursor;
+    effectsChanged();
+  }
   MouseCursor mouseCursor() const override { return mouse_cursor_; }
   void setTooltip(std::string text) override { tooltip_ = std::move(text); }
   const std::string & tooltip() const override { return tooltip_; }
@@ -68,7 +87,11 @@ class BufferPlane : public Plane {
   bool capsLockKey() const override { return caps_lock_key_; }
   bool isVisible() const { return visible_; }
   bool isShown() const override { return shown(); }
-  void setName(const std::string & name) override { name_ = name; }
+  void setName(const std::string & name) override {
+    name_ = name;
+    effectsChanged();
+  }
+  void setOwner(Widget * widget) override;
   // This plane and the planes on it, as they are now.
   PlaneInfo describe() const;
 
@@ -79,10 +102,14 @@ class BufferPlane : public Plane {
   void setBgDefault() override {
     style_.bg.reset();
     base_bg_.reset();
+    effectsChanged();
   }
   // Where nothing is written the plane shows what is below it, glyph and
   // colours alike, even with a themed base.
-  void makeTransparent() override { base_bg_.reset(); }
+  void makeTransparent() override {
+    base_bg_.reset();
+    effectsChanged();
+  }
   void setFgDefault() override { style_.fg.reset(); }
   void setUnderline(bool b) override { style_.underline = b; }
   void setBgBlend(bool b) override { style_.bg_blend = b; }
@@ -91,8 +118,12 @@ class BufferPlane : public Plane {
   void setSeeThrough(bool on) override {
     style_.see_through = on;
     if (on) see_through_ = true;
+    effectsChanged();
   }
-  void setCoversBorders(bool on) override { covers_borders_ = on; }
+  void setCoversBorders(bool on) override {
+    covers_borders_ = on;
+    effectsChanged();
+  }
   bool frostedPopups() const override { return root().frosted_popups_; }
   // Whether the display draws menus and popups as glass (root only).
   void setFrostedPopups(bool on) { frosted_popups_ = on; }
@@ -104,11 +135,18 @@ class BufferPlane : public Plane {
   void setScrollOffset(double rows, double cols) override;
   // Over a plane the display scrolls by parts of a cell it is drawn by the
   // display; otherwise it is laid over the composed cells, on whole ones.
-  void setBand(const Band & band) override { band_ = band; }
-  void clearBand() override { band_.reset(); }
+  void setBand(const Band & band) override {
+    band_ = band;
+    effectsChanged();
+  }
+  void clearBand() override {
+    band_.reset();
+    effectsChanged();
+  }
   void setBlend(BlendMode mode, float alpha = 1.0f) override {
     blend_ = mode;
     blend_alpha_ = alpha;
+    effectsChanged();
   }
   // Whether the display can shift a plane by a fraction of a cell; planes
   // are shown unshifted otherwise (root only).
@@ -128,6 +166,7 @@ class BufferPlane : public Plane {
     images_.clear();
     texts_.clear();
     see_through_ = false;
+    effectsChanged();
   }
   void putstr(int y, int x, const std::string & s, const TextFace & face = {}) override;
   void putText(int y, int x, int cols, const std::string & text, const TextStyle & style = {}) override;
@@ -281,6 +320,10 @@ class BufferPlane : public Plane {
   bool blended() const { return blend_ != BlendMode::NORMAL || blend_alpha_ < 1.0f; }
   bool overscan_ = false;
   bool visible_ = true;
+  // What the node's effects are now, from the plane's fields; written to the node when a setter changes it.
+  scene::Effects effectsNow() const;
+  void effectsChanged();
+  scene::Effects effects_sent_;
   scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;

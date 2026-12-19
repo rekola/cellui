@@ -15,17 +15,6 @@ namespace cellui {
 
 namespace {
 
-bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scene::Border> & b) {
-  if (a.has_value() != b.has_value()) return false;
-  return !a || (a->color == b->color && a->px == b->px && a->alpha == b->alpha);
-}
-
-bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
-  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
-         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
-         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
-}
-
 // Whether a grid holds exactly these cells and runs.
 bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std::vector<TextRun> & runs) {
   if (grid.rows() != cells.rows() || grid.cols() != cells.cols() || grid.runs() != runs) return false;
@@ -40,6 +29,20 @@ bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std:
 uint64_t tagOf(const BufferPlane * plane) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(plane)); }
 
 }  // namespace
+
+namespace scene {
+static bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scene::Border> & b) {
+  if (a.has_value() != b.has_value()) return false;
+  return !a || (a->color == b->color && a->px == b->px && a->alpha == b->alpha);
+}
+
+bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
+  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
+         a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
+         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
+}
+
+}  // namespace scene
 
 SceneMirror::SceneMirror() : owner_(scene::makeScene()) { }
 
@@ -86,27 +89,6 @@ void SceneMirror::update(BufferPlane & root) {
     if (item.order != mirror.order) {
       tx.order(mirror.node, item.order);
       mirror.order = item.order;
-    }
-
-    scene::Effects effects;
-    effects.elevation = plane.elevation_;
-    effects.corner_radius_px = plane.corner_radius_;
-    if (plane.border_px_ > 0) effects.border = scene::Border{plane.border_color_, plane.border_px_, plane.border_alpha_};
-    effects.casts_shadow = plane.casts_shadow_;
-    effects.covers_borders = plane.covers_borders_;
-    effects.elevation_area = plane.elevation_area_;
-    effects.scrim = plane.scrim_;
-    if (plane.band_) effects.bands.push_back(*plane.band_);
-    effects.blend = plane.blend_;
-    effects.blend_alpha = plane.blend_alpha_;
-    effects.mouse_cursor = plane.mouse_cursor_;
-    effects.hit = plane.owner() != nullptr;
-    effects.base_bg = plane.base_bg_;
-    effects.see_through = plane.see_through_;
-    effects.label = plane.name_;
-    if (!sameEffects(effects, mirror.effects)) {
-      tx.effects(mirror.node, effects);
-      mirror.effects = effects;
     }
 
     const scene::Scroll scroll{plane.scroll_rows_, plane.scroll_cols_};
@@ -325,6 +307,12 @@ scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, s
   }
   tx.commit(false);
   return node;
+}
+
+void SceneMirror::effects(const scene::Node & node, const scene::Effects & effects) {
+  auto tx = owner_.begin();
+  tx.effects(node, effects);
+  tx.commit(false);
 }
 
 void SceneMirror::place(const scene::Node & node, scene::Position position) {

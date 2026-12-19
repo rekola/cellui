@@ -427,7 +427,7 @@ class Plane {
   // (a root, a scrim). Set by the widget; used to find the widget under a
   // point from the plane that covers it.
   Widget * owner() const { return owner_; }
-  void setOwner(Widget * widget) { owner_ = widget; }
+  virtual void setOwner(Widget * widget) { owner_ = widget; }
 
 protected:
   void setDim(std::pair<int, int> dim) { plane_dim = dim; }
