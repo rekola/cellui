@@ -18,6 +18,10 @@ See the [small button application in the README](../README.md#a-small-applicatio
 4. Commands are named actions; a `Keymap` binds them to keys independently of the widget that invokes them.
 5. The event loop receives backend input, dispatches events and presents changed frames.
 
+## Commands as the interaction model
+
+Define application actions as named commands. Bind keyboard shortcuts and menu items to those commands rather than implementing separate action handlers for each presentation. This also makes actions accessible through the command prompt on dumb terminals. Every application should expose its essential operations as commands.
+
 ## Drawing
 
 A `Plane` describes a cell rectangle, its text, colours and optional images. Planes form layers and can request scrolling, backdrops, elevation and other effects. The `BufferPlane` compositor produces a `CellBuffer` that a backend renders as terminal output or a window frame. Rendering choices are deliberately delegated to the backend.
