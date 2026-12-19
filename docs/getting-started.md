@@ -1,0 +1,41 @@
+# Getting started
+
+cellui separates **the application's widgets and commands**, **the scene they draw**, and **the backend** that receives input and presents the result. The public headers live under `cellui/`.
+
+## Choose a backend
+
+`Application::open(argc, argv)` selects and opens the available presentation backend. The backend supplies display capabilities: cell size, colour, text and image support, input precision, and graphical effects. The application should query what the display provides rather than infer it from the operating system.
+
+A terminal can be fully interactive without pixels. A graphical window uses the *same* widgets and commands, drawing the same cell layout with richer effects when available.
+
+## First app
+
+See the [small button application in the README](../README.md#a-small-application). The relevant concepts are:
+
+1. `Application` owns the event loop, the root widget and the display backend.
+2. Widgets attach to the widget hierarchy, receive focus and occupy rectangles measured in cells.
+3. `Signal` connects a widget event to application code. Keep the returned `Connection` alive.
+4. Commands are named actions; a `Keymap` binds them to keys independently of the widget that invokes them.
+5. The event loop receives backend input, dispatches events and presents changed frames.
+
+## Drawing
+
+A `Plane` describes a cell rectangle, its text, colours and optional images. Planes form layers and can request scrolling, backdrops, elevation and other effects. The `BufferPlane` compositor produces a `CellBuffer` that a backend renders as terminal output or a window frame. Rendering choices are deliberately delegated to the backend.
+
+Use cell-based dimensions for interaction and layout, and images where a display supports them. Text and graphical features that are absent should have meaningful fallbacks.
+
+## Input and events
+
+Widgets use `KeyDown`, `KeyUp`, mouse, wheel, focus, enter and leave events. A keyboard target is the focused widget; pointer events are hit-tested against drawn regions. Pointer coordinates may include fractional cells where precise input is available. The [events guide](events.md) explains capture, bubble, signals and cross-thread delivery.
+
+## Background work
+
+Do not call ordinary widget methods or emit widget signals from worker threads. For worker notifications use `ThreadInbox`; for real-time producers use `RealtimeRing` where a bounded, nonblocking delivery path is required. To update the rendering scene from other threads, use [scene transactions and publishers](scene.md).
+
+## Testing
+
+`TestBackend` accepts simulated input and provides output frames without requiring a terminal or display server. `cellui_gallery --plain` provides a text-only preview; the gallery has a golden-output test.
+
+## Next steps
+
+Read [Backends and rendering](backends.md) to understand display trade-offs, [Concurrent scene tree](scene.md) for cross-thread rendering, and [Adaptive displays](adaptation.md) before reacting to slow links.
