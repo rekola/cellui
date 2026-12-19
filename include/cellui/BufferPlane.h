@@ -47,7 +47,8 @@ class BufferPlane : public Plane {
 
   void resize(int rows, int cols) override;
   void moveToTop() override;
-  void setVisible(bool visible) override { visible_ = visible; }
+  void move(int y, int x) override;
+  void setVisible(bool visible) override;
   void setElevation(float elevation) override { elevation_ = elevation; }
   float elevation() const override { return elevation_; }
   void setCornerRadius(double radius) override { corner_radius_ = radius; }
@@ -234,6 +235,10 @@ class BufferPlane : public Plane {
   // refresh(). Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
   // here or for every root by setSceneChecksDefault() or CELLUI_SCENE_CHECKS=1 (the tests turn it on).
   void enableSceneChecks(bool on);
+  // This plane's node, and the scene it is in (the root's; nodes applied so far). A plane's place, size and whether it is
+  // shown reach the node when set, not at the next refresh().
+  const scene::Node & sceneNode() const { return node_; }
+  const scene::Owner & sceneOwner() const;
   bool sceneChecksEnabled() const;
   // How many updates were checked, and how many found a difference.
   size_t sceneChecks() const;
@@ -247,6 +252,7 @@ class BufferPlane : public Plane {
   explicit BufferPlane(BufferPlane & parent);
   std::unique_ptr<BufferPlane> makeChild() { return std::unique_ptr<BufferPlane>(new BufferPlane(*this)); }
 
+  SceneMirror * sceneMirror() { return root().mirror_.get(); }
   BufferPlane & root() { return parent_ ? parent_->root() : *this; }
   const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class SceneMirror;
@@ -275,6 +281,7 @@ class BufferPlane : public Plane {
   bool blended() const { return blend_ != BlendMode::NORMAL || blend_alpha_ < 1.0f; }
   bool overscan_ = false;
   bool visible_ = true;
+  scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;
   double border_px_ = 0;

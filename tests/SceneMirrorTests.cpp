@@ -201,3 +201,35 @@ TEST(scenemirror_composes_pictures_and_slots) {
   CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
 }
+
+TEST(scenemirror_place_size_and_shown_reach_the_node_when_set_not_at_the_next_refresh) {
+  StyleProvider styles;
+  CellBuffer b(20, 40);
+  BufferPlane root(b, styles);
+  root.refresh();
+  auto child = root.createChild();
+  auto & plane = static_cast<BufferPlane &>(*child);
+  plane.resize(5, 8);
+  plane.move(3, 4);
+  plane.setVisible(false);
+  auto look = [&] {
+    const_cast<scene::Owner &>(root.sceneOwner()).drain();
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.id == plane.sceneNode().id()) return info;
+    }
+    return scene::NodeInfo{};
+  };
+  scene::NodeInfo info = look();
+  CHECK(info.id == plane.sceneNode().id() && info.id != 0);
+  CHECK(info.position == scene::Position({3, 4}));
+  CHECK(info.size == scene::Size({5, 8}));
+  CHECK(!info.shown);
+  plane.setVisible(true);
+  CHECK(look().shown);
+  const uint64_t id = plane.sceneNode().id();
+  child.reset();
+  const_cast<scene::Owner &>(root.sceneOwner()).drain();
+  bool found = false;
+  for (const scene::NodeInfo & info2 : root.sceneOwner().describe()) found = found || info2.id == id;
+  CHECK(!found);
+}

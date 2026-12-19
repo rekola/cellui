@@ -36,6 +36,13 @@ class SceneMirror : public SlotHost {
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
   scene::Node attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
+  // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
+  scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size);
+  scene::Node rootNode() { return owner_.root(); }
+  // What a plane's setter changed, written at once (a change shows at the next frame, which asks for none).
+  void place(const scene::Node & node, scene::Position position);
+  void resize(const scene::Node & node, scene::Size size);
+  void show(const scene::Node & node, bool shown);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
   // The style the writers draw with has changed (BufferPlane::restyleSlots()).
   void restyle(BufferPlane & root);
@@ -50,9 +57,6 @@ class SceneMirror : public SlotHost {
   struct Mirror {
     scene::Node node;
     const BufferPlane * parent = nullptr;
-    scene::Position position;
-    scene::Size size;
-    bool shown = true;
     int order = 0;
     scene::Effects effects;
     scene::Scroll scroll;

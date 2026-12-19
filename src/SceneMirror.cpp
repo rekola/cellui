@@ -67,12 +67,13 @@ void SceneMirror::update(BufferPlane & root) {
     const bool is_root = !item.parent;
     if (found == mirrors_.end()) {
       Mirror fresh;
-      fresh.node = is_root ? owner_.root() : tx.create(mirrors_.at(item.parent).node);
-      // A new node's state is the default one, so everything differing from it is sent below.
-      fresh.shown = true;
-      if (is_root) fresh.size = {root.getDim().first, root.getDim().second};
+      // The plane made its node with itself; a node's other state is the default one, so what differs is sent below.
+      if (!plane.node_) {
+        plane.node_ = is_root ? owner_.root() : tx.create(mirrors_.at(item.parent).node);
+        tx.tag(plane.node_, tagOf(&plane));
+      }
+      fresh.node = plane.node_;
       found = mirrors_.emplace(&plane, std::move(fresh)).first;
-      tx.tag(found->second.node, tagOf(&plane));
       found->second.parent = item.parent;
     }
     Mirror & mirror = found->second;
@@ -82,20 +83,6 @@ void SceneMirror::update(BufferPlane & root) {
       mirror.parent = item.parent;
     }
 
-    const scene::Position position{plane.getPosition().first, plane.getPosition().second};
-    if (!(position == mirror.position)) {
-      tx.place(mirror.node, position);
-      mirror.position = position;
-    }
-    const scene::Size size{plane.getDim().first, plane.getDim().second};
-    if (!(size == mirror.size) && !is_root) {
-      tx.resize(mirror.node, size);
-      mirror.size = size;
-    }
-    if (plane.visible_ != mirror.shown) {
-      tx.show(mirror.node, plane.visible_);
-      mirror.shown = plane.visible_;
-    }
     if (item.order != mirror.order) {
       tx.order(mirror.node, item.order);
       mirror.order = item.order;
@@ -328,6 +315,36 @@ scene::Node SceneMirror::attachSlot(BufferPlane & root, BufferPlane & plane, uin
   return node;
 }
 
+scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size) {
+  auto tx = owner_.begin();
+  scene::Node node = parent ? tx.create(parent) : owner_.root();
+  tx.tag(node, tag);
+  if (parent) {
+    if (!(position == scene::Position{})) tx.place(node, position);
+    tx.resize(node, size);
+  }
+  tx.commit(false);
+  return node;
+}
+
+void SceneMirror::place(const scene::Node & node, scene::Position position) {
+  auto tx = owner_.begin();
+  tx.place(node, position);
+  tx.commit(false);
+}
+
+void SceneMirror::resize(const scene::Node & node, scene::Size size) {
+  auto tx = owner_.begin();
+  tx.resize(node, size);
+  tx.commit(false);
+}
+
+void SceneMirror::show(const scene::Node & node, bool shown) {
+  auto tx = owner_.begin();
+  tx.show(node, shown);
+  tx.commit(false);
+}
+
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {
   auto tx = owner_.begin();
   for (const scene::Node & node : nodes) tx.destroy(node);
@@ -389,3 +406,4 @@ void BufferPlane::composeFromScene() {
 }
 
 }  // namespace cellui
+

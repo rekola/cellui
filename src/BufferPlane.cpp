@@ -38,6 +38,7 @@ BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std:
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
+  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {});
 }
 
 BufferPlane::BufferPlane(BufferPlane & parent)
@@ -46,12 +47,17 @@ BufferPlane::BufferPlane(BufferPlane & parent)
   setDim(parent.getDim());
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
+  if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
+    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second});
 }
 
 BufferPlane::~BufferPlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
   if (!slot_nodes_.empty()) {
     if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+  }
+  if (node_ && parent_) {
+    if (SceneMirror * scene = sceneMirror()) scene->destroy({node_});
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;
@@ -67,7 +73,29 @@ void BufferPlane::resize(int rows, int cols) {
     for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
   }
   local_ = std::move(resized);
+  const bool same = getDim() == std::pair(rows, cols);
   Plane::resize(rows, cols);
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->resize(node_, {rows, cols});
+  }
+}
+
+const scene::Owner & BufferPlane::sceneOwner() const { return root().mirror_->owner(); }
+
+void BufferPlane::move(int y, int x) {
+  const bool same = getPosition() == std::pair(y, x);
+  Plane::move(y, x);
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->place(node_, {y, x});
+  }
+}
+
+void BufferPlane::setVisible(bool visible) {
+  const bool same = visible_ == visible;
+  visible_ = visible;
+  if (!same && parent_ && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->show(node_, visible);
+  }
 }
 
 void BufferPlane::setScrollOffset(double rows, double cols) {
