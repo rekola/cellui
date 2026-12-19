@@ -22,4 +22,13 @@ These classes **report capacity**; they do not themselves disable application fu
 
 Applications can respond to the `LinkStatus` callback by reducing update frequency and optional visual effects while preserving keyboard access and essential information.
 
+Applications can also disable easing independently of display capabilities:
+
+```cpp
+app->styles().reduced_motion = true;
+app->stylesChanged();
+```
+
+Standard scrolling controls and spinners move directly to their target state. Selection, scroll targets and commands are unchanged. The application can combine a user's reduced-motion preference with the measured link class.
+
 For terminal configuration and image-protocol support, see [terminals.md](terminals.md).

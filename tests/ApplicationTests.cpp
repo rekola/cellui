@@ -628,6 +628,24 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
   CHECK(f.app->input().focused() == &b);
 }
 
+TEST(application_reduced_motion_settles_an_open_palette_and_keeps_its_choice) {
+  DisplayInfo display;
+  display.smooth_scroll = true;
+  auto app = Application::adopt(std::make_unique<test::TestBackend>(20, 60, display));
+  for (int i = 0; i < 30; i++) {
+    app->commands().define("action-" + std::to_string(i), [] {});
+  }
+  press(*app, 'x', kModAlt);
+  for (int i = 0; i < 15; i++) press(*app, Key::Down);
+  CHECK(app->commandPalette().animating());
+  const auto name = app->commandPalette().chosen()->name;
+  app->styles().reduced_motion = true;
+  app->stylesChanged();
+  CHECK(!app->commandPalette().animating());
+  CHECK(app->commandPalette().chosen()->name == name);
+  CHECK(app->root().smoothScroll());
+}
+
 TEST(application_run_returns_the_status_given_to_quit) {
   Fixture f;
   f.app->commands().define("fail", [&] { f.app->quit(3); });

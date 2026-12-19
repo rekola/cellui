@@ -701,6 +701,7 @@ void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
   root_widget_->broadcast(StylesChanged{});
+  if (palette_.isOpen()) layoutPalette();
   backend_->requestFrame();
 }
 

@@ -161,8 +161,9 @@ bool TreeView::animating() const {
 
 bool TreeView::render(const StyleProvider & styles, bool focused) {
   // The rows may have narrowed since the last scroll.
-  viewport_.rows.setSmooth(plane_->smoothScroll());
-  viewport_.cols.setSmooth(plane_->smoothScroll());
+  const bool smooth = plane_->smoothScroll() && !styles.reduced_motion;
+  if (viewport_.rows.smooth() != smooth || viewport_.cols.smooth() != smooth) dirty_ = true;
+  viewport_.setSmooth(smooth);
   syncViewport();
   auto now = std::chrono::steady_clock::now();
   auto seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());

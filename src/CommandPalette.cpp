@@ -132,7 +132,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   int inner = width_ - 2;
 
   // The list follows its scroll position with an animation where the display scrolls smoothly.
-  list_.setSmooth(parent.smoothScroll());
+  list_.setSmooth(parent.smoothScroll() && !styles.reduced_motion);
   list_.firstVisible(visibleRows());
   if (count == 0) {
     glass(quiet, bg);

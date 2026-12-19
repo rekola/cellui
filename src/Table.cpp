@@ -43,6 +43,10 @@ Table::Table(ChildOf parent, const Charts & charts) : Widget(parent), charts_(ch
 
 void Table::init() {
   setFocusable(true);
+  handle<StylesChanged>([this](const StylesChanged &, EventContext &) {
+    render();
+    return Handled::no;
+  });
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     if (beginThumbDrag(e.row, e.col)) return Handled::yes;
@@ -540,7 +544,7 @@ void Table::render() {
   if (rows <= 0 || cols <= 0) return;
   const StyleProvider & styles = getPlane().getStyles();
   const int count = static_cast<int>(order_.size()), view = visibleRows();
-  const bool smooth = getPlane().smoothScroll() && row_height_ == 1;
+  const bool smooth = getPlane().smoothScroll() && !styles.reduced_motion && row_height_ == 1;
   rows_.setSmooth(smooth);
   rows_.setExtent(count, view);
   getPlane().erase();

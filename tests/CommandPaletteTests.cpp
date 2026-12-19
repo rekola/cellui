@@ -386,6 +386,29 @@ TEST(palette_list_eases_to_a_new_scroll_position_where_the_display_scrolls_smoot
   CHECK(buffer.toPlainText().find(names[14]) != std::string::npos);
 }
 
+TEST(palette_reduced_motion_finishes_the_scroll_without_changing_the_selection) {
+  StyleProvider styles;
+  CellBuffer buffer{20, 80};
+  BufferPlane root{buffer, styles};
+  root.setSmoothScroll(true);
+  CommandPalette palette;
+  palette.open(manyEntries());
+  palette.show(root, 20, 80);
+  for (int i = 0; i < 14; i++) palette.key(InputDispatcher::keyDownFor(key(Key::Down)));
+  palette.show(root, 20, 80);
+  palette.tick(0.016);
+  CHECK(palette.animating());
+  const auto name = palette.chosen()->name;
+  styles.reduced_motion = true;
+  palette.show(root, 20, 80);
+  root.refresh();
+  CHECK(!palette.animating());
+  CHECK(palette.chosen()->name == name);
+  CHECK(buffer.toPlainText().find(name) != std::string::npos);
+  for (const auto & layer : root.takeBackdropLayers())
+    CHECK(!layer.scroll || layer.scroll->shift_rows == 0.0);
+}
+
 TEST(palette_list_does_not_ease_where_the_display_does_not_scroll_smoothly) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
