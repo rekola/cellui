@@ -7,6 +7,7 @@ The UI stays cell-based across backends. A backend changes **how** cells, pictur
 | Terminal | Text and ANSI escapes; optional image protocols | Wide terminal compatibility, colour fallback, optional Kitty/iTerm2/Sixel pictures. Key release and pointer precision depend on the emulator. |
 | GTK | Custom `GtkWidget`, GTK scene graph and Pango | Native window management, text shaping, image textures, blur and shadows; caches changed text/background bands. Not a tree of native GTK controls. |
 | Win32 | Custom Windows window | Built and given synthetic input in CI; full desktop behaviour, IME and native controls are not yet established. |
+| macOS | Partial platform implementation | Availability depends on the supported platform components. |
 | Vulkan | GPU renderer with Linux SDL3 host | GPU pipelines for text, pictures, blending, scrolling, shadows, blur and bloom; requires hardware Vulkan by default. Current window output is SDR. |
 | Test | No window or terminal | Deterministic input/frame inspection in tests. |
 
@@ -23,15 +24,9 @@ For desktop applications, a grid offers several practical advantages:
 
 These advantages are particularly relevant to dense, keyboard-oriented applications such as trackers, editors and financial dashboards. They are design benefits, not measured performance claims. Free-form drawing, arbitrary widget geometry and typography-driven layouts may be better served by a conventional pixel-based toolkit.
 
-## What Vulkan adds
+## Colour and graphics
 
-Vulkan is **not merely a faster terminal renderer**. It provides explicitly controlled GPU composition of the existing cell-based interface: glyph and text-run atlases; coloured cells and pictures; layered blending; smooth scrolling; shaped borders and shadows; backdrop blur; and a bloom stage. Rendering uses a linear Rec.2020, FP16-capable intermediate representation, preserving bright colours and high-precision compositing before output conversion.
-
-This separation can make future display features possible—native HDR swapchains, more involved effects, and efficient reusable scene layers—but they should not be advertised as already delivered. GPU programming also costs implementation complexity and hardware/driver requirements. No validated claim says Vulkan is faster than GTK on the same application.
-
-**Important current distinction:** the SDL window chooses 8-bit UNORM swapchain images with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR` and calls `toSdr()` before presentation. Thus its internal HDR-capable calculations are eventually mapped to SDR, and the window is not yet native HDR output.
-
-The Vulkan window host currently uses SDL3 **on Linux**. An offscreen host allows tests without a live window; the default runtime rejects software-only Vulkan unless explicitly overridden for testing.
+Colours use linear Rec.2020 internally. Backends map colours to the display's capabilities, including HDR where supported. The Vulkan renderer supports GPU composition of text, images, blending, shadows, blur and bloom. Its SDL3 window host runs on Linux and presents SDR output. An offscreen host supports rendering tests without a window.
 
 ## Choosing a backend
 
