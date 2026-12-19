@@ -11,18 +11,6 @@ Prioritise scene correctness, then adaptive rendering, then backend improvements
 
 ## Code issues and follow-ups to investigate
 
-### Scene: strict transactions are not atomic rollback
-
-`Core::apply()` applies each operation in order. `Core::fail()` reports invalid operations under `StrictScope` (the default handler aborts, but a custom test handler can return), and later operations can continue. Earlier successful operations remain. This is reasonable for a tolerant scene, but the wording “applies whole” is easy to read as transactional rollback. Decide whether to guarantee all-or-nothing semantics or consistently document ordered *batch* semantics. Add a test with a valid operation, invalid reparent, and another valid operation.
-
-### Scene: possible stale `Publisher` state after shutdown race
-
-`Publisher::publish()` increments `published` and sets `unconsumed`/`fresh` *before* `Core::append()` checks `gone`. If shutdown interleaves here, `publish()` returns false while those counters/flags remain set. The scene is closing so there may be no user-visible consequence; still, these counters contradict the stated “nothing happens” on refusal. Consider acquiring a queue acceptance reservation first, or explicitly resetting state when append returns 0 (taking account of concurrent publishers). Add a shutdown-race test.
-
-### Scene: an extreme-size grid can allocate unexpectedly large memory
-
-`CellGrid::make(int rows, int cols, ...)` clamps negative dimensions to zero but does not bound positive dimensions before computing `rows * cols` and resizing the cell vector. The compositor bounds node sizes, but this public factory can be called independently. Consider checked multiplication plus practical grid limits, and add stress tests with huge dimensions.
-
 ### Vulkan: internal HDR is not HDR swapchain output
 
 The SDL window picks 8-bit SDR swapchain formats and runs `toSdr()` before copying to the swapchain. `Host::hdr()` defaults to an SDR-only description. Implement colour-space negotiation and true HDR output separately if that is a product goal. Preserve SDR fallback and test the colour pipeline carefully.

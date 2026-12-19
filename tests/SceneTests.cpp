@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 using namespace cellui;
@@ -553,6 +554,37 @@ TEST(a_strict_transaction_reports_a_dropped_operation_with_its_reason_node_and_c
   CHECK(failures[0].operation == 1);
 }
 
+TEST(a_strict_commit_drops_an_invalid_reparent_without_rolling_back_or_skipping_other_operations) {
+  Fixture f;
+  Node parent = f.make(f.root);
+  Node child = f.make(parent);
+  std::vector<Failure> failures;
+  f.owner.setFailureHandler([&](const Failure & failure) { failures.push_back(failure); });
+  uint64_t sequence = 0;
+  {
+    StrictScope strict;
+    auto tx = f.root.begin();
+    tx.place(parent, { 4, 5 });
+    tx.reparent(parent, child);
+    tx.resize(child, { 6, 7 });
+    sequence = tx.commit();
+  }
+  f.owner.drain();
+  CHECK(failures.size() == 1);
+  if (failures.size() == 1) {
+    CHECK(failures[0].reason == Drop::CYCLE);
+    CHECK(failures[0].operation == 1);
+    CHECK(failures[0].sequence == sequence);
+    CHECK(failures[0].node == parent.id());
+  }
+  auto all = f.owner.describe();
+  CHECK(infoOf(all, parent)->parent == f.root.id());
+  CHECK(infoOf(all, parent)->position == Position(4, 5));
+  CHECK(infoOf(all, child)->parent == parent.id());
+  CHECK(infoOf(all, child)->size == Size(6, 7));
+  CHECK(f.owner.counters().total_dropped() == 1);
+}
+
 TEST(a_transaction_not_begun_in_a_strict_scope_fails_quietly) {
   Fixture f;
   int calls = 0;
@@ -579,6 +611,28 @@ TEST(a_cell_grid_is_always_well_formed) {
   cells[1].text_run = 1;
   auto marked = CellGrid::make(1, 2, cells, std::vector<TextRun>(1));
   CHECK(marked->at(0, 0).text_run == 0 && marked->at(0, 1).text_run == 1);
+}
+
+TEST(a_cell_grid_rejects_oversized_dimensions_before_padding) {
+  const int limit = static_cast<int>(CellBuffer::kMaxCells);
+  for (const Size size : { Size{INT_MAX, INT_MAX}, Size{65536, 65536}, Size{2048, 2049},
+                           Size{1, limit + 1}, Size{limit + 1, 0}, Size{0, limit + 1} }) {
+    bool rejected = false;
+    try {
+      CellGrid::make(size.rows, size.cols, {});
+    } catch (const std::length_error &) {
+      rejected = true;
+    }
+    CHECK(rejected);
+  }
+  auto edge = CellGrid::make(limit, 0, {});
+  CHECK(edge->rows() == limit && edge->cols() == 0 && edge->cells().empty());
+  auto from_buffer = CellGrid::make(CellBuffer(limit, 0));
+  CHECK(from_buffer->rows() == limit && from_buffer->cells().empty());
+  CellBuffer buffer(2, 3);
+  buffer.write(1, 1, "X", {});
+  auto copy = CellGrid::make(buffer);
+  CHECK(copy->rows() == 2 && copy->cols() == 3 && copy->at(1, 1).text == "X");
 }
 
 TEST(a_frame_is_asked_for_by_a_commit_and_by_an_accepted_publish) {

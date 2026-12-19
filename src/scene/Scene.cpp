@@ -1,5 +1,7 @@
 #include "SceneCore.h"
 
+#include "CellGridSize.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -48,10 +50,10 @@ const char * dropName(Drop reason) {
 // CellGrid.
 
 std::shared_ptr<const CellGrid> CellGrid::make(int rows, int cols, std::vector<CellBuffer::Cell> cells, std::vector<TextRun> runs) {
+  const size_t want = cellui::detail::checkedCellCount(rows, cols);
   std::shared_ptr<CellGrid> grid(new CellGrid);
   grid->rows_ = std::max(rows, 0);
   grid->cols_ = std::max(cols, 0);
-  const size_t want = static_cast<size_t>(grid->rows_) * static_cast<size_t>(grid->cols_);
   cells.resize(want);
   for (CellBuffer::Cell & cell : cells) {
     if (cell.text_run < 0 || static_cast<size_t>(cell.text_run) > runs.size()) cell.text_run = 0;
@@ -63,9 +65,12 @@ std::shared_ptr<const CellGrid> CellGrid::make(int rows, int cols, std::vector<C
 
 std::shared_ptr<const CellGrid> CellGrid::make(const CellBuffer & buffer, std::vector<TextRun> runs) {
   std::vector<CellBuffer::Cell> cells;
-  cells.reserve(static_cast<size_t>(buffer.rows()) * static_cast<size_t>(buffer.cols()));
-  for (int r = 0; r < buffer.rows(); r++) {
-    for (int c = 0; c < buffer.cols(); c++) cells.push_back(buffer.at(r, c));
+  const size_t count = cellui::detail::checkedCellCount(buffer.rows(), buffer.cols());
+  cells.reserve(count);
+  if (count != 0) {
+    for (int r = 0; r < buffer.rows(); r++) {
+      for (int c = 0; c < buffer.cols(); c++) cells.push_back(buffer.at(r, c));
+    }
   }
   return make(buffer.rows(), buffer.cols(), std::move(cells), std::move(runs));
 }
