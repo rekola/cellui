@@ -1,8 +1,13 @@
 # cellui
 
-**One user interface, from character terminals to GPU-accelerated windows.**
+[![Linux x86-64](https://github.com/rekola/cellui/actions/workflows/ci-linux-x86_64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-linux-x86_64.yml)
+[![Linux ARM64](https://github.com/rekola/cellui/actions/workflows/ci-linux-arm64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-linux-arm64.yml)
+[![Windows x86-64](https://github.com/rekola/cellui/actions/workflows/ci-windows-x86_64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-windows-x86_64.yml)
+[![macOS ARM64](https://github.com/rekola/cellui/actions/workflows/ci-macos-arm64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-macos-arm64.yml)
 
-cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurrent scene tree. It runs the same interface in terminals and GTK, Win32 or Vulkan windows.
+**One user interface, from dumb terminals and line printers to modern Vulkan GUIs.**
+
+cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurrent scene tree. Its shared interface model spans text terminals and graphical backends, including GTK, Win32, macOS (partial) and Vulkan.
 
 ## Why cellui?
 
@@ -10,11 +15,11 @@ cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurre
 
 **Concurrency is part of the scene model.** Worker threads can submit ordered scene transactions and publish immutable content without directly mutating the compositor's tree. Node handles survive destruction safely, the compositor rejects invalid relationships such as cycles, and readers use immutable snapshots. This is stronger than asking every application to put the right lock around a mutable UI tree. The scene API is thread-safe; ordinary widget methods and signals still belong to the UI thread. See [Concurrent scene tree](docs/scene.md).
 
-**Adapt to the connection, not just the screen.** A terminal backend measures its link; windows can measure delivered frame rates. cellui classifies available update capacity and exposes it to the application, so an application can reduce demanding effects or redraws as conditions deteriorate. **Classification and notifications are implemented; automatic, toolkit-wide quality reduction is not yet complete.** See [Adaptive displays](docs/adaptation.md).
+**Adapt to the connection, not just the screen.** A terminal backend measures its link; windows can measure delivered frame rates. cellui classifies available update capacity and exposes it to the application, so an application can reduce demanding effects or redraws as conditions deteriorate. See [Adaptive displays](docs/adaptation.md).
 
 **Keep the presentation testable.** A headless test backend accepts input and exposes the resulting frames, including cells, styles and images. Applications can test behaviour without opening a terminal or a window.
 
-**Use richer rendering when available.** The Vulkan renderer uses GPU pipelines for glyphs, images, blending, shadows, blur and bloom, with high-precision internal colour processing. The current SDL Vulkan window presents an **SDR** image; this is not yet a native HDR display backend. GTK uses its own GPU-capable scene graph instead. See [Backends and rendering](docs/backends.md).
+**Use richer rendering when available.** Graphical backends can render pixel images, smooth scrolling, proportional text and visual effects. Colours are represented internally in linear Rec.2020, allowing HDR colours on capable backends. See [Backends and rendering](docs/backends.md).
 
 ## Build and try it
 
@@ -69,9 +74,5 @@ This example uses the ordinary UI-thread widget API. Background rendering and sc
 ## Applications and examples
 
 The included `cellui_gallery` is a compact way to inspect rendering, controls and styles. Real applications include [synth](https://github.com/rekola/synth), a music application, and [stocks](https://github.com/rekola/stocks), a portfolio application. They demonstrate more complicated interfaces, but are not prerequisites for understanding the toolkit.
-
-## Scope and limitations
-
-Layout is cell-aligned. Backend capabilities and maturity vary; see [Backends and rendering](docs/backends.md).
 
 MIT licensed. Headers are in `include/cellui/` under `namespace cellui`.
