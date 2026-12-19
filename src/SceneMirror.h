@@ -41,6 +41,8 @@ class SceneMirror : public SlotHost {
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
   scene::Node attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
+  // A plane is gone: its entry goes with it, since another plane may be made at its address.
+  void forget(const BufferPlane * plane);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
   scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }

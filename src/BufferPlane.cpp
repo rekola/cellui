@@ -60,7 +60,10 @@ BufferPlane::~BufferPlane() {
     if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
   }
   if (node_ && parent_) {
-    if (SceneMirror * scene = sceneMirror()) scene->destroy({node_});
+    if (SceneMirror * scene = sceneMirror()) {
+      scene->destroy({node_});
+      scene->forget(this);
+    }
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   for (BufferPlane * child : children_) child->parent_ = nullptr;

@@ -289,3 +289,24 @@ TEST(scenemirror_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_ref
   a.setScrollOffset(0, 0);
   CHECK(look(a).scroll == scene::Scroll({0, 0}));
 }
+
+TEST(scenemirror_a_plane_made_where_another_was_destroyed_is_not_taken_for_it) {
+  Failures failures;
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  BufferPlane root(b, styles);
+  root.enableSceneChecks(true);
+  for (int i = 0; i < 20; i++) {
+    auto plane = root.createChild();
+    plane->resize(3, 5);
+    root.refresh();
+    plane.reset();
+    // No refresh between: the next plane may take the address of the one just destroyed.
+    auto next = root.createChild();
+    next->resize(2, 4);
+    next->putstr(0, 0, "x");
+    root.refresh();
+  }
+  CHECK(root.sceneCheckMismatches() == 0);
+  CHECK(failures.messages.empty());
+}

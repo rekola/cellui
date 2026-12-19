@@ -344,6 +344,8 @@ void SceneMirror::show(const scene::Node & node, bool shown) {
   tx.commit(false);
 }
 
+void SceneMirror::forget(const BufferPlane * plane) { mirrors_.erase(plane); }
+
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {
   auto tx = owner_.begin();
   for (const scene::Node & node : nodes) tx.destroy(node);
