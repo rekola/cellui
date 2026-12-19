@@ -10,6 +10,10 @@
 
 namespace cellui {
 
+// How far the quiet ink is from the normal one toward the note: a share, small, since the glass under the note
+// is darker than the note itself where the screen below is dark.
+inline constexpr float kQuietInk = 0.15f;
+
 // What a tooltip shows: the program's own, a table (`TooltipTable`) or a picture, say. It says how many cells it needs and paints
 // them; the `Tooltip` makes the panel round it.
 class TooltipContent {

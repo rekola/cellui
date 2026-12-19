@@ -102,7 +102,7 @@ TEST(a_tooltip_holds_any_content_and_a_table_row_can_have_an_ink_of_its_own) {
   const auto & left = f.buffer.at(p.row + 1, p.col + 2);
   const auto & plain = f.buffer.at(p.row + 2, p.col + 2);
   CHECK(used.fg && *used.fg == f.styles.tooltip_emphasis_color);
-  CHECK(left.fg && *left.fg == f.styles.tooltip_fg_color.blend(0.25f, f.styles.tooltip_bg_color));
+  CHECK(left.fg && *left.fg == f.styles.tooltip_fg_color.blend(kQuietInk, f.styles.tooltip_bg_color));
   CHECK(plain.fg && *plain.fg == f.styles.tooltip_fg_color);
 }
 
@@ -122,5 +122,5 @@ TEST(a_tooltip_is_glass_mostly_of_its_own_colour_where_popups_are_glass) {
   CHECK(layers.size() == 1);
   if (layers.empty()) return;
   CHECK(layers[0].backdrop.tint && *layers[0].backdrop.tint == f.styles.tooltip_bg_color);
-  CHECK(layers[0].backdrop.dim >= 0.7f);
+  CHECK(layers[0].backdrop.dim > Plane::kFrostedDim);
 }
