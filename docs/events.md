@@ -4,13 +4,15 @@ cellui uses three complementary mechanisms. They solve different routing and lif
 
 | Mechanism | Where it runs | Typical use |
 | --- | --- | --- |
-| `Signal<Args...>` with `Connection` | Synchronously on the UI thread | A button reports a click to the object that owns it. |
+| `Signal<Args...>` with `Connection` | Synchronously on the UI thread | A widget reports a local notification to an observer. |
 | `Widget::post()` and `postToRoot()` | Dispatched on the UI thread | Targeted keyboard/pointer input, focus and app-wide notifications. |
 | `ThreadInbox` and `RealtimeRing` | Producers run on other threads; handlers run on the UI thread | File I/O, timers, audio-status events and worker results. |
 
 ## Signals
 
 A `Signal` is owned by an object that emits it. Listeners store a move-only `Connection`, which disconnects when destroyed. Emission is synchronous and handlers execute in connection order. Do not emit widget signals from worker threads.
+
+For application actions, bind buttons and menu items to named commands instead of connecting signals to command-execution lambdas. See [Commands as the interaction model](getting-started.md#commands-as-the-interaction-model).
 
 ## Routed widget events
 

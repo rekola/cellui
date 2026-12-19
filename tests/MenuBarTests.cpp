@@ -3,6 +3,7 @@
 #include <cellui/InputDispatcher.h>
 #include <cellui/BufferPlane.h>
 #include <cellui/MenuBar.h>
+#include <cellui/Keymap.h>
 
 using namespace cellui;
 
@@ -61,6 +62,44 @@ TEST(menubar_header_and_open_section) {
   auto a = menu.takeActivated();
   CHECK(a && a->first == 1 && a->second == 0);
   CHECK(!menu.takeActivated());
+}
+
+TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
+  StyleProvider styles;
+  CellBuffer b(8, 40);
+  BufferPlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  Keymap keymap;
+  CHECK(keymap.bind(Shortcut{"C-x C-s"}, Command{"save"}));
+  CHECK(keymap.bind(Shortcut{.terminal = "C-x C-c", .desktop = "C-q"}, Command{"quit"}));
+  CHECK(keymap.bind(Shortcut{.desktop = "Esc"}, Command{"cancel"}));
+  root.setCommandBindingProvider([&](const Command & command) { return keymap.bindingFor(command, root.keymapProfile()); });
+  menu.setSections({{"File", 'f', {
+    {.label = "Save", .command = Command{"save"}},
+    {.label = "Quit", .command = Command{"quit"}},
+    {.label = "Cancel", .command = Command{"cancel"}},
+    {.label = "Choice"},
+  }}});
+  menu.layout(40);
+  menu.open(0);
+  root.refresh();
+  std::string text = b.toPlainText();
+  CHECK(text.find("C-x C-s") != std::string::npos && text.find("C-x C-c") != std::string::npos);
+  CHECK(text.find("Ctrl+") == std::string::npos && text.find("Esc") == std::string::npos);
+  root.setKeymapProfile(KeymapProfile::DESKTOP);
+  menu.draw();
+  root.refresh();
+  text = b.toPlainText();
+  CHECK(text.find("Ctrl+X Ctrl+S") != std::string::npos && text.find("Ctrl+Q") != std::string::npos);
+  CHECK(text.find("Esc") != std::string::npos && text.find("C-x") == std::string::npos);
+  // A remap changes the menu's displayed shortcut without rebuilding the items.
+  keymap.bind(KeymapProfile::DESKTOP, "C-q", Command{"another-command"});
+  keymap.bind(KeymapProfile::DESKTOP, "F10", Command{"quit"});
+  menu.draw();
+  root.refresh();
+  text = b.toPlainText();
+  CHECK(text.find("Ctrl+Q") == std::string::npos && text.find("F10") != std::string::npos);
 }
 
 TEST(menubar_mouse) {

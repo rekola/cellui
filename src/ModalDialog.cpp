@@ -47,7 +47,9 @@ int ModalDialog::showModal() {
   scrim_.close();
   close();
   root_.invalidate();
-  return result_;
+  const int result = result_;
+  finished(result);
+  return result;
 }
 
 void ModalDialog::done(int result) {

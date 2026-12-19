@@ -13,13 +13,15 @@ namespace cellui {
 // the input while it is up, as a menu of an operating system does: Up and Down (and Ctrl+P, Ctrl+N) move the highlight, past
 // separators and disabled items and round the ends, Home and End go to the first and last, Enter or Space chooses, Escape (or q,
 // Ctrl+G) closes; the pointer highlights the item under it and a click on an item chooses it; a click anywhere else closes it
-// (and goes no further). showModal() returns the index of the item chosen, or kClosed.
+// (and goes no further). showModal() invokes a chosen item's named command after the menu has closed, then returns
+// its index (or kClosed if cancelled). Named items show their effective shortcuts; items without a command simply return their index.
 class PopupMenu : public ModalDialog {
  public:
   struct Item {
     std::string label;  // empty with `separator`
     bool separator = false;
     bool enabled = true;
+    Command command{};  // application command, or empty for a choice by index
   };
 
   PopupMenu(Widget & root, Plane & screen, EventLoop & loop, std::vector<Item> items);
@@ -52,6 +54,7 @@ class PopupMenu : public ModalDialog {
   void mouseUp(const MouseUp & e) override;
   void wheel(const Wheel & e) override;
   void close() override { plane_.reset(); }
+  void finished(int result) override;
 
  private:
   void init();

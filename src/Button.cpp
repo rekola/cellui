@@ -4,9 +4,11 @@
 
 namespace cellui {
 
-Button::Button(Plane & parent, ButtonFace face) : Widget(parent), face_(std::move(face)) { init(); }
+Button::Button(Plane & parent, ButtonFace face, Command command)
+    : Widget(parent), face_(std::move(face)), command_(std::move(command)) { init(); }
 
-Button::Button(ChildOf parent, ButtonFace face) : Widget(parent), face_(std::move(face)) { init(); }
+Button::Button(ChildOf parent, ButtonFace face, Command command)
+    : Widget(parent), face_(std::move(face)), command_(std::move(command)) { init(); }
 
 void Button::init() {
   setFocusable(true);
@@ -30,13 +32,13 @@ void Button::init() {
     if (e.button != 1 || !pressed_) return Handled::no;
     pressed_ = false;
     render();
-    if (inside(e.row, e.col)) clicked.emit();
+    if (inside(e.row, e.col)) activate();
     return Handled::yes;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) {
     if (e.mods.ctrl || e.mods.alt || e.mods.meta || e.mods.shift) return Handled::no;
     if (e.key != Key::Space && e.key != Key::Enter) return Handled::no;
-    if (!e.repeat) clicked.emit();
+    if (!e.repeat) activate();
     return Handled::yes;
   });
   handle<FocusIn>([this](const FocusIn &, EventContext &) {
@@ -53,6 +55,12 @@ void Button::init() {
     render();
     return Handled::no;
   });
+}
+
+void Button::activate() {
+  auto alive = life();
+  if (!command_.empty()) invokeCommand(command_);
+  if (!alive.expired()) clicked.emit();
 }
 
 void Button::setFace(ButtonFace face) {
