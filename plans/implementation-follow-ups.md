@@ -4,7 +4,7 @@ Prioritise scene correctness, then adaptive rendering, then backend improvements
 
 ## Claims that need qualification
 
-1. **One application on many displays: substantially true, not literally on all teleprinters.** Shared cell widgets and terminal/GTK/Win32/Vulkan backends exist. The terminal implementation expects xterm-style escape sequences; an actual historical teleprinter (with different control, input and update semantics) is not verified. Windows maturity varies.
+1. **One application on many displays.** The dumb-terminal command prompt provides line-oriented interaction (`TERM=dumb`); synth is a working example. Verify physical teleprinter compatibility separately if needed.
 2. **Inherently multithreaded scene: true for the `cellui::scene` API, not the entire widget toolkit.** Transactions, immutable content, handles and a sole compositor protect the scene's structure. Ordinary widget operations are still UI-thread-only. Invalid scene operations are rejected, but are not atomic commit rollbacks.
 3. **Automatically turns off expensive features on slow links: not yet a general library guarantee.** Measurements, link classes, pinning and notifications exist. Feature reduction policy remains application-dependent/incomplete.
 4. **Vulkan gives more than speed: yes, particularly independent GPU effects and high-precision composition.** A measured speed advantage over GTK is not established, and the current SDL output is SDR.
@@ -36,7 +36,7 @@ The renderer finishes `render()` using `Device::submitAndWait()`. Together with 
 1. **Interaction-preserving degradation:** a toolkit-wide rendering budget where widgets keep their logical structure and keyboard semantics while lowering update rates, image quality and optional effects.
 2. **Deterministic concurrent UI replay:** record committed scene transactions, input events and display-capability changes; reproduce multi-threaded rendering bugs headlessly.
 3. **Backend conformance tests:** render the same scenes and input scripts across terminal, GTK, Vulkan and Win32, compare structural outputs and defined fallbacks. This would turn cross-device portability into a demonstrated guarantee rather than a promise.
-4. **Adaptive semantic output:** use one semantic interaction model to render pixel-rich controls, text controls and potentially screen-reader or line-oriented views without maintaining separate applications.
+4. **Adaptive semantic output:** use one semantic interaction model to render pixel-rich controls, text controls and potentially screen-reader views without maintaining separate applications.
 5. **Actual remote-display support:** expose an efficient, versioned scene/cell transport instead of treating SSH terminal escape sequences as the only remote link. Measure latency, bandwidth and interactions across both.
 
 These are proposals, not shipped capabilities.
