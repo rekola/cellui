@@ -111,6 +111,19 @@ inline bool areaEdgeCovered(const std::vector<BackdropLayer> & layers, const Ele
   return false;
 }
 
+// Whether a backdrop at or above the area's layer lies over any cell within `margin_rows` and `margin_cols` of its
+// rectangle: where its shadow falls. A neighbour's shadow reaches under glass that does not overlap the neighbour
+// itself (a menu opened over a grid of cards), and glass is not drawn again over a shadow.
+inline bool areaReachCovered(const std::vector<BackdropLayer> & layers, const ElevatedArea & a, int margin_rows, int margin_cols) {
+  for (size_t j = std::min(a.layer, layers.size()); j < layers.size(); j++) {
+    const BackdropLayer & l = layers[j];
+    if (!l.backdrop.active()) continue;
+    if (l.row < a.row + a.rows + margin_rows && a.row - margin_rows < l.row + l.rows && l.col < a.col + a.cols + margin_cols &&
+        a.col - margin_cols < l.col + l.cols) return true;
+  }
+  return false;
+}
+
 // The cells {row, col, rows, cols} of the area's rectangle that no backdrop at or above its layer lies over: the pieces
 // where its border and edges can be drawn over the composed frame without lying on a blur. A menu that crosses the
 // rim leaves the rest of the rim showing, and a rectangle with nothing over it comes back whole.

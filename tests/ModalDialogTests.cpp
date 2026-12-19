@@ -239,3 +239,34 @@ TEST(popup_menu_shows_the_commands_effective_shortcut) {
   f.screen.refresh();
   CHECK(f.buffer.toPlainText().find("Ctrl+O") != std::string::npos);
 }
+
+TEST(a_card_beside_a_popups_glass_has_its_shadow_under_the_glass_covered_too) {
+  StyleProvider styles;
+  CellBuffer buffer{20, 60};
+  BufferPlane screen{buffer, styles};
+  screen.setFrostedPopups(true);
+  auto grid = screen.createChild();
+  grid->resize(20, 60);
+  grid->setLift(styles.theme.elevation.card);
+  grid->putstr(2, 2, "clip      ");  // one row above the menu: its shadow falls on the menu's first rows
+  grid->setLift(0);
+  auto menu = screen.createChild();
+  menu->setElevation(styles.theme.elevation.overlay);
+  menu->resize(6, 12);
+  screen.placeChild(*menu, 3, 4);
+  menu->setFrosted(styles.picker_bg_color);
+  for (int i = 0; i < 6; i++) menu->putstr(i, 0, std::string(12, ' '));
+  screen.refresh();
+  const auto layers = screen.takeBackdropLayers();
+  const auto areas = screen.takeElevations();
+  CHECK(!layers.empty());
+  const ElevatedArea * card = nullptr;
+  for (const ElevatedArea & a : areas)
+    if (a.row == 2 && a.col == 2) card = &a;
+  CHECK(card != nullptr);
+  if (!card) return;
+  CHECK(!areaCovered(layers, *card));  // it does not touch the glass...
+  CHECK(!areaEdgeCovered(layers, *card));
+  CHECK(areaReachCovered(layers, *card, 2, 2));  // ...but its shadow does
+  CHECK(!areaReachCovered(layers, *card, 0, 0));
+}

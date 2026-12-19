@@ -1496,7 +1496,9 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
-      if (edgeShown(elevations[k])) {
+      // The shadow falls beyond the rectangle, so glass near it covers part of it even where it overlaps the area not at all.
+      const int reach_rows = static_cast<int>(std::ceil((2 * blur + dy) / cell_h)) + 1, reach_cols = static_cast<int>(std::ceil((2 * blur + dx) / cell_w)) + 1;
+      if (edgeShown(elevations[k]) && !areaReachCovered(layers, elevations[k], reach_rows, reach_cols)) {
         gtk_snapshot_append_outset_shadow(snap, &outline, &ambient, 0, 0, 0, ambient_blur);
         gtk_snapshot_append_outset_shadow(snap, &outline, &key, dx, dy, 0, blur);
       } else {
