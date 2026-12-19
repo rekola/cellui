@@ -324,6 +324,8 @@ class BufferPlane : public Plane {
   scene::Effects effectsNow() const;
   void effectsChanged();
   scene::Effects effects_sent_;
+  scene::Scroll scroll_sent_;
+  int next_child_order_ = 0;  // the order the next child, or one raised to the top, is given among its siblings
   scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;

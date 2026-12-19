@@ -263,3 +263,29 @@ TEST(scenemirror_effects_reach_the_node_when_set_not_at_the_next_refresh) {
   CHECK(!info.effects.border.has_value());
   CHECK(info.effects.mouse_cursor == MouseCursor::INHERIT);
 }
+
+TEST(scenemirror_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_refresh) {
+  StyleProvider styles;
+  CellBuffer b(20, 40);
+  BufferPlane root(b, styles);
+  root.setSmoothScroll(true);
+  root.refresh();
+  auto first = root.createChild();
+  auto second = root.createChild();
+  auto & a = static_cast<BufferPlane &>(*first);
+  auto & c = static_cast<BufferPlane &>(*second);
+  auto look = [&](const BufferPlane & plane) {
+    const_cast<scene::Owner &>(root.sceneOwner()).drain();
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.id == plane.sceneNode().id()) return info;
+    }
+    return scene::NodeInfo{};
+  };
+  CHECK(look(a).order < look(c).order);
+  a.moveToTop();
+  CHECK(look(a).order > look(c).order);
+  a.setScrollOffset(0.25, 0.5);
+  CHECK(look(a).scroll == scene::Scroll({0.25, 0.5}));
+  a.setScrollOffset(0, 0);
+  CHECK(look(a).scroll == scene::Scroll({0, 0}));
+}

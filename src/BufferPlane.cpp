@@ -38,7 +38,7 @@ BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std:
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
-  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {});
+  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {}, 0);
   effectsChanged();
 }
 
@@ -49,7 +49,7 @@ BufferPlane::BufferPlane(BufferPlane & parent)
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
   if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
-    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second});
+    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
   effectsChanged();
 }
 
@@ -143,6 +143,11 @@ void BufferPlane::setScrollOffset(double rows, double cols) {
     overscan_ = true;
     resize(getDim().first, getDim().second);
   }
+  const scene::Scroll scroll{scroll_rows_, scroll_cols_};
+  if (!(scroll == scroll_sent_) && node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->scroll(node_, scroll);
+    scroll_sent_ = scroll;
+  }
 }
 
 void BufferPlane::moveToTop() {
@@ -150,6 +155,9 @@ void BufferPlane::moveToTop() {
   auto & siblings = parent_->children_;
   siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
   siblings.push_back(this);
+  if (node_) {
+    if (SceneMirror * scene = sceneMirror()) scene->order(node_, ++parent_->next_child_order_);
+  }
 }
 
 void BufferPlane::putstr(int y, int x, const std::string & s, const TextFace & face) {

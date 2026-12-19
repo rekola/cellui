@@ -86,17 +86,6 @@ void SceneMirror::update(BufferPlane & root) {
       mirror.parent = item.parent;
     }
 
-    if (item.order != mirror.order) {
-      tx.order(mirror.node, item.order);
-      mirror.order = item.order;
-    }
-
-    const scene::Scroll scroll{plane.scroll_rows_, plane.scroll_cols_};
-    if (!(scroll == mirror.scroll)) {
-      tx.scroll(mirror.node, scroll);
-      mirror.scroll = scroll;
-    }
-
     // Compared only when something was written since the last look (or the runs changed).
     if (!mirror.grid || plane.local_.changed() || mirror.grid->runs().size() != plane.texts_.size()) {
       plane.local_.markUnchanged();
@@ -195,7 +184,16 @@ std::vector<std::string> SceneMirror::verify() {
     if (!(info.position == scene::Position{plane.getPosition().first, plane.getPosition().second})) differ(plane, "position");
     if (!(info.size == scene::Size{plane.getDim().first, plane.getDim().second})) differ(plane, "size");
     if (info.shown != plane.visible_) differ(plane, "shown");
-    if (info.order != item.order) differ(plane, "order");
+    {
+      // Its children, bottom to top, are in drawing order: the scene breaks a tie by creation.
+      int last = INT_MIN;
+      for (const BufferPlane * child : plane.children_) {
+        const auto kid = infos.find(mirrors_.at(child).node.id());
+        if (kid == infos.end()) continue;
+        if (kid->second.order < last) differ(plane, "order of children");
+        last = kid->second.order;
+      }
+    }
     if (!(info.scroll == scene::Scroll{plane.scroll_rows_, plane.scroll_cols_})) differ(plane, "scroll");
     if (info.effects.elevation != plane.elevation_ || info.effects.corner_radius_px != plane.corner_radius_ || info.effects.casts_shadow != plane.casts_shadow_ ||
         info.effects.covers_borders != plane.covers_borders_ || info.effects.elevation_area != plane.elevation_area_ || info.effects.scrim != plane.scrim_ ||
@@ -297,13 +295,14 @@ scene::Node SceneMirror::attachSlot(BufferPlane & root, BufferPlane & plane, uin
   return node;
 }
 
-scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size) {
+scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order) {
   auto tx = owner_.begin();
   scene::Node node = parent ? tx.create(parent) : owner_.root();
   tx.tag(node, tag);
   if (parent) {
     if (!(position == scene::Position{})) tx.place(node, position);
     tx.resize(node, size);
+    tx.order(node, order);
   }
   tx.commit(false);
   return node;
@@ -312,6 +311,18 @@ scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, s
 void SceneMirror::effects(const scene::Node & node, const scene::Effects & effects) {
   auto tx = owner_.begin();
   tx.effects(node, effects);
+  tx.commit(false);
+}
+
+void SceneMirror::order(const scene::Node & node, int order) {
+  auto tx = owner_.begin();
+  tx.order(node, order);
+  tx.commit(false);
+}
+
+void SceneMirror::scroll(const scene::Node & node, scene::Scroll scroll) {
+  auto tx = owner_.begin();
+  tx.scroll(node, scroll);
   tx.commit(false);
 }
 
