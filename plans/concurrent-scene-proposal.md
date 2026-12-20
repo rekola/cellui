@@ -422,8 +422,12 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    keep a list; no walk of the tree); the plane compositor is gone, the scene against the planes is
    checked in the tests; the hit area carries the node's tag; the image slots are
    nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
-   wraps a `Publisher`, a hidden plane disallows its slots). Not yet:
-   cells and pictures sent when written rather than at the refresh.
+   wraps a `Publisher`, a hidden plane disallows its slots). Step 5 is done.
+   Content is one immutable value, so a plane's cells go to the scene as a whole grid;
+   sending one at every `putstr()` would copy the plane for each write. A surface
+   publishes when dirty: the write marks it, and the refresh is the one point where
+   what was written becomes content (`SurfacePlane::touched()`), the same rule a
+   writer thread follows with its picture.
 6. **Move the reader, tooltip and name out of `Plane`** into the widget layer;
    shrink `HeadlessPlane`.
 7. **Open the scene to other threads** for plain nodes (a text scope: the
