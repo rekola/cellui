@@ -76,6 +76,8 @@ class SceneMirror : public SlotHost {
 
   // A slot: a node under the plane's, for ImageSlot. Brings the scene up to the planes first, so the node is applied
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
+  // A cell slot: a plain node under the plane's whose cells a writer publishes.
+  scene::Node attachCellSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   scene::Node attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.

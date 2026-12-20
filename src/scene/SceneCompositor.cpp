@@ -66,6 +66,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
   // The slots on a view that is composed: the frame takes what they hold.
   for (const Paint & p : paints) {
+    if (p.view->info->effects.writer) frame_.slots.push_back(p.view->info->tag);
     for (const View * pic : p.view->pictures) {
       if (!pic->info->effects.picture || !pic->info->effects.picture->slot) continue;
       const uint64_t key = pic->info->effects.picture->key;

@@ -409,7 +409,7 @@ void Core::refreshSnapshot(TreeNode & node, bool bump) {
     current = s.snapshot;
   }
   const bool same = current && current->size == node.size && current->geometry == geometry && current->style == display.style;
-  s.has_area.store(!geometry.empty());
+  s.has_area.store(!geometry.empty() || (node.effects.writer && node.size.rows > 0 && node.size.cols > 0));
   if (same && !bump) return;
   auto next = std::make_shared<NodeSnapshot>();
   next->generation = ++s.generation;
@@ -582,7 +582,10 @@ void Core::apply(Commit & commit) {
           break;
         }
         switch (op.kind) {
-          case Op::Kind::EFFECTS: node->effects = op.effects; break;
+          case Op::Kind::EFFECTS:
+            node->effects = op.effects;
+            refreshSnapshot(*node, false);
+            break;
           case Op::Kind::SCROLL: node->scroll = op.scroll; break;
           case Op::Kind::CARET: node->caret = op.caret; break;
           case Op::Kind::TAG: node->tag = op.tag; break;
