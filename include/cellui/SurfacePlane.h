@@ -290,6 +290,11 @@ class SurfacePlane : public Plane {
   // How many updates were checked, and how many found a difference.
   size_t sceneChecks() const;
   size_t sceneCheckMismatches() const;
+  // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
+  // The next refresh composes whatever was applied (for a caller that has written over the cells it was given).
+  void composeNextRefresh();
+  size_t sceneComposes() const;
+  size_t sceneReuses() const;
   static void setSceneChecksDefault(bool on);
   // Called with what differed; unset, it prints it and aborts.
   static void setSceneCheckFailure(std::function<void(const std::string &)> handler);

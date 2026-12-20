@@ -2,6 +2,10 @@
 
 #include <cellui/SurfacePlane.h>
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
 using namespace cellui;
 
 namespace {
@@ -333,4 +337,69 @@ TEST(scenemirror_only_a_plane_written_to_is_sent_and_a_plane_destroyed_dirty_lea
   root.refresh();
   CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
+}
+
+TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_again) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  root.enableSceneChecks(true);
+  auto child = root.createChild();
+  child->resize(3, 10);
+  child->putstr(0, 0, "hello");
+  child->setElevation(1);
+  root.refresh();
+  const size_t composed = root.sceneComposes();
+  CHECK(composed >= 1);
+  (void) root.takeElevations();
+  (void) root.takeHitAreas();
+  // Nothing was written: the same frame comes out again, without composing.
+  root.refresh();
+  CHECK(root.sceneComposes() == composed);
+  CHECK(root.sceneReuses() == 1);
+  CHECK(root.takeElevations().size() == 1);
+  root.refresh();
+  CHECK(root.sceneReuses() == 2);
+  CHECK(root.takeElevations().size() == 1);
+  // A write composes again, and shows.
+  child->putstr(1, 0, "world");
+  root.refresh();
+  CHECK(root.sceneComposes() == composed + 1);
+  CHECK(b.at(1, 0).text == "w");
+}
+
+// Not a test: what a refresh with nothing changed costs, composed and reused (CELLUI_BENCH_IDLE=1).
+TEST(scenemirror_idle_refresh_cost_when_asked_for) {
+  if (!std::getenv("CELLUI_BENCH_IDLE")) return;
+  StyleProvider styles;
+  CellBuffer b(60, 200);
+  SurfacePlane root(b, styles);
+  root.enableSceneChecks(false);
+  std::vector<std::unique_ptr<Plane>> planes;
+  for (int i = 0; i < 40; i++) {
+    auto p = root.createChild();
+    p->resize(10, 40);
+    p->move(i % 6 * 8, i % 5 * 40);
+    p->setElevation(static_cast<float>(i % 3));
+    for (int r = 0; r < 10; r++) p->putstr(r, 0, "some text in the plane number " + std::to_string(i));
+    planes.push_back(std::move(p));
+  }
+  root.refresh();
+  constexpr int kRounds = 300;
+  auto timed = [&](bool compose_each) {
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < kRounds; i++) {
+      if (compose_each) root.composeNextRefresh();
+      root.refresh();
+      (void) root.takeHitAreas();
+      (void) root.takeBackdropLayers();
+      (void) root.takeElevations();
+      (void) root.takeTextRuns();
+      (void) root.takeMouseCursors();
+      (void) root.takeBorders();
+    }
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kRounds;
+  };
+  const double composed = timed(true), reused = timed(false);
+  std::fprintf(stderr, "idle refresh: composed %.3f ms, reused %.3f ms\n", composed, reused);
 }

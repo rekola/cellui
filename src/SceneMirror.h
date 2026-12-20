@@ -54,6 +54,22 @@ class SceneMirror : public SlotHost {
   std::vector<std::string> verify();
   // Composes a frame from the scene.
   scene::SceneFrame compose();
+  // Whether anything was applied to the scene since the last frame was composed (call after update()): when not, the
+  // last frame is the frame, whatever asked for another.
+  bool unchanged() const { return have_last_ && owner_.counters().applied == last_applied_; }
+  // The frame composed last, kept so that a refresh with nothing applied hands it out again without composing.
+  scene::SceneFrame & last() { return last_; }
+  bool sizedAs(int rows, int cols) const { return rows == last_rows_ && cols == last_cols_; }
+  void composed(bool reused, int rows, int cols) {
+    have_last_ = true;
+    last_rows_ = rows;
+    last_cols_ = cols;
+    last_applied_ = owner_.counters().applied;
+    (reused ? reuses_ : composes_)++;
+  }
+  void forgetFrame() { have_last_ = false; }
+  size_t composes() const { return composes_; }
+  size_t reuses() const { return reuses_; }
   // The frame took what the slots under these keys hold; those whose picture lies under an active backdrop (`covered`,
   // sorted) and that ask for it are paused, the others resumed.
   void tookSlots(const std::vector<uint64_t> & keys, const std::vector<uint64_t> & covered);
@@ -100,6 +116,11 @@ class SceneMirror : public SlotHost {
   bool sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
   SurfacePlane * root_ = nullptr;
   size_t checks_ = 0, mismatches_ = 0;
+  scene::SceneFrame last_;
+  bool have_last_ = false;
+  uint64_t last_applied_ = 0;
+  int last_rows_ = -1, last_cols_ = -1;
+  size_t composes_ = 0, reuses_ = 0;
 };
 
 }  // namespace cellui

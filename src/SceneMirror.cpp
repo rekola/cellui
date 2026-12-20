@@ -345,6 +345,11 @@ bool SurfacePlane::sceneChecksDefaultOn() { return g_default; }
 void SurfacePlane::enableSceneChecks(bool on) { root().check_scene_ = on; }
 bool SurfacePlane::sceneChecksEnabled() const { return root().check_scene_; }
 size_t SurfacePlane::sceneChecks() const { return root().mirror_ ? root().mirror_->checks() : 0; }
+void SurfacePlane::composeNextRefresh() {
+  if (root().mirror_) root().mirror_->forgetFrame();
+}
+size_t SurfacePlane::sceneComposes() const { return root().mirror_ ? root().mirror_->composes() : 0; }
+size_t SurfacePlane::sceneReuses() const { return root().mirror_ ? root().mirror_->reuses() : 0; }
 size_t SurfacePlane::sceneCheckMismatches() const { return root().mirror_ ? root().mirror_->mismatches() : 0; }
 
 void SurfacePlane::composeFromScene() {
@@ -365,16 +370,24 @@ void SurfacePlane::composeFromScene() {
       }
     }
   }
-  scene::SceneFrame frame = scene.compose();
-  scene.tookSlots(frame.slots, frame.covered);
-  *target_ = std::move(frame.cells);
+  // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
+  // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
+  const bool reuse = scene.unchanged() && scene.sizedAs(target_->rows(), target_->cols());
+  if (!reuse) {
+    scene::SceneFrame frame = scene.compose();
+    scene.tookSlots(frame.slots, frame.covered);
+    *target_ = std::move(frame.cells);
+    scene.last() = std::move(frame);  // the cells in it are gone: they are the target's
+  }
+  scene.composed(reuse, target_->rows(), target_->cols());
+  const scene::SceneFrame & frame = scene.last();
   FrameState & out = *frame_;
-  out.placements_ = std::move(frame.placements);
-  out.text_runs_ = std::move(frame.text_runs);
-  out.layers_ = std::move(frame.layers);
-  out.elevations_ = std::move(frame.elevations);
-  out.mouse_cursors_ = std::move(frame.mouse_cursors);
-  out.borders_ = std::move(frame.borders);
+  out.placements_ = frame.placements;
+  out.text_runs_ = frame.text_runs;
+  out.layers_ = frame.layers;
+  out.elevations_ = frame.elevations;
+  out.mouse_cursors_ = frame.mouse_cursors;
+  out.borders_ = frame.borders;
   out.hit_areas_.clear();
   for (const scene::SceneFrame::Hit & hit : frame.hits) {
     Widget * owner = reinterpret_cast<const SurfacePlane *>(static_cast<uintptr_t>(hit.tag))->owner();
