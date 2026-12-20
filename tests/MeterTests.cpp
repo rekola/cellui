@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/LineChart.h>
 #include <cellui/Charts.h>
 
@@ -9,7 +9,7 @@ using namespace cellui;
 TEST(linechart_redraws_only_when_the_curve_changes) {
   StyleProvider styles;
   CellBuffer b(4, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto charts = cellCharts();
   LineChart meter(root, *charts);
   meter.resize(4, 30);

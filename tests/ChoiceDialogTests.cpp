@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ChoiceDialog.h>
 #include <cellui/InputDispatcher.h>
 
@@ -21,7 +21,7 @@ KeyDown key(int id, bool ctrl = false) {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{10, 40};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   ChoiceDialog dialog;
   Fixture() {
     dialog.open("Pick", {"alpha", "beta", "gamma"}, 0);
@@ -83,7 +83,7 @@ TEST(choicedialog_click_on_an_entry_chooses_it_outside_cancels_padding_is_inert)
 TEST(choicedialog_long_lists_scroll_and_show_a_scrollbar_on_the_edge) {
   StyleProvider styles;
   CellBuffer buffer(10, 40);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   ChoiceDialog dialog;
   std::vector<std::string> labels;
   for (int i = 1; i <= 10; i++) labels.push_back("item " + std::to_string(i));
@@ -114,7 +114,7 @@ TEST(choicedialog_long_lists_scroll_and_show_a_scrollbar_on_the_edge) {
 TEST(choicedialog_long_label_ends_in_an_ellipsis) {
   StyleProvider styles;
   CellBuffer buffer(8, 20);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   ChoiceDialog dialog;
   dialog.open("T", {"a label far wider than the screen allows"}, -1);
   dialog.show(root, 8, 20);
@@ -134,7 +134,7 @@ TEST(choicedialog_close_removes_it_and_empty_dialog_cancels) {
 TEST(choicedialog_smooth_list_scrolls_under_a_cursor_band_that_stays_at_the_edge) {
   StyleProvider styles;
   CellBuffer buffer(10, 40);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setSmoothScroll(true);
   ChoiceDialog dialog;
   std::vector<std::string> labels;
@@ -170,10 +170,41 @@ TEST(choicedialog_smooth_list_scrolls_under_a_cursor_band_that_stays_at_the_edge
   CHECK(dialog.selected() == 6);
 }
 
+TEST(choicedialog_reduced_motion_finishes_scroll_and_cursor_band) {
+  StyleProvider styles;
+  CellBuffer buffer(10, 40);
+  SurfacePlane root(buffer, styles);
+  root.setSmoothScroll(true);
+  ChoiceDialog dialog;
+  std::vector<std::string> labels;
+  for (int i = 1; i <= 20; i++) labels.push_back("item " + std::to_string(i));
+  dialog.open("Many", labels, 0);
+  dialog.show(root, 10, 40);
+  for (int i = 0; i < 6; i++) dialog.key(key(cellui::Key::Down));
+  dialog.show(root, 10, 40);
+  CHECK(dialog.animating());
+  styles.reduced_motion = true;
+  dialog.show(root, 10, 40);
+  root.refresh();
+  CHECK(!dialog.animating());
+  CHECK(dialog.selected() == 6);
+  bool found_band = false;
+  for (const auto & layer : root.takeBackdropLayers()) {
+    if (!layer.scroll) continue;
+    CHECK(layer.scroll->shift_rows == 0.0);
+    if (layer.scroll->band) {
+      CHECK(layer.scroll->band->row == 2.0);
+      CHECK(layer.scroll->cells.toPlainText().find("item 7") != std::string::npos);
+      found_band = true;
+    }
+  }
+  CHECK(found_band);
+}
+
 TEST(choicedialog_labels_are_proportional_text_where_the_display_lays_text_out) {
   StyleProvider styles;
   CellBuffer buffer(10, 40);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
   ChoiceDialog dialog;
   dialog.open("Pick", {"First", "Second"}, 1);
@@ -188,7 +219,7 @@ TEST(choicedialog_labels_are_proportional_text_where_the_display_lays_text_out) 
 TEST(choicedialog_wheel_scrolls_without_moving_the_selection) {
   StyleProvider styles;
   CellBuffer buffer(10, 40);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   ChoiceDialog dialog;
   std::vector<std::string> labels;
   for (int i = 1; i <= 10; i++) labels.push_back("item " + std::to_string(i));
@@ -228,7 +259,7 @@ TEST(choicedialog_is_glass_where_the_display_blurs_pixels_and_opaque_elsewhere) 
   for (bool frosted : {true, false}) {
     StyleProvider styles;
     CellBuffer buffer{10, 40};
-    BufferPlane root{buffer, styles};
+    SurfacePlane root{buffer, styles};
     root.setFrostedPopups(frosted);
     ChoiceDialog dialog;
     dialog.open("Pick", {"alpha", "beta", "gamma"}, 0);

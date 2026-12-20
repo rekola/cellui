@@ -37,13 +37,13 @@ namespace cellui {
 class FrameState;
 class SceneMirror;
 
-class BufferPlane : public Plane {
+class SurfacePlane : public Plane {
  public:
   // The root plane covers the whole buffer.
-  BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context = nullptr);
-  ~BufferPlane() override;
-  BufferPlane(const BufferPlane &) = delete;
-  BufferPlane & operator=(const BufferPlane &) = delete;
+  SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context = nullptr);
+  ~SurfacePlane() override;
+  SurfacePlane(const SurfacePlane &) = delete;
+  SurfacePlane & operator=(const SurfacePlane &) = delete;
 
   void resize(int rows, int cols) override;
   void moveToTop() override;
@@ -160,6 +160,7 @@ class BufferPlane : public Plane {
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
   void erase() override {
+    touched();
     local_.clear(0, 0, local_.rows(), local_.cols());
     // Kept, so the same picture drawn again after erase() is not sent again.
     erased_images_ = std::move(images_);
@@ -294,12 +295,12 @@ class BufferPlane : public Plane {
 
  private:
 
-  explicit BufferPlane(BufferPlane & parent);
-  std::unique_ptr<BufferPlane> makeChild() { return std::unique_ptr<BufferPlane>(new BufferPlane(*this)); }
+  explicit SurfacePlane(SurfacePlane & parent);
+  std::unique_ptr<SurfacePlane> makeChild() { return std::unique_ptr<SurfacePlane>(new SurfacePlane(*this)); }
 
   SceneMirror * sceneMirror() { return root().mirror_.get(); }
-  BufferPlane & root() { return parent_ ? parent_->root() : *this; }
-  const BufferPlane & root() const { return parent_ ? parent_->root() : *this; }
+  SurfacePlane & root() { return parent_ ? parent_->root() : *this; }
+  const SurfacePlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class SceneMirror;
   // Brings the scene up to the planes and composes the frame from it (root only).
   void composeFromScene();
@@ -311,10 +312,19 @@ class BufferPlane : public Plane {
   bool shown() const;
   void drawReader();
 
+  // The plane's cells, runs or pictures were written: the root sends them to the scene at the next refresh.
+  void touched() {
+    if (dirty_) return;
+    dirty_ = true;
+    root().dirty_planes_.push_back(this);
+  }
+  bool dirty_ = false;
+  std::vector<SurfacePlane *> dirty_planes_;  // root only: the planes written since the last refresh
+
   CellBuffer local_;
   CellBuffer * target_ = nullptr;  // the root's output
-  BufferPlane * parent_ = nullptr;
-  std::vector<BufferPlane *> children_;  // bottom to top
+  SurfacePlane * parent_ = nullptr;
+  std::vector<SurfacePlane *> children_;  // bottom to top
   CellBuffer::Style style_;
   // A plane that scrolls by fractions of a cell holds a row and a column
   // more than its size (overscan_), and composes as a scroll layer while
@@ -348,15 +358,15 @@ class BufferPlane : public Plane {
 
   // The reader: the text, the plane it shows in, its colour and column.
   std::unique_ptr<TextField> editor_;
-  std::unique_ptr<BufferPlane> reader_plane_;
+  std::unique_ptr<SurfacePlane> reader_plane_;
   Color reader_color_;
   std::optional<Color> reader_backdrop_;
   int reader_x_ = 0;
   int reader_cursor_ = 0;
-  std::unique_ptr<BufferPlane> indicator_;
+  std::unique_ptr<SurfacePlane> indicator_;
 
   // Root only.
-  BufferPlane * active_reader_ = nullptr;
+  SurfacePlane * active_reader_ = nullptr;
   Color default_fg_ = Color(255, 255, 255), default_bg_ = Color(0, 0, 0);
   double display_scale_ = 1.0;
   bool hdr_pictures_ = false;

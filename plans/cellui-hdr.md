@@ -116,7 +116,7 @@ bloom pass lights the surroundings. No "emissive" attribute exists:
 
 ### Compositing: always in linear light
 
-`BufferPlane::compose()` computes `bg_blend`, `fg_contrast`, backdrop dims
+`SurfacePlane::compose()` computes `bg_blend`, `fg_contrast`, backdrop dims
 and tints, and every blend in `Color` in linear light, for every backend,
 SDR included. One rule means one result: a blend that gave different answers
 for a terminal and for the Vulkan backend would make every effect depend on the
@@ -353,7 +353,7 @@ native-toolkit window without effects; a saved default is a small addition.
    `Color::fromOklchClipped()` (each channel clipped into sRGB, as before).
    Conversions run through tables: about 25 ns for `toSrgb8()`, and about 40 ns
    more for an encoded-space `blend()`.
-2. **Linear compositing** in `BufferPlane`, `Backdrop`, `Band` and
+2. **Linear compositing** in `SurfacePlane`, `Backdrop`, `Band` and
    `term::BackdropEmulation`; theme amounts retuned on the gallery; goldens
    regenerated. Done, except that the widgets' ~40 `blend()` tweens stay in
    encoded sRGB (see Compositing) and so need no retuning.

@@ -7,12 +7,13 @@ namespace cellui {
 void ScrollBody::layout(Plane & screen, Plane & box, int box_row, int box_col, int top, int rows, int cols, const Color & background,
                         const Color & foreground, const Color & track, const Color & thumb) {
   rows = std::max(1, rows);
-  axis_.setSmooth(screen.smoothScroll());
+  const bool smooth = screen.smoothScroll() && !screen.getStyles().reducedMotion();
+  axis_.setSmooth(smooth);
   axis_.setExtent(count_, rows);
   const auto now = std::chrono::steady_clock::now();
   if (fresh_) {
     axis_.setSmooth(false);
-    axis_.setSmooth(screen.smoothScroll());
+    axis_.setSmooth(smooth);
     last_tick_ = now;
     fresh_ = false;
   }

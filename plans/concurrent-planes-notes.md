@@ -20,7 +20,7 @@ These come from a review of the notes and override them where they differ.
   describe the widget layer's private surface, not the scene.
 
 - Prove the design with one end-to-end case before any large refactor. The
-  scene/content split inside `BufferPlane` is postponed until the meter works
+  scene/content split inside `SurfacePlane` is postponed until the meter works
   and has shown what the simple approach cannot do.
 - A picture is already an immutable `shared_ptr<const Image>` that reaches the
   backend as a placement. So the mechanism for the first slice is a **slot**
@@ -110,7 +110,7 @@ Kept current as steps are completed.
 
 ## Where the notes did not match the code
 
-- `Image::version` comes from `nextImageVersion()`, a function-static, non-atomic counter in `BufferPlane.cpp`, not
+- `Image::version` comes from `nextImageVersion()`, a function-static, non-atomic counter in `SurfacePlane.cpp`, not
   from the root plane (as "not the root's" implies); placement keys (`nextKey()`) are the same kind of static. The
   version counter is now one atomic for the process (`Image.h`); keys stay UI-thread-only.
 - canvas' Cairo backend draws text with Cairo's toy API (`cairo_select_font_face`), not Pango; Pango is the GTK
@@ -151,7 +151,7 @@ its parent is.
 
 ### The planes
 
-`BufferPlane` (cellui `BufferPlane.h`, one class, ~330 lines of header) is at
+`SurfacePlane` (cellui `SurfacePlane.h`, one class, ~330 lines of header) is at
 once:
 
 - **document-ish state**: parent and children, name, visible, elevation, mouse
@@ -176,7 +176,7 @@ copyable; copying a grid allocates for anything past the small-string size.
 
 ### The frame
 
-`BufferPlane::refresh()` (root, UI thread) does everything:
+`SurfacePlane::refresh()` (root, UI thread) does everything:
 `collect()` walks the tree to `Paint`s (position, clip, height) and sorts by
 height; `compose()` writes each plane's cells into the root's `CellBuffer`,
 setting aside a `BackdropLayer` for every backdrop (blur, dim) and every plane
@@ -240,7 +240,7 @@ the backends is.
    handles to scene layers; does everything it does today.
 
 `Plane` keeps being what widgets draw on, so no widget changes. Underneath,
-`BufferPlane` becomes a UI-thread wrapper that owns a scene layer and writes
+`SurfacePlane` becomes a UI-thread wrapper that owns a scene layer and writes
 into its cell content; the pen state and the `putstr()` family stay on the
 wrapper, since they are drawing-API, not scene. The compositor then walks the
 scene, not the widgets' planes. The split is also what a later compositor
@@ -478,7 +478,7 @@ the thread reads between scanlines.
 
 1. Atomic place and visible; a frame request from any thread. Small, and
    already useful: a thread can move a plane.
-2. The scene/content split inside `BufferPlane`, with cell content as it is
+2. The scene/content split inside `SurfacePlane`, with cell content as it is
    and no change to widgets. The compositor reads the scene.
 3. Pixel content and `publish()`; a test with a writer thread under TSan.
 4. canvas: owned, cycled targets and the thread-safety audit.
@@ -523,7 +523,7 @@ and `getStyles()` (the sparkline, the trace, the waveform row), and for the
 heatmap a `HeatmapChart` widget (a child plane, `getDim()`, the same four calls).
 Nothing else: no images, text runs, bands, lifts or backdrops.
 
-- **(a) A detached `BufferPlane` as the scratch surface**: works today with no
+- **(a) A detached `SurfacePlane` as the scratch surface**: works today with no
   change to cellui. Nothing it touches on this path is shared: the pen is a
   member, `putstr()` writes the plane's own `CellBuffer`, the only static in the
   plane code is `nextKey()` (non-atomic, used only by slot and image placement),
@@ -532,11 +532,11 @@ Nothing else: no images, text runs, bands, lifts or backdrops.
   construction: a scratch plane built with `*snapshot->style` can only see the
   snapshot, so it is rebuilt when the generation changes (3 us to 164 us for 180
   to 2880 cells). The charts' own `Charts` object holds two flags and is const.
-- **(b) A cell surface extracted from `BufferPlane`**: the charts take
+- **(b) A cell surface extracted from `SurfacePlane`**: the charts take
   `Plane &`, so the surface must be a `Plane` (14 pure virtuals, reader and
   `createChild()` among them) or every chart signature, `LineChart` and
   `HeatmapChart` change; the extraction itself moves the pen, `putstr()` and the
-  buffer out of a 1061-line `BufferPlane.cpp` and is the scene split in small.
+  buffer out of a 1061-line `SurfacePlane.cpp` and is the scene split in small.
   It buys a compile-time guarantee that a writer cannot reach tree or compositor
   state.
 

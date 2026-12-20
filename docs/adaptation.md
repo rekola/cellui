@@ -96,6 +96,23 @@ available.
 `std::nullopt` returns to automatic. `parseQualityLevel()` accepts
 `auto`, `full`, `economy`, `reduced`, `low` and `minimal`.
 
+## Reduced motion
+
+Standard scrolling controls, selectors and spinners move directly to
+their target state when the quality budget calls for reduced motion.
+Selection, scroll targets and commands are unchanged.
+
+Applications can also request reduced motion independently of quality
+and cadence:
+
+```cpp
+app->styles().reduced_motion = true;
+app->stylesChanged();
+```
+
+Custom widgets can read `styles.reducedMotion()` to honor either the
+user preference or the quality budget.
+
 ## Application producers
 
 Ask for frames according to the purpose of the update:

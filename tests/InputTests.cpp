@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InputDispatcher.h>
 
 #include <memory>
@@ -27,7 +27,7 @@ class Panel : public Widget {
 struct Screen {
   StyleProvider styles;
   CellBuffer cells{ 10, 40 };
-  BufferPlane root{ cells, styles };
+  SurfacePlane root{ cells, styles };
   Panel top{ root, 0, 0, 10, 40 };
   InputDispatcher dispatcher{ top };
   std::vector<Connection> keep;

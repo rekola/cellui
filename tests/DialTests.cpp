@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Dial.h>
 
 using namespace cellui;
@@ -47,7 +47,7 @@ TEST(dial_draws_a_picture_where_the_plane_shows_pictures_and_text_otherwise) {
   DialLook look{styles.window_bg_color, styles.window_accent_fg_color};
   DialReading reading{"A", 0.5f, "-12"};
   CellBuffer pictured(4, 9);
-  BufferPlane with_pictures(pictured, styles);
+  SurfacePlane with_pictures(pictured, styles);
   with_pictures.setCellPixelSize(16, 8);
   drawDial(with_pictures, 0, 2, 3, 6, reading, look, 0, 4, 7);
   with_pictures.refresh();
@@ -58,7 +58,7 @@ TEST(dial_draws_a_picture_where_the_plane_shows_pictures_and_text_otherwise) {
 
   // The same cells in text: a rounded box with the value, the letter in its bottom border.
   CellBuffer plain(4, 9);
-  BufferPlane text(plain, styles);
+  SurfacePlane text(plain, styles);
   drawDial(text, 0, 2, 3, 6, reading, look, 0, 4, 7);
   text.refresh();
   CHECK(text.images().empty());
@@ -71,7 +71,7 @@ TEST(dial_text_version_is_clipped_to_the_plane_rows_it_is_given) {
   StyleProvider styles;
   DialLook look{styles.window_bg_color, styles.window_accent_fg_color};
   CellBuffer plain(3, 6);
-  BufferPlane text(plain, styles);
+  SurfacePlane text(plain, styles);
   drawDial(text, 0, 0, 3, 6, DialReading{"B", 0.0f, "off"}, look, 1, 3);
   text.refresh();
   CHECK(plain.at(0, 0).text != "╭"); // above the rows it is given
@@ -88,7 +88,7 @@ bool key(Dial & d, int k) { return d.key(k, Modifiers{}); }
 struct DialFixture {
   StyleProvider styles;
   CellBuffer buffer{12, 30};
-  BufferPlane plane{buffer, styles};
+  SurfacePlane plane{buffer, styles};
   Dial dial{plane, DialSpec{"A"}};
   std::vector<float> changes;
   int begun = 0, ended = 0, clicks = 0;
@@ -232,7 +232,7 @@ TEST(dial_widget_wheel_steps_land_on_whole_values_and_committing_off_keeps_it_of
 TEST(dial_with_steps_rests_only_on_them_by_drag_wheel_and_typing) {
   StyleProvider styles;
   CellBuffer buffer{12, 30};
-  BufferPlane plane{buffer, styles};
+  SurfacePlane plane{buffer, styles};
   DialSpec spec{"A"};
   spec.min = -45.0f;
   spec.step = 3.0f;
@@ -279,7 +279,7 @@ TEST(dial_widget_a_paste_into_the_editor_replaces_the_value_and_enter_sets_it) {
 TEST(dial_widget_typed_text_is_a_layer_over_the_picture_not_part_of_it) {
   StyleProvider styles;
   CellBuffer buffer{12, 30};
-  BufferPlane plane{buffer, styles};
+  SurfacePlane plane{buffer, styles};
   plane.setCellPixelSize(16, 8);
   Dial dial{plane, DialSpec{"A"}};
   dial.setPosition(2, 3);

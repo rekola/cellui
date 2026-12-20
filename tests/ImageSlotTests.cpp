@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ImageSlot.h>
 #include <cellui/PlatformEventLoop.h>
 
@@ -26,7 +26,7 @@ Picture solid(int width, int height, uint32_t value) {
 struct Screen {
   StyleProvider styles;
   CellBuffer cells{ 12, 30 };
-  BufferPlane root{ cells, styles };
+  SurfacePlane root{ cells, styles };
   Screen() { root.setCellPixelSize(kCellH, kCellW); }
   size_t imageCells() const {
     size_t n = 0;

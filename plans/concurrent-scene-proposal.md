@@ -258,7 +258,7 @@ those atomics, **not from the snapshot** (which no longer holds `wanted`).
 - Not present: a pointer or reference into the tree, a UI-thread-only scene call,
   a pen or `putstr()` on a node, the compositor calling client code.
 
-## 2. Where today's `BufferPlane` goes
+## 2. Where today's `SurfacePlane` goes
 
 Using the four groups in the notes' "The planes".
 
@@ -277,7 +277,7 @@ Using the four groups in the notes' "The planes".
 | `offerKey()` | widget layer |
 
 **2. Drawing state** (the pen `style_`, `putstr`, `putText`, `fill`, base colours)
-→ the private surface, `SurfacePlane` (the old `BufferPlane` minus everything
+→ the private surface, `SurfacePlane` (the old `SurfacePlane` minus everything
 else): a `CellBuffer`, the pen, a dirty flag, its `Node`. One thread. Themed base
 colours are resolved when drawn: a theme change redraws and publishes.
 
@@ -315,7 +315,7 @@ arrive through `display()` so they are in the commit log and in snapshots.
 
 ## 4. What cannot be expressed afterwards
 
-- **Reading a plane back.** `BufferPlane::cells()` has no non-test callers in
+- **Reading a plane back.** `SurfacePlane::cells()` has no non-test callers in
   `src/`, `include/` and `tools/` (tests read cells back). Tests read the
   surface's own buffer, or the frame through `TestBackend`.
 - **`getPosition()`/`getDim()`/`screenPosition()`** (about 32, 97 and 44 uses):
@@ -357,7 +357,7 @@ The queue, snapshots and handles need no change.
 the display's default, resolved at compose), no style-provider reference.
 Things in `Cell` that are indexes into per-frame tables (`image`, `text_run`)
 become indexes into the grid's own tables. What changes: themed base colours in
-`BufferPlane` and plane-level backdrop tints given as roles must be resolved when
+`SurfacePlane` and plane-level backdrop tints given as roles must be resolved when
 drawn; a theme change means owners publish again, and a writer sees the new
 `generation` (the style rides in `display()`).
 
@@ -394,14 +394,14 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
 
 ## 10. Migration, each step leaving everything working and no widget changed
 
-1. **Pull compositor state out of `BufferPlane`** into a `Compositor` and a
-   `Frame`; `BufferPlane::refresh()` calls it. A pure refactor; every test the
+1. **Pull compositor state out of `SurfacePlane`** into a `Compositor` and a
+   `Frame`; `SurfacePlane::refresh()` calls it. A pure refactor; every test the
    same, the gallery golden file unchanged.
 2. **Add `scene::` types** (`Owner`, `Node`, `Publisher`, `Transaction`,
    `Content`, `CellGrid`) with the queue, the state blocks and a tree owned by a
    scene compositor, used by nothing. Unit tests for every operation and every
    row of the table above.
-3. **Shadow mode first.** Every `BufferPlane` keeps a node and mirrors each setter
+3. **Shadow mode first.** Every `SurfacePlane` keeps a node and mirrors each setter
    into a transaction; each slot becomes a child node with image content next to
    its old `SlotAttachment`. The old path still composes and is what the backends
    get; the scene compositor composes too, and a check (on in tests and CI, off in
@@ -413,16 +413,21 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    shadow mode checks it. Every slot, consumption, pause and real-loop test
    passes unchanged.
 5. **Switch composition to the scene.** Backends get the scene's frame. The
-   plane's old fields are removed; `BufferPlane` becomes `SurfacePlane`, keeping
+   plane's old fields are removed; `BufferPlane` became `SurfacePlane`, keeping
    the pen and its buffer, publishing when dirty. The hit area carries a tag.
    *Done so far:* the frame is composed from the scene, which the root brings up
    to the planes at each refresh (a mirror, by diffing; a plane's node is made with
-   it and its place, size, shown, effects, scroll and raising are written through by the setters, the
-   rest (cells, text runs, pictures) is still diffed); the plane compositor is gone, the scene against the planes is
+   it and its place, size, shown, effects, scroll and raising are written through by the setters; what
+   is drawn (cells, text runs, pictures) is sent at the refresh for the planes written to since the last, which
+   keep a list; no walk of the tree); the plane compositor is gone, the scene against the planes is
    checked in the tests; the hit area carries the node's tag; the image slots are
    nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
-   wraps a `Publisher`, a hidden plane disallows its slots). Not yet:
-   `BufferPlane` to `SurfacePlane`, the cells and pictures writing through, the diff gone.
+   wraps a `Publisher`, a hidden plane disallows its slots). Step 5 is done (#200, #201, #232, #235, #236).
+   Content is one immutable value, so a plane's cells go to the scene as a whole grid;
+   sending one at every `putstr()` would copy the plane for each write. A surface
+   publishes when dirty: the write marks it, and the refresh is the one point where
+   what was written becomes content (`SurfacePlane::touched()`), the same rule a
+   writer thread follows with its picture.
 6. **Move the reader, tooltip and name out of `Plane`** into the widget layer;
    shrink `HeadlessPlane`.
 7. **Open the scene to other threads** for plain nodes (a text scope: the
@@ -506,7 +511,7 @@ the tag is an opaque `uint64_t` the widget layer, or a listener table, maps back
 
 ## The reader: what each backend does with it today
 
-The reader is not a backend feature. It is a one-line field `BufferPlane`
+The reader is not a backend feature. It is a one-line field `SurfacePlane`
 implements itself (a `LineEditor`, a child plane for the field, the "ESC-"
 indicator) and the only thing a backend is told is `CursorRequest {visible, y,
 x}`, which `Application` fills from the open reader (`cursorPosition()`: the

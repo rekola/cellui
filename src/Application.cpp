@@ -278,6 +278,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     backend_->requestFrame();
     return Handled::yes;
   });
+  styles_->quality_reduced_motion_ = renderingBudget().quality.reduced_motion;
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   makeTooltipService();
@@ -698,10 +699,21 @@ Widget & Application::screen() {
   return *screen_;
 }
 
+void Application::syncQualityMotion() {
+  const bool reduced = renderingBudget().quality.reduced_motion;
+  if (styles_->quality_reduced_motion_ == reduced) return;
+  const bool was = styles_->reducedMotion();
+  styles_->quality_reduced_motion_ = reduced;
+  if (was == styles_->reducedMotion()) return;
+  motion_change_pending_ = true;
+  stylesChanged();
+}
+
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
   root_widget_->broadcast(StylesChanged{});
+  if (palette_.isOpen()) layoutPalette();
   backend_->requestFrame();
 }
 
@@ -761,6 +773,7 @@ void Application::resizeTo(int rows, int cols) {
 }
 
 void Application::handle(const BackendEvent & event) {
+  syncQualityMotion();
   switch (event.type) {
     case BackendEvent::Type::CLOSE:
       if (quit_on_close_) quit();
@@ -865,11 +878,13 @@ struct RenderingFrame {
 }  // namespace
 
 void Application::present() {
+  syncQualityMotion();
   const auto now = std::chrono::steady_clock::now();
   presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
 }
 
 void Application::presentFrame(int64_t frame_time_us) {
+  motion_change_pending_ = false;
   RenderingFrame rendering(rendering_frame_);
   const auto now = std::chrono::steady_clock::now();
   // Retain the idle-jump guard but allow the elapsed time of a deliberately
@@ -909,11 +924,13 @@ void Application::presentFrame(int64_t frame_time_us) {
 
 void Application::wireLoop() {
   EventLoop & loop = backend_->eventLoop();
+  syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
     RenderingFrame rendering(rendering_frame_);
+    syncQualityMotion();
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed) {
+    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_) {
       presentFrame(frame_time_us);
       frames_presented_++;
     }
@@ -939,6 +956,7 @@ void Application::wireLoop() {
     return static_cast<int>(std::clamp<long long>(ms, 0, 60000));
   };
   loop.setBefore([this, msUntil] {
+    syncQualityMotion();
     int wait = -1;
     auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
     if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline));
@@ -963,6 +981,7 @@ void Application::wireLoop() {
       console_->showPrompt();
     }
     if (after_turn_) after_turn_(woken);
+    syncQualityMotion();
   });
 }
 

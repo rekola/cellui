@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <cstdlib>
@@ -15,7 +15,7 @@ std::string renderPage(int & rows) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
   CellBuffer buffer(120, 72);
-  BufferPlane plane(buffer, styles);
+  SurfacePlane plane(buffer, styles);
   Gallery gallery(plane, theme);
   plane.refresh();
   rows = gallery.rows();
@@ -55,7 +55,7 @@ TEST(gallery_ansi_carries_the_theme_colours) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
   CellBuffer buffer(120, 72);
-  BufferPlane plane(buffer, styles);
+  SurfacePlane plane(buffer, styles);
   Gallery gallery(plane, theme);
   plane.refresh();
   std::string ansi = buffer.toAnsi(gallery.rows());

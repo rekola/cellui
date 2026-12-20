@@ -4,12 +4,13 @@
 #include "Backend.h"
 #include "SdlHost.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <SDL3/SDL.h>
 
 #include <cstdlib>
+#include <sstream>
 
 #include <cstdio>
 
@@ -49,6 +50,19 @@ void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = fa
 }
 
 }  // namespace
+
+TEST(sdl_window_probe_reports_the_surface_and_sdr_choice) {
+  std::string error;
+  auto host = SdlHost::create("cellui output probe test", &error);
+  if (!host) { vulkanFixtureUnavailable("no window", error.c_str()); return; }
+  auto device = Device::create(true, &error, host->surface());
+  if (!device) { vulkanFixtureUnavailable("no Vulkan device for the window", error.c_str()); return; }
+  std::ostringstream report;
+  CHECK(host->probeOutput(*device, report, &error));
+  CHECK(report.str().find("selected: SDR") != std::string::npos);
+  CHECK(report.str().find("window HDR:") != std::string::npos);
+  CHECK(report.str().find("colour space") != std::string::npos);
+}
 
 TEST(sdl_window_shows_frames_and_knows_its_size) {
   TestWindow w;
@@ -294,7 +308,7 @@ TEST(sdl_window_shows_the_gallery_page) {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles(theme);
   CellBuffer buffer(rows, cols);
-  cellui::BufferPlane plane(buffer, styles);
+  cellui::SurfacePlane plane(buffer, styles);
   plane.setProportionalText(display.proportional_text);
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);
