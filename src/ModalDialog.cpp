@@ -25,6 +25,10 @@ void ModalDialog::connect() {
     relayout();
     return Handled::no;
   }));
+  connections_.push_back(root_.on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+    relayout();
+    return Handled::no;
+  }));
   connections_.push_back(root_.on<Wheel>([this](const Wheel & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; wheel(e); return Handled::yes; }, Phase::capture));
 }
 

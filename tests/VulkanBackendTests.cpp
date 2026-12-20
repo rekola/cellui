@@ -4,7 +4,7 @@
 #include "Backend.h"
 #include "OffscreenHost.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <cmath>
@@ -120,7 +120,7 @@ TEST(vulkan_backend_shows_the_gallery_page_and_draws_it_the_same_every_time) {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles(theme);
   CellBuffer buffer(72, 120);
-  cellui::BufferPlane plane(buffer, styles);
+  cellui::SurfacePlane plane(buffer, styles);
   plane.setProportionalText(display.proportional_text);
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);

@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Tooltip.h>
 
 #include <cmath>
@@ -30,7 +30,7 @@ struct Block : TooltipContent {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{10, 40};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   Tooltip tip{root};
   std::string text() {
     root.refresh();

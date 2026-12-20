@@ -75,11 +75,8 @@ void drawDial(Plane & plane, int row, int col, int rows, int cols, const DialRea
   mix(static_cast<uint64_t>(quantized));
   mix(pack(fg));
   mix(pack(bg));
-  mix(reading.editing ? 1u : 0u);
+  mix(reading.editing ? 1u : 0u);  // only dims the ring: what is typed is text, not part of the picture
   mix(static_cast<uint64_t>(static_cast<int>(scale * 100.0f)));
-  if (reading.editing) {
-    for (char c : reading.edit_text) mix(static_cast<uint64_t>(static_cast<unsigned char>(c)));
-  }
   bool no_pixels = false;
   plane.drawSharedImageAt(
     row, col, ImageKey{"dial", hash}, static_cast<int>(width), static_cast<int>(height),
@@ -115,6 +112,29 @@ void Dial::draw() {
   reading.editing = editing_;
   reading.edit_text = edit_text_;
   drawDial(plane_, row_, col_, kRows, kCols, reading, DialLook{background_, fg}, clip_top_, clip_bottom_, id_);
+  drawEntry(fg);
+}
+
+// What is typed is text on a plane of its own over the dial's middle row, laid out by the display, with a caret.
+void Dial::drawEntry(const Color & ink) {
+  const int y = row_ + kRows / 2;
+  if (!editing_ || y < clip_top_ || y >= clip_bottom_) {
+    if (entry_plane_) entry_plane_->setVisible(false);
+    return;
+  }
+  if (!entry_plane_) entry_plane_ = plane_.createChild();
+  entry_plane_->setVisible(true);
+  plane_.placeChild(*entry_plane_, y, col_);
+  entry_plane_->resize(1, kCols);
+  entry_plane_->erase();
+  entry_plane_->setFgColor(ink);
+  entry_plane_->setBgColor(background_);
+  entry_plane_->setBgBlend(true);  // the dimmed ring shows through
+  // The tail of what is typed, when it is wider than the plane.
+  std::string shown = edit_text_;
+  const TextFace face = kBoldFace;
+  while (shown.size() > 1 && entry_plane_->textWidth(shown + "▏", face) > static_cast<double>(kCols)) shown.erase(0, 1);
+  entry_plane_->putText(0, 0, kCols, shown + "▏", TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, TextAlign::LEFT});
 }
 
 bool Dial::contains(int screen_y, int screen_x) const {

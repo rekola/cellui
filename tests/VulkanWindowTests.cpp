@@ -4,7 +4,7 @@
 #include "Backend.h"
 #include "SdlHost.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <SDL3/SDL.h>
@@ -213,6 +213,29 @@ TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   CHECK(events[2].input.getId() == cellui::Key::Button5 && events[2].input.getX() == 5);
 }
 
+TEST(sdl_window_reports_pointer_departure_and_reentry_at_the_same_position) {
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = static_cast<float>(w.backend->display().cell_px_width * 3);
+  move.motion.y = static_cast<float>(w.backend->display().cell_px_height * 2);
+  SDL_PushEvent(&move);
+  w.events();
+
+  SDL_Event leave{};
+  leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+  SDL_PushEvent(&leave);
+  SDL_PushEvent(&move);
+  bool left = false, returned = false;
+  for (const auto & e : w.events()) {
+    if (e.type == cellui::BackendEvent::Type::POINTER_LEAVE) left = true;
+    if (left && e.type == cellui::BackendEvent::Type::INPUT && e.input.getId() == cellui::Key::Motion) returned = true;
+  }
+  CHECK(left && returned);
+}
+
 TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is) {
   TestWindow w;
   if (!w) return;
@@ -271,7 +294,7 @@ TEST(sdl_window_shows_the_gallery_page) {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles(theme);
   CellBuffer buffer(rows, cols);
-  cellui::BufferPlane plane(buffer, styles);
+  cellui::SurfacePlane plane(buffer, styles);
   plane.setProportionalText(display.proportional_text);
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);

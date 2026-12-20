@@ -1080,13 +1080,8 @@ int pictureColours(PictureQuality quality) {
   }
 }
 
-PictureQuality pictureQualityFor(LinkClass cls) {
-  switch (cls) {
-    case LinkClass::FULL:
-    case LinkClass::HZ_30: return PictureQuality::FULL;
-    case LinkClass::HZ_15: return PictureQuality::REDUCED;
-    default: return PictureQuality::LOW;
-  }
+PictureQuality pictureQualityFor(QualityLevel cls) {
+  return qualityBudgetFor(cls, true).picture_quality;
 }
 
 namespace {

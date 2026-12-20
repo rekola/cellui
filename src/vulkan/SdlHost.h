@@ -21,6 +21,9 @@ class SdlHost final : public Host {
   ~SdlHost() override;
 
   HostMetrics metrics() const override;
+  double refreshHz() const override;
+  std::optional<PresentationTiming> presentationTiming() override;
+  void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) override;
   const SurfaceProvider * surface() const override;
   bool attach(Device & device, std::string * error) override;
   void setTextCursor(bool visible, int row, int col) override;

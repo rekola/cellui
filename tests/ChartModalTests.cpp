@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ChartModal.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/PlatformEventLoop.h>
@@ -22,7 +22,7 @@ Input mouseAt(int id, int row, int col, float fy, float fx, Input::Kind kind) {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{30, 90};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   std::unique_ptr<Charts> charts = cellCharts();
   Widget root;
   InputDispatcher dispatcher{root};
@@ -368,7 +368,7 @@ TEST(trace_sample_a_line_that_starts_late_leaves_the_left_of_the_box_blank_and_a
 TEST(trace_cells_leave_the_blank_part_blank_and_dash_a_broken_stretch) {
   StyleProvider styles;
   CellBuffer buffer{4, 40};
-  BufferPlane plane{buffer, styles};
+  SurfacePlane plane{buffer, styles};
   auto charts = cellCharts();
   const std::vector<float> values = {1, 2, 3, 3.5f};
   const std::vector<double> at = {20, 30, 40, 100};

@@ -3,7 +3,7 @@
 #include <cellui/CellBorder.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/Image.h>
-#include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 #include <cellui/term/Capabilities.h>
 #include <cellui/term/KittyImages.h>
 
@@ -70,11 +70,11 @@ std::vector<int> fixedTileRegisters(const Image & image, int origin_x, int origi
 // registers). Charts have few colours, so REDUCED is close to lossless for them. Below FULL nothing
 // is dithered but the pictures stretched over their cells (a blurred backdrop, a smooth gradient),
 // which would band: dithering is noise to a chart, and noise costs bytes a slow link has not got.
-enum class PictureQuality { FULL, REDUCED, LOW };
+using cellui::PictureQuality;
 // The palette size at a quality; 0 for FULL (no palette: the pixels as they are).
 int pictureColours(PictureQuality quality);
 // The quality a link class gets: FULL down to 30 Hz, REDUCED at 15 Hz, LOW below.
-PictureQuality pictureQualityFor(LinkClass cls);
+PictureQuality pictureQualityFor(QualityLevel cls);
 
 // The bytes that show a frame's images, by kitty graphics, iTerm2's inline
 // images or Sixel. Only

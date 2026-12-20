@@ -17,6 +17,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
+#include <format>
+#include <vector>
 #include <deque>
 #include <map>
 #include <memory>
@@ -154,9 +157,12 @@ int characterFor(WPARAM vk, LPARAM lparam, bool & altgr) {
 struct Window::Impl {
   Window * owner = nullptr;
   Win32EventLoop loop;
-  FrameGate gate{ std::chrono::milliseconds(16) };
+  FrameGate gate;
+  LinkMonitor link{{}, graphicalCadence()};
   Connection frames_hook;
   HWND hwnd = nullptr;
+  HMONITOR cadence_monitor = nullptr;
+  void refreshCadence(bool force = false);
   HANDLE input_event = nullptr, wake_event = nullptr;
 
   Com<ID2D1Factory> d2d;
@@ -205,6 +211,7 @@ struct Window::Impl {
   int last_row = -1, last_col = -1;
   // The pointer's position in cells, with the fraction.
   float last_fy = -1, last_fx = -1;
+  bool pointer_position_valid = false;
   double wheel_x = 0, wheel_y = 0;
   bool tracking = false;
 
@@ -981,7 +988,8 @@ void Window::Impl::mouseMove(LPARAM lparam) {
   cellAt(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), row, col);
   float fy, fx;
   cellPosition(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   last_row = row;
   last_col = col;
   last_fy = fy;
@@ -1035,6 +1043,53 @@ void Window::Impl::updateCursor() {
   }
 }
 
+// DisplayConfig's active desktop paths carry rational refresh values. Match
+// the source GDI device name to the monitor containing this window. Mirrored
+// sources may have several targets; use the slowest valid path.
+static double monitorRefreshHz(HMONITOR monitor) {
+  MONITORINFOEXW mi{};
+  mi.cbSize = sizeof(mi);
+  if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&mi))) return 0;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    UINT32 path_count = 0, mode_count = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS) return 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+    const LONG result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr);
+    if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+    if (result != ERROR_SUCCESS) return 0;
+    double hz = 0;
+    for (UINT32 i = 0; i < path_count; ++i) {
+      const auto & path = paths[i];
+      DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+      name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+      name.header.size = sizeof(name);
+      name.header.adapterId = path.sourceInfo.adapterId;
+      name.header.id = path.sourceInfo.id;
+      if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+          std::wcscmp(mi.szDevice, name.viewGdiDeviceName) != 0) continue;
+      const auto & rate = path.targetInfo.refreshRate;
+      if (rate.Numerator == 0 || rate.Denominator == 0) continue;
+      const double value = static_cast<double>(rate.Numerator) / rate.Denominator;
+      if (hz == 0 || value < hz) hz = value;
+    }
+    return hz;
+  }
+  return 0;
+}
+
+void Window::Impl::refreshCadence(bool force) {
+  if (!hwnd) return;
+  const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (!force && monitor == cadence_monitor) return;
+  cadence_monitor = monitor;
+  const double hz = monitorRefreshHz(monitor);
+  link.setDescription(hz > 0 ? std::format("{:.3f} Hz, estimated scheduling", hz) : "refresh unknown, estimated scheduling");
+  link.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
+  gate.setCadence(link.status().cadence);
+  gate.resetPhase();
+}
+
 LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
   switch (msg) {
     case WM_PAINT: {
@@ -1045,7 +1100,14 @@ LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
       return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_MOVE:
+      refreshCadence();
+      break;
+    case WM_DISPLAYCHANGE:
+      refreshCadence(true);
+      break;
     case WM_SIZE:
+      if (wparam == SIZE_MINIMIZED) gate.resetPhase();
       if (wparam != SIZE_MINIMIZED) resized(LOWORD(lparam), HIWORD(lparam));
       return 0;
     case WM_DPICHANGED: dpiChanged(HIWORD(wparam), reinterpret_cast<const RECT *>(lparam)); return 0;
@@ -1089,7 +1151,11 @@ LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_RBUTTONDOWN: mouseButton(3, true, lparam); return 0;
     case WM_RBUTTONUP: mouseButton(3, false, lparam); return 0;
     case WM_MOUSEMOVE: mouseMove(lparam); return 0;
-    case WM_MOUSELEAVE: tracking = false; return 0;
+    case WM_MOUSELEAVE:
+      tracking = false;
+      pointer_position_valid = false;
+      push(BackendEvent::makePointerLeave());
+      return 0;
     case WM_MOUSEWHEEL: mouseWheel(false, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_MOUSEHWHEEL: mouseWheel(true, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_SETCURSOR:
@@ -1218,6 +1284,7 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   impl.frame = CellBuffer(impl.rows, impl.cols);
 
   ShowWindow(impl.hwnd, SW_SHOW);
+  impl.refreshCadence(true);
   SetForegroundWindow(impl.hwnd);
   SetFocus(impl.hwnd);
   return w;
@@ -1229,7 +1296,15 @@ Window::Window() : impl_(new Impl) {
 
 std::optional<Backend::TimePoint> Window::nextDeadline() const { return impl_->gate.deadline(); }
 void Window::requestFrame() { impl_->gate.request(); }
+void Window::requestAutonomousFrame() { impl_->gate.requestAutonomous(); }
 void Window::setFrameHandler(FrameHandler handler) { impl_->gate.setHandler(std::move(handler)); }
+LinkStatus Window::linkStatus() const { return impl_->link.status(); }
+void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
+void Window::setQualityPin(std::optional<QualityLevel> pin) { impl_->link.pinQuality(pin); }
+void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
+  impl_->link.pinCadence(pin);
+  impl_->gate.setCadence(impl_->link.status().cadence);
+}
 
 Window::~Window() {
   if (!impl_) return;

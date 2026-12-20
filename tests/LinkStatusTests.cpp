@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 #ifndef _WIN32
 #include <cellui/TestBackend.h>
 #endif
@@ -10,110 +11,223 @@ using namespace cellui;
 namespace {
 
 using Ms = std::chrono::milliseconds;
-const LinkClassifier::TimePoint t0 = LinkClassifier::TimePoint{} + std::chrono::seconds(100);
-LinkClassifier::TimePoint at(int ms) { return t0 + Ms(ms); }
+const QualityClassifier::TimePoint t0 = QualityClassifier::TimePoint{} + std::chrono::seconds(100);
+QualityClassifier::TimePoint at(int ms) { return t0 + Ms(ms); }
 
 }  // namespace
+
+TEST(quality_budget_is_independent_of_cadence_and_uses_picture_support) {
+  struct Expected {
+    QualityLevel level;
+    bool reduced_motion, previews, shapes;
+    PictureQuality picture;
+    BackdropMode with_pictures, without_pictures;
+  };
+  const Expected expected[] = {
+    {QualityLevel::FULL, false, true, true, PictureQuality::FULL, BackdropMode::LIVE, BackdropMode::LIVE},
+    {QualityLevel::ECONOMY, false, true, true, PictureQuality::FULL, BackdropMode::STATIC, BackdropMode::LIVE},
+    {QualityLevel::REDUCED, true, false, true, PictureQuality::REDUCED, BackdropMode::STATIC, BackdropMode::STATIC},
+    {QualityLevel::LOW, true, false, false, PictureQuality::LOW, BackdropMode::CELLS, BackdropMode::STATIC},
+    {QualityLevel::MINIMAL, true, false, false, PictureQuality::LOW, BackdropMode::FLAT, BackdropMode::FLAT}
+  };
+  for (const auto & e : expected) {
+    for (bool pictures : {false, true}) {
+      for (double hz : {25., 30., 50., 59.997, 119.88, 120., 144., 240.}) {
+        for (unsigned divisor : {1u, 2u, 3u, 4u, 7u, 13u, 60u}) {
+          const RenderingBudget budget{graphicalCadence(hz, RefreshSource::MODE, divisor), qualityBudgetFor(e.level, pictures)};
+          CHECK(budget.quality.level == e.level);
+          CHECK(budget.quality.reduced_motion == e.reduced_motion);
+          CHECK(budget.quality.hover_previews == e.previews);
+          CHECK(budget.quality.pointer_shapes == e.shapes);
+          CHECK(budget.quality.picture_quality == e.picture);
+          CHECK(budget.quality.backdrop_mode == (pictures ? e.with_pictures : e.without_pictures));
+        }
+      }
+    }
+  }
+}
+
+TEST(cadence_reference_preserves_fractional_modes_and_physical_ceiling) {
+  struct Expected { double hz, reference; unsigned minimum; };
+  const Expected expected[] = {
+    {59.997, 59.997, 1}, {50, 50, 1}, {119.88, 119.88, 1},
+    {120, 120, 1}, {144, 144, 1}, {240, 240, 1},
+    {30, 60, 2}, {25, 50, 2}, {29.97, 59.94, 2}, {12.5, 50, 4},
+    {45, 45, 1}, {8, 64, 8}
+  };
+  for (const auto & e : expected) {
+    auto fastest = graphicalCadence(e.hz, RefreshSource::MODE);
+    CHECK(fastest.refresh_hz == e.hz);
+    CHECK(fastest.reference_hz == e.reference);
+    CHECK(fastest.effective_divisor == e.minimum);
+    CHECK(fastest.physical_swap_interval == 1);
+    CHECK(fastest.autonomous_hz == e.hz);
+    CHECK(!fastest.requested_divisor);
+    for (unsigned divisor : {1u, 2u, 3u, 4u, 5u, 7u, 8u, 13u, 60u, kMaxCadenceDivisor - 1, kMaxCadenceDivisor}) {
+      auto budget = graphicalCadence(e.hz, RefreshSource::MODE, divisor);
+      const unsigned physical = (divisor - 1) / e.minimum + 1;
+      const unsigned effective = e.minimum * physical;
+      CHECK(budget.requested_divisor == divisor);
+      CHECK(budget.effective_divisor == effective);
+      CHECK(budget.physical_swap_interval == physical);
+      CHECK(effective % e.minimum == 0);
+      CHECK(effective >= divisor);
+      CHECK(effective - divisor < e.minimum);
+      CHECK(effective <= kMaxCadenceDivisor);
+      CHECK_NEAR(*budget.autonomous_hz, e.reference / effective, 1e-10);
+      CHECK(*budget.autonomous_hz <= e.hz);
+    }
+  }
+  CHECK(graphicalCadence(240, RefreshSource::MODE, 4).autonomous_hz == 60);
+  CHECK(graphicalCadence(120, RefreshSource::MODE, 2).autonomous_hz == 60);
+  CHECK(graphicalCadence(144, RefreshSource::MODE, 3).autonomous_hz == 48);
+  const auto thirty = graphicalCadence(30, RefreshSource::MODE, 3);
+  CHECK(thirty.requested_divisor == 3);
+  CHECK(thirty.effective_divisor == 4);
+  CHECK(thirty.physical_swap_interval == 2);
+  CHECK(thirty.autonomous_hz == 15);
+  const auto twenty_five = graphicalCadence(25, RefreshSource::MODE, 5);
+  CHECK(twenty_five.effective_divisor == 6);
+  CHECK(twenty_five.physical_swap_interval == 3);
+  CHECK_NEAR(*twenty_five.autonomous_hz, 25.0 / 3, 1e-10);
+  const auto twelve = graphicalCadence(12.5, RefreshSource::MODE, 5);
+  CHECK(twelve.effective_divisor == 8);
+  CHECK(twelve.physical_swap_interval == 2);
+  CHECK(twelve.autonomous_hz == 6.25);
+}
+
+TEST(cadence_unknown_and_transport_do_not_invent_refresh) {
+  using namespace std::chrono;
+  for (double hz : {0.0, -30.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 1e-50}) {
+    auto budget = graphicalCadence(hz, RefreshSource::MODE, 3, milliseconds(20));
+    CHECK(budget.kind == PresentationKind::GRAPHICAL);
+    CHECK(budget.refresh_source == RefreshSource::UNKNOWN);
+    CHECK(!budget.refresh_hz && !budget.reference_hz && !budget.effective_divisor && !budget.physical_swap_interval && !budget.autonomous_hz);
+    CHECK(budget.requested_divisor == 3);
+    CHECK(budget.autonomousInterval() == milliseconds(20));
+  }
+  CHECK(graphicalCadence(60, RefreshSource::UNKNOWN).refresh_hz == std::nullopt);
+  CHECK(graphicalCadence().autonomousInterval() == CadenceBudget::kDefaultFallback);
+  auto transport = transportCadence();
+  CHECK(transport.kind == PresentationKind::TRANSPORT);
+  CHECK(!transport.refresh_hz && !transport.reference_hz && !transport.effective_divisor && !transport.physical_swap_interval && !transport.autonomous_hz && !transport.autonomousInterval());
+  CHECK(transport.autonomousFrameDue(milliseconds(20)));
+  CHECK(!transport.autonomousFrameDue(milliseconds(20), milliseconds(50)));
+  CHECK(!CadenceBudget{}.autonomousFrameDue(milliseconds(20)));
+}
+
+TEST(cadence_producer_interval_preserves_fractional_rate_and_idle_throttle) {
+  using namespace std::chrono;
+  auto budget = graphicalCadence(59.997, RefreshSource::MODE, 3);
+  auto interval = ceil<CadenceBudget::Duration>(duration<double>(3 / 59.997));
+  CHECK(budget.autonomousInterval() == interval);
+  CHECK(!budget.autonomousFrameDue(interval - CadenceBudget::Duration(1)));
+  CHECK(budget.autonomousFrameDue(interval));
+  CHECK(!budget.autonomousFrameDue(interval, seconds(2)));
+  CHECK(budget.autonomousFrameDue(seconds(2), seconds(2)));
+}
+
+TEST(cadence_pins_parse_positive_divisors_without_named_tiers) {
+  std::optional<CadenceDivisor> pin;
+  CHECK(parseCadenceDivisor("1/7", pin) && pin == 7);
+  CHECK(parseCadenceDivisor("13", pin) && pin == 13);
+  for (const char * invalid : {"0", "1/0", "-2", "1/-2", "1/", "2/3", "1/2Hz", "half", "full", "99999999999999999999", "", " 2", "+2"})
+    CHECK(!parseCadenceDivisor(invalid, pin) && pin == 13);
+  CHECK(parseCadenceDivisor(std::to_string(kMaxCadenceDivisor), pin) && pin == kMaxCadenceDivisor);
+  CHECK(!parseCadenceDivisor(std::to_string(kMaxCadenceDivisor + 1), pin) && pin == kMaxCadenceDivisor);
+  CHECK(parseCadenceDivisor("auto", pin) && !pin);
+}
 
 TEST(link_status_text_reads_as_the_info_line_shows_it) {
   LinkStatus status;
   CHECK(linkStatusText(status) == "Link: n/a");
-  status.available = true;
+  status.quality_available = true;
   status.description = "60 Hz vsync, 58 fps";
-  CHECK(linkStatusText(status) == "Link: Full speed, 60 Hz vsync, 58 fps");
-  status.pinned = true;
+  CHECK(linkStatusText(status) == "Link: Quality: Full, 60 Hz vsync, 58 fps");
+  status.quality_pinned = true;
   status.description.clear();
-  status.cls = LinkClass::HZ_5;
-  CHECK(linkStatusText(status) == "Link: 5 Hz (pinned)");
+  status.quality_level = QualityLevel::LOW;
+  CHECK(linkStatusText(status) == "Link: Quality: Low (pinned)");
 }
 
-TEST(link_class_names_parse_and_auto_clears_the_pin) {
-  std::optional<LinkClass> pin = LinkClass::HZ_5;
-  CHECK(parseLinkClass("auto", pin) && !pin);
-  for (LinkClass cls : {LinkClass::FULL, LinkClass::HZ_30, LinkClass::HZ_15, LinkClass::HZ_5, LinkClass::HZ_1}) {
-    CHECK(parseLinkClass(linkClassName(cls), pin) && pin == cls);
-    CHECK(!linkClassLabel(cls).empty());
+TEST(quality_level_names_parse_and_auto_clears_the_pin) {
+  std::optional<QualityLevel> pin = QualityLevel::LOW;
+  CHECK(parseQualityLevel("auto", pin) && !pin);
+  for (QualityLevel cls : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+    CHECK(parseQualityLevel(qualityLevelName(cls), pin) && pin == cls);
+    CHECK(!qualityLevelLabel(cls).empty());
   }
-  CHECK(!parseLinkClass("fast", pin) && pin == LinkClass::HZ_1);  // unchanged
+  CHECK(!parseQualityLevel("fast", pin) && pin == QualityLevel::MINIMAL);  // unchanged
 }
 
-TEST(link_class_for_bandwidth_is_the_best_class_it_is_enough_for) {
-  LinkThresholds t;
-  CHECK(linkClassForBandwidth(t, 20e6) == LinkClass::FULL);
-  CHECK(linkClassForBandwidth(t, t.full) == LinkClass::FULL);
-  CHECK(linkClassForBandwidth(t, t.full - 1) == LinkClass::HZ_30);
-  CHECK(linkClassForBandwidth(t, 200e3) == LinkClass::HZ_15);
-  CHECK(linkClassForBandwidth(t, 80e3) == LinkClass::HZ_5);
-  CHECK(linkClassForBandwidth(t, 30e3) == LinkClass::HZ_1);
+TEST(quality_level_for_bandwidth_is_the_best_level_it_is_enough_for) {
+  QualityThresholds t;
+  CHECK(qualityLevelForBandwidth(t, 20e6) == QualityLevel::FULL);
+  CHECK(qualityLevelForBandwidth(t, t.full) == QualityLevel::FULL);
+  CHECK(qualityLevelForBandwidth(t, t.full - 1) == QualityLevel::ECONOMY);
+  CHECK(qualityLevelForBandwidth(t, 200e3) == QualityLevel::REDUCED);
+  CHECK(qualityLevelForBandwidth(t, 80e3) == QualityLevel::LOW);
+  CHECK(qualityLevelForBandwidth(t, 30e3) == QualityLevel::MINIMAL);
   // A margin asks for more than the threshold.
-  CHECK(linkClassForBandwidth(t, t.full * 1.2, 1.5) == LinkClass::HZ_30);
-  CHECK(linkClassForBandwidth(t, t.full * 1.5, 1.5) == LinkClass::FULL);
-}
-
-TEST(link_class_for_fps_follows_the_rate) {
-  CHECK(linkClassForFps(60) == LinkClass::FULL);
-  CHECK(linkClassForFps(58) == LinkClass::FULL);
-  CHECK(linkClassForFps(30) == LinkClass::HZ_30);
-  CHECK(linkClassForFps(15) == LinkClass::HZ_15);
-  CHECK(linkClassForFps(6) == LinkClass::HZ_5);
-  CHECK(linkClassForFps(2) == LinkClass::HZ_1);
+  CHECK(qualityLevelForBandwidth(t, t.full * 1.2, 1.5) == QualityLevel::ECONOMY);
+  CHECK(qualityLevelForBandwidth(t, t.full * 1.5, 1.5) == QualityLevel::FULL);
 }
 
 TEST(classifier_goes_down_after_a_while_to_the_best_the_readings_said) {
-  LinkClassifier c;
-  CHECK(c.current() == LinkClass::FULL);
-  c.update(at(0), LinkClass::HZ_15, LinkClass::HZ_15);
-  c.update(at(1000), LinkClass::HZ_5, LinkClass::HZ_5);
-  CHECK(c.current() == LinkClass::FULL);  // not yet
-  c.update(at(2000), LinkClass::HZ_15, LinkClass::HZ_15);
-  CHECK(c.current() == LinkClass::HZ_15);  // the best of 15, 5, 15: not the worst, and not one step
+  QualityClassifier c;
+  CHECK(c.current() == QualityLevel::FULL);
+  c.update(at(0), QualityLevel::REDUCED, QualityLevel::REDUCED);
+  c.update(at(1000), QualityLevel::LOW, QualityLevel::LOW);
+  CHECK(c.current() == QualityLevel::FULL);  // not yet
+  c.update(at(2000), QualityLevel::REDUCED, QualityLevel::REDUCED);
+  CHECK(c.current() == QualityLevel::REDUCED);  // the best of 15, 5, 15: not the worst, and not one step
 }
 
 TEST(classifier_does_not_flap_on_a_noisy_estimate) {
   // 524 and 589 kB/s for a true 520: readings that cross a threshold now and then.
-  LinkClassifier c;
+  QualityClassifier c;
   for (int i = 0; i < 120; i++) {
-    LinkClass indicated = (i % 3 == 0) ? LinkClass::HZ_30 : LinkClass::FULL;  // a bad reading in three
-    LinkClass margin = (i % 2 == 0) ? LinkClass::FULL : LinkClass::HZ_30;
+    QualityLevel indicated = (i % 3 == 0) ? QualityLevel::ECONOMY : QualityLevel::FULL;  // a bad reading in three
+    QualityLevel margin = (i % 2 == 0) ? QualityLevel::FULL : QualityLevel::ECONOMY;
     c.update(at(i * 1000), indicated, margin);
-    CHECK(c.current() == LinkClass::FULL);
+    CHECK(c.current() == QualityLevel::FULL);
   }
   // And from below: readings just under the up margin never raise it.
-  LinkClassifier d;
-  d.update(at(0), LinkClass::HZ_30, LinkClass::HZ_30);
-  d.update(at(2000), LinkClass::HZ_30, LinkClass::HZ_30);
-  CHECK(d.current() == LinkClass::HZ_30);
+  QualityClassifier d;
+  d.update(at(0), QualityLevel::ECONOMY, QualityLevel::ECONOMY);
+  d.update(at(2000), QualityLevel::ECONOMY, QualityLevel::ECONOMY);
+  CHECK(d.current() == QualityLevel::ECONOMY);
   for (int i = 0; i < 100; i++) {
-    d.update(at(3000 + i * 1000), LinkClass::FULL, LinkClass::HZ_30);  // enough, but not with the margin
-    CHECK(d.current() == LinkClass::HZ_30);
+    d.update(at(3000 + i * 1000), QualityLevel::FULL, QualityLevel::ECONOMY);  // enough, but not with the margin
+    CHECK(d.current() == QualityLevel::ECONOMY);
   }
 }
 
 TEST(classifier_goes_up_slowly_and_one_class_at_a_time) {
-  LinkClassifier c;
-  c.update(at(0), LinkClass::HZ_5, LinkClass::HZ_5);
-  c.update(at(2000), LinkClass::HZ_5, LinkClass::HZ_5);
-  CHECK(c.current() == LinkClass::HZ_5);
-  for (int s = 3; s < 18; s++) c.update(at(s * 1000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_5);  // 14 seconds of better readings is not enough
-  c.update(at(18000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_15);  // one class
-  for (int s = 19; s < 33; s++) c.update(at(s * 1000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_15);
-  c.update(at(33000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_30);
+  QualityClassifier c;
+  c.update(at(0), QualityLevel::LOW, QualityLevel::LOW);
+  c.update(at(2000), QualityLevel::LOW, QualityLevel::LOW);
+  CHECK(c.current() == QualityLevel::LOW);
+  for (int s = 3; s < 18; s++) c.update(at(s * 1000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::LOW);  // 14 seconds of better readings is not enough
+  c.update(at(18000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::REDUCED);  // one class
+  for (int s = 19; s < 33; s++) c.update(at(s * 1000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::REDUCED);
+  c.update(at(33000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::ECONOMY);
 }
 
 TEST(classifier_pin_holds_whatever_is_read_and_unpinning_measures_again) {
-  LinkClassifier c;
-  c.pin(LinkClass::HZ_15);
-  CHECK(c.current() == LinkClass::HZ_15 && c.pinned());
-  for (int i = 0; i < 40; i++) c.update(at(i * 1000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_15);
+  QualityClassifier c;
+  c.pin(QualityLevel::REDUCED);
+  CHECK(c.current() == QualityLevel::REDUCED && c.pinned());
+  for (int i = 0; i < 40; i++) c.update(at(i * 1000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::REDUCED);
   c.pin(std::nullopt);
-  CHECK(!c.pinned() && c.current() == LinkClass::HZ_15);  // measured from where it is
-  for (int i = 0; i < 20; i++) c.update(at(50000 + i * 1000), LinkClass::FULL, LinkClass::FULL);
-  CHECK(c.current() == LinkClass::HZ_30);
+  CHECK(!c.pinned() && c.current() == QualityLevel::REDUCED);  // measured from where it is
+  for (int i = 0; i < 20; i++) c.update(at(50000 + i * 1000), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(c.current() == QualityLevel::ECONOMY);
 }
 
 TEST(link_monitor_tells_the_handler_of_a_class_change_and_a_new_description_when_asked) {
@@ -125,7 +239,7 @@ TEST(link_monitor_tells_the_handler_of_a_class_change_and_a_new_description_when
     last = s;
   });
   m.setDescription("480 kB/s");
-  m.update(at(0), LinkClass::FULL, LinkClass::FULL);
+  m.updateQuality(at(0), QualityLevel::FULL, QualityLevel::FULL);
   CHECK(calls == 1);  // the first reading makes the status available
   calls = 0;
   m.setDescription("470 kB/s");
@@ -135,135 +249,86 @@ TEST(link_monitor_tells_the_handler_of_a_class_change_and_a_new_description_when
   m.setDescription("60 Hz vsync, 58 fps", true);
   CHECK(calls == 1);  // the same figure
   calls = 0;
-  m.update(at(0), LinkClass::HZ_5, LinkClass::HZ_5);
-  m.update(at(2000), LinkClass::HZ_5, LinkClass::HZ_5);
-  CHECK(calls == 1 && last.cls == LinkClass::HZ_5 && !last.pinned);
-  m.pin(LinkClass::HZ_30);
-  CHECK(calls == 2 && last.cls == LinkClass::HZ_30 && last.pinned);
-  m.pin(LinkClass::HZ_30);
+  m.updateQuality(at(0), QualityLevel::LOW, QualityLevel::LOW);
+  m.updateQuality(at(2000), QualityLevel::LOW, QualityLevel::LOW);
+  CHECK(calls == 1 && last.quality_level == QualityLevel::LOW && !last.quality_pinned);
+  m.pinQuality(QualityLevel::ECONOMY);
+  CHECK(calls == 2 && last.quality_level == QualityLevel::ECONOMY && last.quality_pinned);
+  m.pinQuality(QualityLevel::ECONOMY);
   CHECK(calls == 2);  // nothing changed
-  m.pin(std::nullopt);
-  CHECK(calls == 3 && !last.pinned);
+  m.pinQuality(std::nullopt);
+  CHECK(calls == 3 && !last.quality_pinned);
 }
 
-TEST(window_class_is_the_share_of_the_refresh_rate_achieved) {
-  CHECK(linkClassForFrameRate(58, 60) == LinkClass::FULL);
-  CHECK(linkClassForFrameRate(30, 30) == LinkClass::FULL);  // all a 30 Hz monitor shows
-  CHECK(linkClassForFrameRate(60, 144) == LinkClass::FULL);  // FULL is 60 Hz and up
-  CHECK(linkClassForFrameRate(30, 60) == LinkClass::HZ_30);
-  CHECK(linkClassForFrameRate(15, 30) == LinkClass::HZ_30);  // half of what the monitor shows
-  CHECK(linkClassForFrameRate(10, 60) == LinkClass::HZ_5);
-  CHECK(linkClassForFrameRate(30, 0) == LinkClass::HZ_30);  // an unknown refresh rate is 60 Hz
-  CHECK(linkClassForFrameRate(40, 60, 1.5) == LinkClass::HZ_30);
-  // A frame rate cannot pass the refresh rate, so FULL needs no margin to be read as FULL.
-  CHECK(linkClassForFrameRate(60, 60, 1.5) == LinkClass::FULL);
-  CHECK(linkClassForFrameRate(30, 30, 1.5) == LinkClass::FULL);
+TEST(graphical_mode_and_divisor_changes_notify_without_changing_quality) {
+  LinkMonitor monitor({}, graphicalCadence());
+  int calls = 0;
+  monitor.setHandler([&](const LinkStatus &) { ++calls; });
+  monitor.setGraphicalRefresh(59.997, RefreshSource::MODE);
+  CHECK(calls == 1 && monitor.status().cadence.effective_divisor == 1);
+  monitor.setGraphicalRefresh(240, RefreshSource::MODE);
+  CHECK(calls == 2 && monitor.status().cadence.effective_divisor == 1);
+  monitor.pinCadence(4);
+  CHECK(calls == 3 && monitor.status().cadence.autonomous_hz == 60);
+  CHECK(monitor.status().quality_level == QualityLevel::FULL);
+  monitor.pinQuality(QualityLevel::LOW);
+  CHECK(calls == 4 && monitor.status().quality_level == QualityLevel::LOW);
+  CHECK(monitor.status().cadence.autonomous_hz == 60);
+  monitor.pinCadence(1);
+  monitor.setGraphicalRefresh(30, RefreshSource::MODE);
+  CHECK(calls == 6 && monitor.status().cadence.effective_divisor == 2);
+  CHECK(monitor.status().quality_level == QualityLevel::LOW && monitor.status().quality_pinned);
+  monitor.setGraphicalRefresh(30, RefreshSource::MODE);
+  monitor.pinCadence(0);
+  CHECK(calls == 6 && monitor.status().cadence.requested_divisor == 1);
+  monitor.pinQuality(std::nullopt);
+  CHECK(calls == 7 && monitor.status().quality_level == QualityLevel::FULL);
+  CHECK(monitor.status().cadence.effective_divisor == 2);
+  monitor.setGraphicalRefresh(0, RefreshSource::UNKNOWN);
+  CHECK(calls == 8 && !monitor.status().cadence.effective_divisor);
+  CHECK(monitor.status().cadence.requested_divisor == 1);
 }
 
-namespace {
+TEST(cadence_pin_rounds_up_on_low_mode_and_restores_on_high_mode) {
+  LinkMonitor monitor({}, graphicalCadence(120, RefreshSource::MODE));
+  monitor.pinCadence(3);
+  CHECK(monitor.status().cadence.effective_divisor == 3);
+  CHECK(monitor.status().cadence.physical_swap_interval == 3);
+  monitor.setGraphicalRefresh(30, RefreshSource::MODE);
+  CHECK(monitor.status().cadence.requested_divisor == 3);
+  CHECK(monitor.status().cadence.effective_divisor == 4);
+  CHECK(monitor.status().cadence.physical_swap_interval == 2);
+  CHECK(monitor.status().cadence.autonomous_hz == 15);
+  const auto before = monitor.status();
+  monitor.pinCadence(0);
+  monitor.pinCadence(kMaxCadenceDivisor + 1);
+  CHECK(monitor.status() == before);
+  monitor.setGraphicalRefresh(120, RefreshSource::MODE);
+  CHECK(monitor.status().cadence.effective_divisor == 3);
+  CHECK(monitor.status().cadence.autonomous_hz == 40);
+  CHECK(monitor.status().quality_level == QualityLevel::FULL);
+}
 
-// A window's frame clock: it ticks every refresh interval, a tick that draws holds the next one back
-// until its frame is done, and only every `every`th tick draws (an application capping its own rate).
-// The window's reading is taken once a second of the clock's running time, as the window does.
-struct FakeClock {
-  LinkMonitor link;
+TEST(transport_quality_does_not_create_graphical_cadence) {
+  LinkMonitor monitor({}, transportCadence());
+  monitor.pinCadence(3);
+  monitor.setGraphicalRefresh(240, RefreshSource::MODE);
+  monitor.updateQuality(at(0), QualityLevel::LOW, QualityLevel::LOW);
+  monitor.updateQuality(at(2000), QualityLevel::LOW, QualityLevel::LOW);
+  CHECK(monitor.status().quality_level == QualityLevel::LOW);
+  CHECK(monitor.status().cadence == transportCadence());
+}
+
+TEST(frame_clock_readings_are_only_diagnostics) {
   FrameRateMeter meter;
-  int64_t now_us = 100'000'000;
-  int64_t last_reading_us = 0;
-  int tick_count = 0;
-
-  void run(double seconds, double refresh_hz, int64_t frame_us, int every = 1) {
-    int64_t end = now_us + static_cast<int64_t>(seconds * 1e6);
-    auto refresh_us = static_cast<int64_t>(1e6 / refresh_hz);
-    while (now_us < end) {
-      bool drew = tick_count++ % every == 0;
-      meter.tick(now_us, drew);
-      if (meter.runningUs() - last_reading_us >= 1'000'000 && meter.rate()) {
-        last_reading_us = meter.runningUs();
-        updateWindowLink(link, t0 + std::chrono::microseconds(meter.runningUs()), meter.rate(), refresh_hz);
-      }
-      now_us += drew ? std::max(refresh_us, frame_us) : refresh_us;
-    }
-  }
-  // Nothing drawn and no ticks: the clock is stopped.
-  void idle(double seconds) {
-    meter.pause();
-    now_us += static_cast<int64_t>(seconds * 1e6);
-    tick_count = 0;
-  }
-  // A static UI answering a key: a burst of `frames` drawn in a row, then a few ticks that draw nothing,
-  // then the clock stops for `pause` seconds. The first frame of each burst is `first_us` long.
-  void bursts(int count, int frames, double pause, int64_t first_us = 16'667) {
-    for (int i = 0; i < count; i++) {
-      for (int f = 0; f < frames; f++) {
-        meter.tick(now_us, true);
-        now_us += f == 0 ? first_us : 16'667;
-      }
-      for (int t = 0; t < 8; t++) {
-        meter.tick(now_us, false);
-        now_us += 16'667;
-      }
-      if (meter.runningUs() - last_reading_us >= 1'000'000 && meter.rate()) {
-        last_reading_us = meter.runningUs();
-        updateWindowLink(link, t0 + std::chrono::microseconds(meter.runningUs()), meter.rate(), 60);
-      }
-      idle(pause);
-    }
-  }
-};
-
-}  // namespace
-
-TEST(window_link_a_slow_frame_rate_lands_in_a_lower_class) {
-  FakeClock clock;
-  clock.run(5, 60, 0);
-  CHECK(clock.link.status().cls == LinkClass::FULL);
-  clock.run(5, 60, 77'000);  // 13 fps on a 60 Hz monitor
-  CHECK(clock.link.status().cls == LinkClass::HZ_15);
-}
-
-TEST(window_link_a_30_hz_monitor_at_30_fps_is_full) {
-  FakeClock clock;
-  clock.run(20, 30, 0);
-  CHECK(clock.link.status().available && clock.link.status().cls == LinkClass::FULL);
-}
-
-// An application at a low class draws only some ticks; the frames it draws are fast, so the class
-// comes back up instead of staying where the cap holds it.
-TEST(window_link_recovers_while_the_application_caps_its_own_rate) {
-  FakeClock clock;
-  clock.run(5, 60, 77'000);
-  CHECK(clock.link.status().cls == LinkClass::HZ_15);
-  clock.run(18, 60, 2'000, 4);  // a frame in four ticks: 15 a second, each quick
-  CHECK(clock.link.status().cls == LinkClass::HZ_30);  // fifteen seconds up, one class
-  clock.run(16, 60, 2'000, 2);  // 30 a second
-  CHECK(clock.link.status().cls == LinkClass::FULL);
-}
-
-TEST(window_link_holds_while_nothing_is_drawn) {
-  FakeClock clock;
-  clock.run(5, 60, 77'000);
-  CHECK(clock.link.status().cls == LinkClass::HZ_15);
-  clock.run(10, 60, 0);  // a trend up begins
-  clock.idle(300);       // a static UI: no ticks at all
-  CHECK(clock.link.status().cls == LinkClass::HZ_15);
-  clock.run(7, 60, 0);
-  CHECK(clock.link.status().cls == LinkClass::HZ_30);  // the trend goes on where it was
-  // Ticks that draw nothing measure nothing either: the class neither falls nor rises.
-  clock.run(30, 60, 0, 1'000'000);
-  CHECK(clock.link.status().cls == LinkClass::HZ_30);
-}
-
-// A static UI draws a few frames a key, seconds apart: those add up to readings, so the class follows
-// them, and the frame clock starting up for each burst is not a slow frame.
-TEST(window_link_reads_the_bursts_of_a_static_ui) {
-  FakeClock clock;
-  clock.bursts(200, 3, 2.0, 50'000);  // each key's first frame waits for the clock to start
-  CHECK(clock.link.status().available && clock.link.status().cls == LinkClass::FULL);
-  clock.run(5, 60, 77'000);
-  CHECK(clock.link.status().cls == LinkClass::HZ_15);
-  clock.bursts(400, 3, 2.0);  // keys, seconds apart
-  CHECK(clock.link.status().cls == LinkClass::FULL);
+  LinkMonitor monitor({}, graphicalCadence(30, RefreshSource::MODE));
+  for (int64_t tick = 0; tick < 100; ++tick) meter.tick(tick * 33'333, true);
+  CHECK(meter.rate() && *meter.rate() > 29);
+  for (int64_t tick = 0; tick < 100; ++tick) meter.tick(100 * 33'333 + tick * 100'000, true);
+  CHECK(meter.rate() && *meter.rate() < 11);
+  CHECK(monitor.status().quality_level == QualityLevel::FULL);
+  CHECK(!monitor.status().quality_available);
+  CHECK(monitor.status().cadence.autonomous_hz == 30);
 }
 
 TEST(window_link_a_stopped_clock_is_not_a_slow_frame) {
@@ -283,30 +348,20 @@ TEST(window_link_a_stopped_clock_is_not_a_slow_frame) {
   CHECK(meter.runningUs() == 50'000 + 100'000);
 }
 
-TEST(window_link_a_pinned_class_is_kept_whatever_the_frame_rate) {
-  FakeClock clock;
-  clock.link.pin(LinkClass::HZ_15);
-  clock.run(30, 60, 0);
-  CHECK(clock.link.status().cls == LinkClass::HZ_15 && clock.link.status().pinned);
-  clock.link.pin(std::nullopt);
-  clock.run(16, 60, 0);
-  CHECK(clock.link.status().cls == LinkClass::HZ_30);
-}
-
 // The test backend is not built on Windows.
 #ifndef _WIN32
 TEST(test_backend_link_status_is_what_the_test_sets) {
   test::TestBackend backend;
-  CHECK(backend.linkStatus().cls == LinkClass::FULL);
+  CHECK(backend.linkStatus().quality_level == QualityLevel::FULL);
   int calls = 0;
   backend.setLinkHandler([&](const LinkStatus &) { calls++; });
   LinkStatus slow;
-  slow.cls = LinkClass::HZ_15;
+  slow.quality_level = QualityLevel::REDUCED;
   slow.description = "300 kB/s";
   backend.setLinkStatus(slow);
   CHECK(calls == 1 && backend.linkStatus() == slow);
-  backend.setLinkPin(LinkClass::HZ_5);
-  CHECK(calls == 2 && backend.linkStatus().pinned && backend.linkStatus().cls == LinkClass::HZ_5);
+  backend.setQualityPin(QualityLevel::LOW);
+  CHECK(calls == 2 && backend.linkStatus().quality_pinned && backend.linkStatus().quality_level == QualityLevel::LOW);
 }
 #endif
 
@@ -314,12 +369,12 @@ TEST(a_monitor_is_available_after_an_update_or_when_told_so) {
   LinkMonitor m;
   int calls = 0;
   m.setHandler([&](const LinkStatus &) { calls++; });
-  CHECK(!m.status().available);
-  m.setAvailable(true);
-  CHECK(m.status().available && calls == 1);
-  m.setAvailable(true);
+  CHECK(!m.status().quality_available);
+  m.setQualityAvailable(true);
+  CHECK(m.status().quality_available && calls == 1);
+  m.setQualityAvailable(true);
   CHECK(calls == 1);  // nothing changed
   LinkMonitor n;
-  n.update(std::chrono::steady_clock::now(), LinkClass::FULL, LinkClass::FULL);
-  CHECK(n.status().available);
+  n.updateQuality(std::chrono::steady_clock::now(), QualityLevel::FULL, QualityLevel::FULL);
+  CHECK(n.status().quality_available);
 }

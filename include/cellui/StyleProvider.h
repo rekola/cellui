@@ -26,9 +26,11 @@ class StyleProvider {
   // for as long as it likes.
   virtual std::shared_ptr<const StyleProvider> snapshot() const { return std::make_shared<const StyleProvider>(*this); }
 
-  // Motion off: states change at once instead of easing, and what pulses or
-  // flashes holds a steady shade. Not part of a theme; set by the app.
+  // The application's motion preference, independent of the theme and quality.
   bool reduced_motion = false;
+  // States change at once when either the preference or the quality budget
+  // calls for reduced motion.
+  bool reducedMotion() const { return reduced_motion || quality_reduced_motion_; }
 
   StyleProvider() { applyTheme(Theme::dark()); }
   explicit StyleProvider(const Theme & initial) { applyTheme(initial); }
@@ -191,6 +193,10 @@ class StyleProvider {
   Color tooltip_bg_color;
   Color tooltip_fg_color;
   Color tooltip_emphasis_color;
+
+ private:
+  friend class Application;
+  bool quality_reduced_motion_ = false;
 };
 
 }  // namespace cellui

@@ -10,7 +10,7 @@
 //   cellui_gallery --gtk      the same in a GTK window (when built with it)
 //   cellui_gallery --vulkan   the same in the Vulkan backend's window (when built with it)
 #include <cellui/Backend.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
@@ -38,7 +38,7 @@ struct Page {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles{theme};
   cellui::CellBuffer buffer{120, 72};
-  cellui::BufferPlane plane{buffer, styles};
+  cellui::SurfacePlane plane{buffer, styles};
   std::unique_ptr<cellui::Gallery> gallery;
   // The proportional text a display sets itself; cells mark the run they belong to.
   std::vector<cellui::TextRun> text_runs;

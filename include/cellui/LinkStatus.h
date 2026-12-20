@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cellui/CadenceBudget.h>
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -9,60 +11,41 @@
 
 namespace cellui {
 
-// What a link between the application and the display sustains, best first: FULL is 60 Hz
-// and up, the others the update rate that is left. A class is a measure of the link; what an
-// application does at a class is its own (nothing is cut here).
-enum class LinkClass { FULL, HZ_30, HZ_15, HZ_5, HZ_1 };
+// Independent visual quality levels, best first. These describe resources
+// and preferences, never presentation frequency.
+enum class QualityLevel { FULL, ECONOMY, REDUCED, LOW, MINIMAL };
 
-// "full", "30", "15", "5", "1".
-const char * linkClassName(LinkClass cls);
-// "Full speed", "30 Hz", ...: for a menu.
-std::string linkClassLabel(LinkClass cls);
-// `name` is "auto" (measure again: `pin` is left empty) or a class name; false for anything else.
-bool parseLinkClass(const std::string & name, std::optional<LinkClass> & pin);
+const char * qualityLevelName(QualityLevel level);
+std::string qualityLevelLabel(QualityLevel level);
+// "auto" clears the pin; invalid input leaves it unchanged.
+bool parseQualityLevel(const std::string & name, std::optional<QualityLevel> & pin);
+// "auto", "1/N" or a positive integer divisor up to kMaxCadenceDivisor.
+bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin);
 
 struct LinkStatus {
-  LinkClass cls = LinkClass::FULL;
-  // The backend's own words for its link, shown as they are: "480 kB/s, RTT 38 ms" for a
-  // terminal, "60 Hz vsync, 58 fps" for a window. Empty when it has nothing to say.
+  QualityLevel quality_level = QualityLevel::FULL;
   std::string description;
-  // Set by the user, not measured.
-  bool pinned = false;
-  // Whether the backend has anything to report yet: a link is measured over seconds, so until then
-  // the class is only the default and an application shows "n/a".
-  bool available = false;
+  bool quality_pinned = false;
+  bool quality_available = false;
+  CadenceBudget cadence;
 
-  bool operator==(const LinkStatus & o) const {
-    return cls == o.cls && description == o.description && pinned == o.pinned && available == o.available;
-  }
-  bool operator!=(const LinkStatus & o) const { return !(*this == o); }
+  bool operator==(const LinkStatus &) const = default;
 };
 
-// What an info line shows of a link: "Link: Full speed, 60 Hz vsync, 58 fps", "Link: 5 Hz (pinned)",
-// "Link: n/a" until the backend has a figure.
 std::string linkStatusText(const LinkStatus & status);
 
-// The bandwidth, in bytes a second, a class needs: what its profile sends, as measured, over the
-// share of the link it may use. The figures are the kitty demands of the playing UI with pictures
-// deflated (about 400, 200 and 100 kB/s for full, 30 Hz and 15 Hz, and 40 kB/s of text at 5 Hz)
-// over 0.7; a protocol whose pictures compress worse (Sixel) will want its own once phase 3 measures it.
-struct LinkThresholds {
-  double full = 570e3, hz30 = 290e3, hz15 = 145e3, hz5 = 60e3;
+// Empirically calibrated terminal transport quality thresholds (bytes/sec);
+// they are not display refresh frequencies.
+struct QualityThresholds {
+  double full = 570e3, economy = 290e3, reduced = 145e3, low = 60e3;
 };
 
-// The class a bandwidth is enough for; `margin` > 1 asks for that much more than the threshold.
-LinkClass linkClassForBandwidth(const LinkThresholds & thresholds, double bytes_per_sec, double margin = 1.0);
-// The class a rate of frames a second is, with the same margin.
-LinkClass linkClassForFps(double fps, double margin = 1.0);
-// The class a window's frame rate is: the share it achieves of what its display can show, the refresh
-// rate up to 60 Hz (FULL is 60 Hz and up), so a 30 Hz monitor at 30 fps and a 144 Hz one at 60 are both
-// FULL. A `refresh_hz` of 0 or less (unknown) is taken as 60. The margin applies below FULL only.
-LinkClass linkClassForFrameRate(double fps, double refresh_hz, double margin = 1.0);
+QualityLevel qualityLevelForBandwidth(const QualityThresholds & thresholds, double bytes_per_sec, double margin = 1.0);
 
-// The frame rate a window keeps up with, from its frame clock's ticks: each frame drawn lasts until the
+// A diagnostic frame-service rate, including presentation waiting, from frame-clock ticks: each frame drawn lasts until the
 // clock's next tick, drawn or not, since a frame still being drawn holds the clock back. So a window
-// that draws only some of its ticks (an application capping its own rate) still measures what it could
-// do, and one that draws nothing measures nothing.
+// that draws only some of its ticks (an application capping its own rate) still measures the drawn tick intervals; one that draws nothing measures nothing.
+// This is not active CPU or GPU cost, nor necessarily delivered presentation FPS.
 //
 // The meter runs on the clock's running time: the time between ticks while the clock ticks, without the
 // pauses when it stops (a static UI draws nothing for minutes, then a few frames for a key). So the
@@ -98,7 +81,7 @@ class FrameRateMeter {
   bool paused_ = true;
 };
 
-struct LinkClassifierConfig {
+struct QualityClassifierConfig {
   // A reading worse than the class for this long moves it down; at once to the best the readings said.
   std::chrono::milliseconds down_after{2000};
   // A reading better than the class by `up_margin` (the margin of the reading's second class) for
@@ -109,63 +92,60 @@ struct LinkClassifierConfig {
 
 // Turns readings into a class that does not flap: quickly down, slowly up. A reading is the class
 // it indicates, and the class it indicates with the up margin applied; the caller makes both.
-class LinkClassifier {
+class QualityClassifier {
  public:
   using TimePoint = std::chrono::steady_clock::time_point;
-  explicit LinkClassifier(LinkClassifierConfig config = {}) : config_(config) { }
+  explicit QualityClassifier(QualityClassifierConfig config = {}) : config_(config) { }
 
-  LinkClass update(TimePoint now, LinkClass indicated, LinkClass indicated_with_margin);
+  QualityLevel update(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin);
   // The class is `pin` whatever is read; empty to measure again.
-  void pin(std::optional<LinkClass> pin) {
+  void pin(std::optional<QualityLevel> pin) {
     pin_ = pin;
     if (pin) current_ = *pin;
     below_since_.reset();
     above_since_.reset();
   }
-  LinkClass current() const { return current_; }
+  QualityLevel current() const { return current_; }
   bool pinned() const { return pin_.has_value(); }
-  const LinkClassifierConfig & config() const { return config_; }
+  const QualityClassifierConfig & config() const { return config_; }
 
  private:
-  LinkClassifierConfig config_;
-  LinkClass current_ = LinkClass::FULL;
-  std::optional<LinkClass> pin_;
+  QualityClassifierConfig config_;
+  QualityLevel current_ = QualityLevel::FULL;
+  std::optional<QualityLevel> pin_;
   std::optional<TimePoint> below_since_, above_since_;
-  LinkClass below_best_ = LinkClass::HZ_1;
+  QualityLevel below_best_ = QualityLevel::MINIMAL;
 };
 
-// A backend's link status: the classifier, the latest description, the pin, and the handler told
-// when the class or the pin changes, and for a new description only when the backend asks (a window's
-// description changes only while it draws; a terminal's every second, idle or not).
+// The backend owns both independent policies and publishes one status snapshot.
+// A new diagnostics description only notifies when requested.
 class LinkMonitor {
  public:
-  using TimePoint = LinkClassifier::TimePoint;
+  using TimePoint = QualityClassifier::TimePoint;
   using Handler = std::function<void(const LinkStatus &)>;
-  explicit LinkMonitor(LinkClassifierConfig config = {}) : classifier_(config) { }
+  explicit LinkMonitor(QualityClassifierConfig config = {}, CadenceBudget cadence = {}) : classifier_(config) {
+    status_.cadence = cadence;
+  }
 
   const LinkStatus & status() const { return status_; }
   void setHandler(Handler handler) { handler_ = std::move(handler); }
-  void pin(std::optional<LinkClass> pin);
-  void update(TimePoint now, LinkClass indicated, LinkClass indicated_with_margin);
+  void pinQuality(std::optional<QualityLevel> pin);
+  void pinCadence(std::optional<CadenceDivisor> divisor);
+  void setGraphicalRefresh(double hz, RefreshSource source);
+  void updateQuality(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin);
   // `tell`: the handler hears of a changed description too.
   void setDescription(std::string description, bool tell = false);
-  // A figure to show without a class to go with it (the link is not what limits the display).
-  void setAvailable(bool available);
-  const LinkClassifierConfig & classifierConfig() const { return classifier_.config(); }
+  // The quality classifier has a transport/resource observation.
+  void setQualityAvailable(bool available);
+  const QualityClassifierConfig & classifierConfig() const { return classifier_.config(); }
   // Replaces the status (a test's, or a backend that classifies elsewhere) and tells the handler.
   void set(const LinkStatus & status);
 
  private:
   void notifyIfChanged(const LinkStatus & before);
-  LinkClassifier classifier_;
+  QualityClassifier classifier_;
   LinkStatus status_;
   Handler handler_;
 };
-
-// A window's reading, once a second of its clock's running time: the frame rate it keeps up with
-// against its refresh rate, or nothing when too little was drawn to tell, in which case the class and
-// any trend up or down so far hold. Its time is the running time too, so a trend goes on where it was
-// across a pause instead of starting again, and a pause is not a while of readings.
-void updateWindowLink(LinkMonitor & link, LinkMonitor::TimePoint now, std::optional<double> fps, double refresh_hz);
 
 }  // namespace cellui

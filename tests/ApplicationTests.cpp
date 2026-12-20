@@ -48,6 +48,37 @@ TEST(application_root_starts_at_the_display_size) {
   CHECK(f.app->arguments().empty());
 }
 
+TEST(application_rendering_budget_follows_independent_backend_policies) {
+  Fixture f;
+  int notifications = 0;
+  f.backend->setLinkHandler([&](const LinkStatus &) { notifications++; });
+  LinkStatus measured;
+  measured.cadence = graphicalCadence(240, RefreshSource::MODE);
+  f.backend->setLinkStatus(measured);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 240);
+  f.backend->setCadencePin(4);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  f.backend->setQualityPin(QualityLevel::LOW);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.backdrop_mode == BackdropMode::STATIC);
+  f.backend->setQualityPin(std::nullopt);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  CHECK(notifications == 4);
+  f.backend->setLinkHandler({});
+}
+
+TEST(application_rendering_budget_accounts_for_picture_support) {
+  DisplayInfo display;
+  display.pictures = true;
+  display.cell_px_height = 16;
+  display.cell_px_width = 8;
+  auto owned = std::make_unique<test::TestBackend>(10, 40, display);
+  auto app = Application::adopt(std::move(owned));
+  app->backend().setQualityPin(QualityLevel::LOW);
+  CHECK(app->renderingBudget().quality.backdrop_mode == BackdropMode::CELLS);
+}
+
 TEST(application_runs_draws_a_widget_and_keeps_it_filling_after_a_resize) {
   Fixture f(6, 30);
   Widget bar(f.app->root());
@@ -646,6 +677,62 @@ TEST(application_reduced_motion_settles_an_open_palette_and_keeps_its_choice) {
   CHECK(app->root().smoothScroll());
 }
 
+TEST(application_quality_motion_preserves_cadence_and_user_preference) {
+  DisplayInfo display;
+  display.smooth_scroll = true;
+  auto owned = std::make_unique<test::TestBackend>(20, 60, display);
+  auto * backend = owned.get();
+  LinkStatus status;
+  status.cadence = graphicalCadence(240, RefreshSource::MODE);
+  backend->setLinkStatus(status);
+  auto app = Application::adopt(std::move(owned));
+  auto & styles = app->styles();
+  for (int i = 0; i < 30; i++) app->commands().define(Command{"action-" + std::to_string(i)}, [] {});
+  press(*app, 'x', kModAlt);
+  for (int i = 0; i < 15; i++) press(*app, Key::Down);
+  CHECK(app->commandPalette().animating());
+  const auto name = app->commandPalette().chosen()->name;
+
+  // A low presentation cadence by itself must leave motion enabled.
+  backend->setCadencePin(16);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+  CHECK(app->commandPalette().animating());
+  // A quality change must present even when the application has no new content.
+  app->setFrameHook([] { return false; });
+  const auto frames = backend->frameCount();
+  backend->setQualityPin(QualityLevel::REDUCED);
+  app->settle();
+  CHECK(backend->frameCount() > frames);
+  CHECK(styles.reducedMotion() && !styles.reduced_motion);
+  CHECK(styles.snapshot()->reducedMotion());
+  CHECK(!app->commandPalette().animating());
+  CHECK(app->commandPalette().chosen()->name == name);
+  CHECK(app->root().smoothScroll());
+
+  styles.reduced_motion = true;
+  app->stylesChanged();
+  backend->setQualityPin(QualityLevel::FULL);
+  app->settle();
+  CHECK(styles.reducedMotion());
+  styles.reduced_motion = false;
+  app->stylesChanged();
+  CHECK(!styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::LOW);
+  app->settle();
+  CHECK(styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::FULL);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+}
+
+TEST(application_inherits_initial_quality_motion) {
+  auto backend = std::make_unique<test::TestBackend>();
+  backend->setQualityPin(QualityLevel::MINIMAL);
+  auto app = Application::adopt(std::move(backend));
+  CHECK(app->styles().reducedMotion() && !app->styles().reduced_motion);
+}
+
 TEST(application_run_returns_the_status_given_to_quit) {
   Fixture f;
   f.app->commands().define("fail", [&] { f.app->quit(3); });
@@ -905,6 +992,59 @@ TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointe
     f.app->present();
     CHECK(!f.shows());
   }
+}
+
+TEST(application_pointer_leave_clears_hover_and_tooltip_and_allows_reentry) {
+  TipFixture f;
+  int enters = 0, leaves = 0, departures = 0, keys = 0;
+  auto enter = f.w.on<Enter>([&](const Enter &, EventContext &) {
+    enters++;
+    return Handled::no;
+  });
+  auto leave = f.w.on<Leave>([&](const Leave &, EventContext &) {
+    leaves++;
+    return Handled::no;
+  });
+  auto departure = f.app->pointer_left.connect([&] { departures++; });
+  f.app->setInputHook([&](const Input &) { keys++; return false; });
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 1 && leaves == 0);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  f.app->present();
+  CHECK(!f.shows() && leaves == 1 && departures == 1);
+  CHECK(keys == 1);  // departure is not a key or a motion at an invented position
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 2 && leaves == 1);
+}
+
+TEST(application_pointer_leave_does_not_change_focus_or_cancel_a_held_button) {
+  TipFixture f;
+  int releases = 0;
+  auto up = f.w.on<MouseUp>([&](const MouseUp &, EventContext &) {
+    releases++;
+    return Handled::yes;
+  });
+  f.backend->pushMouse(3, 6, Key::Button1);
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u && releases == 0);
+
+  f.backend->pushMouse(8, 30, Key::Button1, 0, Input::Kind::RELEASE);
+  f.pump();
+  CHECK(f.app->input().pressedButtons() == 0u && releases == 1);
 }
 
 TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_widget_that_takes_it_as_a_key_has_the_focus) {

@@ -161,7 +161,7 @@ bool TreeView::animating() const {
 
 bool TreeView::render(const StyleProvider & styles, bool focused) {
   // The rows may have narrowed since the last scroll.
-  const bool smooth = plane_->smoothScroll() && !styles.reduced_motion;
+  const bool smooth = plane_->smoothScroll() && !styles.reducedMotion();
   if (viewport_.rows.smooth() != smooth || viewport_.cols.smooth() != smooth) dirty_ = true;
   viewport_.setSmooth(smooth);
   syncViewport();

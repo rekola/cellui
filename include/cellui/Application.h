@@ -3,7 +3,7 @@
 #include <cellui/Backend.h>
 #include <cellui/BackendChoice.h>
 #include <cellui/StyledText.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Charts.h>
 #include <cellui/ThreadPosts.h>
 #include <cellui/UiPoster.h>
@@ -133,7 +133,7 @@ class Application {
 
   // The screen-sized root plane to build widgets on, and the root of their
   // tree (attach() a widget to it to give it keys, the mouse and focus).
-  BufferPlane & root() { return root_plane_; }
+  SurfacePlane & root() { return root_plane_; }
   Widget & widgets() { return *root_widget_; }
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
@@ -156,6 +156,7 @@ class Application {
   const Charts & charts() const;
   Backend & backend() { return *backend_; }
   const DisplayInfo & display() const { return backend_->display(); }
+  RenderingBudget renderingBudget() const { return backend_->renderingBudget(); }
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
@@ -189,6 +190,8 @@ class Application {
   Signal<double> frame_started;
   // The window got or lost the keyboard focus (styles().window_focused is set).
   Signal<bool> focus_changed;
+  // The backend reports that the pointer left the display. Keyboard focus is unchanged.
+  Signal<> pointer_left;
   // The display went away: the end of input, or the window was closed.
   Signal<> closed;
 
@@ -302,7 +305,10 @@ class Application {
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived).
   void requestFrame() { backend_->requestFrame(); }
-  // The same from any thread (a thread that has drawn something a plane shows): coalesced, and the frame is asked
+  // An animation, meter, scope or other optional update. Does not bypass
+  // the backend's selected cadence; a pending explicit frame includes it.
+  void requestAutonomousFrame() { backend_->requestAutonomousFrame(); }
+  // An autonomous update from any thread (e.g. a thread drawing an image slot): coalesced, and the frame is asked
   // for on the UI thread, so the backend's pacing and the program's own frame rate decide when it is made. Copy
   // it to the thread; it does nothing once the application is gone.
   FrameRequester frameRequester() const { return frame_requests_.requester(); }
@@ -340,6 +346,7 @@ class Application {
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
+  void syncQualityMotion();
   void applyTheme(const std::string & name);
   void offerInput(const Input & input);
   void dispatchInput(const Input & input);
@@ -366,7 +373,7 @@ class Application {
   std::string rule_;
   bool light_;
   CellBuffer buffer_;
-  BufferPlane root_plane_;
+  SurfacePlane root_plane_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;
   Widget * root_widget_ = &own_root_widget_;
@@ -379,7 +386,10 @@ class Application {
   std::function<std::string()> focus_name_;
   bool quit_on_close_ = true;
   std::string theme_name_;
-  std::optional<std::chrono::steady_clock::time_point> last_frame_;
+  std::optional<int64_t> last_frame_us_;
+  bool rendering_frame_ = false;
+  bool motion_change_pending_ = false;
+  void presentFrame(int64_t frame_time_us);
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;

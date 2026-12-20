@@ -25,7 +25,7 @@ class Gallery {
  public:
   // The charts are the ones chartsFor() picks for `display`: pictures when
   // it shows them (the root plane then needs its cell size,
-  // BufferPlane::setCellPixelSize()), braille cells for a default
+  // SurfacePlane::setCellPixelSize()), braille cells for a default
   // DisplayInfo.
   Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display = {});
 

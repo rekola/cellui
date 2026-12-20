@@ -306,6 +306,7 @@ class Device {
   VkQueue queue() const { return queue_; }
   // The window's surface, null where there is none.
   VkSurfaceKHR surface() const { return surface_; }
+  bool hasDisplayTiming() const { return google_display_timing_; }
   VkCommandPool commandPool() const { return pool_; }
   uint32_t queueFamily() const { return queue_family_; }
   // Nanoseconds a timestamp tick is, and how many of its bits mean something;
@@ -330,6 +331,7 @@ class Device {
   Device() = default;
   VkInstance instance_ = VK_NULL_HANDLE;
   VkSurfaceKHR surface_ = VK_NULL_HANDLE;
+  bool google_display_timing_ = false;
   std::function<void(VkInstance, VkSurfaceKHR)> destroy_surface_;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;

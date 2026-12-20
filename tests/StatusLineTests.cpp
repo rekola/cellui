@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/StatusLine.h>
 
@@ -15,7 +15,7 @@ KeyDown key(int id, bool ctrl = false, bool alt = false, bool shift = false) {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{3, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   StatusLine line{root};
   Fixture() {
     line.resize(1, 30);
@@ -91,7 +91,7 @@ TEST(statusline_command_prompt_shortcut_follows_the_keymap_profile) {
 TEST(statusline_message_is_a_proportional_text_run_where_the_display_lays_text_out) {
   StyleProvider styles;
   CellBuffer buffer(3, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
   StatusLine line(root);
   line.resize(1, 30);
@@ -109,7 +109,7 @@ TEST(statusline_message_is_a_proportional_text_run_where_the_display_lays_text_o
 TEST(statusline_styled_message_stays_a_proportional_run_with_a_colour_for_each_part) {
   StyleProvider styles;
   CellBuffer buffer(3, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
   StatusLine line(root);
   line.resize(1, 30);

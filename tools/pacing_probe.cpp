@@ -9,7 +9,7 @@
 //   --mode static  N pictures drawn once, then a text change, then one picture removed
 //   --img WxH      the churning picture's pixels (3 bytes each, 4/3 as base64)
 //   --images N     static mode: how many pictures
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/term/TerminalSession.h>
 
@@ -79,19 +79,24 @@ int main(int argc, char ** argv) {
     return 1;
   }
   int link_changes = 0;
-  LinkClass link_seen = LinkClass::FULL;
+  QualityLevel link_seen = QualityLevel::FULL;
   session->setLinkHandler([&](const LinkStatus & status) {
-    if (status.cls != link_seen) link_changes++;  // the status becoming available is not a change of class
-    link_seen = status.cls;
+    if (status.quality_level != link_seen) link_changes++;  // the status becoming available is not a change of class
+    link_seen = status.quality_level;
   });
   if (!pin.empty()) {
-    std::optional<LinkClass> pinned;
-    if (parseLinkClass(pin, pinned)) session->setLinkPin(pinned);
+    std::optional<QualityLevel> pinned;
+    if (!parseQualityLevel(pin, pinned)) {
+      std::fprintf(log, "ERROR invalid quality pin: %s\n", pin.c_str());
+      session->close();
+      return 2;
+    }
+    session->setQualityPin(pinned);
   }
   const DisplayInfo & display = session->display();
   StyleProvider styles;
   CellBuffer screen(session->rows(), session->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setCellPixelSize(display.cell_px_height, display.cell_px_width);
 
   long frame_no = 0;
@@ -204,7 +209,7 @@ int main(int argc, char ** argv) {
     if (t >= next_tick) {
       next_tick += 1.0;
       PacerStats ps = session->pacerStats();
-      std::fputs(std::format("TICK {} frames={} bandwidth={:.0f} class={}\n", epochMicros(), ps.frames, ps.bandwidth, static_cast<int>(session->linkStatus().cls)).c_str(), log);
+      std::fputs(std::format("TICK {} frames={} bandwidth={:.0f} class={}\n", epochMicros(), ps.frames, ps.bandwidth, static_cast<int>(session->linkStatus().quality_level)).c_str(), log);
     }
     if (now >= end) loop.quit();
   });
@@ -218,8 +223,8 @@ int main(int argc, char ** argv) {
                s.frames, elapsed, static_cast<double>(s.frames) / elapsed, s.bandwidth, s.rtt_min_us, s.acks, s.backoffs, s.stalls,
                s.fences ? 1 : 0, s.totals.upload, s.totals.placement, s.totals.other, s.kitty_errors);
   LinkStatus link = session->linkStatus();
-  std::fprintf(log, "LINK class=%d name=%s pinned=%d available=%d changes=%d description=%s\n", static_cast<int>(link.cls), linkClassName(link.cls),
-               link.pinned ? 1 : 0, link.available ? 1 : 0, link_changes, link.description.c_str());
+  std::fprintf(log, "LINK class=%d name=%s pinned=%d available=%d changes=%d description=%s\n", static_cast<int>(link.quality_level), qualityLevelName(link.quality_level),
+               link.quality_pinned ? 1 : 0, link.quality_available ? 1 : 0, link_changes, link.description.c_str());
   session->close();
   return 0;
 }

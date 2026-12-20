@@ -307,7 +307,7 @@ bool CardView::release(int screen_y, int screen_x) {
 }
 
 bool CardView::render(const StyleProvider & styles, bool focused) {
-  const bool smooth = plane_->smoothScroll() && !styles.reduced_motion;
+  const bool smooth = plane_->smoothScroll() && !styles.reducedMotion();
   if (viewport_.rows.smooth() != smooth) dirty_ = true;
   viewport_.setSmooth(smooth);
   viewport_.setExtent(content_rows_, 0, area_rows_, 0);

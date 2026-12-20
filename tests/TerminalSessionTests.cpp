@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/term/TerminalSession.h>
 
 #include <atomic>
@@ -247,7 +247,7 @@ namespace {
 void showPicture(TerminalSession & session) {
   StyleProvider styles;
   CellBuffer frame(30, 100);
-  BufferPlane root(frame, styles);
+  SurfacePlane root(frame, styles);
   const auto & d = session.capabilities().display;
   root.setCellPixelSize(d.cell_px_height, d.cell_px_width);
   auto chart = root.createChild();

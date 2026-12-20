@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Label.h>
 #include <cellui/Layout.h>
 #include <cellui/Theme.h>
@@ -12,7 +12,7 @@ namespace {
 struct Screen {
   StyleProvider styles;
   CellBuffer buffer;
-  BufferPlane root;
+  SurfacePlane root;
   Screen(int rows, int cols) : buffer(rows, cols), root(buffer, styles) {}
   std::string text() {
     root.refresh();

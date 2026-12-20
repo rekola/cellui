@@ -230,7 +230,7 @@ std::string Spinner::fieldText() const {
 
 bool Spinner::render(const StyleProvider & styles, bool refresh) {
   const int value = get_value_();
-  if (styles.reduced_motion) {
+  if (styles.reducedMotion()) {
     refresh |= active_;  // repaint the resting value when a slide is stopped
     active_ = false;
   } else if (shown_ && value != current_value_) turnFrom(current_value_, value);

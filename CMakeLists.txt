@@ -108,7 +108,7 @@ add_library(cellui STATIC
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
-  src/BufferPlane.cpp
+  src/SurfacePlane.cpp
   
   src/SceneMirror.cpp
   src/scene/Scene.cpp
@@ -457,7 +457,7 @@ add_executable(cellui_tests
   tests/LineSyntaxTests.cpp
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
-  tests/BufferPlaneTests.cpp
+  tests/SurfacePlaneTests.cpp
   tests/SceneMirrorTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
@@ -482,6 +482,7 @@ add_executable(cellui_tests
   tests/FramePacerTests.cpp
   tests/DeflateTests.cpp
   tests/LinkStatusTests.cpp
+  tests/FrameGateTests.cpp
   tests/ImageEncoderTests.cpp
   tests/PictureSettleTests.cpp
   tests/GalleryTests.cpp
@@ -493,6 +494,7 @@ add_executable(cellui_tests
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
   tests/TextInputTests.cpp
+  tests/TreeTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp

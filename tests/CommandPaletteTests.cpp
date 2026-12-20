@@ -1,7 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/CommandPalette.h>
 #include <cellui/FuzzyMatch.h>
 #include <cellui/KeyStrokeNames.h>
@@ -39,7 +39,7 @@ std::vector<PaletteEntry> entries() {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   CommandPalette palette;
   Fixture() {
     palette.open(entries());
@@ -264,7 +264,7 @@ TEST(palette_shows_a_scrollbar_only_when_the_list_is_longer_than_its_rows) {
 
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   CommandPalette palette;
   std::vector<PaletteEntry> many;
   for (int i = 0; i < 30; i++) many.push_back({"command-" + std::to_string(i), "", ""});
@@ -284,7 +284,7 @@ TEST(palette_shows_a_scrollbar_only_when_the_list_is_longer_than_its_rows) {
 TEST(palette_names_are_proportional_runs_with_the_matched_letters_emphasised_where_the_display_lays_text_out) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   root.setProportionalText(true);
   CommandPalette palette;
   palette.open(entries());
@@ -311,7 +311,7 @@ std::vector<PaletteEntry> manyEntries() {
 TEST(palette_wheel_scrolls_the_list_and_leaves_the_selection_where_it_is) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   CommandPalette palette;
   palette.open(manyEntries());
   palette.show(root, 20, 80);
@@ -356,7 +356,7 @@ TEST(palette_cancels_only_when_the_press_and_the_release_are_outside) {
 TEST(palette_list_eases_to_a_new_scroll_position_where_the_display_scrolls_smoothly) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   root.setSmoothScroll(true);
   CommandPalette palette;
   palette.open(manyEntries());
@@ -389,7 +389,7 @@ TEST(palette_list_eases_to_a_new_scroll_position_where_the_display_scrolls_smoot
 TEST(palette_reduced_motion_finishes_the_scroll_without_changing_the_selection) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   root.setSmoothScroll(true);
   CommandPalette palette;
   palette.open(manyEntries());
@@ -412,7 +412,7 @@ TEST(palette_reduced_motion_finishes_the_scroll_without_changing_the_selection) 
 TEST(palette_list_does_not_ease_where_the_display_does_not_scroll_smoothly) {
   StyleProvider styles;
   CellBuffer buffer{20, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   CommandPalette palette;
   palette.open(manyEntries());
   palette.show(root, 20, 80);
@@ -425,7 +425,7 @@ TEST(palette_list_is_glass_where_the_display_blurs_pixels_and_opaque_elsewhere) 
   for (bool frosted : {true, false}) {
     StyleProvider styles;
     CellBuffer buffer{20, 80};
-    BufferPlane root{buffer, styles};
+    SurfacePlane root{buffer, styles};
     root.setFrostedPopups(frosted);
     CommandPalette palette;
     palette.open(entries());

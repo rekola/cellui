@@ -66,7 +66,7 @@ carries the app's object as an opaque `getAppContext()`.
   own, its colours fixed or theme roles (`&StyleProvider::info_line_fg_color`), drawn again on
   every change and resize; `Table` with `TableModel`: a click on a heading sorts, no key does; its cursor has two levels (the selected row tinted as a pressed one is, `cursorColumn()`/`cursorButton()` the inverted cell on it; Left/Right move it, Enter says `cell_activated` or clicks the button; a click on a cell that is not a button, released on the row it went down on, says `cell_clicked(row, column)` once the row is selected);
   `ScrollBody` (the body of a dialog that draws plain lines: smooth scrolling, a draggable scrollbar and the wheel, on a plane of its own over the box; the dialog draws `drawnRows()` lines from `firstLine()` with `putText()` and passes it keys and pointer events; stocks' attribute dialog);
-  `TreeView` (`TreeView.h`: an indented tree of `TreeRow`s given whole with their levels, a chevron ▾/▸ in front of a row that has rows under it, names in the proportional face and headings heavier; not a widget but a part of one, like `ScrollBody`: a plane of its own over the owner's that scrolls by parts of a row, the owner passing it `keyDown()`, `wheel()`, `rowAt()`/`setPressed()`/`click()` and drawing what lies over it (`setBottomInset()` keeps the cursor above rows the owner covers). A heading is named by its path of labels (`setClosedByDefault()` names those that start closed, the person's own opening and closing is kept across `setRows()`); Left closes or goes up to the heading, Right opens or goes in, Enter toggles a heading or says `activated`; `sourceIndex()` maps a shown row to the one given);
+  `Tree` (`Tree.h`: a `TreeView` as a focusable widget with `Widget(ChildOf)`: it takes the keys, the wheel and the pointer itself, draws on its own size, redraws on focus and style changes and eases on `FrameStarted`; `activated(index)` is Enter on a row with no children; `view()` reaches the rest) over `TreeView` (`TreeView.h`: an indented tree of `TreeRow`s given whole with their levels, a chevron ▾/▸ in front of a row that has rows under it, names in the proportional face and headings heavier; not a widget but a part of one, like `ScrollBody`: a plane of its own over the owner's that scrolls by parts of a row, the owner passing it `keyDown()`, `wheel()`, `rowAt()`/`setPressed()`/`click()` and drawing what lies over it (`setBottomInset()` keeps the cursor above rows the owner covers). A heading is named by its path of labels (`setClosedByDefault()` names those that start closed, the person's own opening and closing is kept across `setRows()`); Left closes or goes up to the heading, Right opens or goes in, Enter toggles a heading or says `activated`; `sourceIndex()` maps a shown row to the one given);
   `FormModal` (a modal form: labelled fields of kind text, number, date or choice (`FieldKind::CHOICE`, `FormField::options`, a drop-down shown with ▾ at the right edge: Space or a click opens its list (a `PopupMenu` under the field, the option held highlighted), Left/Right, Home/End or a first letter change it without; `text()` is the option) or checkbox (`FieldKind::CHECKBOX`: ☑ or ☐ in the field, Space or a click toggles it, `initial` "1" is on and `text()` is "1" or "0") or spinner (`FieldKind::SPINNER`: a WIDE `Spinner` over the same options, a wheel of ivory on one row, seen from its rim: the chosen one in the middle, the neighbours either side dimmed and darker as the surface turns away, a double-width arrow ◁ ▷ at each end, the middle one larger where the display zooms text, and a short slide when the value changes (`animating()`, `setAnimated(false)` for a test); Left/Right, the wheel or a click on an arrow or a neighbour turn it, Home/End or a first letter jump, Up/Down and Tab leave it), each checked as it is typed, an error line, a summary line the program recomputes after every edit through a callback, a check of the fields together, Tab/Shift+Tab between fields then OK and Cancel, Enter accepts, Esc cancels, OK and Cancel by mouse; `showModal()` returns 0 or `kClosed`; `parseFormNumber()`/`parseFormDate()` read the values, a comma is a decimal point; a `PopupMenu` opened from a modal calls `setElevation()` with a height above the modal's, since the overlay height lies below it; cells and text on one plane, so it is the same in a terminal and in the GTK window);
   `ChartModal` (a series drawn large over the dimmed screen with no window: only the line through `Charts::drawTrace()` with its value labels, the first and last x label, a title, a cursor with a reading of the value under it (`TraceLook::cursor`: a hairline and a dot in pictures, none in braille cells, where the reading above is all there is of it; in the window the box has rounded corners and a 1 px border in the line's colour, no shadow, a terminal neither; Left/Right, Page Up/Down, Home/End and the pointer move it, Escape, Enter, q, Ctrl+G or a click outside close it); the same in a terminal and in the window; stocks opens it from a click on a trace cell. A series may have places (`ChartData::at`: one number for each value, never decreasing, UTC seconds say) and then the line, the cursor, the pointer and the x labels go by place, not by index: a gap in the data is as wide as the time it spans; `ChartData::domain` is the x at the chart's two edges where the line is not to fill the width (a short history leaves the left blank, as a table's span does), `ChartData::broken` marks the stretches that are not known, drawn dashed and dim, and `ChartData::status` is a quiet line ("Loading history...") under the middle, all there is of a series with no values; `update()` is `setData()` for the same series brought up to date, the cursor staying on its moment. The modal knows nothing of what is a gap: its owner says; a series with none of these is spaced evenly by index as before);
   `Card` (`Card.h`: what one instrument says in a small box, `kCardRows` high and at least `kCardMinCols` wide: two titles, a line through `Charts::drawTrace()` over two rows, a price and the change in the accent colour; `drawCard()` draws a `CardContent` the owner has formatted, in a `CardState`: selected, pressed, focused, so the card knows nothing of what it stands for; the cards are used wherever a thing is shown as a box and not as a row) and `CardView` (`CardView.h`: a page of `CardSection`s, each a heading (dark text on a bright row across the width, with a quiet note at its right end, and an empty row under it) and its cards in rows as many to a row as the width holds (one column between them), the cards widening to fill it; `CardSection::break_at` starts a second block of cards on a row of its own (winners, then losers); like `TreeView` a part of a widget with a plane of its own that scrolls by parts of a row, and a scrollbar in its last column that does not scroll with it; the owner passes `keyDown()`, `wheel()`, `cardAt()`/`setPressed()`/`click()` and `press()`/`drag()`/`release()` for the bar; arrows move the cursor by card and by row across the sections, Enter and a click say `activated(section, index)`; `setSections()` may be called every frame and says whether anything differed);
@@ -201,7 +201,7 @@ end of stdin too.
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
   registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
   order, but every handler hears it whatever the others return: `Resize`,
-  `StylesChanged` and `Invalidated` are notices and go this way, so no widget
+  `StylesChanged`, `Invalidated` and `FrameStarted{seconds}` (broadcast before each frame is composed, for a widget that eases: it moves on, draws and `invalidate()`s while still moving) are notices and go this way, so no widget
   can swallow them). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
   `Wheel`, `Enter`, `Leave`, `FocusIn`, `Resize`, ... as plain structs; a
   widget takes input as these (`on<KeyDown>()` etc.) or as plain values from
@@ -213,7 +213,7 @@ end of stdin too.
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
 - `InputDispatcher.h`: keys go to the focused widget (one that is hidden, in a hidden container or plane, or no longer focusable is not one: `Widget::shown()`/`canFocus()`; the focus is cleared with a `FocusOut`, keys go to the root and Tab skips it; a widget with no plane is never hidden, so a keyboard-only widget stays eligible); pointer events to the
-  topmost widget in `BufferPlane::takeHitAreas()`, with a grab from press to
+  topmost widget in `SurfacePlane::takeHitAreas()`, with a grab from press to
   release, `Enter`/`Leave` from successive hit tests, and focus traversal.
   The root (the app's `InteractiveUI`) feeds it each frame's hit areas, sees
   every pointer event first. A drag is a `MouseMove` with the held buttons
@@ -269,7 +269,7 @@ end of stdin too.
 
 ## Planes, scrolling, bands, elevation
 
-- `BufferPlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
+- `SurfacePlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
   raising and hiding work on the plane, and `refresh()` composes the tree
   into a cell grid. The composing is the scene compositor's (see "The scene"): the root plane brings its scene up to the planes, which it reads and writes nothing to, and keeps the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out (`FrameState`). A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
@@ -374,7 +374,7 @@ end of stdin too.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed
   below each one aside as a `BackdropLayer` (cells, blur, dim, tint,
   rectangle; `FrameInfo::backdrops`, bottom first) and leaves the frame with
-  only what is above, so no backend's work shows in `BufferPlane`. Each
+  only what is above, so no backend's work shows in `SurfacePlane`. Each
   layer holds a whole frame of cells (a screen of scrolled planes has one per
   plane), so they are moved, never copied: set aside by a swap, and handed to
   a backend with `Backend::presentTaking()`, which takes the `FrameInfo` (the
@@ -384,9 +384,9 @@ end of stdin too.
 
 A tree any thread may change and none can break, which the plane tree is moving onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
-**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and cell size) is committed as one transaction and drained (`CellBuffer::changed()` says whether a plane's cells were written since the last look, so an unchanged plane is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
+**The frame is composed from the scene** (`SurfacePlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. A plane's node is made with the plane (destroyed with it) and its place, size, shown and effects (elevation, border, shadow, scrim, band, blend, pointer shape, base colour, name, whether a widget owns it) and its scroll and place among its siblings (`moveToTop()`) reach the node when set (`SurfacePlane::sceneNode()`). At each `refresh()` what else changed (the cells, text runs and pictures of the planes written to since the last refresh, which the root keeps a list of (`SurfacePlane::touched()`; check mode catches a writer that forgets it), and the display's colours and cell size, which looks at every plane again) is committed as one transaction and drained (`CellBuffer::changed()` says whether a listed plane's cells were written, so an unchanged one is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: they keep the pen and the buffer, and a plane written to is published at the next refresh (content is a whole immutable grid, so it is not sent at every write). Folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
 
-Check mode (`BufferPlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
+Check mode (`SurfacePlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
 
 ## Drawing from other threads: frame requests and image slots
 
@@ -407,7 +407,7 @@ finished picture, and ask for a frame.
   until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
   holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
   the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
-  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
+  `Application::stylesChanged()` (`applyTheme()` does) and `SurfacePlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
   node of the scene a new generation (a slot made later has the current one from the start); `publish(Picture)` swaps a complete picture in (a commit to the scene's queue, coalesced),
   asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
   picture, so allowing again shows nothing until the next publish. The compositor places the latest picture once a
@@ -473,7 +473,7 @@ finished picture, and ask for a frame.
   terminal with OSC 22, which is why it asks for any-motion mouse reporting).
   A popup sets `DEFAULT` so its area isn't taken for what lies below.
 - A tooltip is a declared property, not behaviour in a widget: `Widget::setTooltip(text)` (`Plane::setTooltip()`, kept
-  on the `BufferPlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
+  on the `SurfacePlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
   read). `Application::tooltips()` is the one `TooltipService` (`TooltipService.h`) that shows it: it finds the widget
   under the pointer in the dispatcher's hit areas, waits `kHoverDelay` (500 ms, restarted by every move) and opens a
   `Tooltip` plane (`TooltipTable` of the text's lines, in the theme's own tooltip colours: `tooltip_bg`/`tooltip_fg`/`tooltip_emphasis`, a light blue with dark ink and a dark rust emphasis in every theme but the terminal palette's, apart from the surfaces and the spinner's ivory) under the pointer, over a modal too (`Tooltip::setElevation()`),
@@ -587,30 +587,36 @@ runs and glyphs laid out.
   at B so a slow link keeps working) so a terminal that answers in 0.2 ms cannot grade small frames) can lower the estimate or back it off; an app-limited one can only raise
   it. `--pacer-log FILE` writes a line per frame; `tools/pacing/real_terminals.py`
   runs the app in VTE, gnome-terminal, kitty and xterm on a virtual display.
-- `Backend::linkStatus()` (`cellui/LinkStatus.h`): a `LinkClass` (`FULL`,
-  `HZ_30`, `HZ_15`, `HZ_5`, `HZ_1`) from a `LinkClassifier` (down after 2 s, up
-  one class after 15 s with a 1.5x margin; pinnable with `--link-class` or
-  `set-link-class`) plus a description the backend writes. The terminal
-  classifies only on seconds the link held frames back
-  (`FramePacer::linkBound()`, which needs the gap the estimate asks for to be
-  `link_bound_margin` times the floor between frames: small frames settle at the
-  floor rate whatever the link could take), since otherwise the estimate only
-  says what the app sent; with the link not limiting the description is a
-  rough `~rate` and the round trip, or just `not limiting` when the estimate is
-  near the floor rate of the last frame (`PacerStats::floor_rate`). A window
-  classifies on the frame rate it keeps up with (`FrameRateMeter`: each frame
-  drawn lasts until the frame clock's next tick, drawn or not, so an app capping
-  its own rate is still measured) as a share of its refresh rate capped at 60 Hz
-  (`linkClassForFrameRate()`: a 30 Hz monitor at 30 fps is FULL); FULL needs no
-  up margin. The meter and the classifier run on the clock's running time (the
-  pauses of a static UI left out, and the frame drawn on the first tick after a
-  pause not measured, being mostly the clock starting up), a reading a second of
-  it when there are frames to read; with too little drawn there is no reading and
-  the class and its trend hold. Its description is `60 Hz vsync, 58 fps`, which
-  the handler is told of (`setDescription(..., true)`) so an info line keeps up.
-  `InfoLine` shows `Link: ...` (`n/a` until available). The app chooses what to draw by
-  link class (synth's `PerformanceProfile.h`). `tools/pacing/run_assertions.py`
-  (ctest `cellui_pacing_harness`) runs `cellui_pacing_probe` on a shaped pty.
+- `Backend::linkStatus()` (`cellui/LinkStatus.h`) separately reports
+  `CadenceBudget` (graphical positive integer divisor, fractional refresh and
+  reference, unknown/estimated provenance; absent divisor on terminals).
+  The effective reference divisor rounds up to an integer physical swap
+  interval: 30 Hz with reference 60 and requested 3 resolves to divisor 4,
+  every second physical refresh. Native scheduling must select whole
+  refresh opportunities and allow urgent input at the next available one.
+  Also reports
+  `QualityLevel` (`FULL`, `ECONOMY`, `REDUCED`, `LOW`, `MINIMAL`).
+  `Backend::renderingBudget()` exposes `cadence` and `quality` separately:
+  no visual profile depends on a refresh or divisor. GTK reads the monitor
+  rate or a frame-clock estimate; the `FrameRateMeter` is diagnostic only,
+  never a CPU/GPU service-cost estimate. GTK selects native frame-clock
+  opportunities with `NativeFrameGate`; Win32 reads the rational active
+  DisplayConfig path, SDL/Vulkan the current display mode. Their shared
+  `FrameGate` uses fractional deadlines; Vulkan uses actual presentation
+  feedback and earliest targets when `VK_GOOGLE_display_timing` is supported.
+  Timer-only paths are estimated, not physical-vblank measurements.
+  `requestAutonomousFrame()` (including worker frame requests) obeys cadence;
+  `requestFrame()` bypasses cadence but not physical backpressure.
+  The terminal's `QualityClassifier`
+  keeps the existing bandwidth thresholds and hysteresis (2 s down, 15 s up,
+  1.5x recovery margin) and no-fence fallback; the `FramePacer` independently
+  handles byte/credit timing. `setQualityPin()` and `setCadencePin()` are
+  independent; basic hover and tooltips are capability-driven, not quality
+  switches. Adaptive graphics resource evidence, physical-display validation
+  and external application migrations are follow-ups (see
+  `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
+  `tools/pacing/run_assertions.py` (ctest `cellui_pacing_harness`) runs
+  `cellui_pacing_probe` on a shaped pty.
 - `tools/e2e/ptyscreen.py`: runs a terminal program under a pty and reads its
   screen through `pyte`, answering the start-up queries (cursor position, pixel
   geometry, kitty keyboard, colours) a plain pty never does, so an application's
@@ -621,7 +627,7 @@ runs and glyphs laid out.
   `pyte`) checks the replies.
 - Sixel pictures are hidden while they scroll (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget
   knows): Sixel resends a whole picture on every move, which costs the encoder and the terminal as well as the
-  link, so this is done whatever the link class. A single move (a step, a page jump) hides nothing. A second
+  link, so this is done whatever the quality level. A single move (a step, a page jump) hides nothing. A second
   move within `kMaxMoveGap` (600 ms: a terminal slow at Sixel spaces its frames more than 250 ms apart) of
   the previous one starts a run, and then the pictures that moved, and
   those that appear during the run, are left out of the frame with their cells unmarked (a cell under a picture keeps
@@ -631,7 +637,7 @@ runs and glyphs laid out.
   The run ends after the last move once the quiet time has passed, `kSettleDelay` (250 ms) or one and a half
   times the gap between the last two moves if that is longer: `nextDeadline()` and `pumpFrame()` send the kept frame, which
   has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full register count
-  whatever the link class: it is only ever sent once it has settled.
+  whatever the quality level: it is only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
   their neighbours with glyphs faded out, or with pictures draws, blurs and
   stretches the cells in 4x16-cell tiles redrawn only when changed. The link
@@ -747,7 +753,7 @@ other font weight on demand.
 ## macOS
 
 Built natively (`ci-macos-arm64.yml`, `macos-26`, Apple clang, Homebrew's
-libunistring, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
+utf8proc, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
 window backend (no Cocoa), so only the terminal backend (`term/`), the
 no-screen platforms and `TestBackend` exist. What a log of the job shows:
 `cellui_tests` (the unit suite, drawing through Quartz 2D; the checks tied to Cairo's pixels or to
@@ -757,14 +763,14 @@ run and pass; `cellui_no_locale_numbers` and `cellui_includes_nothing_from_src`
 too. `cellui_ptyscreen` needs `pyte`, which the job installs in a venv, and
 `CELLUI_REQUIRE_PYTE` makes a missing one a failure, not a skip. Not run: the
 GTK, Vulkan and Win32 tests (not built there), a Cocoa window (none), the
-kitty/sixel pictures on a real terminal, and the `utf8proc` Unicode backend
-(the job uses libunistring).
+kitty/sixel pictures on a real terminal, and a utf8proc fetched and built
+rather than installed (the job installs Homebrew's).
 
 ## `TestBackend` and the gallery
 
 `TestBackend` (`cellui/TestBackend.h`) has no tty or window: input is pushed
 by the test and each presented frame is kept to read (`text()`, `frame()`
-cells and styles, `info()` with the plane tree from `BufferPlane::describe()`
+cells and styles, `info()` with the plane tree from `SurfacePlane::describe()`
 and the focus name, `cursor()`, `images()`, `setHdr()`, `sdrFrame()`,
 `emulateBackdrops(true)` to show backdrops as a terminal does). It is named
 for the test, not the terminal, so any backend's tests can use it. The

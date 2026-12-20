@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,8 +22,9 @@ struct DialReading {
   // What the dial's slot shows where no picture can be: the value, in the
   // middle of a rounded box with the letter in its bottom border.
   std::string text;
-  // While a value is being typed: what has been typed, shown over the dial
-  // (dimmed in the picture) with a caret after it.
+  // While a value is being typed the picture dims its ring (it draws no text), and the cell
+  // version shows `edit_text` with a caret in the box. `Dial` writes what is typed as text on
+  // a plane of its own over the dial instead.
   bool editing = false;
   std::string edit_text;
 };
@@ -144,8 +146,10 @@ class Dial {
   std::string valueText() const;
 
   void commitEdit();
+  void drawEntry(const Color & ink);
 
   Plane & plane_;
+  std::unique_ptr<Plane> entry_plane_;  // what is typed, over the dial's middle row
   DialSpec spec_;
   bool editing_ = false, replaceable_ = false;
   std::string edit_text_;

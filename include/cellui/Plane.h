@@ -33,7 +33,7 @@ struct SlotLink;
 // and size under a parent plane, one current style (colours and attributes)
 // that putstr() writes with, and the places a backend can offer text entry.
 // A backend implements it for its screen; the
-// headless BufferPlane implements it over a CellBuffer.
+// headless SurfacePlane implements it over a CellBuffer.
 class Plane {
  public:
   // `styles` is the application's theme, which outlives every plane; a child
@@ -434,7 +434,7 @@ class Plane {
   // (a root, a scrim). Set by the widget; used to find the widget under a
   // point from the plane that covers it.
   Widget * owner() const { return owner_; }
-  void setOwner(Widget * widget) { owner_ = widget; }
+  virtual void setOwner(Widget * widget) { owner_ = widget; }
 
 protected:
   void setDim(std::pair<int, int> dim) { plane_dim = dim; }

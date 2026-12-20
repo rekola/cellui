@@ -544,7 +544,7 @@ void Table::render() {
   if (rows <= 0 || cols <= 0) return;
   const StyleProvider & styles = getPlane().getStyles();
   const int count = static_cast<int>(order_.size()), view = visibleRows();
-  const bool smooth = getPlane().smoothScroll() && !styles.reduced_motion && row_height_ == 1;
+  const bool smooth = getPlane().smoothScroll() && !styles.reducedMotion() && row_height_ == 1;
   rows_.setSmooth(smooth);
   rows_.setExtent(count, view);
   getPlane().erase();
