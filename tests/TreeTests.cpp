@@ -197,14 +197,16 @@ TEST(tree_widget_swap_plane_can_leave_the_owner_of_the_plane_alone) {
   };
   Fixture f;
   Probe probe(f.app->root());
+  const auto tag = probe.getPlane().ownerTag();
+  CHECK(tag != 0);
   auto other = probe.getPlane().createChild();
-  CHECK(other->owner() == nullptr);
+  CHECK(other->ownerTag() == 0);
   probe.swapPlane(other, false);
-  CHECK(probe.getPlane().owner() == nullptr);
+  CHECK(probe.getPlane().ownerTag() == 0);
   probe.swapPlane(other, false);
-  CHECK(other->owner() == nullptr);
+  CHECK(other->ownerTag() == 0);
   probe.swapPlane(other);
-  CHECK(probe.getPlane().owner() == &probe);
+  CHECK(probe.getPlane().ownerTag() == tag);
 }
 
 TEST(tree_first_frame_after_an_idle_period_does_not_jump_by_the_idle_time) {
