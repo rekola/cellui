@@ -631,13 +631,8 @@ Image Renderer::makeHdr10Target(uint32_t width, uint32_t height, std::string * e
                                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, error);
 }
 
-bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error) {
+bool Renderer::prepareHdr10(std::string * error) {
   Impl & s = *impl_;
-  if (!scene || !out || scene.format() != kTargetFormat || out.format() != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
-      !validPqParameters(reference_white_nits, headroom)) {
-    if (error) *error = "invalid HDR10 scene, output or luminance parameters";
-    return false;
-  }
   // An optional pipeline: a device that cannot render to a packed HDR format can still render SDR.
   if (!s.hdr10_output) {
     PipelineDesc desc;
@@ -645,13 +640,24 @@ bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, f
     desc.vert_bytes = sizeof blur_vert_spv;
     desc.frag = output_hdr10_frag_spv;
     desc.frag_bytes = sizeof output_hdr10_frag_spv;
-    desc.color_format = out.format();
+    desc.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     desc.push_bytes = sizeof(float) * 6;
     desc.set_layout = s.output_sets.layout();
     desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
     s.hdr10_output = Pipeline::create(*s.device, desc, error);
     if (!s.hdr10_output) return false;
   }
+  return true;
+}
+
+bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error) {
+  Impl & s = *impl_;
+  if (!scene || !out || scene.format() != kTargetFormat || out.format() != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+      !validPqParameters(reference_white_nits, headroom)) {
+    if (error) *error = "invalid HDR10 scene, output or luminance parameters";
+    return false;
+  }
+  if (!prepareHdr10(error)) return false;
   const float push[] = {background.r(), background.g(), background.b(), 1,
                         reference_white_nits, std::min(headroom, 10000.0f / reference_white_nits)};
   s.output_sets.write(s.output_set, 0, scene, s.sampler);

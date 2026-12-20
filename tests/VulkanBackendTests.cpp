@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 using cellui::CellBuffer;
 using cellui::Color;
@@ -174,6 +175,19 @@ class ScriptedHost : public OffscreenHost {
   bool want_retry = false, repaint = false;
   std::string why = "scripted";
   int shows = 0;
+  cellui::HdrInfo output_hdr;
+  std::optional<cellui::HdrInfo> requested_hdr;
+  bool output_changed = false;
+  std::optional<cellui::HdrInfo> hdr() const override { return output_hdr; }
+  OutputReady updateOutput(std::string *) override {
+    if (requested_hdr && *requested_hdr != output_hdr) {
+      output_hdr = *requested_hdr;
+      output_changed = repaint = true;
+    }
+    requested_hdr.reset();
+    return OutputReady::READY;
+  }
+  bool takeOutputChanged() override { return std::exchange(output_changed, false); }
   Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override {
     shows++;
     if (next == Shown::SHOWN) return OffscreenHost::show(renderer, scene, error, retry);
@@ -293,6 +307,35 @@ TEST(vulkan_backend_shows_the_last_scene_again_when_the_host_asks_without_the_ap
   CHECK(f.host->shows == 2);  // asked for once
   // It is the same scene: the application drew nothing.
   CHECK(f.backend->frameCount() == 1);
+}
+
+TEST(vulkan_backend_reports_installed_hdr_changes_and_repaints_retained_scene) {
+  ScriptedFixture f;
+  if (!f) return;
+  auto hdr = cellui::HdrInfo{true, 4, 0, cellui::Gamut::UNKNOWN};
+  f.host->requested_hdr = hdr;
+  // Even before the first scene, the output capability is current.
+  auto events = f.backend->poll();
+  CHECK(events.size() == 1 && events[0].type == cellui::BackendEvent::Type::DISPLAY);
+  CHECK(f.backend->display().hdr == hdr && f.backend->display().hdr_pictures);
+  CHECK(f.host->shows == 0);
+  f.backend->present(CellBuffer(4, 6));
+  CHECK(f.host->shows == 1);
+  hdr.peak = 2;
+  f.host->requested_hdr = hdr;
+  // A monitor's own DISPLAY event and the profile change need one notification.
+  f.host->push(cellui::BackendEvent::makeDisplay());
+  events = f.backend->poll();
+  CHECK(events.size() == 1 && events[0].type == cellui::BackendEvent::Type::DISPLAY);
+  CHECK(f.backend->display().hdr == hdr);
+  CHECK(f.host->shows == 2 && f.backend->frameCount() == 1);
+  f.host->requested_hdr = hdr;
+  CHECK(f.backend->poll().empty() && f.host->shows == 2);
+  f.host->requested_hdr = cellui::HdrInfo{};
+  events = f.backend->poll();
+  CHECK(events.size() == 1 && events[0].type == cellui::BackendEvent::Type::DISPLAY);
+  CHECK(f.backend->display().hdr && !f.backend->display().hdr->available && f.backend->display().hdr_pictures);
+  CHECK(f.host->shows == 3 && f.backend->frameCount() == 1);
 }
 
 TEST(vulkan_backend_draws_the_caret_where_text_is_typed_and_not_on_the_next_frame) {
