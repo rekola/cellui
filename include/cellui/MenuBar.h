@@ -49,8 +49,8 @@ class MenuBar {
     Color selected_fg = Color(0, 0, 0), selected_bg = Color(255, 255, 255);
   };
 
-  explicit MenuBar(Plane & plane) : plane_(plane) { }
-  MenuBar(Plane & plane, Colors colors) : plane_(plane), colors_(colors) { }
+  explicit MenuBar(Plane & plane) : plane_(plane), context_(plane.uiContext()) { }
+  MenuBar(Plane & plane, Colors colors) : plane_(plane), context_(plane.uiContext()), colors_(colors) { }
 
   // Replaces the sections; nothing stays open.
   void setSections(std::vector<Section> sections);
@@ -87,6 +87,7 @@ class MenuBar {
   void stepSection(int delta);
 
   Plane & plane_;
+  std::shared_ptr<UiContext> context_;
   std::unique_ptr<Plane> panel_;  // the open section's
   Colors colors_;
   std::vector<Section> sections_;

@@ -82,6 +82,13 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     int r0 = std::max(p.clip_row, p.row), r1 = std::min(p.clip_row + p.clip_rows, p.row + rows);
     int c0 = std::max(p.clip_col, p.col), c1 = std::min(p.clip_col + p.clip_cols, p.col + cols);
     bool inside = r0 < r1 && c0 < c1;
+    if (const auto & caret = p.view->info->caret; caret && inside) {
+      // Check in local coordinates before translating, including ancestor clipping.
+      if (caret->row >= r0 - p.row && caret->row < r1 - p.row &&
+          caret->col >= c0 - p.col && caret->col < c1 - p.col) {
+        frame_.caret = Caret{p.row + caret->row, p.col + caret->col, caret->shape};
+      }
+    }
     // What lies under the corners, before this view covers it.
     std::array<std::optional<Color>, 4> corner_bg{};
     if (elevated && inside && p.view->info->effects.corner_radius_px > 0) {

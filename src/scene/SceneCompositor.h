@@ -23,6 +23,7 @@ struct SceneFrame {
   std::vector<CursorArea> mouse_cursors;
   std::vector<CellBorder> borders;
   std::vector<Hit> hits;
+  std::optional<Caret> caret;  // topmost visible, in display cells
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
   std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)

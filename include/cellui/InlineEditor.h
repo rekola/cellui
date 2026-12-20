@@ -7,6 +7,7 @@
 #include <string>
 
 #include <cellui/Plane.h>
+#include <cellui/Reader.h>
 #include <cellui/Input.h>
 
 namespace cellui {
@@ -56,6 +57,7 @@ class InlineEditor {
   void close();
 
   Plane & plane_;
+  Reader reader_{plane_};
   Field field_;
   std::function<void(std::string)> commit_;
   bool open_ = false;

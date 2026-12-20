@@ -78,6 +78,7 @@ class Widget {
   void attach(Widget & parent) {
     detach();
     parent_ = &parent;
+    if (!plane_) setUiContext(parent.uiContext());
     parent.children_.push_back(this);
     root().epoch_++;
     registerSubtree(*this);
@@ -179,13 +180,15 @@ class Widget {
   // command directly by name (e.g. from an command palette).
   bool executeCommand(std::string_view name) { return commands_.execute(std::string(name)); }
 
-  // Requests an application command by name, through the widget tree or the hosting plane.
+  // Requests an application command by name, through the widget tree or the display UI context.
   // Unlike executeCommand(), this does not look in the widget's private registry.
   bool invokeCommand(Command command) {
     if (command.empty()) return false;
     auto alive = life();
     if (post(command) == Handled::yes) return true;
-    return !alive.expired() && plane_ && plane_->invokeCommand(command);
+    if (alive.expired()) return false;
+    auto context = context_;
+    return context && context->invokeCommand(command);
   }
 
   // Read-only counterpart to executeCommand() - every name in this
@@ -239,23 +242,33 @@ class Widget {
     if (plane_) plane_->setElevationArea(area);
     return *this;
   }
-  // The widget's tooltip (Plane::setTooltip()): shown by the application's tooltip service where the pointer rests over the
+  // The widget's tooltip: shown by the application's tooltip service where the pointer rests over the
   // widget or the widget has the focus. Empty is none.
   Widget & setTooltip(std::string text) {
-    if (plane_) plane_->setTooltip(std::move(text));
+    tooltip_ = std::move(text);
     return *this;
   }
   const std::string & tooltip() const {
-    static const std::string none;
-    return plane_ ? plane_->tooltip() : none;
+    return tooltip_;
   }
-  // Caps Lock is a key of this widget's (Plane::setCapsLockKey()): while it, or a widget inside it, has the focus, a press of
+  // Caps Lock is a key of this widget's: while it, or a widget inside it, has the focus, a press of
   // Caps Lock does not leave the lock on where the display can prevent that.
   Widget & setCapsLockKey(bool key) {
-    if (plane_) plane_->setCapsLockKey(key);
+    caps_lock_key_ = key;
     return *this;
   }
-  bool capsLockKey() const { return plane_ && plane_->capsLockKey(); }
+  bool capsLockKey() const { return caps_lock_key_; }
+  Widget & setName(std::string name) {
+    name_ = std::move(name);
+    return *this;
+  }
+  const std::string & name() const { return name_; }
+  const std::shared_ptr<UiContext> & uiContext() const { return context_; }
+  void setUiContext(std::shared_ptr<UiContext> context) {
+    context_ = std::move(context);
+    for (Widget * child : children_) if (!child->plane_) child->setUiContext(context_);
+  }
+
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
     return *this;
@@ -354,7 +367,10 @@ protected:
   void setPlane(std::unique_ptr<Plane> plane) {
     if (plane_) plane_->setOwnerTag(0);
     plane_ = std::move(plane);
-    if (plane_) plane_->setOwnerTag(owner_registration_.tag);
+    if (plane_) {
+      setUiContext(plane_->uiContext());
+      plane_->setOwnerTag(owner_registration_.tag);
+    }
   }
   Plane & getPlane() { return *plane_; }
   const Plane & getPlane() const { return *plane_; }
@@ -425,7 +441,7 @@ protected:
   }
 
   // The profile the display uses; bindings are looked up in it.
-  KeymapProfile keymapProfile() const { return plane_ ? plane_->keymapProfile() : KeymapProfile::TERMINAL; }
+  KeymapProfile keymapProfile() const { return context_ ? context_->keymapProfile() : KeymapProfile::TERMINAL; }
 
   // Call after populating keymap_/commands_ in a subclass constructor to
   // catch a typo'd command name immediately instead of as a silently dead
@@ -570,6 +586,9 @@ private:
   };
   static Widget * resolveOwnerTag(uint64_t tag);
   OwnerRegistration owner_registration_{*this};
+  std::shared_ptr<UiContext> context_;
+  std::string name_, tooltip_;
+  bool caps_lock_key_ = false;
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focusable_ = false;

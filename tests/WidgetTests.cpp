@@ -13,6 +13,8 @@ class RecordingPlane : public Plane {
  public:
   explicit RecordingPlane(const StyleProvider & styles) : Plane(nullptr, styles) { }
 
+  explicit RecordingPlane(Plane & parent) : Plane(parent) {}
+
   std::string drawn;
   int fg_red = -1;
 
@@ -23,16 +25,8 @@ class RecordingPlane : public Plane {
   void setUnderline(bool) override { }
   void erase() override { drawn.clear(); }
   void putstr(int, int, const std::string & s, const TextFace &) override { drawn += s; }
-  std::unique_ptr<Plane> createChild() override { return std::make_unique<RecordingPlane>(getStyles()); }
+  std::unique_ptr<Plane> createChild() override { return std::make_unique<RecordingPlane>(static_cast<Plane &>(*this)); }
   void drawBorder() override { }
-  bool offerKey(const KeyDown &) override { return true; }
-  void showReader(const std::string &, int, int, int, int, const std::string &, std::optional<Color>) override { }
-  std::string closeReader() override { return ""; }
-  bool readerActive() const override { return false; }
-  std::string getReaderContents() const override { return ""; }
-  void setReaderContents(const std::string &) override { }
-  void showReaderIndicator(int, const std::string &) override { }
-  void hideReaderIndicator() override { }
   void refresh() override { }
 };
 
@@ -117,4 +111,27 @@ TEST(plane_knows_the_widget_that_owns_it) {
   a.swap(spare);
   CHECK(a.plane().ownerTag() == tag);
   CHECK(spare.get() == first && first->ownerTag() == tag);
+}
+
+TEST(plane_less_widgets_use_ui_context_and_keep_own_properties) {
+  auto context = std::make_shared<UiContext>(std::make_shared<int>(17));
+  context->setKeymapProfile(KeymapProfile::DESKTOP);
+  int invoked = 0;
+  context->setCommandInvoker([&](const Command & command) {
+    if (command.name != "test") return false;
+    ++invoked;
+    return true;
+  });
+  Widget root;
+  Widget child(ChildOf{root});
+  root.setUiContext(context);
+  child.setName("editor").setTooltip("Help").setCapsLockKey(true);
+  CHECK(child.name() == "editor");
+  CHECK(child.tooltip() == "Help");
+  CHECK(child.capsLockKey());
+  CHECK(child.uiContext() == context);
+  CHECK(child.uiContext()->keymapProfile() == KeymapProfile::DESKTOP);
+  CHECK(*std::static_pointer_cast<int>(child.uiContext()->appContext()) == 17);
+  CHECK(child.invokeCommand(Command{"test"}));
+  CHECK(invoked == 1);
 }

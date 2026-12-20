@@ -53,8 +53,8 @@ struct ApplicationOptions {
   // its own (a class derived from StyleProvider, whose colours are then the
   // program's to set). Empty: a plain one in `theme`.
   std::unique_ptr<StyleProvider> styles;
-  // The object planes carry for the program (Plane::getAppContext()); it can
-  // also be given later (root().setAppContext()).
+  // The object planes carry for the program (UiContext::appContext()); it can
+  // also be given later (uiContext()->setAppContext()).
   std::shared_ptr<void> app_context;
   // The keymap profile to use instead of the display's own.
   std::optional<KeymapProfile> keymap;
@@ -134,6 +134,7 @@ class Application {
   // The screen-sized root plane to build widgets on, and the root of their
   // tree (attach() a widget to it to give it keys, the mouse and focus).
   SurfacePlane & root() { return root_plane_; }
+  const std::shared_ptr<UiContext> & uiContext() const { return ui_context_; }
   Widget & widgets() { return *root_widget_; }
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
@@ -361,7 +362,7 @@ class Application {
   void echoEscape();
   void expireEscape();
   void paletteResult(CommandPalette::Result result);
-  KeymapProfile profile() const { return root_plane_.keymapProfile(); }
+  KeymapProfile profile() const { return uiContext()->keymapProfile(); }
 
   class DisplayCharts;
 
@@ -373,6 +374,7 @@ class Application {
   std::string rule_;
   bool light_;
   CellBuffer buffer_;
+  std::shared_ptr<UiContext> ui_context_;
   SurfacePlane root_plane_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;

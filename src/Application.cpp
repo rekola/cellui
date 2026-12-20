@@ -264,13 +264,15 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       rule_(std::move(platform.rule)),
       light_(light),
       buffer_(backend_->rows(), backend_->cols()),
-      root_plane_(buffer_, *styles_, std::move(options.app_context)),
+      ui_context_(std::make_shared<UiContext>(std::move(options.app_context))),
+      root_plane_(buffer_, ui_context_, *styles_),
       charts_(std::make_unique<DisplayCharts>()),
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
       keymap_override_(options.keymap),
       app_name_(options.title),
       app_version_(options.version),
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
+  own_root_widget_.setUiContext(uiContext());
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
   poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
   task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
@@ -323,11 +325,11 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
   // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
-  root_plane_.setCommandInvoker([this](const Command & command) {
+  uiContext()->setCommandInvoker([this](const Command & command) {
     executeOrReport(command);
     return true;
   });
-  root_plane_.setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
+  uiContext()->setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
   installRootHandlers();
   if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
@@ -505,7 +507,7 @@ void Application::installRootHandlers() {
   Widget & root = *root_widget_;
   auto yes = [](bool taken) { return taken ? Handled::yes : Handled::no; };
   root_handlers_.push_back(root.on<Command>([this, yes](const Command & command, EventContext &) {
-    return yes(root_plane_.invokeCommand(command));
+    return yes(uiContext()->invokeCommand(command));
   }));
 
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
@@ -622,7 +624,7 @@ bool Application::runBinding(Command command) {
 
 std::string Application::bindingFor(const std::string & command) const {
   std::string binding = command_source_.binding ? command_source_.binding(command) : std::string();
-  if (binding.empty()) binding = keymap_.bindingFor(command, root_plane_.keymapProfile());
+  if (binding.empty()) binding = keymap_.bindingFor(command, uiContext()->keymapProfile());
   return binding;
 }
 
@@ -661,6 +663,8 @@ void Application::paletteResult(CommandPalette::Result result) {
 }
 
 Application::~Application() {
+  uiContext()->setCommandInvoker({});
+  uiContext()->setCommandBindingProvider({});
   // A worker still holding a poster finds it closed; the inbox goes after it can no longer be reached.
   std::lock_guard<std::mutex> lock(poster_state_->mutex);
   poster_state_->sink = nullptr;
@@ -735,7 +739,7 @@ void Application::configurePlane() {
   root_plane_.setTextMeasure([this](const std::string & text, const TextFace & face) { return backend_->textWidth(text, face); });
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBorders(display.cell_borders);
-  root_plane_.setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
+  uiContext()->setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
   root_plane_.setThemedBases(true);
   key_reader_.setEscapeAsMeta(display.escape_as_meta);
   if (display.pictures && display.cell_px_height > 0 && display.cell_px_width > 0) {
@@ -747,6 +751,7 @@ void Application::configurePlane() {
 }
 
 void Application::setRootWidget(Widget & root) {
+  root.setUiContext(uiContext());
   root_widget_ = &root;
   if (screen_) screen_->attach(root);
   tooltips_.reset();  // before the dispatcher it reads
@@ -758,7 +763,7 @@ void Application::setRootWidget(Widget & root) {
 
 void Application::setKeymapProfile(KeymapProfile profile) {
   keymap_override_ = profile;
-  root_plane_.setKeymapProfile(profile);
+  uiContext()->setKeymapProfile(profile);
 }
 
 void Application::resizeTo(int rows, int cols) {
@@ -794,7 +799,7 @@ void Application::handle(const BackendEvent & event) {
       break;
     }
     case BackendEvent::Type::PASTE:
-      if (!root_plane_.insertIntoReader(event.text)) {
+      if (!uiContext()->insertIntoReader(event.text)) {
         std::string line = event.text;
         std::replace(line.begin(), line.end(), '\n', ' ');
         // Nothing wants text: Ctrl+V is the program's own key (its paste command).

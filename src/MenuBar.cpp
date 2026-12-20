@@ -86,7 +86,7 @@ void MenuBar::draw() {
   std::vector<std::string> shortcuts;
   int label_width = 0, shortcut_width = 0;
   for (const Item & item : s.items) {
-    shortcuts.push_back(item.separator ? std::string{} : plane_.bindingFor(item.command));
+    shortcuts.push_back(item.separator ? std::string{} : context_->bindingFor(item.command));
     label_width = std::max(label_width, utf8::displayWidth(item.label));
     shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
   }
@@ -96,7 +96,7 @@ void MenuBar::draw() {
   int rows = static_cast<int>(s.items.size());
   if (!panel_) {
     panel_ = plane_.createChild();
-    panel_->setName("menu-section");
+    panel_->setDebugLabel("menu-section");
     panel_->setMouseCursor(MouseCursor::POINTER);
     panel_->setElevation(panel_->getStyles().theme.elevation.overlay);
   }
@@ -181,7 +181,7 @@ void MenuBar::activate(int section, int item) {
   if (command.empty()) activated_ = std::pair(section, item);
   close();
   // Run only when the menu is closed; the command may replace its sections or destroy the menu.
-  if (!command.empty()) plane_.invokeCommand(command);
+  if (!command.empty()) context_->invokeCommand(command);
 }
 
 std::optional<std::pair<int, int>> MenuBar::takeActivated() {

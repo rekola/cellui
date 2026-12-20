@@ -375,7 +375,7 @@ TEST(application_takes_the_programs_styles_and_object_and_serves_its_own_loop) {
   auto app = Application::adopt(std::move(owned), std::move(options));
   CHECK(static_cast<OwnStyles &>(app->styles()).marker == 42);
   CHECK(&app->root().getStyles() == &app->styles());
-  CHECK(*std::static_pointer_cast<int>(app->root().getAppContext()) == 7);
+  CHECK(*std::static_pointer_cast<int>(app->uiContext()->appContext()) == 7);
   CHECK(!app->setTheme("light"));  // the program's own colours are its own to set
 
   // What a loop of its own does: hand over each event, draw from its frame handler.
@@ -1113,7 +1113,7 @@ TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   CHECK(app->commands().description(Command{"save"}) == "Saves");
   CHECK(app->bindingFor("save") == "C-x C-s");
   auto child = app->root().createChild();
-  CHECK(child->bindingFor(Command{"save"}) == "C-x C-s");
+  CHECK(child->uiContext()->bindingFor(Command{"save"}) == "C-x C-s");
   CHECK(!app->execute(Command{}));
   CHECK(app->execute(Command{"save"}) && ran == 1);
   press(*app, 's', kModCtrl);
@@ -1123,7 +1123,7 @@ TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   CHECK(ran == 2);
   app->setKeymapProfile(KeymapProfile::DESKTOP);
   CHECK(app->bindingFor("save") == "Ctrl+S");
-  CHECK(child->bindingFor(Command{"save"}) == "Ctrl+S");
+  CHECK(child->uiContext()->bindingFor(Command{"save"}) == "Ctrl+S");
   press(*app, 's', kModCtrl);
   CHECK(ran == 3);
   app->setKeymapProfile(KeymapProfile::TERMINAL);
@@ -1152,9 +1152,9 @@ TEST(application_plane_command_binding_uses_the_command_source) {
   source.execute = [](const std::string & name) { return name == "play"; };
   f.app->setCommandSource(std::move(source));
   auto child = f.app->root().createChild();
-  CHECK(child->bindingFor(Command{"play"}) == "F5");
-  CHECK(child->bindingFor(Command{}).empty());
-  CHECK(child->bindingFor(Command{"unknown"}).empty());
+  CHECK(child->uiContext()->bindingFor(Command{"play"}) == "F5");
+  CHECK(child->uiContext()->bindingFor(Command{}).empty());
+  CHECK(child->uiContext()->bindingFor(Command{"unknown"}).empty());
   CHECK(f.app->execute(Command{"play"}));
   CHECK(!f.app->execute(Command{"unknown"}));
 }
