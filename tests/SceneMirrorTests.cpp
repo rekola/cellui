@@ -310,3 +310,27 @@ TEST(scenemirror_a_plane_made_where_another_was_destroyed_is_not_taken_for_it) {
   CHECK(root.sceneCheckMismatches() == 0);
   CHECK(failures.messages.empty());
 }
+
+TEST(scenemirror_only_a_plane_written_to_is_sent_and_a_plane_destroyed_dirty_leaves_nothing_behind) {
+  Failures failures;
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  BufferPlane root(b, styles);
+  root.enableSceneChecks(true);
+  auto kept = root.createChild();
+  kept->resize(3, 10);
+  kept->putstr(0, 0, "a");
+  root.refresh();
+  // Written to and destroyed before a refresh.
+  auto gone = root.createChild();
+  gone->resize(2, 4);
+  gone->putstr(0, 0, "z");
+  gone.reset();
+  kept->putstr(1, 0, "b");
+  root.refresh();
+  kept->erase();
+  root.refresh();
+  root.refresh();
+  CHECK(root.sceneCheckMismatches() == 0);
+  CHECK(failures.messages.empty());
+}

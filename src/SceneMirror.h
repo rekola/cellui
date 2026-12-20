@@ -65,10 +65,8 @@ class SceneMirror : public SlotHost {
 
  private:
   struct Mirror {
-    scene::Node node;
-    const BufferPlane * parent = nullptr;
     std::shared_ptr<const scene::CellGrid> grid;
-    bool seen = false;
+    std::vector<uint64_t> picture_keys;  // the pictures it shows, bottom to top
   };
   // A picture on a plane: a node of its own under the plane's.
   struct PictureMirror {
@@ -81,7 +79,6 @@ class SceneMirror : public SlotHost {
     std::shared_ptr<const Image> image;
     bool created = false;
     bool effects_sent = false;
-    bool seen = false;
   };
   struct Item {
     BufferPlane * plane;
@@ -98,7 +95,9 @@ class SceneMirror : public SlotHost {
   scene::Display display_;
   bool display_sent_ = false;
   scene::Display displayFor(BufferPlane & root) const;
-  void sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx);
+  // Whether it differed from the one the scene has.
+  bool sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx);
+  BufferPlane * root_ = nullptr;
   size_t checks_ = 0, mismatches_ = 0;
 };
 
