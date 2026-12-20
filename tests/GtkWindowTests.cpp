@@ -341,7 +341,7 @@ TEST(gtk_window_renders_in_ticks_only_while_a_frame_is_wanted) {
   w->setFrameHandler(nullptr);
 }
 
-TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a_row) {
+TEST(gtk_window_link_status_has_the_refresh_rate_and_follows_frames_asked_for_in_a_row) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
@@ -349,10 +349,10 @@ TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a
   SurfacePlane root(screen, styles);
   root.putstr(0, 0, "link");
   root.refresh();
-  // Idle: supported full quality and the monitor description.
+  // Idle: supported full quality and the monitor's refresh.
   LinkStatus idle = w->linkStatus();
   CHECK(idle.quality_level == QualityLevel::FULL && !idle.quality_pinned);
-  CHECK(idle.description.find("vsync") != std::string::npos);
+  CHECK(idle.description == refreshRateText(idle.cadence.refresh_hz.value_or(0), idle.cadence.refresh_source == RefreshSource::ESTIMATED));
   // Frames asked for one after the other for a while: the rate achieved is read.
   int calls = 0;
   w->setFrameHandler([&](int64_t) {
@@ -363,8 +363,10 @@ TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a
   w->requestFrame();
   CHECK(pumpUntil(*w, [&] { return w->linkStatus().description.find("fps") != std::string::npos; }, 4000));
   w->setFrameHandler(nullptr);
+  // Frames drawn over the refresh, where the refresh is known.
   LinkStatus busy = w->linkStatus();
-  CHECK(busy.description.find("vsync") != std::string::npos);
+  CHECK(busy.description.ends_with(" fps"));
+  CHECK(busy.cadence.refresh_hz.value_or(0) <= 0 || busy.description.find(" / ") != std::string::npos);
   CHECK(calls >= 8);
   // Independent pins hold and clear.
   int changes = 0;

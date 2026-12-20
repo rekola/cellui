@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstring>
 #include <cwchar>
-#include <format>
 #include <vector>
 #include <deque>
 #include <map>
@@ -1086,7 +1085,7 @@ void Window::Impl::refreshCadence(bool force) {
   if (!force && monitor == cadence_monitor) return;
   cadence_monitor = monitor;
   const double hz = monitorRefreshHz(monitor);
-  link.setDescription(hz > 0 ? std::format("{:.3f} Hz, estimated scheduling", hz) : "refresh unknown, estimated scheduling");
+  link.setDescription(refreshRateText(hz, false));
   link.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
   gate.setCadence(link.status().cadence);
   gate.resetPhase();

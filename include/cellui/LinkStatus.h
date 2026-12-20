@@ -57,6 +57,9 @@ struct LinkStatus {
 };
 
 std::string linkStatusText(const LinkStatus & status);
+// A window's refresh for the description: "60 Hz", "~59.951 Hz" for an estimate, "refresh unknown"
+// for none; with a measured rate of frames drawn, "58 / 60 fps".
+std::string refreshRateText(double hz, bool estimated, std::optional<double> fps = std::nullopt);
 
 // Empirically calibrated terminal transport quality thresholds (bytes/sec);
 // they are not display refresh frequencies.

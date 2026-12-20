@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <charconv>
+#include <cmath>
+#include <format>
 #include <string_view>
+#include <vector>
 
 namespace cellui {
 
@@ -34,27 +36,39 @@ std::string linkStatusText(const LinkStatus & status) {
   std::string text = "Link: ";
   if (!status.quality_available && !status.quality_pinned && status.cadence.kind == PresentationKind::NONE && status.description.empty())
     return text + "n/a";
-  text += "Quality: " + qualityLevelLabel(status.quality_level);
-  if (status.quality_pinned) text += " (pinned)";
-  else if (!status.quality_available) text += " (unmeasured)";
-  if (status.cadence.kind == PresentationKind::GRAPHICAL) {
-    text += ", cadence ";
-    if (status.cadence.effective_divisor) text += "1/" + std::to_string(*status.cadence.effective_divisor);
-    else text += "unknown";
-    if (status.cadence.requested_divisor) text += " (requested 1/" + std::to_string(*status.cadence.requested_divisor) + ")";
-    else if (status.cadence.resource_limited) text += " (cost limited)";
-  }
-  if (!status.description.empty()) text += ", " + status.description;
+  // Full quality that nobody pinned is the normal case and says nothing.
+  std::vector<std::string> parts;
+  if (status.quality_pinned) parts.push_back(qualityLevelLabel(status.quality_level) + " (pinned)");
+  else if (status.quality_level != QualityLevel::FULL)
+    parts.push_back(qualityLevelLabel(status.quality_level) + (status.quality_available ? "" : " (unmeasured)"));
+  if (!status.description.empty()) parts.push_back(status.description);
+  // Presenting at every refresh is the normal case: only skipped refreshes are worth a word, as the
+  // share of the refresh rate the description gives.
+  const auto & swap = status.cadence.physical_swap_interval;
+  if (status.cadence.kind == PresentationKind::GRAPHICAL && swap && *swap > 1)
+    parts.push_back("1/" + std::to_string(*swap) + (status.cadence.resource_limited ? " (cost limited)" : ""));
   if (status.costs) {
     auto msText = [](double ms) {
       if (!std::isfinite(ms)) return std::string("unknown");
       const auto tenths = static_cast<unsigned>(std::round(std::clamp(ms, 0.0, 100000.0) * 10));
       return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " ms";
     };
-    text += ", prep p90 " + msText(status.costs->ui_p90_ms);
-    if (status.costs->gpu_p90_ms) text += ", scene GPU p90 " + msText(*status.costs->gpu_p90_ms);
+    std::string costs = "prep p90 " + msText(status.costs->ui_p90_ms);
+    if (status.costs->gpu_p90_ms) costs += ", scene GPU p90 " + msText(*status.costs->gpu_p90_ms);
+    parts.push_back(costs);
   }
+  if (parts.empty()) return text + qualityLevelLabel(status.quality_level);
+  for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + parts[i];
   return text;
+}
+
+std::string refreshRateText(double hz, bool estimated, std::optional<double> fps) {
+  std::string rate;
+  if (std::isfinite(hz) && hz > 0)
+    rate = (estimated ? "~" : "") + (hz == std::round(hz) ? std::format("{}", std::lround(hz)) : std::format("{:.3f}", hz));
+  if (!fps) return rate.empty() ? "refresh unknown" : rate + " Hz";
+  std::string drawn = std::format("{}", std::lround(*fps));
+  return (rate.empty() ? drawn : drawn + " / " + rate) + " fps";
 }
 
 bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin) {
