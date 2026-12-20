@@ -537,6 +537,24 @@ TEST(table_eases_to_a_new_scroll_position_where_the_display_scrolls_smoothly) {
   f.root.refresh();  // and it draws without trouble in each state
 }
 
+TEST(table_reduced_motion_finishes_a_scroll_and_only_resumes_animation_when_enabled) {
+  SmoothFixture f(true);
+  f.wheelDown();
+  CHECK(f.table.tick(0.03));
+  CHECK(f.table.scrollPosition() > 0.0 && f.table.scrollPosition() < 1.0);
+  f.styles.reduced_motion = true;
+  f.table.post(StylesChanged{});
+  CHECK(!f.table.animating());
+  CHECK(f.table.scrollPosition() == 1.0);
+  CHECK(f.root.smoothScroll());  // the display can still place fractional cells
+  f.wheelDown();
+  CHECK(f.table.scrollPosition() == 2.0 && !f.table.animating());
+  f.styles.reduced_motion = false;
+  f.table.post(StylesChanged{});
+  f.table.post(Wheel{0, 0, 3, 3, 0, 1, {}});
+  CHECK(f.table.animating() && f.table.scrollPosition() == 2.0);
+}
+
 TEST(table_jumps_where_the_display_does_not_scroll_smoothly_and_with_taller_rows) {
   SmoothFixture plain(false);
   plain.wheelDown();

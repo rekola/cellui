@@ -346,6 +346,7 @@ class Application {
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
+  void syncQualityMotion();
   void applyTheme(const std::string & name);
   void offerInput(const Input & input);
   void dispatchInput(const Input & input);
@@ -387,6 +388,7 @@ class Application {
   std::string theme_name_;
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
+  bool motion_change_pending_ = false;
   void presentFrame(int64_t frame_time_us);
   int exit_status_ = 0;
   std::function<int()> before_turn_;

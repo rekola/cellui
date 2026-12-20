@@ -71,6 +71,26 @@ TEST(scrollbody_keys_scroll_by_lines_and_to_the_ends) {
   CHECK(f.body.page() == 3);
 }
 
+TEST(scrollbody_reduced_motion_finishes_the_scroll_and_restores_smooth_scrolling) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  f.layout();
+  f.body.scrollBy(7);
+  CHECK(f.body.animating());
+  f.styles.reduced_motion = true;
+  f.layout();
+  CHECK(f.body.firstLine() == 7 && !f.body.animating());
+  CHECK(f.body.drawnRows() == 4);
+  f.body.end();
+  f.layout();
+  CHECK(f.body.firstLine() == 46);
+  f.styles.reduced_motion = false;
+  f.layout();
+  f.body.home();
+  CHECK(f.body.animating());
+  CHECK(f.body.drawnRows() == 5);
+}
+
 TEST(scrollbody_lines_have_no_background_of_their_own_over_a_box_that_is_glass) {
   for (bool frosted : {true, false}) {
     Fixture f;

@@ -103,6 +103,25 @@ TEST(spinner_does_not_slide_with_reduced_motion) {
   CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
 }
 
+TEST(spinner_reduced_motion_repaints_a_slide_that_is_already_in_progress) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  f.spin.setAnimated(true);
+  f.spin.render(f.styles, true);
+  f.value = 5;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
+  f.styles.reduced_motion = true;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(!f.spin.animating());
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
+  f.styles.reduced_motion = false;
+  f.value = 6;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
+}
+
 TEST(spinner_arrow_clicks_and_wheel_step_within_the_range) {
   Fixture f;
   CHECK(offer(f.spin, clickAt(1, f.plus_x)));

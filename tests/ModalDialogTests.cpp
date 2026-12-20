@@ -118,6 +118,23 @@ TEST(modaldialog_is_laid_out_again_when_the_screen_changes_size) {
   CHECK((dialog.sizes.back() == std::pair<int, int>{20, 60}));
 }
 
+TEST(modaldialog_relayouts_when_motion_preference_changes) {
+  Fixture f;
+  SizeDialog dialog(f.root, f.screen, f.loop);
+  bool changed = false;
+  auto change = f.loop.onFrame([&] {
+    if (changed) return;
+    changed = true;
+    const auto layouts = dialog.sizes.size();
+    f.styles.reduced_motion = true;
+    f.root.broadcast(StylesChanged{});
+    CHECK(dialog.sizes.size() == layouts + 1);
+  });
+  f.script = {key('x'), key('y')};
+  dialog.showModal();
+  CHECK(changed);
+}
+
 namespace {
 Input mouse(int row, int col, Input::Kind kind) { return Input(Key::Button1, row, col, false, false, false, false, kind); }
 // Where the menu's first line is on the screen, in cells ({-1, -1} for none).

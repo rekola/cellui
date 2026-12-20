@@ -87,7 +87,7 @@ void ChoiceDialog::show(Plane & parent, int screen_rows, int screen_cols) {
 
   // The entries scroll smoothly where the display does, under a translucent
   // cursor band that eases to the selection.
-  list_.setSmooth(parent.smoothScroll());
+  list_.setSmooth(parent.smoothScroll() && !styles.reducedMotion());
   int rows = visibleRows();
   list_.firstVisible(rows);
   double target = list_.selected() - list_.offset();
