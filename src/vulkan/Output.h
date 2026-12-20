@@ -3,9 +3,12 @@
 #include <volk.h>
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include <cellui/DisplayInfo.h>
 
 namespace cellui::vulkan {
 
@@ -16,13 +19,20 @@ struct OutputProfile {
   VkSurfaceFormatKHR surface_format{};
   float reference_white_nits = 0;
   float headroom = 1;
+
+  bool sameSurface(const OutputProfile & other) const {
+    return surface_format.format == other.surface_format.format && surface_format.colorSpace == other.surface_format.colorSpace;
+  }
+  bool operator==(const OutputProfile & other) const {
+    return encoding == other.encoding && sameSurface(other) && reference_white_nits == other.reference_white_nits && headroom == other.headroom;
+  }
 };
 
 struct HdrObservation {
   bool enabled = false;
   float white_scale = 0;  // SDL linear sRGB scale, not nits.
   float headroom = 0;
-  // Set only when the host knows how its WSI interprets PQ reference white.
+  // Verified WSI source white, or the explicitly enabled preview convention.
   float pq_reference_white_nits = 0;
 };
 
@@ -79,5 +89,67 @@ inline OutputChoice chooseOutput(const OutputSupport & support, const HdrObserva
   }
   return {{}, "no usable 8-bit sRGB format (" + reason + ")"};
 }
+
+// Only explicit negotiation errors may reject HDR. Allocation, submission and
+// device/surface failures must keep their ordinary failure handling.
+inline bool hdrNegotiationRejected(VkResult result) {
+  return result == VK_ERROR_FORMAT_NOT_SUPPORTED || result == VK_ERROR_INITIALIZATION_FAILED;
+}
+
+// A requested profile is not active until the host has installed its resources.
+class OutputState {
+ public:
+  OutputChoice select(const OutputSupport & support, const HdrObservation & hdr, bool allow_hdr, uint32_t display) {
+    auto choice = chooseOutput(support, hdr, allow_hdr);
+    if (!choice.profile || choice.profile->encoding != OutputEncoding::HDR10_PQ) {
+      candidate_.reset();
+      rejected_.reset();
+      return choice;
+    }
+    candidate_ = Candidate{*choice.profile, hdr.white_scale, display};
+    if (rejected_ == candidate_) {
+      auto fallback = chooseOutput(support, hdr, false);
+      fallback.reason = fallback.profile ? "HDR10 swapchain rejected" : "HDR10 swapchain rejected; no usable SDR pair";
+      return fallback;
+    }
+    rejected_.reset();
+    return choice;
+  }
+
+  void rejectHdr() { rejected_ = candidate_; }
+
+  const std::optional<OutputProfile> & installed() const { return installed_; }
+  bool install(std::optional<OutputProfile> profile) {
+    if (installed_ == profile) return false;
+    installed_ = profile;
+    return true;
+  }
+  bool takeChanged() {
+    if (reported_ == installed_) return false;
+    reported_ = installed_;
+    return true;
+  }
+
+  HdrInfo hdr() const {
+    HdrInfo info;
+    info.gamut = Gamut::UNKNOWN;
+    if (installed_ && installed_->encoding == OutputEncoding::HDR10_PQ) {
+      info.available = true;
+      info.peak = installed_->headroom;
+      // The encoded source white is not the measured display SDR white.
+    }
+    return info;
+  }
+
+ private:
+  struct Candidate {
+    OutputProfile profile;
+    float white_scale;
+    uint32_t display;
+    bool operator==(const Candidate &) const = default;
+  };
+  std::optional<Candidate> candidate_, rejected_;
+  std::optional<OutputProfile> installed_, reported_;
+};
 
 }  // namespace cellui::vulkan

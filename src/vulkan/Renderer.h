@@ -80,6 +80,8 @@ class Renderer {
   // rounding is dithered by the pixel's place alone, so the same scene always gives the same bytes.
   bool toSdr(Image & scene, Image & out, std::string * error);
 
+  // Prepare the optional HDR10 pipeline before installing an HDR swapchain.
+  bool prepareHdr10(std::string * error);
   // HDR10 target of the presentation extent, not necessarily the scene's size.
   Image makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const;
   // Rec.2020 PQ in packed 10-bit UNORM, including the default background outside the scene.

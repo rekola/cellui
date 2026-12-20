@@ -18,10 +18,23 @@ int main(int argc, char ** argv) {
     }
 #ifdef CELLUI_HAS_SDL
     std::string error;
-    auto host = cellui::vulkan::SdlHost::create("Vulkan output probe", &error);
+    using namespace cellui::vulkan;
+    // The host and its swapchain must go before the renderer and device.
+    std::unique_ptr<Device> device;
+    std::unique_ptr<Renderer> renderer;
+    auto host = SdlHost::create("Vulkan output probe", &error);
     if (host) {
-      auto device = cellui::vulkan::Device::create(true, &error, host->surface());
-      if (device && host->probeOutput(*device, std::cout, &error)) return 0;
+      device = Device::create(true, &error, host->surface());
+      if (device) {
+        renderer = Renderer::create(*device, &error);
+        if (renderer) {
+          const bool attached = host->attach(*device, *renderer, &error);
+          std::string report_error;
+          const bool reported = host->probeOutput(*device, std::cout, &report_error);
+          if (attached && reported) return 0;
+          if (error.empty()) error = report_error;
+        }
+      }
     }
     std::fprintf(stderr, "%s\n", error.c_str());
 #else
