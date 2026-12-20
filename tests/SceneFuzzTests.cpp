@@ -264,7 +264,7 @@ bool sameContent(const Content & a, const Content & b) {
 
 // The fields the fuzz sets are the ones that are compared.
 bool sameEffectsUsed(const Effects & a, const Effects & b) {
-  return a.elevation == b.elevation && a.hit == b.hit && a.label == b.label && a.scrim == b.scrim && a.casts_shadow == b.casts_shadow &&
+  return a.elevation == b.elevation && a.hit == b.hit && a.label == b.label && a.scrim == b.scrim && a.casts_shadow == b.casts_shadow && a.writer == b.writer &&
          a.mouse_cursor == b.mouse_cursor;
 }
 
@@ -400,6 +400,7 @@ void worker(Run & run, int index) {
           effects.elevation = static_cast<float>(rng() % 4);
           effects.hit = rng() % 2 == 0;
           effects.scrim = rng() % 7 == 0;
+          effects.writer = rng() % 3 == 0;
           effects.casts_shadow = rng() % 3 != 0;
           effects.label = rng() % 3 == 0 ? "" : "n" + std::to_string(rng() % 5);
           tx.effects(target, effects);
@@ -734,7 +735,8 @@ TEST(a_publisher_used_before_its_create_is_applied_is_refused_and_works_after) {
         rounds++;
       }
     });
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    // The user thread has run at least a few rounds (a loaded machine may start it late) before the commit.
+    for (int wait = 0; wait < 2000 && rounds.load() < 3; wait++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     tx.commit();
     std::this_thread::sleep_for(std::chrono::milliseconds(2));  // committed, queued, still not applied
     stop.store(true);
