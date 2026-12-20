@@ -42,6 +42,7 @@ class Tree : public Widget {
   // The underlying view, for what the widget does not forward (paths, sourceIndex(), toggle()). Call render() after
   // changing it.
   TreeView & view() { return view_; }
+  const TreeView & view() const { return view_; }
 
   // Enter on a row with no children: its shown index.
   Signal<int> activated;
