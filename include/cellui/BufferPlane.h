@@ -160,6 +160,7 @@ class BufferPlane : public Plane {
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
   void erase() override {
+    touched();
     local_.clear(0, 0, local_.rows(), local_.cols());
     // Kept, so the same picture drawn again after erase() is not sent again.
     erased_images_ = std::move(images_);
@@ -310,6 +311,15 @@ class BufferPlane : public Plane {
   bool check_scene_ = false;
   bool shown() const;
   void drawReader();
+
+  // The plane's cells, runs or pictures were written: the root sends them to the scene at the next refresh.
+  void touched() {
+    if (dirty_) return;
+    dirty_ = true;
+    root().dirty_planes_.push_back(this);
+  }
+  bool dirty_ = false;
+  std::vector<BufferPlane *> dirty_planes_;  // root only: the planes written since the last refresh
 
   CellBuffer local_;
   CellBuffer * target_ = nullptr;  // the root's output

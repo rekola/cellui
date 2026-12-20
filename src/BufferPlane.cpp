@@ -41,6 +41,7 @@ BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std:
   setPosition(std::pair(0, 0));
   node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {}, 0);
   effectsChanged();
+  touched();
 }
 
 BufferPlane::BufferPlane(BufferPlane & parent)
@@ -52,6 +53,7 @@ BufferPlane::BufferPlane(BufferPlane & parent)
   if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
     node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
   effectsChanged();
+  touched();
 }
 
 BufferPlane::~BufferPlane() {
@@ -66,6 +68,10 @@ BufferPlane::~BufferPlane() {
     }
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
+  if (dirty_ && parent_) {
+    auto & list = root().dirty_planes_;
+    list.erase(std::remove(list.begin(), list.end(), this), list.end());
+  }
   for (BufferPlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
 }
@@ -80,6 +86,7 @@ void BufferPlane::resize(int rows, int cols) {
     for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
   }
   local_ = std::move(resized);
+  touched();
   const bool same = getDim() == std::pair(rows, cols);
   Plane::resize(rows, cols);
   if (!same && parent_ && node_) {
@@ -189,6 +196,7 @@ void BufferPlane::putstr(int y, int x, const std::string & s, const TextFace & f
   style.italic = face.slant == TextSlant::ITALIC;
   style.zoom = face.zoom;
   style.zoom_joined = face.zoom_joined;
+  touched();
   local_.write(y, x, s, style);
 }
 
@@ -199,6 +207,7 @@ void BufferPlane::putEmphasisedText(int y, int x, int cols, const std::string & 
 }
 
 void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis) {
+  touched();
   if (!root().proportional_text_ || style.font != TextFont::PROPORTIONAL) {
     Plane::putText(y, x, cols, text, style);
     if (!emphasis) return;
@@ -336,6 +345,7 @@ bool BufferPlane::cellPixelSize(int & height, int & width) const {
 }
 
 void BufferPlane::drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id) {
+  touched();
   // A whole-plane image replaces any others.
   images_.erase(std::remove_if(images_.begin(), images_.end(), [](const PlacedImage & p) { return p.row != 0 || p.col != 0; }), images_.end());
   drawImageAt(0, 0, pixels, width, height, id);
@@ -345,6 +355,7 @@ void BufferPlane::drawImage(const std::vector<uint32_t> & pixels, int width, int
 // and key (`equal` says so), a picture the plane showed before its last erase() is the same image moved.
 void BufferPlane::placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
                              const std::function<bool(const PlacedImage &)> & equal, const std::function<std::shared_ptr<Image>()> & fresh) {
+  touched();
   // The same picture again at the same place keeps its version and key, so
   // it is not sent again; other pixels there are the slot's image changed.
   for (PlacedImage & placed : images_) {
@@ -403,6 +414,7 @@ void BufferPlane::drawImageAt(int row, int col, const std::vector<uint32_t> & pi
 }
 
 void BufferPlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
+  touched();
   // A whole-plane image replaces any others, as drawImage() does.
   images_.erase(std::remove_if(images_.begin(), images_.end(), [](const PlacedImage & p) { return p.row != 0 || p.col != 0; }), images_.end());
   drawHdrImageAt(0, 0, rgba, width, height, id, INT_MIN, INT_MAX, scale, peak);
@@ -460,6 +472,7 @@ void BufferPlane::drawSharedImageFitted(int row, int col, int rows, int cols, Im
 
 void BufferPlane::placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
                               const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom) {
+  touched();
   if (!key.valid() || width <= 0 || height <= 0) return;
   const bool fitted = fit_rows > 0 && fit_cols > 0;
   // The picture of this key, made once for the whole tree.
@@ -591,6 +604,7 @@ void BufferPlane::showReader(const std::string & prompt, int y, int x, int rows,
   // Whatever was on the row (a longer earlier message) goes, from the
   // field's column on.
   int erase_x = x == -1 ? 0 : x;
+  touched();
   local_.clear(y, erase_x, 1, std::max(getDim().second - erase_x, 1));
   // The prompt is set in the display's proportional face (cells where the display has none); the field starts after it.
   int prompt_cols = 0;

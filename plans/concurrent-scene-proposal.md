@@ -417,12 +417,13 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    the pen and its buffer, publishing when dirty. The hit area carries a tag.
    *Done so far:* the frame is composed from the scene, which the root brings up
    to the planes at each refresh (a mirror, by diffing; a plane's node is made with
-   it and its place, size, shown, effects, scroll and raising are written through by the setters, the
-   rest (cells, text runs, pictures) is still diffed); the plane compositor is gone, the scene against the planes is
+   it and its place, size, shown, effects, scroll and raising are written through by the setters; what
+   is drawn (cells, text runs, pictures) is sent at the refresh for the planes written to since the last, which
+   keep a list; no walk of the tree); the plane compositor is gone, the scene against the planes is
    checked in the tests; the hit area carries the node's tag; the image slots are
    nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
    wraps a `Publisher`, a hidden plane disallows its slots). Not yet:
-   `BufferPlane` to `SurfacePlane`, the cells and pictures writing through, the diff gone.
+   `BufferPlane` to `SurfacePlane`, cells and pictures sent when written rather than at the refresh.
 6. **Move the reader, tooltip and name out of `Plane`** into the widget layer;
    shrink `HeadlessPlane`.
 7. **Open the scene to other threads** for plain nodes (a text scope: the
