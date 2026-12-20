@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <format>
 #include <string_view>
 #include <vector>
 
@@ -46,6 +48,15 @@ std::string linkStatusText(const LinkStatus & status) {
   if (parts.empty()) return text + qualityLevelLabel(status.quality_level);
   for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + parts[i];
   return text;
+}
+
+std::string refreshRateText(double hz, bool estimated, std::optional<double> fps) {
+  std::string rate;
+  if (std::isfinite(hz) && hz > 0)
+    rate = (estimated ? "~" : "") + (hz == std::round(hz) ? std::format("{}", std::lround(hz)) : std::format("{:.3f}", hz));
+  if (!fps) return rate.empty() ? "refresh unknown" : rate + " Hz";
+  std::string drawn = std::format("{}", std::lround(*fps));
+  return (rate.empty() ? drawn : drawn + " / " + rate) + " fps";
 }
 
 bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin) {

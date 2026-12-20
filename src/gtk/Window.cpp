@@ -176,8 +176,6 @@ struct Window::Impl {
   // The current monitor, even while the frame clock is idle.
   GdkMonitor * monitorAtWindow() const;
   void watchMonitor(GdkMonitor * monitor);
-  // The display's refresh: "60 Hz", "~59.951 Hz" for an estimate; with a measured rate "58 / 60 fps".
-  static std::string refreshText(double hz, bool estimated, std::optional<double> fps = std::nullopt);
   GtkWidget * window = nullptr;
   GtkWidget * view = nullptr;
   std::unique_ptr<CellRasterizer> rasterizer;
@@ -513,14 +511,6 @@ void Window::Impl::watchMonitor(GdkMonitor * monitor) {
   }
 }
 
-std::string Window::Impl::refreshText(double hz, bool estimated, std::optional<double> fps) {
-  std::string rate;
-  if (hz > 0) rate = (estimated ? "~" : "") + (hz == std::round(hz) ? std::format("{}", std::lround(hz)) : std::format("{:.3f}", hz));
-  if (!fps) return rate.empty() ? "refresh unknown" : rate + " Hz";
-  std::string drawn = std::format("{}", std::lround(*fps));
-  return (rate.empty() ? drawn : drawn + " / " + rate) + " fps";
-}
-
 void Window::Impl::refreshCadence(GdkFrameClock * clock) {
   watchMonitor(monitorAtWindow());
   const int milli_hz = cadence_monitor ? gdk_monitor_get_refresh_rate(cadence_monitor) : 0;
@@ -543,7 +533,7 @@ void Window::Impl::refreshCadence(GdkFrameClock * clock) {
   link_last_reading_us = 0;
   last_tick_us = 0;
   last_tick_drew = false;
-  link.setDescription(refreshText(hz, source == RefreshSource::ESTIMATED));
+  link.setDescription(refreshRateText(hz, source == RefreshSource::ESTIMATED));
   link.setGraphicalRefresh(hz, source);
   frame_gate.setCadence(link.status().cadence);
 }
@@ -563,7 +553,7 @@ void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {
   link_last_reading_us = running;
   const auto & cadence = link.status().cadence;
   stats.link_readings++;
-  link.setDescription(refreshText(cadence.refresh_hz.value_or(0), cadence.refresh_source == RefreshSource::ESTIMATED, fps), true);
+  link.setDescription(refreshRateText(cadence.refresh_hz.value_or(0), cadence.refresh_source == RefreshSource::ESTIMATED, fps), true);
 }
 
 void Window::Impl::watchPaint(GdkFrameClock * clock) {
@@ -2560,7 +2550,7 @@ void Window::setFrameHandler(FrameHandler handler) { impl_->frame_handler = std:
 
 LinkStatus Window::linkStatus() const {
   LinkStatus status = impl_->link.status();
-  if (status.description.empty()) status.description = Impl::refreshText(status.cadence.refresh_hz.value_or(0), status.cadence.refresh_source == RefreshSource::ESTIMATED);
+  if (status.description.empty()) status.description = refreshRateText(status.cadence.refresh_hz.value_or(0), status.cadence.refresh_source == RefreshSource::ESTIMATED);
   return status;
 }
 void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }

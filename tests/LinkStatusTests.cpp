@@ -169,6 +169,14 @@ TEST(link_status_text_names_a_cadence_only_when_it_skips_refreshes) {
   CHECK(linkStatusText(status) == "Link: 30 / 30 fps, 1/2");
 }
 
+TEST(refresh_rate_text_puts_frames_drawn_over_the_refresh) {
+  CHECK(refreshRateText(60, false) == "60 Hz");
+  CHECK(refreshRateText(59.951, true) == "~59.951 Hz");
+  CHECK(refreshRateText(0, false) == "refresh unknown");
+  CHECK(refreshRateText(60.001, true, 27.4) == "27 / ~60.001 fps");
+  CHECK(refreshRateText(0, false, 58.6) == "59 fps");
+}
+
 TEST(quality_level_names_parse_and_auto_clears_the_pin) {
   std::optional<QualityLevel> pin = QualityLevel::LOW;
   CHECK(parseQualityLevel("auto", pin) && !pin);

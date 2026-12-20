@@ -1,6 +1,5 @@
 #include "Backend.h"
 
-#include <format>
 
 namespace cellui::vulkan {
 
@@ -35,9 +34,7 @@ void Backend::refresh() {
   const HostMetrics m = host_->metrics();
   if (host_->surface()) {
     const double hz = host_->refreshHz();
-    link_.setDescription(hz > 0 ?
-        std::format("{:.3f} Hz, {}", hz, device_->hasDisplayTiming() ? "presentation feedback supported" : "estimated scheduling") :
-        "refresh unknown, estimated scheduling");
+    link_.setDescription(refreshRateText(hz, false));
     link_.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
     gate_.setCadence(link_.status().cadence);
   }
