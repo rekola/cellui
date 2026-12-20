@@ -92,12 +92,15 @@ TEST(compositor_transforms_and_clips_a_node_caret) {
   auto root = owner.root();
   auto tx = owner.begin();
   tx.display(display);
+  tx.content(root, CellGrid::make(CellBuffer(4, 8)));
   auto parent = tx.create(root);
   tx.place(parent, {1, 2});
   tx.resize(parent, {2, 4});
+  tx.content(parent, CellGrid::make(CellBuffer(2, 4)));
   auto field = tx.create(parent);
   tx.place(field, {1, 2});
   tx.resize(field, {1, 4});
+  tx.content(field, CellGrid::make(CellBuffer(1, 4)));
   tx.caret(field, Caret{0, 1, CaretShape::BLOCK});
   tx.commit();
   owner.drain();
