@@ -81,6 +81,9 @@ struct Effects {
   bool see_through = false;     // has cells with no background of their own (text over glass)
   std::string label;             // a name for logs and elevated areas
   std::optional<PicturePlacement> picture;  // set: the node is a picture on its parent's plane
+  // A writer thread publishes this node's content (cells), as it does a slot's picture: the frame that composes it
+  // consumes it, and it has an area wherever it has cells to draw in, pictures or not. Its tag is its key.
+  bool writer = false;
 };
 
 struct Scroll {

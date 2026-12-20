@@ -39,7 +39,7 @@ static bool sameBorder(const std::optional<scene::Border> & a, const std::option
 bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
   return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
          a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
-         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
+         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture && a.writer == b.writer;
 }
 
 }  // namespace scene
@@ -266,6 +266,25 @@ scene::Node SceneMirror::attachSlot(SurfacePlane & root, SurfacePlane & plane, u
   tx.order(node, 1 << 20);
   scene::Effects effects;
   effects.picture = scene::PicturePlacement{key, {}, INT_MIN, INT_MAX, rows, cols, true};
+  tx.effects(node, effects);
+  tx.show(node, false);
+  tx.commit(false);
+  owner_.drain();
+  slot_nodes_[key] = node;
+  return node;
+}
+
+scene::Node SceneMirror::attachCellSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
+  update(root);
+  if (!plane.node_) return {};
+  auto tx = owner_.begin();
+  scene::Node node = tx.create(plane.node_);
+  tx.tag(node, key);
+  tx.place(node, scene::Position{row, col});
+  tx.resize(node, scene::Size{rows, cols});
+  tx.order(node, 1 << 20);
+  scene::Effects effects;
+  effects.writer = true;
   tx.effects(node, effects);
   tx.show(node, false);
   tx.commit(false);

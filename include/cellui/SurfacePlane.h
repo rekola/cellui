@@ -209,6 +209,7 @@ class SurfacePlane : public Plane {
   bool pixelSize(int & height, int & width) const override;
   bool cellPixelSize(int & height, int & width) const override;
   bool attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) override;
+  bool attachCellSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) override;
   // The tree's style changed (a theme, reduced motion): makes a new snapshot() of the provider and gives it to every
   // live slot, which gives its writer a new generation. Root only; the UI thread (the application calls it).
   void restyleSlots();

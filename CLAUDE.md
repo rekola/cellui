@@ -418,6 +418,7 @@ finished picture, and ask for a frame.
   publish is refused (not allowed, by contrast, clears); `setPauseUnderBackdrop(true)` has `refresh()` pause the slot
   for as long as an active backdrop lies over its picture (a dialog's blur: the GTK window remakes its kept stack for
   every new picture under one). The plane closes its slots when it goes; a writer that sees `open()` false stops.
+- `CellSlot` (`CellSlot.h`) is the same for cells: a plain node (`Effects::writer`) under the plane's, whose content is a `CellGrid` that a writer thread publishes through `CellSlotWriter` (`wanted()`, `snapshot()` with the size in cells, `publish(grid)`), taken by the frame that composes it (its tag is its key). It has an area wherever it has cells, pictures or not, so it works on a display with no pictures (the text meter); cells the grid leaves blank show the plane's own.
 - A writer draws with canvas on its own thread (a context per thread, `nativeLinearContext()`), counts its
   time under `Stage::WRITER_RENDER` (`StageStats::markWriterThread()`, so `PICTURE_RENDER` stays the UI frame's),
   and takes image versions from `nextImageVersion()` (atomic; the only counter). Placement keys and the root's shared

@@ -151,6 +151,7 @@ add_library(cellui STATIC
   src/Wakeup.cpp
   src/FrameRequest.cpp
   src/ImageSlot.cpp
+  src/CellSlot.cpp
   src/ThreadPosts.cpp
   src/LinkStatus.cpp
   src/KeyReader.cpp
@@ -536,6 +537,7 @@ add_executable(cellui_tests
   tests/ApplicationTests.cpp
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
+  tests/CellSlotTests.cpp
   tests/SceneTests.cpp
   tests/SceneFuzzTests.cpp
   tests/SystemInfoTests.cpp
