@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Button.h>
 #include <cellui/Utf8.h>
 
@@ -23,7 +23,7 @@ namespace {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{3, 20};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   Button button{root, ButtonFace::info()};
   int clicks = 0;
   Connection connection = button.clicked.connect([this] { clicks++; });

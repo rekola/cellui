@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ChoiceModal.h>
 #include <cellui/InfoModal.h>
 #include <cellui/InputDispatcher.h>
@@ -18,7 +18,7 @@ Input key(int id) { return Input(id, 0, 0, false, false, false, false, Input::Ki
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{12, 40};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   Widget root;
   InputDispatcher dispatcher{root};
   PlatformEventLoop loop;
@@ -243,7 +243,7 @@ TEST(popup_menu_shows_the_commands_effective_shortcut) {
 TEST(a_card_beside_a_popups_glass_has_its_shadow_under_the_glass_covered_too) {
   StyleProvider styles;
   CellBuffer buffer{20, 60};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   screen.setFrostedPopups(true);
   auto grid = screen.createChild();
   grid->resize(20, 60);

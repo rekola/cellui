@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/Widget.h>
 
@@ -12,7 +12,7 @@ using namespace cellui;
 TEST(bufferplane_rejects_an_oversized_resize_with_overscan) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto child = root.createChild();
   child->resize(2, 4);
@@ -33,7 +33,7 @@ TEST(bufferplane_rejects_an_oversized_resize_with_overscan) {
 TEST(bufferplane_a_rejected_overscan_keeps_the_scroll_and_plane_unchanged) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto child = root.createChild();
   const int limit = static_cast<int>(CellBuffer::kMaxCells);
@@ -56,7 +56,7 @@ TEST(bufferplane_a_rejected_overscan_keeps_the_scroll_and_plane_unchanged) {
 TEST(bufferplane_root_covers_the_buffer) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   CHECK(root.getDim() == std::pair(3, 8));
   root.putstr(1, 1, "hi");
   CHECK(b.toPlainText().empty());  // nothing is shown until refresh()
@@ -67,7 +67,7 @@ TEST(bufferplane_root_covers_the_buffer) {
 TEST(bufferplane_child_is_positioned_and_clipped) {
   StyleProvider styles;
   CellBuffer b(4, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->resize(2, 4);
   child->move(1, 3);
@@ -81,7 +81,7 @@ TEST(bufferplane_child_is_positioned_and_clipped) {
 TEST(bufferplane_moving_a_drawn_plane_moves_its_content) {
   StyleProvider styles;
   CellBuffer b(4, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->resize(1, 3);
   child->putstr(0, 0, "abc");
@@ -96,7 +96,7 @@ TEST(bufferplane_moving_a_drawn_plane_moves_its_content) {
 TEST(bufferplane_grandchild_adds_up_offsets_and_clips_to_the_parent) {
   StyleProvider styles;
   CellBuffer b(5, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->resize(3, 3);
   child->move(1, 2);
@@ -114,7 +114,7 @@ TEST(bufferplane_carries_style_and_app_context) {
   StyleProvider styles;
   CellBuffer b(1, 4);
   auto context = std::make_shared<int>(42);
-  BufferPlane root(b, styles, context);
+  SurfacePlane root(b, styles, context);
   auto child = root.createChild();
   CHECK(child->getAppContext() == std::shared_ptr<void>(context));
   CHECK(&child->getStyles() == &styles);
@@ -131,7 +131,7 @@ TEST(bufferplane_carries_style_and_app_context) {
 TEST(bufferplane_hidden_plane_and_its_children_are_not_shown) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   auto grand = child->createChild();
   grand->putstr(0, 0, "x");
@@ -146,7 +146,7 @@ TEST(bufferplane_hidden_plane_and_its_children_are_not_shown) {
 TEST(bufferplane_unwritten_cells_show_what_is_below) {
   StyleProvider styles;
   CellBuffer b(1, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "aaaaaa");
   auto child = root.createChild();
   child->resize(1, 4);
@@ -159,7 +159,7 @@ TEST(bufferplane_unwritten_cells_show_what_is_below) {
 TEST(bufferplane_raising_a_plane_draws_it_over_its_siblings) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto first = root.createChild();
   auto second = root.createChild();
   first->putstr(0, 0, "1111");
@@ -174,7 +174,7 @@ TEST(bufferplane_raising_a_plane_draws_it_over_its_siblings) {
 TEST(bufferplane_destroying_a_plane_removes_it) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->putstr(0, 0, "gone");
   root.refresh();
@@ -187,7 +187,7 @@ TEST(bufferplane_destroying_a_plane_removes_it) {
 TEST(bufferplane_children_may_outlive_their_parent) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  auto root = std::make_unique<BufferPlane>(b, styles);
+  auto root = std::make_unique<SurfacePlane>(b, styles);
   auto child = root->createChild();
   root.reset();
   child.reset();  // must not touch the destroyed parent
@@ -197,7 +197,7 @@ TEST(bufferplane_children_may_outlive_their_parent) {
 TEST(bufferplane_erase_clears_only_its_own_plane) {
   StyleProvider styles;
   CellBuffer b(2, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "aaaaaa");
   root.putstr(1, 0, "bbbbbb");
   auto child = root.createChild();
@@ -212,7 +212,7 @@ TEST(bufferplane_erase_clears_only_its_own_plane) {
 TEST(bufferplane_resize_keeps_the_overlap) {
   StyleProvider styles;
   CellBuffer b(2, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->resize(1, 4);
   child->putstr(0, 0, "abcd");
@@ -227,7 +227,7 @@ TEST(bufferplane_resize_keeps_the_overlap) {
 TEST(bufferplane_wide_character_is_clipped_whole) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   child->resize(1, 2);
   child->putstr(0, 0, "a\xe6\xbc\xa2");  // the wide glyph does not fit in column 1
@@ -238,7 +238,7 @@ TEST(bufferplane_wide_character_is_clipped_whole) {
 TEST(bufferplane_draws_a_rounded_border) {
   StyleProvider styles;
   CellBuffer b(3, 5);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.drawBorder();
   root.refresh();
   CHECK(b.toPlainText() == "╭───╮\n│   │\n╰───╯\n");
@@ -247,7 +247,7 @@ TEST(bufferplane_draws_a_rounded_border) {
 TEST(bufferplane_reader_edits_a_field_and_places_the_cursor) {
   StyleProvider styles;
   CellBuffer b(2, 20);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto line = root.createChild();
   line->resize(1, 20);
   line->move(1, 0);
@@ -259,7 +259,7 @@ TEST(bufferplane_reader_edits_a_field_and_places_the_cursor) {
   line->offerKey(InputDispatcher::keyDownFor(Input('X', -1, -1, false, true, false, false, Input::Kind::UNKNOWN, 'X')));
   root.refresh();
   CHECK(b.toPlainText() == "\nM-x saXv\n");
-  auto & bp = static_cast<BufferPlane &>(*line);
+  auto & bp = static_cast<SurfacePlane &>(*line);
   CHECK(root.cursorPosition() == std::optional(std::pair(1, 7)));
   CHECK(line->getReaderContents() == "saXv");
   line->setReaderContents("save-song");
@@ -274,7 +274,7 @@ TEST(bufferplane_reader_edits_a_field_and_places_the_cursor) {
 TEST(bufferplane_translucent_cells_blend_with_what_is_below) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setBgColor(0x80, 0x80, 0x80);
   root.putstr(0, 0, "....");
   auto top = root.createChild();
@@ -296,7 +296,7 @@ TEST(bufferplane_translucent_cells_blend_with_what_is_below) {
 TEST(element_drawn_through_a_buffer_plane) {
   StyleProvider styles;
   CellBuffer b(3, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   Widget e(root);
   e.resize(2, 5);
   e.move(1, 4);
@@ -309,7 +309,7 @@ TEST(element_drawn_through_a_buffer_plane) {
 TEST(bufferplane_display_scale_is_the_roots) {
   StyleProvider styles;
   CellBuffer b(2, 2);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto child = root.createChild();
   CHECK(child->displayScale() == 1.0);
   root.setDisplayScale(2.0);
@@ -319,7 +319,7 @@ TEST(bufferplane_display_scale_is_the_roots) {
 TEST(bufferplane_themed_base_colours_what_a_child_leaves_unwritten) {
   StyleProvider styles;
   CellBuffer b(1, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setThemedBases(true);
   root.putstr(0, 0, "abcdef");
   auto widget = root.createChild();
@@ -339,7 +339,7 @@ TEST(bufferplane_themed_base_colours_what_a_child_leaves_unwritten) {
 TEST(bufferplane_image_at_a_cell_covers_only_its_cells) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.putstr(0, 0, "abcdef");
   root.putstr(1, 0, "ghijkl");
@@ -361,7 +361,7 @@ TEST(bufferplane_image_at_a_cell_covers_only_its_cells) {
 TEST(bufferplane_the_same_image_again_keeps_its_version) {
   StyleProvider styles;
   CellBuffer b(2, 2);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.drawImage(std::vector<uint32_t>(4 * 8, 0xff0000ffu), 4, 8);
   root.refresh();
@@ -377,7 +377,7 @@ TEST(bufferplane_the_same_image_again_keeps_its_version) {
 TEST(bufferplane_an_erased_image_drawn_again_is_the_same_image) {
   StyleProvider styles;
   CellBuffer b(2, 2);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.drawImageAt(1, 0, std::vector<uint32_t>(4 * 4, 0xff0000ffu), 4, 4);
   root.refresh();
@@ -391,7 +391,7 @@ TEST(bufferplane_an_erased_image_drawn_again_is_the_same_image) {
 TEST(bufferplane_an_image_that_moved_keeps_its_key_and_version) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.drawImageAt(0, 0, std::vector<uint32_t>(4 * 4, 0xff0000ffu), 4, 4);
   root.refresh();
@@ -406,7 +406,7 @@ TEST(bufferplane_an_image_that_moved_keeps_its_key_and_version) {
 TEST(bufferplane_image_ids_name_the_picture_whatever_its_pixels) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.drawImageAt(0, 0, std::vector<uint32_t>(4 * 4, 0xff0000ffu), 4, 4, 7);
   root.refresh();
@@ -426,7 +426,7 @@ TEST(bufferplane_image_ids_name_the_picture_whatever_its_pixels) {
 TEST(bufferplane_two_identical_pictures_stay_two_images) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   for (int i = 0; i < 2; i++) {
     root.drawImageAt(0, 0, std::vector<uint32_t>(4 * 4, 0xff0000ffu), 4, 4);
@@ -440,7 +440,7 @@ TEST(bufferplane_two_identical_pictures_stay_two_images) {
 TEST(bufferplane_describe_gives_the_tree_in_stacking_order) {
   StyleProvider styles;
   CellBuffer b(6, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto a = root.createChild();
   auto c = root.createChild();
   a->resize(2, 3);
@@ -458,7 +458,7 @@ TEST(bufferplane_describe_gives_the_tree_in_stacking_order) {
 namespace {
 
 // A plane over the whole screen made of nothing but backdrop cells.
-std::unique_ptr<Plane> scrimOver(BufferPlane & root, const Backdrop & backdrop) {
+std::unique_ptr<Plane> scrimOver(SurfacePlane & root, const Backdrop & backdrop) {
   auto scrim = root.createChild();
   auto [rows, cols] = root.getDim();
   scrim->setBackdrop(backdrop);
@@ -473,7 +473,7 @@ std::unique_ptr<Plane> scrimOver(BufferPlane & root, const Backdrop & backdrop) 
 TEST(bufferplane_backdrop_sets_the_layer_below_aside) {
   StyleProvider styles;
   CellBuffer b(2, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "below");
   auto scrim = scrimOver(root, Backdrop{2, 0.3f});
   auto dialog = root.createChild();
@@ -502,7 +502,7 @@ TEST(bufferplane_backdrop_sets_the_layer_below_aside) {
 TEST(bufferplane_a_scrolled_plane_cut_by_its_parent_is_a_layer_of_the_part_inside) {
   StyleProvider styles;
   CellBuffer b(6, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto parent = root.createChild();
   parent->resize(4, 6);
@@ -523,7 +523,7 @@ TEST(bufferplane_a_scrolled_plane_cut_by_its_parent_is_a_layer_of_the_part_insid
 TEST(bufferplane_a_plane_shifted_by_part_of_a_cell_is_a_scroll_layer) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   root.putstr(0, 0, "below");
   auto list = root.createChild();
@@ -556,7 +556,7 @@ TEST(bufferplane_a_plane_shifted_by_part_of_a_cell_is_a_scroll_layer) {
 TEST(bufferplane_a_plane_is_not_shifted_where_the_display_cannot) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(2, 4);
   list->setScrollOffset(0.5, 0);
@@ -569,7 +569,7 @@ TEST(bufferplane_a_plane_is_not_shifted_where_the_display_cannot) {
 TEST(bufferplane_a_plane_with_no_shift_left_composes_in_place_again) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(2, 4);
@@ -587,7 +587,7 @@ TEST(bufferplane_a_plane_with_no_shift_left_composes_in_place_again) {
 TEST(bufferplane_a_band_over_a_plane_goes_with_its_scroll_layer) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(3, 6);
   list->move(2, 1);
@@ -629,7 +629,7 @@ TEST(blend_color_keeps_the_brightness_of_what_is_below) {
 TEST(bufferplane_a_band_keeps_its_blend_mode) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(3, 6);
@@ -651,7 +651,7 @@ TEST(bufferplane_a_band_keeps_its_blend_mode) {
 TEST(bufferplane_a_band_border_is_for_smooth_displays_only) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(2, 4);
   list->move(1, 2);
@@ -766,7 +766,7 @@ TEST(band_border_rounds_only_corners_it_has) {
 TEST(bufferplane_a_band_on_a_display_without_smooth_scrolling_blends_the_cells) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setDefaultColors(Color(255, 255, 255), Color(0, 0, 0));
   auto list = root.createChild();
   list->resize(2, 4);
@@ -796,7 +796,7 @@ TEST(bufferplane_a_band_on_a_display_without_smooth_scrolling_blends_the_cells) 
 TEST(bufferplane_a_blended_plane_tints_what_is_below) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setDefaultColors(Color(255, 255, 255), Color(0, 0, 0));
   auto below = root.createChild();
   below->resize(3, 6);
@@ -826,7 +826,7 @@ TEST(bufferplane_a_blended_plane_tints_what_is_below) {
 TEST(bufferplane_a_blended_plane_is_a_layer_on_a_smooth_display) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto over = root.createChild();
   over->resize(1, 3);
@@ -844,7 +844,7 @@ TEST(bufferplane_a_blended_plane_is_a_layer_on_a_smooth_display) {
 TEST(bufferplane_higher_planes_draw_over_lower_ones_wherever_they_are_in_the_tree) {
   StyleProvider styles;
   CellBuffer b(1, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto high = root.createChild();
   high->setName("high");
   high->resize(1, 3);
@@ -888,7 +888,7 @@ TEST(bufferplane_higher_planes_draw_over_lower_ones_wherever_they_are_in_the_tre
 TEST(bufferplane_reports_the_areas_above_the_base) {
   StyleProvider styles;
   CellBuffer b(5, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto panel = root.createChild();
   panel->setName("panel");
   panel->resize(3, 6);
@@ -919,7 +919,7 @@ TEST(bufferplane_reports_the_areas_above_the_base) {
 TEST(plane_mouse_cursor_covers_its_rectangle_and_the_last_plane_wins) {
   CellBuffer buffer(10, 20);
   StyleProvider styles;
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   auto grid = root.createChild();
   grid->resize(6, 10);
   grid->move(1, 1);
@@ -951,7 +951,7 @@ TEST(plane_mouse_cursor_covers_its_rectangle_and_the_last_plane_wins) {
 TEST(bufferplane_reports_lifted_cells_as_pieces) {
   StyleProvider styles;
   CellBuffer b(5, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   plane->setName("plane");
   plane->resize(5, 10);
@@ -995,7 +995,7 @@ TEST(bufferplane_reports_lifted_cells_as_pieces) {
 TEST(bufferplane_reports_corner_radius_and_what_lies_under_corners) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setBgColor(0x11, 0x22, 0x33);
   for (int r = 0; r < 6; r++) root.putstr(r, 0, "          ");
   auto dialog = root.createChild();
@@ -1034,7 +1034,7 @@ TEST(bufferplane_reports_corner_radius_and_what_lies_under_corners) {
 TEST(bufferplane_reports_shadowless_lifted_cells) {
   StyleProvider styles;
   CellBuffer b(2, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   plane->setName("plane");
   plane->resize(2, 10);
@@ -1054,7 +1054,7 @@ TEST(bufferplane_reports_shadowless_lifted_cells) {
 TEST(bufferplane_keeps_wide_colours_in_its_cells) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   Color led = Color("oklch(0.8 0.2 25)") * 6.0f;
   Color green("color(rec2020 0 1 0)");
   root.setFgColor(green);
@@ -1075,7 +1075,7 @@ TEST(bufferplane_keeps_wide_colours_in_its_cells) {
 TEST(bufferplane_blends_a_wide_colour_in_linear_light) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   Color lit = Color(255, 255, 255) * 4.0f;
   root.setBgColor(lit);
   root.putstr(0, 0, "....");
@@ -1107,7 +1107,7 @@ TEST(cellbuffer_ansi_shows_a_wide_colour_clipped_to_srgb) {
 TEST(bufferplane_lifted_cells_below_a_scroll_layer_are_still_reported) {
   StyleProvider styles;
   CellBuffer b(8, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   auto cards = root.createChild();
   cards->resize(2, 10);
@@ -1134,7 +1134,7 @@ TEST(bufferplane_lifted_cells_below_a_scroll_layer_are_still_reported) {
 TEST(bufferplane_scroll_layer_picture_cells_keep_the_background) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   root.setCellPixelSize(4, 2);
   auto list = root.createChild();
@@ -1156,7 +1156,7 @@ TEST(bufferplane_scroll_layer_picture_cells_keep_the_background) {
 TEST(bufferplane_put_text_without_text_layout_cuts_to_the_box) {
   StyleProvider styles;
   CellBuffer b(2, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putText(0, 0, 6, "a long clip name", TextStyle{ TextFont::PROPORTIONAL, TextOverflow::CLIP });
   root.putText(1, 0, 6, "a long clip name", TextStyle{ TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS });
   root.refresh();
@@ -1176,7 +1176,7 @@ TEST(bufferplane_put_text_without_text_layout_cuts_to_the_box) {
 TEST(bufferplane_put_text_without_text_layout_fills_the_box) {
   StyleProvider styles;
   CellBuffer b(1, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setBgColor(Color(10, 20, 30));
   root.putText(0, 1, 6, "ab", TextStyle{});
   root.refresh();
@@ -1189,7 +1189,7 @@ TEST(bufferplane_put_text_without_text_layout_fills_the_box) {
 TEST(bufferplane_put_text_with_text_layout_marks_the_box) {
   StyleProvider styles;
   CellBuffer b(1, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setProportionalText(true);
   root.setFgColor(Color(200, 100, 50));
   root.setBgColor(Color(10, 20, 30));
@@ -1214,7 +1214,7 @@ TEST(bufferplane_put_text_with_text_layout_marks_the_box) {
 TEST(bufferplane_text_runs_survive_a_scroll_layer) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setSmoothScroll(true);
   root.setProportionalText(true);
   auto list = root.createChild();
@@ -1233,7 +1233,7 @@ TEST(bufferplane_text_runs_survive_a_scroll_layer) {
 TEST(bufferplane_put_text_weight_and_slant_are_per_call) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setProportionalText(true);
   root.putText(0, 0, 4, "a", TextStyle{});
   root.putText(1, 0, 4, "b", TextStyle{ TextFont::PROPORTIONAL, TextOverflow::CLIP, TextFace{ 300, TextSlant::ITALIC } });
@@ -1249,7 +1249,7 @@ TEST(bufferplane_put_text_weight_and_slant_are_per_call) {
 TEST(bufferplane_put_text_cells_fallback_uses_bold_from_600) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putText(0, 0, 4, "a", TextStyle{ TextFont::PROPORTIONAL, TextOverflow::CLIP, kBoldFace });
   root.putText(1, 0, 4, "b", TextStyle{ TextFont::PROPORTIONAL, TextOverflow::CLIP, TextFace{ 300, TextSlant::ITALIC } });
   root.putText(2, 0, 4, "c", TextStyle{});
@@ -1265,7 +1265,7 @@ TEST(bufferplane_put_text_cells_fallback_uses_bold_from_600) {
 TEST(bufferplane_zoom_is_a_cell_attribute_that_survives_composition) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   TextFace zoomed;
   zoomed.zoom = 200;
   root.putstr(1, 1, "ab", zoomed);
@@ -1288,7 +1288,7 @@ TEST(bufferplane_zoom_is_a_cell_attribute_that_survives_composition) {
 TEST(bufferplane_text_written_in_one_call_is_one_zoom_piece_and_a_call_can_join_the_one_before) {
   StyleProvider styles;
   CellBuffer b(2, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   TextFace zoomed;
   zoomed.zoom = 100;
   root.putstr(0, 0, "abc", zoomed);  // one piece: a, then b and c joined to it
@@ -1325,7 +1325,7 @@ static uint8_t edgesAt(const std::vector<CellBorder> & borders, int row, int col
 TEST(bufferplane_a_band_border_gives_the_edges_of_the_cells_at_its_rim) {
   StyleProvider styles;
   CellBuffer b(6, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(4, 6);
   list->move(1, 2);
@@ -1361,7 +1361,7 @@ TEST(bufferplane_a_band_border_gives_the_edges_of_the_cells_at_its_rim) {
 TEST(bufferplane_a_band_border_leaves_out_a_skipped_span_and_what_is_drawn_over_it) {
   StyleProvider styles;
   CellBuffer b(6, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(3, 8);
   // Along the top and bottom the span is left out; the sides stay.
@@ -1384,7 +1384,7 @@ TEST(bufferplane_a_band_border_leaves_out_a_skipped_span_and_what_is_drawn_over_
 TEST(bufferplane_a_backdrop_takes_the_borders_under_it_and_leaves_the_rest) {
   StyleProvider styles;
   CellBuffer b(4, 10);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto list = root.createChild();
   list->resize(4, 10);
   list->setBand(Band{ 0.0, 2.0, 0, 10, Color(255, 0, 0), 0.0f, BlendMode::NORMAL, 0.0f, Color(0, 255, 0), 1.0f, 1.0 });
@@ -1404,7 +1404,7 @@ TEST(bufferplane_a_backdrop_takes_the_borders_under_it_and_leaves_the_rest) {
 TEST(bufferplane_hdr_picture_is_the_planes_float_image) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   CHECK(!root.hdrPictures());
   auto child = root.createChild();
@@ -1438,7 +1438,7 @@ TEST(bufferplane_hdr_picture_is_the_planes_float_image) {
 TEST(bufferplane_hdr_picture_too_small_for_its_size_is_ignored) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.setHdrPictures(true);
   root.drawHdrImage(std::vector<float>(10, 1.0f), 4, 4);
@@ -1449,7 +1449,7 @@ TEST(bufferplane_hdr_picture_too_small_for_its_size_is_ignored) {
 TEST(bufferplane_hdr_picture_at_a_cell_covers_only_its_cells) {
   StyleProvider styles;
   CellBuffer b(3, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   root.setHdrPictures(true);
   root.putstr(0, 0, "abcdef");
@@ -1478,7 +1478,7 @@ TEST(bufferplane_hdr_picture_at_a_cell_covers_only_its_cells) {
 TEST(plane_border_is_an_area_of_its_own_on_any_plane_and_goes_with_an_elevated_ones_but_makes_no_cell_edges) {
   StyleProvider styles;
   CellBuffer buffer(10, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   auto flat = root.createChild();
   flat->resize(3, 10);
   flat->move(1, 2);
@@ -1507,7 +1507,7 @@ TEST(plane_border_is_an_area_of_its_own_on_any_plane_and_goes_with_an_elevated_o
 TEST(plane_without_a_border_makes_no_area_and_none_when_it_is_taken_off) {
   StyleProvider styles;
   CellBuffer buffer(6, 20);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   auto plane = root.createChild();
   plane->resize(2, 8);
   plane->setBorder(Color(1, 2, 3), 1.0);
@@ -1520,7 +1520,7 @@ TEST(plane_without_a_border_makes_no_area_and_none_when_it_is_taken_off) {
 TEST(text_in_a_box_is_aligned_in_cells_and_a_run_remembers_its_alignment) {
   StyleProvider styles;
   CellBuffer buffer(3, 20);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.putText(0, 0, 8, "ab", {TextFont::PROPORTIONAL, TextOverflow::CLIP, {}, TextAlign::RIGHT});
   root.putText(1, 0, 8, "ab", {TextFont::PROPORTIONAL, TextOverflow::CLIP, {}, TextAlign::CENTER});
   root.refresh();
@@ -1537,7 +1537,7 @@ TEST(text_in_a_box_is_aligned_in_cells_and_a_run_remembers_its_alignment) {
 TEST(plane_border_is_covered_only_where_a_plane_painted_later_shows_content) {
   StyleProvider styles;
   CellBuffer buffer(10, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   auto before = root.createChild();  // painted before: it cannot cover the border
   before->resize(2, 4);
   before->move(1, 6);
@@ -1566,7 +1566,7 @@ TEST(plane_border_is_covered_only_where_a_plane_painted_later_shows_content) {
 TEST(plane_border_is_covered_over_all_of_a_raised_plane_that_overlaps_it) {
   StyleProvider styles;
   CellBuffer buffer(8, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   auto bordered = root.createChild();
   bordered->resize(4, 10);
   bordered->move(1, 1);
@@ -1588,7 +1588,7 @@ TEST(plane_border_is_covered_over_all_of_a_raised_plane_that_overlaps_it) {
 TEST(a_fitted_picture_keeps_its_proportions_inside_its_cells_and_is_one_picture_for_every_place) {
   StyleProvider styles;
   CellBuffer buffer(4, 10);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setCellPixelSize(16, 8);
   auto render = [] { return std::vector<uint32_t>(40 * 10, Image::pack(200, 30, 30)); };  // wide: 40 x 10
   root.drawSharedImageFitted(0, 0, 1, 2, {"logo", 1}, 40, 10, render);
@@ -1609,7 +1609,7 @@ TEST(a_fitted_picture_keeps_its_proportions_inside_its_cells_and_is_one_picture_
 TEST(a_fitted_picture_draws_nothing_where_the_display_has_no_pictures) {
   StyleProvider styles;
   CellBuffer buffer(4, 10);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.drawSharedImageFitted(0, 0, 1, 2, {"logo", 1}, 4, 4, [] { return std::vector<uint32_t>(16, 0xffffffffu); });
   root.refresh();
   CHECK(root.images().empty());
@@ -1666,7 +1666,7 @@ TEST(bufferplane_a_raised_plane_hides_the_border_under_it_unless_it_says_it_does
   for (bool covers : {true, false}) {
     StyleProvider styles;
     CellBuffer b(10, 30);
-    BufferPlane root(b, styles);
+    SurfacePlane root(b, styles);
     auto box = root.createChild();
     box->setElevation(styles.theme.elevation.modal);
     box->resize(6, 20);

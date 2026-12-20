@@ -3,7 +3,7 @@
 #include <cellui/Backend.h>
 #include <cellui/BackendChoice.h>
 #include <cellui/StyledText.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Charts.h>
 #include <cellui/ThreadPosts.h>
 #include <cellui/UiPoster.h>
@@ -133,7 +133,7 @@ class Application {
 
   // The screen-sized root plane to build widgets on, and the root of their
   // tree (attach() a widget to it to give it keys, the mouse and focus).
-  BufferPlane & root() { return root_plane_; }
+  SurfacePlane & root() { return root_plane_; }
   Widget & widgets() { return *root_widget_; }
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
@@ -372,7 +372,7 @@ class Application {
   std::string rule_;
   bool light_;
   CellBuffer buffer_;
-  BufferPlane root_plane_;
+  SurfacePlane root_plane_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;
   Widget * root_widget_ = &own_root_widget_;

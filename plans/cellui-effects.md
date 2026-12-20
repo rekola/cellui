@@ -45,7 +45,7 @@ terminal is coarse (a radius of one row is a 5x3-cell average).
 
 Planes are already layers; the third axis is the stack of layers over each
 cell. An effect is an attribute of a cell in some layer, resolved per cell
-through the stack by the compositor (`BufferPlane::compose()`), so the app
+through the stack by the compositor (`SurfacePlane::compose()`), so the app
 keeps addressing cells and never draws an effect itself:
 
 | Attribute | Meaning | Status |
@@ -106,7 +106,7 @@ so at most a theme of its own later.
    on the branch.
 2. The backdrop in pixels, in the terminal. Done on the branch (it now lives
    in the terminal backend, `term::BackdropEmulation`, made from the layers
-   `BufferPlane` sets aside; a window blurs them itself):
+   `SurfacePlane` sets aside; a window blurs them itself):
    - `CellRasterizer` draws composed cells as pixels (`canvasRasterizer()`):
      backgrounds, block elements, braille and images drawn directly with
      exact pixel coverage, text with canvas in runs, in the system's

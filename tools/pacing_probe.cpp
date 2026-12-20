@@ -9,7 +9,7 @@
 //   --mode static  N pictures drawn once, then a text change, then one picture removed
 //   --img WxH      the churning picture's pixels (3 bytes each, 4/3 as base64)
 //   --images N     static mode: how many pictures
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/term/TerminalSession.h>
 
@@ -96,7 +96,7 @@ int main(int argc, char ** argv) {
   const DisplayInfo & display = session->display();
   StyleProvider styles;
   CellBuffer screen(session->rows(), session->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setCellPixelSize(display.cell_px_height, display.cell_px_width);
 
   long frame_no = 0;

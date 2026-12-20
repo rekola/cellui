@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Checkbox.h>
 #include <cellui/InputDispatcher.h>
 
@@ -11,7 +11,7 @@ namespace {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{2, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   bool value = false;
   Checkbox box{root, "Borrowed chords", [this] { return value; }, [this](bool v) { value = v; }};
   Fixture() {

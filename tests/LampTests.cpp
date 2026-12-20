@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/Lamp.h>
 
@@ -21,7 +21,7 @@ float peak709(const Color & c) {
 TEST(lamp_is_a_circle_in_the_lamps_colour_on_the_background) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   Color bg(10, 20, 30);
   drawLamp(root, 1, 3, true, bg, 0, 3);
   drawLamp(root, 2, 3, false, bg, 0, 3);
@@ -43,7 +43,7 @@ TEST(lamp_is_a_circle_in_the_lamps_colour_on_the_background) {
 TEST(lamp_draws_only_in_the_rows_it_may) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   Color bg(10, 20, 30);
   drawLamp(root, 0, 3, true, bg, 1, 3);
   drawLamp(root, 2, 3, true, bg, 1, 2);
@@ -54,7 +54,7 @@ TEST(lamp_draws_only_in_the_rows_it_may) {
 TEST(lamp_is_the_glyph_where_there_are_pictures_too) {
   StyleProvider styles;
   CellBuffer b(3, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(19, 10);
   root.setHdrPictures(true);
   drawLamp(root, 1, 3, true, Color(10, 20, 30), 0, 3);

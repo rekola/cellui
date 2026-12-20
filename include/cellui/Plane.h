@@ -33,7 +33,7 @@ struct SlotLink;
 // and size under a parent plane, one current style (colours and attributes)
 // that putstr() writes with, and the places a backend can offer text entry.
 // A backend implements it for its screen; the
-// headless BufferPlane implements it over a CellBuffer.
+// headless SurfacePlane implements it over a CellBuffer.
 class Plane {
  public:
   // `styles` is the application's theme, which outlives every plane; a child

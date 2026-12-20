@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 
 int g_test_failures = 0;
 int g_test_checks = 0;
@@ -8,7 +8,7 @@ int g_test_checks = 0;
 // `cellui_tests [substring]` runs the tests whose name contains it.
 int main(int argc, char ** argv) {
   // Every plane tree the tests make has its scene checked against the planes at each refresh.
-  cellui::BufferPlane::setSceneChecksDefault(true);
+  cellui::SurfacePlane::setSceneChecksDefault(true);
   int failed_tests = 0;
   const std::string filter = argc > 1 ? argv[1] : "";
   size_t run = 0;

@@ -60,7 +60,7 @@ Menu items display their commands’ effective shortcuts in the active keymap pr
 
 ## Drawing
 
-A `Plane` describes a cell rectangle, its text, colours and optional images. Planes form layers and can request scrolling, backdrops, elevation and other effects. The `BufferPlane` compositor produces a `CellBuffer` that a backend renders as terminal output or a window frame. Rendering choices are deliberately delegated to the backend.
+A `Plane` describes a cell rectangle, its text, colours and optional images. Planes form layers and can request scrolling, backdrops, elevation and other effects. The `SurfacePlane` compositor produces a `CellBuffer` that a backend renders as terminal output or a window frame. Rendering choices are deliberately delegated to the backend.
 
 Use cell-based dimensions for interaction and layout, and images where a display supports them. Text and graphical features that are absent should have meaningful fallbacks.
 

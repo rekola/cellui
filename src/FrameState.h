@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cellui/BackdropLayer.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 
 #include <vector>
 
@@ -21,7 +21,7 @@ class FrameState {
   std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
 
  private:
-  friend class BufferPlane;
+  friend class SurfacePlane;
   std::vector<ImagePlacement> placements_;
   std::vector<TextRun> text_runs_;
   std::vector<BackdropLayer> layers_;

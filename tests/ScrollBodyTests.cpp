@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ScrollBody.h>
 
 using namespace cellui;
@@ -12,7 +12,7 @@ namespace {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{20, 40};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   std::unique_ptr<Plane> box = root.createChild();
   ScrollBody body;
   Fixture() {

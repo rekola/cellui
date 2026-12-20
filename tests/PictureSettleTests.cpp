@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Charts.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/Table.h>
@@ -164,7 +164,7 @@ struct ManyIcons : TableModel {
 TEST(scrolling_a_table_moves_its_icons) {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   std::unique_ptr<Charts> charts = cellCharts();
   Table table{root, *charts};
   root.setCellPixelSize(16, 8);
@@ -194,7 +194,7 @@ TEST(scrolling_a_table_moves_its_icons) {
 TEST(a_cell_under_a_picture_keeps_its_background_for_when_the_picture_is_hidden) {
   StyleProvider styles;
   CellBuffer buffer{4, 8};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);

@@ -3,7 +3,7 @@
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Spinner.h>
 
 using namespace cellui;
@@ -26,7 +26,7 @@ Input typed(int id) { return Input(id, 0, 0, false, false, false, false, Input::
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{3, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   int value = 4;
   Spinner spin{root, Spinner::Form::COMPACT, "Octave", 0, 8, [this] { return value; }, [this](int v) { value = v; }, Color("#202020"), Color("#c0c0c0")};
   int minus_x = -1, plus_x = -1, field_x = -1;

@@ -2,7 +2,7 @@
 
 #include "scene/SceneCompositor.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ImageSlot.h>
 #include <cellui/scene/Scene.h>
 
@@ -28,7 +28,7 @@ class SceneMirror : public SlotHost {
  public:
   SceneMirror();
   // Brings the scene up to the tree under `root`.
-  void update(BufferPlane & root);
+  void update(SurfacePlane & root);
   // The scene against the planes it was just brought up to: what differs, empty when nothing does.
   std::vector<std::string> verify();
   // Composes a frame from the scene.
@@ -39,10 +39,10 @@ class SceneMirror : public SlotHost {
 
   // A slot: a node under the plane's, for ImageSlot. Brings the scene up to the planes first, so the node is applied
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
-  scene::Node attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols);
+  scene::Node attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
   // A plane is gone: its entry goes with it, since another plane may be made at its address.
-  void forget(const BufferPlane * plane);
+  void forget(const SurfacePlane * plane);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
   scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }
@@ -54,8 +54,8 @@ class SceneMirror : public SlotHost {
   void scroll(const scene::Node & node, scene::Scroll scroll);
   void effects(const scene::Node & node, const scene::Effects & effects);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
-  // The style the writers draw with has changed (BufferPlane::restyleSlots()).
-  void restyle(BufferPlane & root);
+  // The style the writers draw with has changed (SurfacePlane::restyleSlots()).
+  void restyle(SurfacePlane & root);
   void drain() override { owner_.drain(); }
   void setPaused(const scene::Node & node, bool paused) override { owner_.setPaused(node, paused); }
   void setPauseUnderBackdrop(const scene::Node & node, bool on) override { owner_.setPauseUnderBackdrop(node, on); }
@@ -71,7 +71,7 @@ class SceneMirror : public SlotHost {
   // A picture on a plane: a node of its own under the plane's.
   struct PictureMirror {
     scene::Node node;
-    const BufferPlane * parent = nullptr;
+    const SurfacePlane * parent = nullptr;
     scene::Position position;
     scene::Size size;
     int order = 0;
@@ -81,23 +81,23 @@ class SceneMirror : public SlotHost {
     bool effects_sent = false;
   };
   struct Item {
-    BufferPlane * plane;
-    BufferPlane * parent;
+    SurfacePlane * plane;
+    SurfacePlane * parent;
     int order;
   };
   std::vector<Item> items_;
   std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
-  std::unordered_map<const BufferPlane *, Mirror> mirrors_;
+  std::unordered_map<const SurfacePlane *, Mirror> mirrors_;
   std::unordered_map<uint64_t, PictureMirror> pictures_;  // by the picture's key
   scene::Size root_size_{-1, -1};
   scene::SceneCompositor compositor_;
   scene::Display display_;
   bool display_sent_ = false;
-  scene::Display displayFor(BufferPlane & root) const;
+  scene::Display displayFor(SurfacePlane & root) const;
   // Whether it differed from the one the scene has.
-  bool sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx);
-  BufferPlane * root_ = nullptr;
+  bool sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
+  SurfacePlane * root_ = nullptr;
   size_t checks_ = 0, mismatches_ = 0;
 };
 

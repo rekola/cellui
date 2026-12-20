@@ -2,7 +2,7 @@
 
 #include "FrameState.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Widget.h>
 
 #include <algorithm>
@@ -26,7 +26,7 @@ bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std:
   return true;
 }
 
-uint64_t tagOf(const BufferPlane * plane) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(plane)); }
+uint64_t tagOf(const SurfacePlane * plane) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(plane)); }
 
 }  // namespace
 
@@ -46,22 +46,22 @@ bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
 
 SceneMirror::SceneMirror() : owner_(scene::makeScene()) { }
 
-void SceneMirror::update(BufferPlane & root) {
+void SceneMirror::update(SurfacePlane & root) {
   root_ = &root;
   for (auto it = slot_nodes_.begin(); it != slot_nodes_.end();) it = it->second.alive() ? std::next(it) : slot_nodes_.erase(it);
   auto tx = owner_.begin();
   // A new cell size or scale changes how far a picture reaches, so every plane is looked at again.
   if (sendDisplay(root, tx)) {
-    std::vector<BufferPlane *> all{&root};
+    std::vector<SurfacePlane *> all{&root};
     for (size_t i = 0; i < all.size(); i++) all.insert(all.end(), all[i]->children_.begin(), all[i]->children_.end());
-    for (BufferPlane * plane : all) plane->touched();
+    for (SurfacePlane * plane : all) plane->touched();
   }
 
-  std::vector<BufferPlane *> dirty = std::move(root.dirty_planes_);
+  std::vector<SurfacePlane *> dirty = std::move(root.dirty_planes_);
   root.dirty_planes_.clear();
-  for (BufferPlane * plane : dirty) plane->dirty_ = false;
-  for (BufferPlane * planep : dirty) {
-    BufferPlane & plane = *planep;
+  for (SurfacePlane * plane : dirty) plane->dirty_ = false;
+  for (SurfacePlane * planep : dirty) {
+    SurfacePlane & plane = *planep;
     Mirror & mirror = mirrors_[&plane];
 
     // Compared only when something was written since the last look (or the runs changed).
@@ -76,7 +76,7 @@ void SceneMirror::update(BufferPlane & root) {
     // Its pictures.
     int picture_order = 0;
     std::vector<uint64_t> keys;
-    for (const BufferPlane::PlacedImage & placed : plane.images_) {
+    for (const SurfacePlane::PlacedImage & placed : plane.images_) {
       const uint64_t key = placed.key;
       const scene::PicturePlacement placement{placed.key, placed.shared, placed.clip_top, placed.clip_bottom, placed.max_rows, placed.max_cols};
       keys.push_back(key);
@@ -134,20 +134,20 @@ std::vector<std::string> SceneMirror::verify() {
   items.clear();
   items.push_back({root_, nullptr, 0});
   for (size_t i = 0; i < items.size(); i++) {
-    BufferPlane * plane = items[i].plane;
+    SurfacePlane * plane = items[i].plane;
     int order = 0;
-    for (BufferPlane * child : plane->children_) items.push_back({child, plane, ++order});
+    for (SurfacePlane * child : plane->children_) items.push_back({child, plane, ++order});
   }
   // The scene against the planes.
   std::vector<std::string> found_differences;
-  auto differ = [&](const BufferPlane & plane, const std::string & what) {
+  auto differ = [&](const SurfacePlane & plane, const std::string & what) {
     found_differences.push_back((plane.name_.empty() ? std::string("(unnamed)") : plane.name_) + ": " + what);
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
   if (infos.size() != items.size() + pictures_.size() + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + pictures_.size() + slot_nodes_.size()));
   for (const Item & item : items) {
-    const BufferPlane & plane = *item.plane;
+    const SurfacePlane & plane = *item.plane;
     auto info_it = infos.find(plane.node_.id());
     if (info_it == infos.end()) {
       differ(plane, "no node");
@@ -162,7 +162,7 @@ std::vector<std::string> SceneMirror::verify() {
     {
       // Its children, bottom to top, are in drawing order: the scene breaks a tie by creation.
       int last = INT_MIN;
-      for (const BufferPlane * child : plane.children_) {
+      for (const SurfacePlane * child : plane.children_) {
         const auto kid = infos.find(child->node_.id());
         if (kid == infos.end()) continue;
         if (kid->second.order < last) differ(plane, "order of children");
@@ -215,7 +215,7 @@ void SceneMirror::tookSlots(const std::vector<uint64_t> & keys, const std::vecto
   }
 }
 
-scene::Display SceneMirror::displayFor(BufferPlane & root) const {
+scene::Display SceneMirror::displayFor(SurfacePlane & root) const {
   scene::Display display;
   display.size = root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
   display.cell_width = root.cell_px_w_;
@@ -230,7 +230,7 @@ scene::Display SceneMirror::displayFor(BufferPlane & root) const {
   return display;
 }
 
-bool SceneMirror::sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx) {
+bool SceneMirror::sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx) {
   const scene::Display display = displayFor(root);
   const bool same = display_sent_ && display.size == display_.size && display.cell_width == display_.cell_width && display.cell_height == display_.cell_height &&
                     display.scale == display_.scale && display.hdr == display_.hdr && display.default_fg == display_.default_fg &&
@@ -242,14 +242,14 @@ bool SceneMirror::sendDisplay(BufferPlane & root, scene::OwnerTransaction & tx) 
   return true;
 }
 
-void SceneMirror::restyle(BufferPlane & root) {
+void SceneMirror::restyle(SurfacePlane & root) {
   auto tx = owner_.begin();
   sendDisplay(root, tx);
   tx.commit(false);
   owner_.drain();
 }
 
-scene::Node SceneMirror::attachSlot(BufferPlane & root, BufferPlane & plane, uint64_t key, int row, int col, int rows, int cols) {
+scene::Node SceneMirror::attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
   update(root);
   if (!plane.node_) return {};
   auto tx = owner_.begin();
@@ -318,7 +318,7 @@ void SceneMirror::show(const scene::Node & node, bool shown) {
   tx.commit(false);
 }
 
-void SceneMirror::forget(const BufferPlane * plane) {
+void SceneMirror::forget(const SurfacePlane * plane) {
   auto found = mirrors_.find(plane);
   if (found == mirrors_.end()) return;
   // Its pictures' nodes go with its own.
@@ -341,16 +341,16 @@ bool g_default = [] {
 std::function<void(const std::string &)> g_failure;
 }  // namespace
 
-void BufferPlane::setSceneChecksDefault(bool on) { g_default = on; }
-void BufferPlane::setSceneCheckFailure(std::function<void(const std::string &)> handler) { g_failure = std::move(handler); }
-bool BufferPlane::sceneChecksDefaultOn() { return g_default; }
+void SurfacePlane::setSceneChecksDefault(bool on) { g_default = on; }
+void SurfacePlane::setSceneCheckFailure(std::function<void(const std::string &)> handler) { g_failure = std::move(handler); }
+bool SurfacePlane::sceneChecksDefaultOn() { return g_default; }
 
-void BufferPlane::enableSceneChecks(bool on) { root().check_scene_ = on; }
-bool BufferPlane::sceneChecksEnabled() const { return root().check_scene_; }
-size_t BufferPlane::sceneChecks() const { return root().mirror_ ? root().mirror_->checks() : 0; }
-size_t BufferPlane::sceneCheckMismatches() const { return root().mirror_ ? root().mirror_->mismatches() : 0; }
+void SurfacePlane::enableSceneChecks(bool on) { root().check_scene_ = on; }
+bool SurfacePlane::sceneChecksEnabled() const { return root().check_scene_; }
+size_t SurfacePlane::sceneChecks() const { return root().mirror_ ? root().mirror_->checks() : 0; }
+size_t SurfacePlane::sceneCheckMismatches() const { return root().mirror_ ? root().mirror_->mismatches() : 0; }
 
-void BufferPlane::composeFromScene() {
+void SurfacePlane::composeFromScene() {
   if (!target_ || !mirror_) return;
   SceneMirror & scene = *mirror_;
   scene.update(*this);
@@ -380,7 +380,7 @@ void BufferPlane::composeFromScene() {
   out.borders_ = std::move(frame.borders);
   out.hit_areas_.clear();
   for (const scene::SceneFrame::Hit & hit : frame.hits) {
-    Widget * owner = reinterpret_cast<const BufferPlane *>(static_cast<uintptr_t>(hit.tag))->owner();
+    Widget * owner = reinterpret_cast<const SurfacePlane *>(static_cast<uintptr_t>(hit.tag))->owner();
     if (!owner) continue;
     out.hit_areas_.push_back(HitArea{ hit.row, hit.col, hit.rows, hit.cols, owner, owner->life() });
   }
