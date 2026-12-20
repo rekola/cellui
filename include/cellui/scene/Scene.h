@@ -6,11 +6,11 @@
 
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
-#include <cellui/FrameRequest.h>
+#include <cellui/FrameRequester.h>
 #include <cellui/Image.h>
 #include <cellui/SlotGeometry.h>
 #include <cellui/MouseCursor.h>
-#include <cellui/PlaneInfo.h>
+#include <cellui/scene/VisualTypes.h>
 
 #include <atomic>
 #include <cstdint>
