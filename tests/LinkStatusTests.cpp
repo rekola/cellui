@@ -142,12 +142,31 @@ TEST(link_status_text_reads_as_the_info_line_shows_it) {
   LinkStatus status;
   CHECK(linkStatusText(status) == "Link: n/a");
   status.quality_available = true;
-  status.description = "60 Hz vsync, 58 fps";
-  CHECK(linkStatusText(status) == "Link: Quality: Full, 60 Hz vsync, 58 fps");
+  CHECK(linkStatusText(status) == "Link: Full");
+  status.description = "1.2 MB/s, RTT 3 ms";
+  CHECK(linkStatusText(status) == "Link: 1.2 MB/s, RTT 3 ms");
+  status.quality_level = QualityLevel::REDUCED;
+  CHECK(linkStatusText(status) == "Link: Reduced, 1.2 MB/s, RTT 3 ms");
   status.quality_pinned = true;
   status.description.clear();
   status.quality_level = QualityLevel::LOW;
-  CHECK(linkStatusText(status) == "Link: Quality: Low (pinned)");
+  CHECK(linkStatusText(status) == "Link: Low (pinned)");
+}
+
+TEST(link_status_text_names_a_cadence_only_when_it_skips_refreshes) {
+  LinkStatus status;
+  status.cadence = graphicalCadence(60, RefreshSource::MODE);
+  status.description = "58 / 60 fps";
+  CHECK(linkStatusText(status) == "Link: 58 / 60 fps");
+  status.cadence = graphicalCadence(60, RefreshSource::MODE, 2);
+  CHECK(linkStatusText(status) == "Link: 58 / 60 fps, 1/2");
+  status.cadence = graphicalCadence(60, RefreshSource::MODE, 3);
+  CHECK(linkStatusText(status) == "Link: 58 / 60 fps, 1/3");
+  status.description = "30 / 30 fps";
+  status.cadence = graphicalCadence(30, RefreshSource::MODE);  // a low mode's reference is doubled, not its rate halved
+  CHECK(linkStatusText(status) == "Link: 30 / 30 fps");
+  status.cadence = graphicalCadence(30, RefreshSource::MODE, 3);
+  CHECK(linkStatusText(status) == "Link: 30 / 30 fps, 1/2");
 }
 
 TEST(quality_level_names_parse_and_auto_clears_the_pin) {
