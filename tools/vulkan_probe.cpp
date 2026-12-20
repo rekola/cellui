@@ -1,10 +1,34 @@
 #include <cellui/vulkan/Context.h>
 
 #include <cstdio>
+#include <cstring>
+
+#ifdef CELLUI_HAS_SDL
+#include "vulkan/SdlHost.h"
+#include <iostream>
+#endif
 
 // Prints what Vulkan offers on this machine, so a renderer's choices can be
 // checked on real hardware.
-int main() {
+int main(int argc, char ** argv) {
+  if (argc > 1) {
+    if (argc != 2 || std::strcmp(argv[1], "--window") != 0) {
+      std::fprintf(stderr, "usage: cellui_vulkan_probe [--window]\n");
+      return 2;
+    }
+#ifdef CELLUI_HAS_SDL
+    std::string error;
+    auto host = cellui::vulkan::SdlHost::create("Vulkan output probe", &error);
+    if (host) {
+      auto device = cellui::vulkan::Device::create(true, &error, host->surface());
+      if (device && host->probeOutput(*device, std::cout, &error)) return 0;
+    }
+    std::fprintf(stderr, "%s\n", error.c_str());
+#else
+    std::fprintf(stderr, "SDL window support not built\n");
+#endif
+    return 1;
+  }
   using namespace cellui::vulkan;
   Capabilities caps = query();
   if (!caps.loader) {

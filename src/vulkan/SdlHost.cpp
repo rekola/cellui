@@ -1,4 +1,5 @@
 #include "SdlHost.h"
+#include "Output.h"
 
 #include <utility>
 
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <ctime>
 #include <limits>
+#include <ostream>
 #include <set>
 #include <thread>
 
@@ -87,6 +89,59 @@ int displayFd(SDL_Window * window) {
     if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "wl_display_get_fd")) : nullptr) return fn(w);
   }
   return -1;
+}
+
+bool queryOutputSupport(const Device & device, VkImageUsageFlags usage, OutputSupport & out, std::string * error) {
+  out = {};
+  out.extended_colorspaces = device.hasExtendedColorSpaces();
+  out.surface_usage = usage;
+  auto features = [&](VkFormat format) {
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(device.physical(), format, &properties);
+    return properties.optimalTilingFeatures;
+  };
+  out.sdr_source_features = features(VK_FORMAT_R8G8B8A8_UNORM);
+  std::vector<VkSurfaceFormatKHR> formats;
+  VkResult r = VK_INCOMPLETE;
+  for (int attempt = 0; attempt < 4 && r == VK_INCOMPLETE; ++attempt) {
+    uint32_t count = 0;
+    r = vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical(), device.surface(), &count, nullptr);
+    if (r != VK_SUCCESS) continue;
+    formats.resize(count);
+    if (count) r = vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical(), device.surface(), &count, formats.data());
+    formats.resize(count);
+  }
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
+    return false;
+  }
+  auto add = [&](VkSurfaceFormatKHR pair) {
+    VkFormatFeatureFlags flags = features(pair.format);
+    if (pair.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+      VkImageFormatProperties properties{};
+      if (vkGetPhysicalDeviceImageFormatProperties(device.physical(), pair.format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                                   0, &properties) != VK_SUCCESS)
+        flags &= ~static_cast<VkFormatFeatureFlags>(VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
+    }
+    out.pairs.push_back({pair, flags});
+  };
+  for (VkSurfaceFormatKHR pair : formats) {
+    if (pair.format != VK_FORMAT_UNDEFINED) add(pair);
+    else if (pair.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      add({VK_FORMAT_B8G8R8A8_UNORM, pair.colorSpace});
+      add({VK_FORMAT_R8G8B8A8_UNORM, pair.colorSpace});
+    }
+  }
+  return true;
+}
+
+HdrObservation observeHdr(SDL_Window * window) {
+  const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+  return {SDL_GetBooleanProperty(props, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false),
+          SDL_GetFloatProperty(props, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 0),
+          SDL_GetFloatProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 0),
+          0};
 }
 
 }  // namespace
@@ -490,31 +545,14 @@ SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
     extent = want;
     return Swap::MINIMISED;
   }
-  if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-    if (error) *error = "the window's surface cannot be copied into";
+  OutputSupport support;
+  if (!queryOutputSupport(*device, caps.supportedUsageFlags, support, error)) return Swap::FAILED;
+  const OutputChoice choice = chooseOutput(support, observeHdr(window), false);
+  if (!choice.profile) {
+    if (error) *error = choice.reason;
     return Swap::FAILED;
   }
-  uint32_t count = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, nullptr);
-  std::vector<VkSurfaceFormatKHR> formats(count);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, formats.data());
-  // The output stage has encoded the colours already, so a format that encodes again would wash them out.
-  VkSurfaceFormatKHR chosen{};
-  bool found = false;
-  for (VkFormat wanted : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
-    for (const VkSurfaceFormatKHR & f : formats) {
-      if (f.format == wanted && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        chosen = f;
-        found = true;
-        break;
-      }
-    }
-    if (found) break;
-  }
-  if (!found) {
-    if (error) *error = "the window's surface has no 8-bit format for sRGB";
-    return Swap::FAILED;
-  }
+  const VkSurfaceFormatKHR chosen = choice.profile->surface_format;
   VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(alpha))) alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
   VkSwapchainCreateInfoKHR info{};
@@ -644,6 +682,42 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   };
   s.provider.destroy = [keep](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
   return host;
+}
+
+bool SdlHost::probeOutput(const Device & device, std::ostream & out, std::string * error) const {
+  SDL_PumpEvents();
+  VkSurfaceCapabilitiesKHR caps{};
+  const VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical(), device.surface(), &caps);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    return false;
+  }
+  OutputSupport support;
+  if (!queryOutputSupport(device, caps.supportedUsageFlags, support, error)) return false;
+  const HdrObservation hdr = observeHdr(impl_->window);
+  const char * driver = SDL_GetCurrentVideoDriver();
+  out << "SDL " << SDL_GetVersion() << ", video driver " << (driver ? driver : "unknown") << '\n'
+      << "device: " << device.info().name << ", extended colour spaces enabled: " << support.extended_colorspaces << '\n'
+      << "HDR metadata advertised: " << device.info().hdr_metadata << '\n'
+      << "window HDR: " << hdr.enabled << ", SDR white scale: " << hdr.white_scale << ", headroom: " << hdr.headroom << '\n'
+      << "surface usage: " << support.surface_usage << ", SDR source features: " << support.sdr_source_features << '\n';
+  for (const SurfacePair & pair : support.pairs)
+    out << "format " << static_cast<int>(pair.format.format) << ", colour space " << static_cast<int>(pair.format.colorSpace) << ", features " << pair.features << '\n';
+  auto printChoice = [&](const char * label, const OutputChoice & choice) {
+    out << label << ": ";
+    if (choice.profile)
+      out << (choice.profile->encoding == OutputEncoding::HDR10_PQ ? "HDR10" : "SDR") << " (format "
+          << static_cast<int>(choice.profile->surface_format.format) << ", colour space " << static_cast<int>(choice.profile->surface_format.colorSpace) << ") ";
+    out << choice.reason << '\n';
+  };
+  const OutputChoice active = chooseOutput(support, hdr, false);
+  printChoice("selected", active);
+  // A diagnostic only: a PQ source white must be verified before presentation.
+  HdrObservation candidate = hdr;
+  candidate.pq_reference_white_nits = 203;
+  printChoice("candidate IF PQ reference white is verified as 203 nits", chooseOutput(support, candidate, true));
+  if (!active.profile && error) *error = active.reason;
+  return active.profile.has_value();
 }
 
 HostMetrics SdlHost::metrics() const { return impl_->m; }
