@@ -587,7 +587,7 @@ void Core::apply(Commit & commit) {
           case Op::Kind::CARET: node->caret = op.caret; break;
           case Op::Kind::TAG: node->tag = op.tag; break;
           default:
-            node->content = std::move(op.content);
+            node->content = op.content;  // kept in the op too: the log shows what was applied
             if (op.publish > node->state->applied_published) node->state->applied_published = op.publish;
             if (op.by_application) {
               // Set by the application: what was published is gone, so there is nothing waiting for a frame.

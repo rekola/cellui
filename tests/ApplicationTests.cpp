@@ -895,7 +895,7 @@ struct StackedModals {
   bool cleaned_up = false;
   void open(const std::function<void(Application &)> & stop) {
     EventLoop & loop = f.app->backend().eventLoop();
-    f.app->commands().define("info", [&] {
+    f.app->commands().define("info", [&, stop] {
       InfoModal a(f.app->widgets(), f.app->root(), loop, "A", "a");
       auto frame = loop.onFrame([&] {
         if (loop.depth() == 2 && second == -2) {
