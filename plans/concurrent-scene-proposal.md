@@ -422,7 +422,7 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    keep a list; no walk of the tree); the plane compositor is gone, the scene against the planes is
    checked in the tests; the hit area carries the node's tag; the image slots are
    nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
-   wraps a `Publisher`, a hidden plane disallows its slots). Step 5 is done.
+   wraps a `Publisher`, a hidden plane disallows its slots). Step 5 is done (#200, #201, #232, #235, #236).
    Content is one immutable value, so a plane's cells go to the scene as a whole grid;
    sending one at every `putstr()` would copy the plane for each write. A surface
    publishes when dirty: the write marks it, and the refresh is the one point where
