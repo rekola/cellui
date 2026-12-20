@@ -3,7 +3,7 @@
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBorder.h>
 #include <cellui/CellBuffer.h>
-#include <cellui/PlaneInfo.h>
+#include <cellui/scene/VisualTypes.h>
 #include <cellui/scene/Scene.h>
 
 #include <cstdint>
