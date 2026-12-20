@@ -36,6 +36,7 @@ namespace cellui {
 // printed by the gallery.
 class FrameState;
 class SceneMirror;
+struct PlaneMirror;
 
 class SurfacePlane : public Plane {
  public:
@@ -342,6 +343,7 @@ class SurfacePlane : public Plane {
   scene::Effects effects_sent_;
   scene::Scroll scroll_sent_;
   int next_child_order_ = 0;  // the order the next child, or one raised to the top, is given among its siblings
+  std::unique_ptr<PlaneMirror> scene_state_;  // what the mirror last sent of this plane; goes with it
   scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;

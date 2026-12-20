@@ -62,7 +62,8 @@ void SceneMirror::update(SurfacePlane & root) {
   for (SurfacePlane * plane : dirty) plane->dirty_ = false;
   for (SurfacePlane * planep : dirty) {
     SurfacePlane & plane = *planep;
-    Mirror & mirror = mirrors_[&plane];
+    if (!plane.scene_state_) plane.scene_state_ = std::make_unique<PlaneMirror>();
+    PlaneMirror & mirror = *plane.scene_state_;
 
     // Compared only when something was written since the last look (or the runs changed).
     if (!mirror.grid || plane.local_.changed() || mirror.grid->runs().size() != plane.texts_.size()) {
@@ -80,11 +81,10 @@ void SceneMirror::update(SurfacePlane & root) {
       const uint64_t key = placed.key;
       const scene::PicturePlacement placement{placed.key, placed.shared, placed.clip_top, placed.clip_bottom, placed.max_rows, placed.max_cols};
       keys.push_back(key);
-      PictureMirror & pic = pictures_[key];
+      PictureMirror & pic = mirror.pictures[key];
       if (!pic.created) {
         pic.node = tx.create(plane.node_);
         pic.created = true;
-        pic.parent = &plane;
         tx.tag(pic.node, key);
       }
       const scene::Position at{placed.row, placed.col};
@@ -118,10 +118,10 @@ void SceneMirror::update(SurfacePlane & root) {
     // Those it no longer shows.
     for (uint64_t old : mirror.picture_keys) {
       if (std::find(keys.begin(), keys.end(), old) != keys.end()) continue;
-      auto gone = pictures_.find(old);
-      if (gone == pictures_.end()) continue;
+      auto gone = mirror.pictures.find(old);
+      if (gone == mirror.pictures.end()) continue;
       tx.destroy(gone->second.node);
-      pictures_.erase(gone);
+      mirror.pictures.erase(gone);
     }
     mirror.picture_keys = std::move(keys);
   }
@@ -145,7 +145,9 @@ std::vector<std::string> SceneMirror::verify() {
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
-  if (infos.size() != items.size() + pictures_.size() + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + pictures_.size() + slot_nodes_.size()));
+  size_t picture_count = 0;
+  for (const Item & item : items) picture_count += item.plane->scene_state_ ? item.plane->scene_state_->pictures.size() : 0;
+  if (infos.size() != items.size() + picture_count + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + picture_count + slot_nodes_.size()));
   for (const Item & item : items) {
     const SurfacePlane & plane = *item.plane;
     auto info_it = infos.find(plane.node_.id());
@@ -186,17 +188,20 @@ std::vector<std::string> SceneMirror::verify() {
         differ(plane, "cells");
     }
   }
-  for (const auto & [key, pic] : pictures_) {
-    auto info_it = infos.find(pic.node.id());
-    if (info_it == infos.end()) {
-      found_differences.push_back("picture " + std::to_string(key) + ": no node");
-      continue;
+  for (const Item & item : items) {
+    if (!item.plane->scene_state_) continue;
+    for (const auto & [key, pic] : item.plane->scene_state_->pictures) {
+      auto info_it = infos.find(pic.node.id());
+      if (info_it == infos.end()) {
+        found_differences.push_back("picture " + std::to_string(key) + ": no node");
+        continue;
+      }
+      const scene::NodeInfo & info = info_it->second;
+      if (info.parent != item.plane->node_.id()) found_differences.push_back("picture " + std::to_string(key) + ": parent");
+      if (!(info.position == pic.position) || !info.effects.picture || !(*info.effects.picture == pic.placement)) found_differences.push_back("picture " + std::to_string(key) + ": place");
+      const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
+      if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
     }
-    const scene::NodeInfo & info = info_it->second;
-    if (info.parent != pic.parent->node_.id()) found_differences.push_back("picture " + std::to_string(key) + ": parent");
-    if (!(info.position == pic.position) || !info.effects.picture || !(*info.effects.picture == pic.placement)) found_differences.push_back("picture " + std::to_string(key) + ": place");
-    const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
-    if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
   }
   checks_++;
   if (!found_differences.empty()) mismatches_++;
@@ -316,14 +321,6 @@ void SceneMirror::show(const scene::Node & node, bool shown) {
   auto tx = owner_.begin();
   tx.show(node, shown);
   tx.commit(false);
-}
-
-void SceneMirror::forget(const SurfacePlane * plane) {
-  auto found = mirrors_.find(plane);
-  if (found == mirrors_.end()) return;
-  // Its pictures' nodes go with its own.
-  for (uint64_t key : found->second.picture_keys) pictures_.erase(key);
-  mirrors_.erase(found);
 }
 
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {

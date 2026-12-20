@@ -64,7 +64,6 @@ SurfacePlane::~SurfacePlane() {
   if (node_ && parent_) {
     if (SceneMirror * scene = sceneMirror()) {
       scene->destroy({node_});
-      scene->forget(this);
     }
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;

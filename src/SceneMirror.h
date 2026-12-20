@@ -21,6 +21,27 @@ bool sameEffects(const Effects & a, const Effects & b);
 }  // namespace scene
 
 
+
+// A picture on a plane: a node of its own under the plane's.
+struct PictureMirror {
+  scene::Node node;
+  scene::Position position;
+  scene::Size size;
+  int order = 0;
+  scene::PicturePlacement placement;
+  std::shared_ptr<const Image> image;
+  bool created = false;
+  bool effects_sent = false;
+};
+
+// What the mirror last sent of a plane, kept by the plane itself (SurfacePlane::scene_state_), so it lives and dies
+// with the plane and is found through it: nothing of the mirror is keyed by an address.
+struct PlaneMirror {
+  std::shared_ptr<const scene::CellGrid> grid;
+  std::vector<uint64_t> picture_keys;  // the pictures it shows, bottom to top
+  std::unordered_map<uint64_t, PictureMirror> pictures;  // by the picture's key
+};
+
 // A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
 // as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
 // draws on; the scene is what is composed.
@@ -41,8 +62,6 @@ class SceneMirror : public SlotHost {
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
   scene::Node attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
-  // A plane is gone: its entry goes with it, since another plane may be made at its address.
-  void forget(const SurfacePlane * plane);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
   scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }
@@ -64,22 +83,6 @@ class SceneMirror : public SlotHost {
   const scene::Owner & owner() const { return owner_; }
 
  private:
-  struct Mirror {
-    std::shared_ptr<const scene::CellGrid> grid;
-    std::vector<uint64_t> picture_keys;  // the pictures it shows, bottom to top
-  };
-  // A picture on a plane: a node of its own under the plane's.
-  struct PictureMirror {
-    scene::Node node;
-    const SurfacePlane * parent = nullptr;
-    scene::Position position;
-    scene::Size size;
-    int order = 0;
-    scene::PicturePlacement placement;
-    std::shared_ptr<const Image> image;
-    bool created = false;
-    bool effects_sent = false;
-  };
   struct Item {
     SurfacePlane * plane;
     SurfacePlane * parent;
@@ -88,8 +91,6 @@ class SceneMirror : public SlotHost {
   std::vector<Item> items_;
   std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
-  std::unordered_map<const SurfacePlane *, Mirror> mirrors_;
-  std::unordered_map<uint64_t, PictureMirror> pictures_;  // by the picture's key
   scene::Size root_size_{-1, -1};
   scene::SceneCompositor compositor_;
   scene::Display display_;
