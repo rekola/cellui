@@ -9,6 +9,7 @@
 #include <cellui/PlatformEventLoop.h>
 
 #include <deque>
+#include <iosfwd>
 #include <memory>
 #include <string>
 
@@ -21,6 +22,7 @@ class SdlHost final : public Host {
   ~SdlHost() override;
 
   HostMetrics metrics() const override;
+  bool probeOutput(const Device & device, std::ostream & out, std::string * error) const;
   double refreshHz() const override;
   std::optional<PresentationTiming> presentationTiming() override;
   void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) override;
