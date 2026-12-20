@@ -401,5 +401,5 @@ TEST(scenemirror_idle_refresh_cost_when_asked_for) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kRounds;
   };
   const double composed = timed(true), reused = timed(false);
-  std::fprintf(stderr, "idle refresh: composed %.3f ms, reused %.3f ms\n", composed, reused);
+  std::fprintf(stderr, "idle refresh: composed %lld us, reused %lld us\n", static_cast<long long>(composed * 1000), static_cast<long long>(reused * 1000));
 }
