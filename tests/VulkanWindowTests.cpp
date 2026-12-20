@@ -438,6 +438,84 @@ bool waitFor(TestWindow & w, std::vector<cellui::BackendEvent> & seen, Done done
 
 }  // namespace
 
+namespace {
+// The state of a minimized window is simulated rather than depending on a
+// window manager being present in Xvfb.
+void postWindowEvent(SDL_EventType type) {
+  int n = 0;
+  SDL_Window ** windows = SDL_GetWindows(&n);
+  CHECK(n > 0);
+  SDL_Event event{};
+  event.type = type;
+  event.window.windowID = n > 0 ? SDL_GetWindowID(windows[0]) : 0;
+  SDL_free(windows);
+  SDL_PushEvent(&event);
+}
+}
+
+TEST(sdl_window_equivalent_hdr_events_do_not_repaint_or_announce_a_display_change) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  settle(w);
+  w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()));
+  CHECK(w.backend->lastError().empty());
+  settle(w);
+  const size_t before = host.presentCount();
+  const auto hdr = w.backend->display().hdr;
+  for (int i = 0; i < 3; ++i) postWindowEvent(SDL_EVENT_WINDOW_HDR_STATE_CHANGED);
+  for (const auto & e : w.events()) CHECK(e.type != cellui::BackendEvent::Type::DISPLAY);
+  CHECK(w.backend->display().hdr == hdr);
+  CHECK(host.presentCount() == before);
+}
+
+TEST(sdl_window_restoring_a_minimised_output_repaints_without_a_new_frame) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  settle(w);
+  w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()));
+  settle(w);
+  const size_t before = host.presentCount();
+  const size_t frames = w.backend->frameCount();
+  host.faults().minimised = true;
+  postWindowEvent(SDL_EVENT_WINDOW_MINIMIZED);
+  w.events();
+  CHECK(host.presentCount() == before);
+  CHECK(w.backend->display().hdr && !w.backend->display().hdr->available);
+  w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()));
+  CHECK(host.presentCount() == before && w.backend->frameCount() == frames);
+  CHECK(!w.backend->nextDeadline().has_value());
+  host.faults().minimised = false;
+  postWindowEvent(SDL_EVENT_WINDOW_RESTORED);
+  std::vector<cellui::BackendEvent> seen;
+  CHECK(waitFor(w, seen, [&] { return host.presentCount() > before; }));
+  CHECK(w.backend->frameCount() == frames && w.backend->lastError().empty());
+}
+
+TEST(sdl_window_out_of_date_present_retries_the_retained_frame_and_suboptimal_recreates) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  settle(w);
+  const size_t before = host.presentCount();
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  host.faults().present = VK_ERROR_OUT_OF_DATE_KHR;
+  w.backend->present(frame);
+  CHECK(host.presentCount() == before && w.backend->frameCount() == 0);
+  CHECK(w.backend->nextDeadline().has_value() && w.backend->lastError().empty());
+  for (int i = 0; i < 40 && host.presentCount() == before; ++i) {
+    SDL_Delay(20);
+    w.backend->eventLoop().iterate(false);
+    w.events();
+  }
+  CHECK(host.presentCount() > before && w.backend->frameCount() == 0);
+  host.faults().present = VK_SUBOPTIMAL_KHR;
+  w.backend->present(frame);
+  w.backend->present(frame);
+  CHECK(w.backend->frameCount() == 2 && w.backend->lastError().empty());
+}
+
 TEST(sdl_window_a_resize_within_the_same_cells_shows_the_scene_again_with_no_frame_from_the_application) {
   TestWindow w;
   if (!w) return;

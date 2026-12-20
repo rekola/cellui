@@ -1,5 +1,6 @@
 #include "Backend.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace cellui::vulkan {
@@ -10,9 +11,9 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   if (!backend->host_->surface()) backend->link_ = LinkMonitor{};
   backend->device_ = Device::create(allow_cpu, error, backend->host_->surface());
   if (!backend->device_) return nullptr;
-  if (!backend->host_->attach(*backend->device_, error)) return nullptr;
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
+  if (!backend->host_->attach(*backend->device_, *backend->renderer_, error)) return nullptr;
   if (backend->host_->surface()) backend->renderer_->enableCostTiming();
   Backend * self = backend.get();
   backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
@@ -23,6 +24,7 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
     self->retryShow(now);
   });
   backend->refresh();
+  backend->host_->takeOutputChanged();  // the initial profile is already reported
   return backend;
 }
 
@@ -67,16 +69,35 @@ void Backend::refresh() {
 
 std::vector<BackendEvent> Backend::poll() {
   std::vector<BackendEvent> events = host_->poll();
+  Host::OutputReady output = Host::OutputReady::READY;
+  if (!dead_) {
+    std::string why;
+    output = host_->updateOutput(&why);
+    if (output == Host::OutputReady::FAILED || output == Host::OutputReady::LOST) {
+      error_ = std::move(why);
+      fail(output == Host::OutputReady::LOST);
+    }
+  }
+  auto addDisplay = [&] {
+    if (std::none_of(events.begin(), events.end(), [](const BackendEvent & e) { return e.type == BackendEvent::Type::DISPLAY; }))
+      events.push_back(BackendEvent::makeDisplay());
+  };
+  if (host_->takeOutputChanged()) addDisplay();
   for (const BackendEvent & event : events) {
     if (event.type == BackendEvent::Type::DISPLAY) gate_.resetPhase();
     if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) refresh();
   }
   // A window that was resized, restored or exposed shows the last scene again at once; the application's next
   // frame, if the grid changed, replaces it.
-  if (host_->takeRepaint() && scene_ && !dead_) {
+  if (host_->takeRepaint() && scene_ && !dead_ && output == Host::OutputReady::READY) {
     retries_ = 0;
     gate_.resetPhase();
     showScene();
+  }
+  // Acquiring the retained frame may itself have installed a different output.
+  if (host_->takeOutputChanged()) {
+    addDisplay();
+    refresh();
   }
   return events;
 }
@@ -111,6 +132,7 @@ bool Backend::showScene() {
   bool retry = false;
   switch (host_->show(*renderer_, scene_, &error_, &retry)) {
     case Host::Shown::SHOWN:
+      error_.clear();
       failures_ = 0;
       retries_ = 0;
       retry_at_.reset();

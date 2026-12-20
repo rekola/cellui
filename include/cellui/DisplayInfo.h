@@ -7,8 +7,8 @@
 
 namespace cellui {
 
-// The primaries of a display: sRGB's, Display-P3's or Rec.2020's.
-enum class Gamut { SRGB, DISPLAY_P3, REC2020 };
+// The reported primaries of a display. UNKNOWN when the host cannot determine them.
+enum class Gamut { SRGB, DISPLAY_P3, REC2020, UNKNOWN };
 
 // What a display that shows HDR says of itself. Luminances are relative to
 // SDR white (1.0 is what a Color of 1 shows), so the application never deals
@@ -50,8 +50,8 @@ struct DisplayInfo {
   // The same for the Unicode 16 octant glyphs (2x4), finer still; no terminal
   // is assumed to have them, `CELLUI_OCTANTS=1` says one does.
   bool octants = false;
-  // Unset for a backend with no HDR path at all (the terminal, a window drawn
-  // in sRGB): it clips every colour with Color::toSrgb8(). It changes while
+  // Unset for a backend with no HDR presentation path. Independent of
+  // whether it can consume and tone-map HDR pictures. It changes while
   // the program runs (HDR toggled in the OS, a window moved to another
   // monitor): BackendEvent::Type::DISPLAY says so.
   std::optional<HdrInfo> hdr;
