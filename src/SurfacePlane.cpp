@@ -64,7 +64,6 @@ SurfacePlane::~SurfacePlane() {
   if (node_ && parent_) {
     if (SceneMirror * scene = sceneMirror()) {
       scene->destroy({node_});
-      scene->forget(this);
     }
   }
   if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
@@ -297,6 +296,19 @@ bool SurfacePlane::attachImageSlot(int row, int col, int rows, int cols, FrameRe
   if (frame) top.mirror_->setFrameRequester(std::move(frame));
   link.key = nextKey();
   link.node = top.mirror_->attachSlot(top, *this, link.key, row, col, rows, cols);
+  if (!link.node) return false;
+  link.host = top.mirror_;
+  std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
+  slot_nodes_.push_back(link.node);
+  return true;
+}
+
+bool SurfacePlane::attachCellSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
+  SurfacePlane & top = root();
+  if (!top.mirror_) return false;
+  if (frame) top.mirror_->setFrameRequester(std::move(frame));
+  link.key = nextKey();
+  link.node = top.mirror_->attachCellSlot(top, *this, link.key, row, col, rows, cols);
   if (!link.node) return false;
   link.host = top.mirror_;
   std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });

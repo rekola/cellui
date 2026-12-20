@@ -39,7 +39,7 @@ static bool sameBorder(const std::optional<scene::Border> & a, const std::option
 bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
   return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
          a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
-         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture;
+         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture && a.writer == b.writer;
 }
 
 }  // namespace scene
@@ -62,7 +62,8 @@ void SceneMirror::update(SurfacePlane & root) {
   for (SurfacePlane * plane : dirty) plane->dirty_ = false;
   for (SurfacePlane * planep : dirty) {
     SurfacePlane & plane = *planep;
-    Mirror & mirror = mirrors_[&plane];
+    if (!plane.scene_state_) plane.scene_state_ = std::make_unique<PlaneMirror>();
+    PlaneMirror & mirror = *plane.scene_state_;
 
     // Compared only when something was written since the last look (or the runs changed).
     if (!mirror.grid || plane.local_.changed() || mirror.grid->runs().size() != plane.texts_.size()) {
@@ -80,11 +81,10 @@ void SceneMirror::update(SurfacePlane & root) {
       const uint64_t key = placed.key;
       const scene::PicturePlacement placement{placed.key, placed.shared, placed.clip_top, placed.clip_bottom, placed.max_rows, placed.max_cols};
       keys.push_back(key);
-      PictureMirror & pic = pictures_[key];
+      PictureMirror & pic = mirror.pictures[key];
       if (!pic.created) {
         pic.node = tx.create(plane.node_);
         pic.created = true;
-        pic.parent = &plane;
         tx.tag(pic.node, key);
       }
       const scene::Position at{placed.row, placed.col};
@@ -118,10 +118,10 @@ void SceneMirror::update(SurfacePlane & root) {
     // Those it no longer shows.
     for (uint64_t old : mirror.picture_keys) {
       if (std::find(keys.begin(), keys.end(), old) != keys.end()) continue;
-      auto gone = pictures_.find(old);
-      if (gone == pictures_.end()) continue;
+      auto gone = mirror.pictures.find(old);
+      if (gone == mirror.pictures.end()) continue;
       tx.destroy(gone->second.node);
-      pictures_.erase(gone);
+      mirror.pictures.erase(gone);
     }
     mirror.picture_keys = std::move(keys);
   }
@@ -145,7 +145,9 @@ std::vector<std::string> SceneMirror::verify() {
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
-  if (infos.size() != items.size() + pictures_.size() + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + pictures_.size() + slot_nodes_.size()));
+  size_t picture_count = 0;
+  for (const Item & item : items) picture_count += item.plane->scene_state_ ? item.plane->scene_state_->pictures.size() : 0;
+  if (infos.size() != items.size() + picture_count + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + picture_count + slot_nodes_.size()));
   for (const Item & item : items) {
     const SurfacePlane & plane = *item.plane;
     auto info_it = infos.find(plane.node_.id());
@@ -186,17 +188,20 @@ std::vector<std::string> SceneMirror::verify() {
         differ(plane, "cells");
     }
   }
-  for (const auto & [key, pic] : pictures_) {
-    auto info_it = infos.find(pic.node.id());
-    if (info_it == infos.end()) {
-      found_differences.push_back("picture " + std::to_string(key) + ": no node");
-      continue;
+  for (const Item & item : items) {
+    if (!item.plane->scene_state_) continue;
+    for (const auto & [key, pic] : item.plane->scene_state_->pictures) {
+      auto info_it = infos.find(pic.node.id());
+      if (info_it == infos.end()) {
+        found_differences.push_back("picture " + std::to_string(key) + ": no node");
+        continue;
+      }
+      const scene::NodeInfo & info = info_it->second;
+      if (info.parent != item.plane->node_.id()) found_differences.push_back("picture " + std::to_string(key) + ": parent");
+      if (!(info.position == pic.position) || !info.effects.picture || !(*info.effects.picture == pic.placement)) found_differences.push_back("picture " + std::to_string(key) + ": place");
+      const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
+      if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
     }
-    const scene::NodeInfo & info = info_it->second;
-    if (info.parent != pic.parent->node_.id()) found_differences.push_back("picture " + std::to_string(key) + ": parent");
-    if (!(info.position == pic.position) || !info.effects.picture || !(*info.effects.picture == pic.placement)) found_differences.push_back("picture " + std::to_string(key) + ": place");
-    const auto * image = std::get_if<std::shared_ptr<const Image>>(&info.content);
-    if (!image || *image != pic.image) found_differences.push_back("picture " + std::to_string(key) + ": image");
   }
   checks_++;
   if (!found_differences.empty()) mismatches_++;
@@ -269,6 +274,25 @@ scene::Node SceneMirror::attachSlot(SurfacePlane & root, SurfacePlane & plane, u
   return node;
 }
 
+scene::Node SceneMirror::attachCellSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
+  update(root);
+  if (!plane.node_) return {};
+  auto tx = owner_.begin();
+  scene::Node node = tx.create(plane.node_);
+  tx.tag(node, key);
+  tx.place(node, scene::Position{row, col});
+  tx.resize(node, scene::Size{rows, cols});
+  tx.order(node, 1 << 20);
+  scene::Effects effects;
+  effects.writer = true;
+  tx.effects(node, effects);
+  tx.show(node, false);
+  tx.commit(false);
+  owner_.drain();
+  slot_nodes_[key] = node;
+  return node;
+}
+
 scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order) {
   auto tx = owner_.begin();
   scene::Node node = parent ? tx.create(parent) : owner_.root();
@@ -318,14 +342,6 @@ void SceneMirror::show(const scene::Node & node, bool shown) {
   tx.commit(false);
 }
 
-void SceneMirror::forget(const SurfacePlane * plane) {
-  auto found = mirrors_.find(plane);
-  if (found == mirrors_.end()) return;
-  // Its pictures' nodes go with its own.
-  for (uint64_t key : found->second.picture_keys) pictures_.erase(key);
-  mirrors_.erase(found);
-}
-
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {
   auto tx = owner_.begin();
   for (const scene::Node & node : nodes) tx.destroy(node);
@@ -348,6 +364,11 @@ bool SurfacePlane::sceneChecksDefaultOn() { return g_default; }
 void SurfacePlane::enableSceneChecks(bool on) { root().check_scene_ = on; }
 bool SurfacePlane::sceneChecksEnabled() const { return root().check_scene_; }
 size_t SurfacePlane::sceneChecks() const { return root().mirror_ ? root().mirror_->checks() : 0; }
+void SurfacePlane::composeNextRefresh() {
+  if (root().mirror_) root().mirror_->forgetFrame();
+}
+size_t SurfacePlane::sceneComposes() const { return root().mirror_ ? root().mirror_->composes() : 0; }
+size_t SurfacePlane::sceneReuses() const { return root().mirror_ ? root().mirror_->reuses() : 0; }
 size_t SurfacePlane::sceneCheckMismatches() const { return root().mirror_ ? root().mirror_->mismatches() : 0; }
 
 void SurfacePlane::composeFromScene() {
@@ -368,16 +389,24 @@ void SurfacePlane::composeFromScene() {
       }
     }
   }
-  scene::SceneFrame frame = scene.compose();
-  scene.tookSlots(frame.slots, frame.covered);
-  *target_ = std::move(frame.cells);
+  // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
+  // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
+  const bool reuse = scene.unchanged() && scene.sizedAs(target_->rows(), target_->cols());
+  if (!reuse) {
+    scene::SceneFrame frame = scene.compose();
+    scene.tookSlots(frame.slots, frame.covered);
+    *target_ = std::move(frame.cells);
+    scene.last() = std::move(frame);  // the cells in it are gone: they are the target's
+  }
+  scene.composed(reuse, target_->rows(), target_->cols());
+  const scene::SceneFrame & frame = scene.last();
   FrameState & out = *frame_;
-  out.placements_ = std::move(frame.placements);
-  out.text_runs_ = std::move(frame.text_runs);
-  out.layers_ = std::move(frame.layers);
-  out.elevations_ = std::move(frame.elevations);
-  out.mouse_cursors_ = std::move(frame.mouse_cursors);
-  out.borders_ = std::move(frame.borders);
+  out.placements_ = frame.placements;
+  out.text_runs_ = frame.text_runs;
+  out.layers_ = frame.layers;
+  out.elevations_ = frame.elevations;
+  out.mouse_cursors_ = frame.mouse_cursors;
+  out.borders_ = frame.borders;
   out.hit_areas_.clear();
   for (const scene::SceneFrame::Hit & hit : frame.hits) {
     Widget * owner = reinterpret_cast<const SurfacePlane *>(static_cast<uintptr_t>(hit.tag))->owner();

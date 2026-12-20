@@ -36,6 +36,7 @@ namespace cellui {
 // printed by the gallery.
 class FrameState;
 class SceneMirror;
+struct PlaneMirror;
 
 class SurfacePlane : public Plane {
  public:
@@ -208,6 +209,7 @@ class SurfacePlane : public Plane {
   bool pixelSize(int & height, int & width) const override;
   bool cellPixelSize(int & height, int & width) const override;
   bool attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) override;
+  bool attachCellSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) override;
   // The tree's style changed (a theme, reduced motion): makes a new snapshot() of the provider and gives it to every
   // live slot, which gives its writer a new generation. Root only; the UI thread (the application calls it).
   void restyleSlots();
@@ -289,6 +291,11 @@ class SurfacePlane : public Plane {
   // How many updates were checked, and how many found a difference.
   size_t sceneChecks() const;
   size_t sceneCheckMismatches() const;
+  // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
+  // The next refresh composes whatever was applied (for a caller that has written over the cells it was given).
+  void composeNextRefresh();
+  size_t sceneComposes() const;
+  size_t sceneReuses() const;
   static void setSceneChecksDefault(bool on);
   // Called with what differed; unset, it prints it and aborts.
   static void setSceneCheckFailure(std::function<void(const std::string &)> handler);
@@ -342,6 +349,7 @@ class SurfacePlane : public Plane {
   scene::Effects effects_sent_;
   scene::Scroll scroll_sent_;
   int next_child_order_ = 0;  // the order the next child, or one raised to the top, is given among its siblings
+  std::unique_ptr<PlaneMirror> scene_state_;  // what the mirror last sent of this plane; goes with it
   scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;

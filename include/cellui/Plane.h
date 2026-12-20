@@ -164,6 +164,17 @@ class Plane {
     (void)link;
     return false;
   }
+  // The same for cells: a CellSlot (CellSlot.h) shows the grid another thread publishes in this rectangle. Says
+  // whether the plane can; use CellSlot, which calls this.
+  virtual bool attachCellSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
+    (void)row;
+    (void)col;
+    (void)rows;
+    (void)cols;
+    (void)frame;
+    (void)link;
+    return false;
+  }
   // Whether drawHdrImage() shows anything (DisplayInfo::hdr_pictures); a widget asks first and draws
   // with drawImage() when it is false.
   virtual bool hdrPictures() const { return false; }

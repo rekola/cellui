@@ -24,6 +24,7 @@ std::unique_ptr<Plane> scrimOver(SurfacePlane & root, const Backdrop & backdrop)
 // then has its layers' backdrops applied; `images` are the pictures as shown.
 void show(SurfacePlane & root, CellBuffer & b, term::BackdropEmulation & emulation, const DisplayInfo & display,
           std::vector<ImagePlacement> & images) {
+  root.composeNextRefresh();  // the emulation writes over the cells below
   root.refresh();
   auto layers = root.takeBackdropLayers();
   images = root.images();
