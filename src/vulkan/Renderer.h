@@ -80,6 +80,11 @@ class Renderer {
   // rounding is dithered by the pixel's place alone, so the same scene always gives the same bytes.
   bool toSdr(Image & scene, Image & out, std::string * error);
 
+  // HDR10 target of the presentation extent, not necessarily the scene's size.
+  Image makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const;
+  // Rec.2020 PQ in packed 10-bit UNORM, including the default background outside the scene.
+  bool toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error);
+
   // Optional scene-only timestamp queries. Rendering already waits for its
   // offscreen scene submission; reading the queries does not wait again.
   bool enableCostTiming();

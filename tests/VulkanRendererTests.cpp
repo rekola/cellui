@@ -1417,6 +1417,166 @@ TEST(vulkan_render_a_text_run_draws_a_character_its_font_lacks_in_another_font) 
 }
 #endif
 
+namespace {
+// Independent ST 2084 reference (absolute luminance).
+double pqCode(double nits) {
+  const double m = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), 2610.0 / 16384);
+  return 1023 * std::pow((3424.0 / 4096 + 2413.0 / 128 * m) / (1 + 2392.0 / 128 * m), 2523.0 / 32);
+}
+
+double shoulderScale(double peak, double limit) {
+  const double knee = (1 + limit) / 2;
+  if (peak <= knee) return 1;
+  const double span = limit - knee;
+  return (limit - span * span / (span + peak - knee)) / peak;
+}
+
+bool hdr10Supported(const Device & device) {
+  VkImageFormatProperties props{};
+  return vkGetPhysicalDeviceImageFormatProperties(device.physical(), VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+      VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &props) == VK_SUCCESS;
+}
+
+uint32_t packedPixel(const std::vector<uint8_t> & bytes, size_t i) {
+  uint32_t word = 0;
+  std::memcpy(&word, bytes.data() + i * sizeof(word), sizeof(word));
+  return word;
+}
+
+double channel(uint32_t word, unsigned c) {
+  return static_cast<double>((word >> (10 * c)) & 1023u);
+}
+}
+
+TEST(vulkan_hdr10_pq_reference_code_values) {
+  CHECK(std::lround(pqCode(0)) == 0);
+  CHECK(std::lround(pqCode(80)) == 497);
+  CHECK(std::lround(pqCode(100)) == 520);
+  CHECK(std::lround(pqCode(203)) == 594);
+  CHECK(std::lround(pqCode(406)) == 669);
+  CHECK(std::lround(pqCode(1000)) == 769);
+  CHECK(std::lround(pqCode(10000)) == 1023);
+}
+
+TEST(vulkan_hdr10_output_keeps_white_wide_gamut_and_highlights_and_encodes_margins) {
+  Fixture f;
+  if (!f) return;
+  if (!hdr10Supported(*f.device)) {
+    std::printf("packed HDR10 render target unsupported on %s\n", f.device->info().name.c_str());
+    return;
+  }
+  std::string error;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  const std::vector<Color> colours{Color::linear(0,0,0), Color::linear(1,1,1), Color::linear(0,1,0),
+      Color::linear(2,2,2), Color::linear(3,3,3), Color::linear(4,4,4), Color::linear(8,8,8),
+      Color::linear(8,4,2)};
+  CellBuffer frame(1, static_cast<int>(colours.size()));
+  for (size_t i = 0; i < colours.size(); ++i)
+    frame.put(0, static_cast<int>(i), cellWithBg(colours[i]));
+  Image scene = f.renderer->makeTarget(frame.rows(), frame.cols(), params, &error);
+  CHECK(scene);
+  if (!scene) return;
+  CHECK(f.renderer->render(frame, params, scene, &error));
+  const uint32_t width = scene.width() + 3, height = scene.height() + 2;
+  Image out = f.renderer->makeHdr10Target(width, height, &error);
+  CHECK(out);
+  if (!out) return;
+  const Color bg = Color::linear(0.25f, 0.5f, 1);
+  if (!f.renderer->toHdr10(scene, out, 203, 4, bg, &error)) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    CHECK(false);
+    return;
+  }
+  std::vector<uint8_t> bytes, again;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != static_cast<size_t>(width) * height * 4) { CHECK(false); return; }
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < width; ++x) {
+      const Color & c = x < scene.width() && y < scene.height() ? colours[x / 8] : bg;
+      const double scale = shoulderScale(std::max({c.r(), c.g(), c.b()}), 4);
+      const uint32_t pixel = packedPixel(bytes, static_cast<size_t>(y) * width + x);
+      CHECK((pixel >> 30) == 3);
+      CHECK_NEAR(channel(pixel, 0), pqCode(c.r() * scale * 203), 1.01);
+      CHECK_NEAR(channel(pixel, 1), pqCode(c.g() * scale * 203), 1.01);
+      CHECK_NEAR(channel(pixel, 2), pqCode(c.b() * scale * 203), 1.01);
+    }
+  }
+  CHECK(f.renderer->toHdr10(scene, out, 203, 4, bg, &error));
+  CHECK(f.device->download(out, again, &error));
+  CHECK(bytes == again);
+  CHECK(!f.renderer->toHdr10(scene, out, 0, 4, bg, &error));
+  CHECK(!f.renderer->toHdr10(scene, out, 203, 1, bg, &error));
+}
+
+TEST(vulkan_hdr10_output_sanitizes_nonfinite_scene_values) {
+  Fixture f;
+  if (!f || !hdr10Supported(*f.device)) return;
+  std::string error;
+  Image scene = Image::create(*f.device, {1, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT}, &error);
+  CHECK(scene);
+  if (!scene) return;
+  const uint16_t rgba[] = {0x7e00, 0x7c00, 0xfc00, 0x3c00};  // NaN, +inf, -inf, 1
+  CHECK(f.device->upload(scene, rgba, sizeof rgba, &error));
+  Image out = f.renderer->makeHdr10Target(1, 1, &error);
+  CHECK(out);
+  if (!out) return;
+  CHECK(f.renderer->toHdr10(scene, out, 203, 4, Color(), &error));
+  std::vector<uint8_t> bytes;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != 4) { CHECK(false); return; }
+  const uint32_t pixel = packedPixel(bytes, 0);
+  CHECK(channel(pixel, 0) == 0 && channel(pixel, 2) == 0);
+  CHECK_NEAR(channel(pixel, 1), pqCode(812), 1.01);
+  CHECK((pixel >> 30) == 3);
+}
+
+TEST(vulkan_hdr10_output_keeps_float_picture_light_and_its_bloom) {
+  Fixture f;
+  if (!f || !hdr10Supported(*f.device)) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 16;
+  params.bloom = true;
+  CellBuffer frame(5, 5);
+  auto picture = std::make_shared<cellui::Image>();
+  picture->width = picture->height = 16;
+  picture->hdr.resize(16 * 16 * 4);
+  for (size_t i = 0; i < picture->hdr.size(); i += 4) {
+    picture->hdr[i] = 4;
+    picture->hdr[i + 1] = 0.5f;
+    picture->hdr[i + 3] = 1;
+  }
+  picture->hdr_scale = 2;
+  picture->hdr_peak = 8;
+  picture->version = cellui::nextImageVersion();
+  std::vector<cellui::ImagePlacement> images{place(frame, picture, 2, 2, 16, 16)};
+  std::string error;
+  Image scene = f.renderer->makeTarget(5, 5, params, &error);
+  CHECK(scene);
+  if (!scene) return;
+  CHECK(f.renderer->render(frame, params, images, scene, &error));
+  Picture linear;
+  if (!read(f, scene, linear)) { CHECK(false); return; }
+  CHECK(linear.at(40, 40)[0] > 8);
+  CHECK(linear.at(30, 40)[0] > 0.05);
+  Image out = f.renderer->makeHdr10Target(scene.width(), scene.height(), &error);
+  CHECK(out);
+  if (!out) return;
+  CHECK(f.renderer->toHdr10(scene, out, 203, 10, Color(), &error));
+  std::vector<uint8_t> bytes;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != static_cast<size_t>(scene.width()) * scene.height() * 4) { CHECK(false); return; }
+  for (int x : {30, 40}) {
+    const float * c = linear.at(x, 40);
+    const double scale = shoulderScale(std::max({c[0], c[1], c[2]}), 10);
+    const uint32_t pixel = packedPixel(bytes, 40 * static_cast<size_t>(scene.width()) + static_cast<size_t>(x));
+    for (unsigned i = 0; i < 3; ++i) CHECK_NEAR(channel(pixel, i), pqCode(c[i] * scale * 203), 1.01);
+  }
+}
+
 TEST(vulkan_scene_cost_uses_optional_gpu_queries_without_presentation) {
   Fixture f;
   if (!f) return;

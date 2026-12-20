@@ -75,7 +75,9 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
   app.apiVersion = std::min(version, VK_API_VERSION_1_3);
   std::vector<const char *> names;
   for (const std::string & name : wanted) names.push_back(name.c_str());
-  if (colorspace && !wanted.empty()) names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+  if (colorspace && !wanted.empty() &&
+      std::find(wanted.begin(), wanted.end(), VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == wanted.end())
+    names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
@@ -233,6 +235,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   uint32_t version = 0;
   bool colorspace = false;
   if (!createInstance(s.instance_, version, colorspace, error, provider ? provider->instance_extensions : std::vector<std::string>{})) return nullptr;
+  s.extended_colorspaces_ = provider && colorspace && !provider->instance_extensions.empty();
   if (provider) {
     s.surface_ = provider->create(s.instance_, error);
     if (!s.surface_) return nullptr;

@@ -1,6 +1,7 @@
 #include "Renderer.h"
 
 #include "RunAtlas.h"
+#include "Output.h"
 
 #include "bloom_composite.frag.h"
 #include "bloom_extract.frag.h"
@@ -14,6 +15,7 @@
 #include "pictures.frag.h"
 #include "pictures.vert.h"
 #include "output.frag.h"
+#include "output_hdr10.frag.h"
 #include "runs.frag.h"
 #include "runs.vert.h"
 #include "shadow.frag.h"
@@ -262,7 +264,7 @@ struct Renderer::Impl {
   SamplerSets blur_sets;
   VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
   cellui::vulkan::Image scratch;
-  Pipeline output;
+  Pipeline output, hdr10_output;
   SamplerSets output_sets;
   VkDescriptorSet output_set = VK_NULL_HANDLE;
   Pipeline blend;
@@ -614,6 +616,52 @@ bool Renderer::toSdr(Image & scene, Image & out, std::string * error) {
         out.beginRendering(commands, false);
         s.output.bind(commands);
         s.output.bindSet(commands, s.output_set);
+        vkCmdDraw(commands, 4, 1, 0, 0);
+        Image::endRendering(commands);
+      },
+      error);
+}
+
+Image Renderer::makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const {
+  if (!width || !height) {
+    if (error) *error = "an empty HDR10 target";
+    return {};
+  }
+  return Image::create(*impl_->device, {width, height, VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, error);
+}
+
+bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error) {
+  Impl & s = *impl_;
+  if (!scene || !out || scene.format() != kTargetFormat || out.format() != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+      !validPqParameters(reference_white_nits, headroom)) {
+    if (error) *error = "invalid HDR10 scene, output or luminance parameters";
+    return false;
+  }
+  // An optional pipeline: a device that cannot render to a packed HDR format can still render SDR.
+  if (!s.hdr10_output) {
+    PipelineDesc desc;
+    desc.vert = blur_vert_spv;
+    desc.vert_bytes = sizeof blur_vert_spv;
+    desc.frag = output_hdr10_frag_spv;
+    desc.frag_bytes = sizeof output_hdr10_frag_spv;
+    desc.color_format = out.format();
+    desc.push_bytes = sizeof(float) * 6;
+    desc.set_layout = s.output_sets.layout();
+    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+    s.hdr10_output = Pipeline::create(*s.device, desc, error);
+    if (!s.hdr10_output) return false;
+  }
+  const float push[] = {background.r(), background.g(), background.b(), 1,
+                        reference_white_nits, std::min(headroom, 10000.0f / reference_white_nits)};
+  s.output_sets.write(s.output_set, 0, scene, s.sampler);
+  return s.device->submitAndWait(
+      [&](VkCommandBuffer commands) {
+        scene.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        out.beginRendering(commands, false);
+        s.hdr10_output.bind(commands);
+        s.hdr10_output.bindSet(commands, s.output_set);
+        s.hdr10_output.push(commands, push, sizeof push);
         vkCmdDraw(commands, 4, 1, 0, 0);
         Image::endRendering(commands);
       },
