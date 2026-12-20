@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/TestBackend.h>
 
 #ifdef _WIN32
@@ -26,7 +26,7 @@ bool ready(const TestBackend & t, bool wake) {
 }
 
 // What an application does with a terminal: draw on a root plane, present.
-void draw(TestBackend & t, BufferPlane & root, CellBuffer & screen, const std::string & focus = "") {
+void draw(TestBackend & t, SurfacePlane & root, CellBuffer & screen, const std::string & focus = "") {
   root.refresh();
   FrameInfo info;
   info.planes = root.describe();
@@ -101,7 +101,7 @@ TEST(testbackend_keeps_the_presented_frame) {
   TestBackend t(3, 10);
   StyleProvider styles;
   CellBuffer screen(3, 10);
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(0, 1, "hi");
   CHECK(t.frameCount() == 0);
   draw(t, root, screen);
@@ -115,7 +115,7 @@ TEST(testbackend_frame_gives_text_styles_planes_and_focus) {
   TestBackend t(2, 8);
   StyleProvider styles;
   CellBuffer screen(2, 8);
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setFgColor(255, 0, 0);
   root.putstr(0, 0, "ab", kBoldFace);
   root.setFgColor(0, 255, 0);
@@ -141,7 +141,7 @@ TEST(testbackend_frame_reports_the_cursor_and_images) {
   TestBackend t(2, 4);
   StyleProvider styles;
   CellBuffer screen(2, 4);
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setCellPixelSize(10, 5);
   root.drawImageAt(0, 1, std::vector<uint32_t>(10 * 5 * 2, 0xFF0000FFu), 10, 10);
   root.showReader("", 1, 0, 1, 4, "ab", std::nullopt);

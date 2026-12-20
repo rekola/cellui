@@ -19,7 +19,7 @@ namespace cellui {
 // - Keys go to the focused widget (the root when none is), as targeted
 //   posts: capture from the root down, bubble back up.
 // - A pointer event goes to the topmost widget under it, found in the hit
-//   areas of the last frame (BufferPlane::takeHitAreas(), handed over with
+//   areas of the last frame (SurfacePlane::takeHitAreas(), handed over with
 //   setHitAreas()). The press that starts a gesture grabs the pointer: the
 //   moves and the release go to the widget it hit until the last button is
 //   up, wherever the pointer is.

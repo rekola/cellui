@@ -1,4 +1,4 @@
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 
 #include "CellGridSize.h"
 #include "FrameState.h"
@@ -32,7 +32,7 @@ uint64_t nextKey() {
 
 }  // namespace
 
-BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
+SurfacePlane::SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
   frame_ = std::make_unique<FrameState>();
   mirror_ = std::make_shared<SceneMirror>();
@@ -44,7 +44,7 @@ BufferPlane::BufferPlane(CellBuffer & target, const StyleProvider & styles, std:
   touched();
 }
 
-BufferPlane::BufferPlane(BufferPlane & parent)
+SurfacePlane::SurfacePlane(SurfacePlane & parent)
   : Plane(parent.getAppContext(), parent.getStyles()),
     local_(parent.getDim().first, parent.getDim().second), parent_(&parent) {
   setDim(parent.getDim());
@@ -56,10 +56,10 @@ BufferPlane::BufferPlane(BufferPlane & parent)
   touched();
 }
 
-BufferPlane::~BufferPlane() {
+SurfacePlane::~SurfacePlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
   if (!slot_nodes_.empty()) {
-    if (BufferPlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+    if (SurfacePlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
   }
   if (node_ && parent_) {
     if (SceneMirror * scene = sceneMirror()) {
@@ -72,11 +72,11 @@ BufferPlane::~BufferPlane() {
     auto & list = root().dirty_planes_;
     list.erase(std::remove(list.begin(), list.end(), this), list.end());
   }
-  for (BufferPlane * child : children_) child->parent_ = nullptr;
+  for (SurfacePlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
 }
 
-void BufferPlane::resize(int rows, int cols) {
+void SurfacePlane::resize(int rows, int cols) {
   rows = std::max(0, rows);
   cols = std::max(0, cols);
   int extra = overscan_ ? 1 : 0;
@@ -94,7 +94,7 @@ void BufferPlane::resize(int rows, int cols) {
   }
 }
 
-scene::Effects BufferPlane::effectsNow() const {
+scene::Effects SurfacePlane::effectsNow() const {
   scene::Effects effects;
   effects.elevation = elevation_;
   effects.corner_radius_px = corner_radius_;
@@ -114,7 +114,7 @@ scene::Effects BufferPlane::effectsNow() const {
   return effects;
 }
 
-void BufferPlane::effectsChanged() {
+void SurfacePlane::effectsChanged() {
   if (!node_) return;
   SceneMirror * scene = sceneMirror();
   if (!scene) return;
@@ -124,14 +124,14 @@ void BufferPlane::effectsChanged() {
   effects_sent_ = std::move(now);
 }
 
-void BufferPlane::setOwner(Widget * widget) {
+void SurfacePlane::setOwner(Widget * widget) {
   Plane::setOwner(widget);
   effectsChanged();
 }
 
-const scene::Owner & BufferPlane::sceneOwner() const { return root().mirror_->owner(); }
+const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->owner(); }
 
-void BufferPlane::move(int y, int x) {
+void SurfacePlane::move(int y, int x) {
   const bool same = getPosition() == std::pair(y, x);
   Plane::move(y, x);
   if (!same && parent_ && node_) {
@@ -139,7 +139,7 @@ void BufferPlane::move(int y, int x) {
   }
 }
 
-void BufferPlane::setVisible(bool visible) {
+void SurfacePlane::setVisible(bool visible) {
   const bool same = visible_ == visible;
   visible_ = visible;
   if (!same && parent_ && node_) {
@@ -147,7 +147,7 @@ void BufferPlane::setVisible(bool visible) {
   }
 }
 
-void BufferPlane::setScrollOffset(double rows, double cols) {
+void SurfacePlane::setScrollOffset(double rows, double cols) {
   if (!root().smooth_scroll_) rows = cols = 0;
   rows = std::clamp(rows, 0.0, 0.999);
   cols = std::clamp(cols, 0.0, 0.999);
@@ -169,18 +169,18 @@ void BufferPlane::setScrollOffset(double rows, double cols) {
   }
 }
 
-bool BufferPlane::invokeCommand(const Command & command) {
+bool SurfacePlane::invokeCommand(const Command & command) {
   // The command can change the host or destroy the plane.
   auto invoke = root().command_invoker_;
   return !command.empty() && invoke && invoke(command);
 }
 
-std::string BufferPlane::bindingFor(const Command & command) const {
+std::string SurfacePlane::bindingFor(const Command & command) const {
   auto binding = root().command_binding_;
   return !command.empty() && binding ? binding(command) : std::string{};
 }
 
-void BufferPlane::moveToTop() {
+void SurfacePlane::moveToTop() {
   if (!parent_) return;
   auto & siblings = parent_->children_;
   siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
@@ -190,7 +190,7 @@ void BufferPlane::moveToTop() {
   }
 }
 
-void BufferPlane::putstr(int y, int x, const std::string & s, const TextFace & face) {
+void SurfacePlane::putstr(int y, int x, const std::string & s, const TextFace & face) {
   CellBuffer::Style style = style_;
   style.weight = static_cast<uint16_t>(std::clamp(face.weight, 100, 900));
   style.italic = face.slant == TextSlant::ITALIC;
@@ -200,13 +200,13 @@ void BufferPlane::putstr(int y, int x, const std::string & s, const TextFace & f
   local_.write(y, x, s, style);
 }
 
-void BufferPlane::putText(int y, int x, int cols, const std::string & text, const TextStyle & style) { putRun(y, x, cols, text, style, nullptr); }
+void SurfacePlane::putText(int y, int x, int cols, const std::string & text, const TextStyle & style) { putRun(y, x, cols, text, style, nullptr); }
 
-void BufferPlane::putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
+void SurfacePlane::putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
   putRun(y, x, cols, text, style, emphasis.ranges.empty() ? nullptr : &emphasis);
 }
 
-void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis) {
+void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis) {
   touched();
   if (!root().proportional_text_ || style.font != TextFont::PROPORTIONAL) {
     Plane::putText(y, x, cols, text, style);
@@ -282,7 +282,7 @@ void BufferPlane::putRun(int y, int x, int cols, const std::string & text, const
   }
 }
 
-std::unique_ptr<Plane> BufferPlane::createChild() {
+std::unique_ptr<Plane> SurfacePlane::createChild() {
   auto child = makeChild();
   if (root().themed_bases_) {
     child->base_bg_ = getStyles().plane_base_bg_color;
@@ -291,8 +291,8 @@ std::unique_ptr<Plane> BufferPlane::createChild() {
   return child;
 }
 
-bool BufferPlane::attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
-  BufferPlane & top = root();
+bool SurfacePlane::attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
+  SurfacePlane & top = root();
   if (!top.mirror_) return false;
   if (frame) top.mirror_->setFrameRequester(std::move(frame));
   link.key = nextKey();
@@ -304,13 +304,13 @@ bool BufferPlane::attachImageSlot(int row, int col, int rows, int cols, FrameReq
   return true;
 }
 
-void BufferPlane::restyleSlots() {
-  BufferPlane & top = root();
+void SurfacePlane::restyleSlots() {
+  SurfacePlane & top = root();
   top.style_snapshot_ = top.getStyles().snapshot();
   if (top.mirror_) top.mirror_->restyle(top);
 }
 
-void BufferPlane::drawBorder() {
+void SurfacePlane::drawBorder() {
   auto [rows, cols] = getDim();
   if (rows < 2 || cols < 2) return;
   std::string horizontal;
@@ -323,28 +323,28 @@ void BufferPlane::drawBorder() {
   }
 }
 
-void BufferPlane::refresh() {
-  BufferPlane & top = root();
+void SurfacePlane::refresh() {
+  SurfacePlane & top = root();
   top.composeFromScene();
 }
 
-bool BufferPlane::pixelSize(int & height, int & width) const {
-  const BufferPlane & top = root();
+bool SurfacePlane::pixelSize(int & height, int & width) const {
+  const SurfacePlane & top = root();
   if (top.cell_px_h_ <= 0 || top.cell_px_w_ <= 0) return false;
   height = getDim().first * top.cell_px_h_;
   width = getDim().second * top.cell_px_w_;
   return height > 0 && width > 0;
 }
 
-bool BufferPlane::cellPixelSize(int & height, int & width) const {
-  const BufferPlane & top = root();
+bool SurfacePlane::cellPixelSize(int & height, int & width) const {
+  const SurfacePlane & top = root();
   if (top.cell_px_h_ <= 0 || top.cell_px_w_ <= 0) return false;
   height = top.cell_px_h_;
   width = top.cell_px_w_;
   return true;
 }
 
-void BufferPlane::drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id) {
+void SurfacePlane::drawImage(const std::vector<uint32_t> & pixels, int width, int height, uint64_t id) {
   touched();
   // A whole-plane image replaces any others.
   images_.erase(std::remove_if(images_.begin(), images_.end(), [](const PlacedImage & p) { return p.row != 0 || p.col != 0; }), images_.end());
@@ -353,7 +353,7 @@ void BufferPlane::drawImage(const std::vector<uint32_t> & pixels, int width, int
 
 // Puts the image `fresh` makes at (row, col): the same picture again at the same place keeps its version
 // and key (`equal` says so), a picture the plane showed before its last erase() is the same image moved.
-void BufferPlane::placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
+void SurfacePlane::placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
                              const std::function<bool(const PlacedImage &)> & equal, const std::function<std::shared_ptr<Image>()> & fresh) {
   touched();
   // The same picture again at the same place keeps its version and key, so
@@ -384,7 +384,7 @@ void BufferPlane::placeImage(int row, int col, uint64_t identity, bool explicit_
   images_.push_back(PlacedImage{row, col, fresh(), nextKey(), identity, explicit_id, clip_top, clip_bottom});
 }
 
-void BufferPlane::drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id, int clip_top,
+void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id, int clip_top,
                               int clip_bottom) {
   if (width <= 0 || height <= 0 || pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) return;
   size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
@@ -413,14 +413,14 @@ void BufferPlane::drawImageAt(int row, int col, const std::vector<uint32_t> & pi
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
-void BufferPlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
+void SurfacePlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
   touched();
   // A whole-plane image replaces any others, as drawImage() does.
   images_.erase(std::remove_if(images_.begin(), images_.end(), [](const PlacedImage & p) { return p.row != 0 || p.col != 0; }), images_.end());
   drawHdrImageAt(0, 0, rgba, width, height, id, INT_MIN, INT_MAX, scale, peak);
 }
 
-void BufferPlane::drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id, int clip_top,
+void SurfacePlane::drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id, int clip_top,
                                  int clip_bottom, float scale, float peak) {
   if (!(scale > 0.0f) || !std::isfinite(scale)) scale = 1.0f;
   if (!(peak >= 0.0f) || !std::isfinite(peak)) peak = 0.0f;
@@ -459,18 +459,18 @@ void BufferPlane::drawHdrImageAt(int row, int col, const std::vector<float> & rg
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
-void BufferPlane::drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,
+void SurfacePlane::drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,
                                     int clip_top, int clip_bottom) {
   placeShared(row, col, 0, 0, key, width, height, render, clip_top, clip_bottom);
 }
 
-void BufferPlane::drawSharedImageFitted(int row, int col, int rows, int cols, ImageKey key, int width, int height,
+void SurfacePlane::drawSharedImageFitted(int row, int col, int rows, int cols, ImageKey key, int width, int height,
                                         const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom) {
   if (rows <= 0 || cols <= 0 || root().cell_px_h_ <= 0 || root().cell_px_w_ <= 0) return;  // no pictures here
   placeShared(row, col, rows, cols, key, width, height, render, clip_top, clip_bottom);
 }
 
-void BufferPlane::placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
+void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
                               const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom) {
   touched();
   if (!key.valid() || width <= 0 || height <= 0) return;
@@ -565,14 +565,14 @@ void BufferPlane::placeShared(int row, int col, int fit_rows, int fit_cols, Imag
   }
 }
 
-std::pair<int, int> BufferPlane::screenPosition() const {
+std::pair<int, int> SurfacePlane::screenPosition() const {
   auto [y, x] = getPosition();
   if (!parent_) return {y, x};
   auto [py, px] = parent_->screenPosition();
   return {py + y, px + x};
 }
 
-PlaneInfo BufferPlane::describe() const {
+PlaneInfo SurfacePlane::describe() const {
   PlaneInfo info;
   info.name = name_;
   std::tie(info.y, info.x) = getPosition();
@@ -581,16 +581,16 @@ PlaneInfo BufferPlane::describe() const {
   info.elevation = elevation_;
   info.mouse_cursor = mouse_cursor_;
   info.reader = editor_ != nullptr;
-  for (const BufferPlane * child : children_) info.children.push_back(child->describe());
+  for (const SurfacePlane * child : children_) info.children.push_back(child->describe());
   return info;
 }
 
-bool BufferPlane::shown() const {
+bool SurfacePlane::shown() const {
   return visible_ && (!parent_ || parent_->shown());
 }
 
-std::optional<std::pair<int, int>> BufferPlane::cursorPosition() const {
-  const BufferPlane * reader = root().active_reader_;
+std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
+  const SurfacePlane * reader = root().active_reader_;
   if (!reader || !reader->reader_plane_ || !reader->reader_plane_->shown()) return std::nullopt;
   auto [y, x] = reader->reader_plane_->screenPosition();
   return std::pair(y, x + reader->reader_cursor_);
@@ -598,7 +598,7 @@ std::optional<std::pair<int, int>> BufferPlane::cursorPosition() const {
 
 // The reader.
 
-void BufferPlane::showReader(const std::string & prompt, int y, int x, int rows, int cols, const std::string & initial_text,
+void SurfacePlane::showReader(const std::string & prompt, int y, int x, int rows, int cols, const std::string & initial_text,
                              std::optional<Color> text_color) {
   if (editor_) return;
   // Whatever was on the row (a longer earlier message) goes, from the
@@ -630,9 +630,9 @@ void BufferPlane::showReader(const std::string & prompt, int y, int x, int rows,
   drawReader();
 }
 
-void BufferPlane::drawReader() {
+void SurfacePlane::drawReader() {
   if (!editor_ || !reader_plane_) return;
-  BufferPlane & p = *reader_plane_;
+  SurfacePlane & p = *reader_plane_;
   p.erase();
   p.style_ = CellBuffer::Style{};
   p.style_.fg = reader_color_;
@@ -643,12 +643,12 @@ void BufferPlane::drawReader() {
   reader_cursor_ = editor_->draw(p, 0, 0, p.getDim().second).cursor_column;
 }
 
-void BufferPlane::setReaderBackdrop(const Color & c) {
+void SurfacePlane::setReaderBackdrop(const Color & c) {
   reader_backdrop_ = c;
   drawReader();
 }
 
-std::string BufferPlane::closeReader() {
+std::string SurfacePlane::closeReader() {
   std::string text = editor_ ? editor_->text() : "";
   if (root().active_reader_ == this) root().active_reader_ = nullptr;
   editor_.reset();
@@ -658,26 +658,26 @@ std::string BufferPlane::closeReader() {
   return text;
 }
 
-void BufferPlane::setReaderContents(const std::string & text) {
+void SurfacePlane::setReaderContents(const std::string & text) {
   if (!editor_) return;
   editor_->setText(text);
   drawReader();
 }
 
-void BufferPlane::insertReaderText(const std::string & text) {
+void SurfacePlane::insertReaderText(const std::string & text) {
   if (!editor_) return;
   editor_->paste(text);
   drawReader();
 }
 
-bool BufferPlane::insertIntoReader(const std::string & text) {
-  BufferPlane * reader = root().active_reader_;
+bool SurfacePlane::insertIntoReader(const std::string & text) {
+  SurfacePlane * reader = root().active_reader_;
   if (!reader) return false;
   reader->insertReaderText(text);
   return true;
 }
 
-void BufferPlane::showReaderIndicator(int x, const std::string & s) {
+void SurfacePlane::showReaderIndicator(int x, const std::string & s) {
   if (!editor_) return;
   if (!indicator_) {
     indicator_ = makeChild();
@@ -691,7 +691,7 @@ void BufferPlane::showReaderIndicator(int x, const std::string & s) {
   indicator_->moveToTop();
 }
 
-bool BufferPlane::offerKey(const KeyDown & e) {
+bool SurfacePlane::offerKey(const KeyDown & e) {
   if (editor_) {
     editor_->key(e);
     drawReader();
@@ -700,12 +700,12 @@ bool BufferPlane::offerKey(const KeyDown & e) {
   return false;
 }
 
-std::vector<TextRun> BufferPlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
-const std::vector<ImagePlacement> & BufferPlane::images() const { return root().frame_->images(); }
-std::vector<BackdropLayer> BufferPlane::takeBackdropLayers() { return root().frame_->takeBackdropLayers(); }
-std::vector<ElevatedArea> BufferPlane::takeElevations() { return root().frame_->takeElevations(); }
-std::vector<CursorArea> BufferPlane::takeMouseCursors() { return root().frame_->takeMouseCursors(); }
-std::vector<CellBorder> BufferPlane::takeBorders() { return root().frame_->takeBorders(); }
-std::vector<HitArea> BufferPlane::takeHitAreas() { return root().frame_->takeHitAreas(); }
+std::vector<TextRun> SurfacePlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
+const std::vector<ImagePlacement> & SurfacePlane::images() const { return root().frame_->images(); }
+std::vector<BackdropLayer> SurfacePlane::takeBackdropLayers() { return root().frame_->takeBackdropLayers(); }
+std::vector<ElevatedArea> SurfacePlane::takeElevations() { return root().frame_->takeElevations(); }
+std::vector<CursorArea> SurfacePlane::takeMouseCursors() { return root().frame_->takeMouseCursors(); }
+std::vector<CellBorder> SurfacePlane::takeBorders() { return root().frame_->takeBorders(); }
+std::vector<HitArea> SurfacePlane::takeHitAreas() { return root().frame_->takeHitAreas(); }
 
 }  // namespace cellui

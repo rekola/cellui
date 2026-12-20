@@ -213,7 +213,7 @@ end of stdin too.
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
 - `InputDispatcher.h`: keys go to the focused widget (one that is hidden, in a hidden container or plane, or no longer focusable is not one: `Widget::shown()`/`canFocus()`; the focus is cleared with a `FocusOut`, keys go to the root and Tab skips it; a widget with no plane is never hidden, so a keyboard-only widget stays eligible); pointer events to the
-  topmost widget in `BufferPlane::takeHitAreas()`, with a grab from press to
+  topmost widget in `SurfacePlane::takeHitAreas()`, with a grab from press to
   release, `Enter`/`Leave` from successive hit tests, and focus traversal.
   The root (the app's `InteractiveUI`) feeds it each frame's hit areas, sees
   every pointer event first. A drag is a `MouseMove` with the held buttons
@@ -269,7 +269,7 @@ end of stdin too.
 
 ## Planes, scrolling, bands, elevation
 
-- `BufferPlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
+- `SurfacePlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
   raising and hiding work on the plane, and `refresh()` composes the tree
   into a cell grid. The composing is the scene compositor's (see "The scene"): the root plane brings its scene up to the planes, which it reads and writes nothing to, and keeps the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out (`FrameState`). A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
@@ -374,7 +374,7 @@ end of stdin too.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed
   below each one aside as a `BackdropLayer` (cells, blur, dim, tint,
   rectangle; `FrameInfo::backdrops`, bottom first) and leaves the frame with
-  only what is above, so no backend's work shows in `BufferPlane`. Each
+  only what is above, so no backend's work shows in `SurfacePlane`. Each
   layer holds a whole frame of cells (a screen of scrolled planes has one per
   plane), so they are moved, never copied: set aside by a swap, and handed to
   a backend with `Backend::presentTaking()`, which takes the `FrameInfo` (the
@@ -384,9 +384,9 @@ end of stdin too.
 
 A tree any thread may change and none can break, which the plane tree is moving onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
-**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. A plane's node is made with the plane (destroyed with it) and its place, size, shown and effects (elevation, border, shadow, scrim, band, blend, pointer shape, base colour, name, whether a widget owns it) and its scroll and place among its siblings (`moveToTop()`) reach the node when set (`BufferPlane::sceneNode()`). At each `refresh()` what else changed (the cells, text runs and pictures of the planes written to since the last refresh, which the root keeps a list of (`BufferPlane::touched()`; check mode catches a writer that forgets it), and the display's colours and cell size, which looks at every plane again) is committed as one transaction and drained (`CellBuffer::changed()` says whether a listed plane's cells were written, so an unchanged one is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
+**The frame is composed from the scene** (`SurfacePlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. A plane's node is made with the plane (destroyed with it) and its place, size, shown and effects (elevation, border, shadow, scrim, band, blend, pointer shape, base colour, name, whether a widget owns it) and its scroll and place among its siblings (`moveToTop()`) reach the node when set (`SurfacePlane::sceneNode()`). At each `refresh()` what else changed (the cells, text runs and pictures of the planes written to since the last refresh, which the root keeps a list of (`SurfacePlane::touched()`; check mode catches a writer that forgets it), and the display's colours and cell size, which looks at every plane again) is committed as one transaction and drained (`CellBuffer::changed()` says whether a listed plane's cells were written, so an unchanged one is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: they keep the pen and the buffer, and a plane written to is published at the next refresh (content is a whole immutable grid, so it is not sent at every write). Folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
 
-Check mode (`BufferPlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
+Check mode (`SurfacePlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
 
 ## Drawing from other threads: frame requests and image slots
 
@@ -407,7 +407,7 @@ finished picture, and ask for a frame.
   until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
   holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
   the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
-  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
+  `Application::stylesChanged()` (`applyTheme()` does) and `SurfacePlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
   node of the scene a new generation (a slot made later has the current one from the start); `publish(Picture)` swaps a complete picture in (a commit to the scene's queue, coalesced),
   asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
   picture, so allowing again shows nothing until the next publish. The compositor places the latest picture once a
@@ -473,7 +473,7 @@ finished picture, and ask for a frame.
   terminal with OSC 22, which is why it asks for any-motion mouse reporting).
   A popup sets `DEFAULT` so its area isn't taken for what lies below.
 - A tooltip is a declared property, not behaviour in a widget: `Widget::setTooltip(text)` (`Plane::setTooltip()`, kept
-  on the `BufferPlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
+  on the `SurfacePlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
   read). `Application::tooltips()` is the one `TooltipService` (`TooltipService.h`) that shows it: it finds the widget
   under the pointer in the dispatcher's hit areas, waits `kHoverDelay` (500 ms, restarted by every move) and opens a
   `Tooltip` plane (`TooltipTable` of the text's lines, in the theme's own tooltip colours: `tooltip_bg`/`tooltip_fg`/`tooltip_emphasis`, a light blue with dark ink and a dark rust emphasis in every theme but the terminal palette's, apart from the surfaces and the spinner's ivory) under the pointer, over a modal too (`Tooltip::setElevation()`),
@@ -770,7 +770,7 @@ rather than installed (the job installs Homebrew's).
 
 `TestBackend` (`cellui/TestBackend.h`) has no tty or window: input is pushed
 by the test and each presented frame is kept to read (`text()`, `frame()`
-cells and styles, `info()` with the plane tree from `BufferPlane::describe()`
+cells and styles, `info()` with the plane tree from `SurfacePlane::describe()`
 and the focus name, `cursor()`, `images()`, `setHdr()`, `sdrFrame()`,
 `emulateBackdrops(true)` to show backdrops as a terminal does). It is named
 for the test, not the terminal, so any backend's tests can use it. The

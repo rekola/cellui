@@ -1,7 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/MenuBar.h>
 #include <cellui/Keymap.h>
 
@@ -33,7 +33,7 @@ Input click(int y, int x) { return Input(cellui::Key::Button1, y, x, false, fals
 TEST(menubar_header_and_open_section) {
   StyleProvider styles;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());
@@ -67,7 +67,7 @@ TEST(menubar_header_and_open_section) {
 TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
   StyleProvider styles;
   CellBuffer b(8, 40);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   Keymap keymap;
@@ -105,7 +105,7 @@ TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
 TEST(menubar_mouse) {
   StyleProvider styles;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());
@@ -127,7 +127,7 @@ TEST(menubar_mouse) {
 TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
   StyleProvider styles;
   CellBuffer b(4, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setBgColor(0x80, 0x80, 0x80);
   root.putstr(0, 0, std::string(12, ' '));
   auto plane = root.createChild();
@@ -147,7 +147,7 @@ TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
 TEST(menubar_open_section_floats_over_the_planes_below) {
   StyleProvider styles;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());

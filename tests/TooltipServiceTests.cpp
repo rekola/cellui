@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/TooltipService.h>
 
@@ -14,7 +14,7 @@ using Clock = TooltipService::Clock;
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{10, 40};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   Widget top{root};
   InputDispatcher input{top};
   Widget a{root}, b{root};

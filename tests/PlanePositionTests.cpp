@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Button.h>
 #include <cellui/CardView.h>
 #include <cellui/Input.h>
@@ -22,7 +22,7 @@ constexpr int kPanelRow = 5, kPanelCol = 10;
 struct Screen {
   StyleProvider styles;
   CellBuffer buffer{24, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   std::unique_ptr<Plane> panel;
   Screen() {
     panel = root.createChild();

@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Input.h>
 #include <cellui/TreeView.h>
 
@@ -21,7 +21,7 @@ std::vector<TreeRow> sampleRows() {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{12, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   TreeView tree{root};
   Fixture() {
     tree.setRows(sampleRows());

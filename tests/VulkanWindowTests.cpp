@@ -4,7 +4,7 @@
 #include "Backend.h"
 #include "SdlHost.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <SDL3/SDL.h>
@@ -294,7 +294,7 @@ TEST(sdl_window_shows_the_gallery_page) {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles(theme);
   CellBuffer buffer(rows, cols);
-  cellui::BufferPlane plane(buffer, styles);
+  cellui::SurfacePlane plane(buffer, styles);
   plane.setProportionalText(display.proportional_text);
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);

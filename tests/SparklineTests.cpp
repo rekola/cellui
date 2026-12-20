@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 
 #include <cmath>
 #include <set>
@@ -103,7 +103,7 @@ TEST(sparkline_image_spaces_its_bars_evenly_with_the_rest_at_the_edges) {
 TEST(sparkline_cell_version_is_the_braille_bar_clipped_to_its_rows) {
   StyleProvider styles;
   CellBuffer b(6, 2);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineReading reading{0.6f, 0.9f};
   // Five rows from row 0, the top one clipped away.
   term::drawCellSparkline(root, 0, 1, 5, {reading}, SparklineLook{styles.window_bg_color, std::nullopt}, 1, 6);
@@ -118,7 +118,7 @@ TEST(sparkline_pixel_version_shows_only_its_visible_rows) {
   if (!scopes) return;  // no pixel backend in this build
   StyleProvider styles;
   CellBuffer b(6, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(8, 4);
   // A five-row meter from row -2: rows 0-2 show, of the whole picture.
   scopes->drawSparkline(root, -2, 2, 5, SparklineReading{0.5f, 0.0f}, SparklineLook{styles.window_bg_color, std::nullopt}, 0, 6);
@@ -143,7 +143,7 @@ TEST(sparkline_pixel_version_shows_only_its_visible_rows) {
   CHECK(!b.at(0, 2).image && b.at(1, 2).image && b.at(2, 2).image && !b.at(3, 2).image);
   // Without the cell size in pixels it falls back to cells.
   CellBuffer c(5, 1);
-  BufferPlane plain(c, styles);
+  SurfacePlane plain(c, styles);
   scopes->drawSparkline(plain, 0, 0, 5, SparklineReading{1.0f, 0.0f}, SparklineLook{styles.window_bg_color, std::nullopt}, 0, 5);
   plain.refresh();
   CHECK(plain.images().empty() && c.at(4, 0).text != " ");
@@ -152,7 +152,7 @@ TEST(sparkline_pixel_version_shows_only_its_visible_rows) {
 TEST(waveform_row_cell_version_fills_loud_slices_and_dots_quiet_ones) {
   StyleProvider styles;
   CellBuffer b(1, 16);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   WaveformLook look{styles.window_fg_color, styles.window_bg_color, styles.window_border_color};
   auto scopes = cellCharts();
   // A full-width bar in every slice fills the row; silence leaves guide lines and dots.
@@ -195,7 +195,7 @@ TEST(waveform_row_float_picture_lights_only_the_loud_slices_past_white) {
 TEST(sparkline_with_several_bars_puts_two_to_a_cell_from_the_left) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt};
   // Three bars: two cells, the second with only its left bar.
   term::drawCellSparkline(root, 0, 1, 4, {{1.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}}, look, 0, 4);
@@ -221,7 +221,7 @@ TEST(octant_codepoints_are_the_standard_blocks) {
 TEST(sparkline_label_is_text_over_the_bottom_row_on_the_bars_colour) {
   StyleProvider styles;
   CellBuffer b(4, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt, "AB"};
   // Two full bars, then two silent ones.
   term::drawCellSparkline(root, 0, 0, 3, {{1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}}, look, 0, 3, term::glyph_meter::Glyphs::OCTANTS);
@@ -237,7 +237,7 @@ TEST(sparkline_label_is_text_over_the_bottom_row_on_the_bars_colour) {
 TEST(sparkline_label_space_shows_the_bars_and_block_glyphs_have_no_peak) {
   StyleProvider styles;
   CellBuffer b(4, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt, " B"};
   // Half-full bars with a peak well above: no peak step in octants.
   term::drawCellSparkline(root, 0, 0, 3, {{0.5f, 0.9f}, {0.5f, 0.9f}, {0.5f, 0.9f}, {0.5f, 0.9f}}, look, 0, 3, term::glyph_meter::Glyphs::OCTANTS);

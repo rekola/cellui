@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/CardView.h>
 #include <cellui/Input.h>
 
@@ -30,7 +30,7 @@ std::vector<CardSection> sample() {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{40, 80};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   std::unique_ptr<Charts> charts = cellCharts();
   CardView view{root, *charts};
   Fixture(int rows = 40, int cols = 80) : buffer(rows, cols), root(buffer, styles) {
