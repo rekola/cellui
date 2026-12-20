@@ -1355,3 +1355,31 @@ TEST(gtk_window_release_caps_lock_turns_the_lock_off_on_x11) {
   CHECK(!got.empty() && got[0].input.getTrueCaseId() == 'a');
 }
 #endif
+
+TEST(gtk_rendering_cost_matches_new_cell_frames_to_snapshot_work) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  w->setQualityPin(QualityLevel::FULL);
+  w->setCadencePin(1);
+  StyleProvider styles;
+  CellBuffer screen(w->rows(), w->cols());
+  SurfacePlane root(screen, styles);
+  int prepared = 0;
+  w->setFrameHandler([&](int64_t) {
+    root.putstr(0, 0, std::to_string(++prepared));
+    root.refresh();
+    // Inject known application preparation time; actual snapshot work is
+    // measured separately, never the gap between native ticks.
+    w->recordFramePreparation(3.0);
+    w->present(screen, {}, root.images());
+    if (prepared < 10) w->requestFrame();
+  });
+  w->requestFrame();
+  CHECK(pumpUntil(*w, [&] { return w->linkStatus().costs.has_value(); }, 4000));
+  const auto costs = w->linkStatus().costs;
+  CHECK(costs && costs->ui_p90_ms >= 3.0 && !costs->gpu_p90_ms);
+  CHECK(prepared >= 4);
+  w->setFrameHandler(nullptr);
+  w->setCadencePin(std::nullopt);
+  w->setQualityPin(std::nullopt);
+}

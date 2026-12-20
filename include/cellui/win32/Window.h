@@ -47,6 +47,7 @@ class Window : public Backend {
   void requestFrame() override;
   void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
+  void recordFramePreparation(double ms) override;
   LinkStatus linkStatus() const override;
   void setLinkHandler(LinkHandler handler) override;
   void setQualityPin(std::optional<QualityLevel> pin) override;

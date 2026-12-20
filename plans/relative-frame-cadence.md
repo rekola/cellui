@@ -457,10 +457,16 @@ the physical synchronization and transport backpressure in place.
 
 The native scheduling pass includes deterministic clock tests; native
 backend CI and real fractional/high-refresh/multiple-display hardware
-must validate the integration. Resource cost instrumentation and the
-automatic quality/cadence policy, as well as external consumer
-migrations, remain separate follow-up work. Neither a low cadence pin
-nor a slow physical refresh selects a reduced visual profile.
+must validate the integration. The first resource-aware policy uses bounded
+per-frame preparation and optional Vulkan scene GPU timings, independent
+service and utilization objectives, whole physical cadence limits, and
+hysteretic quality transitions with recovery trials. GTK matches actual
+snapshot work to submitted frames; Win32 preparation excludes Direct2D
+EndDraw. Neither a low cadence pin nor a slow physical refresh selects a
+reduced visual profile. Consumers synth and stocks migrated to the separate
+cadence and quality API. Remaining work includes fuller native renderer,
+input-service and worker cost evidence, useful autonomous demand, backend
+fidelity reductions, and hardware validation.
 
 Each step should build, preserve line-mode commands, and have tests.
 
@@ -565,3 +571,29 @@ Each step should build, preserve line-mode commands, and have tests.
   at 25/30 Hz or high-refresh fractional cadences, independent quality
   pins at fixed cadence, continuous/hover-only/paused scopes, and
   interval peak retention in meters.
+
+## Hardware and audio validation follow-up
+
+- Use a native window and repeat the same animated workload at 25/30,
+  fractional 59.997/119.88, 120 and 240 Hz where the hardware supports it.
+  Record reported physical mode, requested/effective divisors, interval,
+  preparation and scene GPU p90, quality transitions and actual presentation
+  feedback (where available). Do not report the timer-only path as scanout.
+- At a pinned full-quality setting, request several compatible and
+  incompatible divisors. Confirm uniform whole-period spacing, no catch-up
+  burst, an extra input-driven frame on a skipped opportunity, and resumed
+  spacing. Move between monitors or change display modes while animating;
+  ensure the user pin and quality survive the change.
+- Compare auto, full and reduced quality at the *same* pinned cadence and
+  fixed audio configuration in synth. Repeat the same song, playback duration,
+  viewport and interactions after warm-up; include a no-screen control.
+  Count playback/capture XRUNs and callback deadline misses separately, record
+  UI/visualization thread CPU time and p90 preparation cost. The UI statistics
+  file and audio XRUN diagnostics are useful starting points. Test enough
+  runs to distinguish a reproducible change from incidental system load.
+- When bumping synth to a newer cellui revision, migrate its SurfacePlane
+  API, pin full quality and disable reduced motion in smooth-scroll tests.
+  Custom widgets must read the effective StyleProvider reducedMotion()
+  preference before deleting synth's manual quality combination. Keep
+  interval meter peaks/clipping and musical control timing independent of
+  presentation, including keyboard and Launchpad input.

@@ -36,6 +36,8 @@ struct CadenceBudget {
   // never fractional, including on harmonically normalized low modes.
   std::optional<CadenceDivisor> physical_swap_interval;
   std::optional<double> autonomous_hz;
+  // Automatic cadence is constrained by measured rendering cost, not quality.
+  bool resource_limited = false;
   // Only for unknown graphical refresh; it does not invent a reference rate.
   Duration fallback_interval = kDefaultFallback;
 
@@ -62,7 +64,8 @@ struct CadenceBudget {
 // refresh information is unknown, not a fictional 60 Hz mode.
 inline CadenceBudget graphicalCadence(double refresh_hz = 0, RefreshSource source = RefreshSource::UNKNOWN,
                                       std::optional<CadenceDivisor> requested = {},
-                                      CadenceBudget::Duration fallback = CadenceBudget::kDefaultFallback) {
+                                      CadenceBudget::Duration fallback = CadenceBudget::kDefaultFallback,
+                                      double automatic_min_ms = 0.0) {
   CadenceBudget budget;
   budget.kind = PresentationKind::GRAPHICAL;
   if (requested && validCadenceDivisor(*requested)) budget.requested_divisor = requested;
@@ -76,7 +79,14 @@ inline CadenceBudget graphicalCadence(double refresh_hz = 0, RefreshSource sourc
     minimum *= 2;
   }
   // ceil(requested / minimum), avoiding overflow in the addition.
-  const auto physical = (budget.requested_divisor.value_or(1) - 1) / minimum + 1;
+  auto physical = (budget.requested_divisor.value_or(1) - 1) / minimum + 1;
+  if (!budget.requested_divisor && std::isfinite(automatic_min_ms) && automatic_min_ms > 0) {
+    // Select whole physical opportunities, never alternate two intervals.
+    const double periods = refresh_hz * (automatic_min_ms / 1000.0);
+    const double limit = static_cast<double>(kMaxCadenceDivisor / minimum);
+    physical = static_cast<CadenceDivisor>(std::clamp(std::ceil(periods), 1.0, limit));
+    budget.resource_limited = physical > 1;
+  }
   const auto effective = minimum * physical;
   budget.refresh_source = source;
   budget.refresh_hz = refresh_hz;

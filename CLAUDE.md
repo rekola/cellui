@@ -613,9 +613,15 @@ runs and glyphs laid out.
   1.5x recovery margin) and no-fence fallback; the `FramePacer` independently
   handles byte/credit timing. `setQualityPin()` and `setCadencePin()` are
   independent; basic hover and tooltips are capability-driven, not quality
-  switches. Adaptive graphics resource evidence, physical-display validation
-  and external application migrations are follow-ups (see
-  `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
+  switches. Physical-display validation and fuller resource evidence remain
+  follow-ups (see `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
+  Graphical `LinkMonitor::observeRenderingCost()` consumes demanded-frame
+  preparation and optional Vulkan scene GPU measurements, never frame-clock
+  FPS or present waits. With the default independent 20 ms service target
+  and 70% utilization ceiling, it adjusts whole physical cadence intervals
+  first and then trials quality changes with hysteresis. GTK pairs preparation
+  with snapshot work; Win32 has preparation evidence only. No timing samples
+  are invented for idle frames; terminal classification remains separate.
   `tools/pacing/run_assertions.py` (ctest `cellui_pacing_harness`) runs
   `cellui_pacing_probe` on a shaped pty.
 - `tools/e2e/ptyscreen.py`: runs a terminal program under a pty and reads its

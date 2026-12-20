@@ -503,6 +503,7 @@ add_executable(cellui_tests
   tests/FramePacerTests.cpp
   tests/DeflateTests.cpp
   tests/LinkStatusTests.cpp
+  tests/RenderingCostTests.cpp
   tests/FrameGateTests.cpp
   tests/ImageEncoderTests.cpp
   tests/PictureSettleTests.cpp
