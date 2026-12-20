@@ -141,6 +141,7 @@ add_library(cellui STATIC
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
+  src/Widget.cpp
   src/SurfacePlane.cpp
   
   src/SceneMirror.cpp

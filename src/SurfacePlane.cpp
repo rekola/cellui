@@ -6,7 +6,6 @@
 
 #include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
-#include <cellui/Widget.h>
 
 #include <algorithm>
 #include <array>
@@ -39,7 +38,7 @@ SurfacePlane::SurfacePlane(CellBuffer & target, const StyleProvider & styles, st
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
-  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {}, 0);
+  node_ = mirror_->createPlane(scene::Node(), {}, {}, 0);
   effectsChanged();
   touched();
 }
@@ -51,7 +50,7 @@ SurfacePlane::SurfacePlane(SurfacePlane & parent)
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
   if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
-    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
+    node_ = scene->createPlane(parent.node_, {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
   effectsChanged();
   touched();
 }
@@ -106,7 +105,7 @@ scene::Effects SurfacePlane::effectsNow() const {
   effects.blend = blend_;
   effects.blend_alpha = blend_alpha_;
   effects.mouse_cursor = mouse_cursor_;
-  effects.hit = owner() != nullptr;
+  effects.hit = ownerTag() != 0;
   effects.base_bg = base_bg_;
   effects.see_through = see_through_;
   effects.label = name_;
@@ -123,9 +122,15 @@ void SurfacePlane::effectsChanged() {
   effects_sent_ = std::move(now);
 }
 
-void SurfacePlane::setOwner(Widget * widget) {
-  Plane::setOwner(widget);
-  effectsChanged();
+void SurfacePlane::setOwnerTag(uint64_t tag) {
+  if (ownerTag() == tag) return;
+  Plane::setOwnerTag(tag);
+  if (!node_) return;
+  if (SceneMirror * scene = sceneMirror()) {
+    auto now = effectsNow();
+    scene->ownerTag(node_, tag, now);
+    effects_sent_ = std::move(now);
+  }
 }
 
 const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->owner(); }

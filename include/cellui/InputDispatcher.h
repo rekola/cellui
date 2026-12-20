@@ -50,8 +50,9 @@ class InputDispatcher {
   Widget * hitTest(int row, int col) const {
     for (auto area = areas_.rbegin(); area != areas_.rend(); ++area) {
       if (row < area->row || row >= area->row + area->rows || col < area->col || col >= area->col + area->cols) continue;
-      if (area->life.expired() || !inTree(area->widget)) continue;
-      return area->widget;
+      Widget * widget = Widget::resolveOwnerTag(area->tag);
+      if (!inTree(widget)) continue;
+      return widget;
     }
     return nullptr;
   }

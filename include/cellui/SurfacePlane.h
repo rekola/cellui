@@ -92,7 +92,7 @@ class SurfacePlane : public Plane {
     name_ = name;
     effectsChanged();
   }
-  void setOwner(Widget * widget) override;
+  void setOwnerTag(uint64_t tag) override;
   // This plane and the planes on it, as they are now.
   PlaneInfo describe() const;
 
@@ -253,7 +253,7 @@ class SurfacePlane : public Plane {
   // The cell borders of the bands the last refresh() laid over whole cells (the display cannot draw a
   // band by parts of a cell), minus the cells a plane above wrote to (root only).
   std::vector<CellBorder> takeBorders();
-  // The areas of the planes that have an owner (Plane::owner()) in the last
+  // The areas of the planes that have an owner (Plane::ownerTag()) in the last
   // refresh(), lowest first: the last one over a cell is the topmost (root
   // only).
   std::vector<HitArea> takeHitAreas();

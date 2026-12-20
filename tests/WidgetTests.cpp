@@ -98,7 +98,7 @@ TEST(element_prefix_sequence_consumes_the_next_key) {
 TEST(plane_knows_the_widget_that_owns_it) {
   StyleProvider styles;
   RecordingPlane root(styles);
-  CHECK(root.owner() == nullptr);
+  CHECK(root.ownerTag() == 0);
 
   struct Owned : Widget {
     explicit Owned(Plane & parent) : Widget(parent) { }
@@ -107,13 +107,14 @@ TEST(plane_knows_the_widget_that_owns_it) {
   };
   Owned a(root);
   Plane * first = &a.plane();
-  CHECK(first->owner() == &a);
+  const uint64_t tag = first->ownerTag();
+  CHECK(tag != 0);
 
   // A plane swapped in takes the widget as its owner; the one swapped out
   // keeps it, since the widget still draws on both.
   auto spare = root.createChild();
-  CHECK(spare->owner() == nullptr);
+  CHECK(spare->ownerTag() == 0);
   a.swap(spare);
-  CHECK(a.plane().owner() == &a);
-  CHECK(spare.get() == first && first->owner() == &a);
+  CHECK(a.plane().ownerTag() == tag);
+  CHECK(spare.get() == first && first->ownerTag() == tag);
 }

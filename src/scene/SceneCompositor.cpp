@@ -66,7 +66,8 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
   // The slots on a view that is composed: the frame takes what they hold.
   for (const Paint & p : paints) {
-    if (p.view->info->effects.writer) frame_.slots.push_back(p.view->info->tag);
+    const Effects & effects = p.view->info->effects;
+    if (effects.writer && effects.writer_key != 0) frame_.slots.push_back(effects.writer_key);
     for (const View * pic : p.view->pictures) {
       if (!pic->info->effects.picture || !pic->info->effects.picture->slot) continue;
       const uint64_t key = pic->info->effects.picture->key;
@@ -76,7 +77,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   std::stable_sort(paints.begin(), paints.end(), [](const Paint & a, const Paint & b) { return a.elevation < b.elevation; });
   for (const Paint & p : paints) {
     bool elevated = p.elevation > 0.0f;
-    const bool owner = p.view->info->effects.hit;
+    const bool owner = p.view->info->effects.hit && p.view->info->tag != 0;
     auto [rows, cols] = std::pair(p.view->info->size.rows, p.view->info->size.cols);
     int r0 = std::max(p.clip_row, p.row), r1 = std::min(p.clip_row + p.clip_rows, p.row + rows);
     int c0 = std::max(p.clip_col, p.col), c1 = std::min(p.clip_col + p.clip_cols, p.col + cols);
