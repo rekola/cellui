@@ -35,6 +35,17 @@ if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
   add_link_options(-fsanitize=thread)
 endif()
 
+# AddressSanitizer and UBSan for cellui's own build (an application sets the flags for the whole build). Cannot be
+# combined with TSan.
+option(CELLUI_ENABLE_SANITIZERS "Build with -fsanitize=address,undefined (standalone only)" OFF)
+if(CELLUI_ENABLE_SANITIZERS AND CELLUI_STANDALONE)
+  if(CELLUI_ENABLE_TSAN)
+    message(FATAL_ERROR "CELLUI_ENABLE_SANITIZERS cannot be combined with CELLUI_ENABLE_TSAN")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 # Tests, the gallery and the tools: on when built on its own, off when an
 # application pulls cellui in (cellui's own CI runs them).
 option(CELLUI_BUILD_TESTS "Build cellui's tests, gallery and tools" ${CELLUI_STANDALONE})
@@ -223,6 +234,10 @@ if(CELLUI_ENABLE_GTK)
       add_test(NAME cellui_gtk_tests COMMAND cellui_gtk_tests)
     endif()
     set_tests_properties(cellui_gtk_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")
+    if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
+      # GTK, Pango, fontconfig and Mesa are not instrumented either (tools/tsan_gtk.supp).
+      set_tests_properties(cellui_gtk_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan_gtk.supp")
+    endif()
   endif()
 endif()
 # The Vulkan layer (cellui/vulkan/): CELLUI_ENABLE_VULKAN, set by the
@@ -522,6 +537,7 @@ add_executable(cellui_tests
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
   tests/SceneTests.cpp
+  tests/SceneFuzzTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp
   tests/Utf8Tests.cpp)
@@ -535,6 +551,7 @@ if(WIN32)
   target_sources(cellui_tests PRIVATE tests/Win32LoopTests.cpp)
 endif()
 target_link_libraries(cellui_tests PRIVATE cellui)
+target_include_directories(cellui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(NOT WIN32 AND NOT APPLE)
   target_link_libraries(cellui_tests PRIVATE PkgConfig::CELLUI_FONTCONFIG)
 endif()
@@ -549,6 +566,10 @@ if(WIN32)
 endif()
 if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
   set_tests_properties(cellui_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
+endif()
+if(CELLUI_ENABLE_SANITIZERS AND CELLUI_STANDALONE)
+  # fontconfig and cairo keep caches for the life of the process; leaks inside them are not ours to report.
+  set_tests_properties(cellui_tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 endif()
 
 # No text-to-float conversion that consults the locale (strtod, atof, scanf %f ...): use std::from_chars.

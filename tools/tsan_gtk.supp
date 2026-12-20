@@ -1,0 +1,10 @@
+# ThreadSanitizer suppressions for the GTK window test. Everything in tsan.supp, and the other system libraries
+# the window draws through (none is instrumented): memory that glib, fontconfig, Pango or Mesa allocate on one
+# thread and use on another through their own pools and locks, which TSan cannot see, reads as a race. A report
+# with a cellui frame and none of these libraries in its stack still shows.
+race:libcairo.so.2
+mutex:~FontFallback
+race:libglib-2.0.so.0
+race:libfontconfig.so.1
+race:libpangoft2-1.0.so.0
+race:libgallium
