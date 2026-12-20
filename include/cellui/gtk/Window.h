@@ -70,6 +70,7 @@ class Window : public Backend {
   void requestFrame() override;
   void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
+  void recordFramePreparation(double ms) override;
 
   // The class comes from the frame rate the window really gets while frames are asked for one
   // after the other, the description is the monitor's vsync rate and that frame rate ("60 Hz

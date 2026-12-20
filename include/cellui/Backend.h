@@ -48,6 +48,12 @@ class Backend {
   // Every event available now, without blocking.
   virtual std::vector<BackendEvent> poll() = 0;
 
+  // Immediately before present(): time spent preparing this frame on the
+  // UI thread (application hook, widget rendering and composition). Native
+  // backends may combine it with matching renderer measurements, but never
+  // measure the wall interval between frame callbacks as rendering cost.
+  virtual void recordFramePreparation(double /*ms*/) { }
+
   // Shows a frame. `info` has the backdrops' layers, which the backend
   // applies; its planes and focus are given only when wantsFrameInfo() says
   // they are used.

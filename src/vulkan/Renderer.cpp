@@ -186,6 +186,8 @@ void backgrounds(const CellBuffer & frame, const FrameParams & params, bool tran
 struct Renderer::Impl {
   const Device * device = nullptr;
   RendererOptions options;
+  Timestamps scene_timing;
+  std::optional<double> last_scene_gpu_ms;
   Pipeline cells;
   Pipeline glyphs;
   SamplerSets sets;
@@ -618,9 +620,17 @@ bool Renderer::toSdr(Image & scene, Image & out, std::string * error) {
       error);
 }
 
+bool Renderer::enableCostTiming() {
+  if (!impl_->scene_timing) impl_->scene_timing = Timestamps::create(*impl_->device, 2, nullptr);
+  return static_cast<bool>(impl_->scene_timing);
+}
+
+std::optional<double> Renderer::lastSceneGpuMs() const { return impl_->last_scene_gpu_ms; }
+
 bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
                       Image & target, std::string * error) {
   Impl & s = *impl_;
+  s.last_scene_gpu_ms.reset();
   if (target.width() != static_cast<uint32_t>(frame.cols() * params.cell_w) || target.height() != static_cast<uint32_t>(frame.rows() * params.cell_h)) {
     if (error) *error = "the target is not the size of the frame";
     return false;
@@ -1021,6 +1031,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
 
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
+        if (s.scene_timing) {
+          s.scene_timing.reset(commands);
+          s.scene_timing.write(commands, 0, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+        }
         // What a blend reads must be in its layout whether or not the shader gets to it.
         if (any_blend) s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         target.beginRendering(commands, true);
@@ -1294,8 +1308,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdDraw(commands, 4, 1, 0, 0);
         }
         Image::endRendering(commands);
+        if (s.scene_timing) s.scene_timing.write(commands, 1);
       },
       error);
+  double gpu_ms = 0;
+  if (ok && s.scene_timing && s.scene_timing.elapsedMs(0, 1, gpu_ms)) s.last_scene_gpu_ms = gpu_ms;
   s.dropUnused();
   return ok;
 }

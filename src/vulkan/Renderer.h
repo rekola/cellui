@@ -80,6 +80,11 @@ class Renderer {
   // rounding is dithered by the pixel's place alone, so the same scene always gives the same bytes.
   bool toSdr(Image & scene, Image & out, std::string * error);
 
+  // Optional scene-only timestamp queries. Rendering already waits for its
+  // offscreen scene submission; reading the queries does not wait again.
+  bool enableCostTiming();
+  std::optional<double> lastSceneGpuMs() const;
+
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;
   // How many pictures are on the GPU now (for a test).
