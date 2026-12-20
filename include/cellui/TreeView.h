@@ -136,6 +136,7 @@ class TreeView {
   double cursor_y_ = 0;  // the cursor's row in the view, a whole number except while it eases
   bool snap_cursor_ = false;
   std::chrono::steady_clock::time_point last_tick_ = std::chrono::steady_clock::now();
+  bool was_idle_ = true;  // nothing moved at the last render, so the time since is not time spent moving
 
   // What the last draw showed.
   bool dirty_ = true;

@@ -166,10 +166,11 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   viewport_.setSmooth(smooth);
   syncViewport();
   auto now = std::chrono::steady_clock::now();
-  auto seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
+  auto seconds = was_idle_ ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   viewport_.tick(seconds);
   tickCursor(seconds);
   last_tick_ = now;
+  was_idle_ = !animating();
 
   if (viewport_.rows.shown() != drawn_rows_shown_ || viewport_.cols.shown() != drawn_cols_shown_ || focused != drawn_focused_ ||
       cursor_y_ != drawn_cursor_y_) {
