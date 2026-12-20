@@ -169,6 +169,15 @@ TEST(link_status_text_names_a_cadence_only_when_it_skips_refreshes) {
   CHECK(linkStatusText(status) == "Link: 30 / 30 fps, 1/2");
 }
 
+TEST(link_status_text_says_when_cost_limits_the_cadence_and_what_frames_cost) {
+  LinkStatus status;
+  status.description = "60 Hz";
+  status.cadence = graphicalCadence(60, RefreshSource::MODE, std::nullopt, CadenceBudget::kDefaultFallback, 25.0);
+  CHECK(linkStatusText(status) == "Link: 60 Hz, 1/2 (cost limited)");
+  status.costs = RenderingCostStats{4.26, 1.0};
+  CHECK(linkStatusText(status) == "Link: 60 Hz, 1/2 (cost limited), prep p90 4.3 ms, scene GPU p90 1.0 ms");
+}
+
 TEST(refresh_rate_text_puts_frames_drawn_over_the_refresh) {
   CHECK(refreshRateText(60, false) == "60 Hz");
   CHECK(refreshRateText(59.951, true) == "~59.951 Hz");

@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace cellui::gtk {
 
@@ -168,6 +169,10 @@ struct Window::Impl {
   void watchPaint(GdkFrameClock * clock);
   // Presentation information and diagnostic frame-clock readings, not quality evidence.
   LinkMonitor link{{}, graphicalCadence()};
+  // Match a submitted cell frame to its snapshot. Repaints of an old frame
+  // and coalesced-away submissions do not manufacture resource readings.
+  std::optional<double> next_preparation_ms, queued_preparation_ms;
+  std::optional<std::pair<Clock::time_point, RenderingCostSample>> completed_cost;
   FrameRateMeter frame_rate;
   bool last_tick_drew = false;
   gint64 last_tick_us = 0;
@@ -573,6 +578,10 @@ void Window::Impl::watchPaint(GdkFrameClock * clock) {
 
 gboolean Window::Impl::onTick(GtkWidget *, GdkFrameClock * clock, gpointer data) {
   auto * self = static_cast<Impl *>(data);
+  // Publish outside GTK's snapshot/paint callback: the quality handler may
+  // change widget state. This is the preceding frame's work, not the wait.
+  if (auto cost = std::exchange(self->completed_cost, std::nullopt))
+    self->link.observeRenderingCost(cost->first, cost->second);
   self->watchPaint(clock);
   self->refreshCadence(clock);
   // A tick that nobody asked for (one of the few that linger) runs nothing.
@@ -1997,6 +2006,8 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
   stats.frames++;
   stats.draw_ms_total += ms;
   stats.draw_ms_max = std::max(stats.draw_ms_max, ms);
+  if (auto prep = std::exchange(queued_preparation_ms, std::nullopt))
+    completed_cost = std::pair{Clock::now(), RenderingCostSample{*prep + ms, std::nullopt}};
 }
 
 Window::Impl::Selection Window::Impl::beginSelection(int row, int col) const {
@@ -2518,6 +2529,8 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
 }
 
 void Window::presentTaking(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, FrameInfo && info) {
+  const auto start = Clock::now();
+  impl_->queued_preparation_ms = std::exchange(impl_->next_preparation_ms, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -2528,6 +2541,7 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   impl_->mouse_cursors = std::move(info.mouse_cursors);
   impl_->updateMouseCursor();
+  if (impl_->queued_preparation_ms) *impl_->queued_preparation_ms += msSince(start);
   // Inside a tick the tick draws; anywhere else the draw is asked for here
   // (GTK folds the requests of one frame into one).
   if (impl_->in_tick) impl_->presented_in_tick = true;
@@ -2554,7 +2568,12 @@ LinkStatus Window::linkStatus() const {
   return status;
 }
 void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
-void Window::setQualityPin(std::optional<QualityLevel> pin) { impl_->link.pinQuality(pin); }
+void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
+void Window::setQualityPin(std::optional<QualityLevel> pin) {
+  impl_->completed_cost.reset();
+  impl_->queued_preparation_ms.reset();
+  impl_->link.pinQuality(pin);
+}
 void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
   impl_->link.pinCadence(pin);
   impl_->frame_gate.setCadence(impl_->link.status().cadence);

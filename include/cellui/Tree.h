@@ -12,7 +12,10 @@
 
 namespace cellui {
 
-// A tree control: a TreeView as a focusable widget. It takes the keys (arrows, PageUp/PageDown, Enter), the wheel and
+// A tree control: a TreeView as a focusable widget. It takes the keys as named commands (tree-previous, tree-next,
+// tree-page-up, tree-page-down, tree-first, tree-last, tree-close-or-up, tree-open-or-in, tree-toggle-or-activate: the
+// arrows, Page Up/Down, Home/End and Enter, and the Emacs keys under the terminal profile; no bare letter is bound, and
+// a modified arrow is not taken), the wheel and
 // the pointer itself, draws on its own size, eases with the frame (FrameStarted) and draws again when the focus or the
 // styles change. A press on a row is shown pressed while the button is held, and the release over the same row puts
 // the cursor there and opens or closes a heading. `activated` is Enter on a row with no children, with its shown index.
@@ -42,14 +45,33 @@ class Tree : public Widget {
   // The underlying view, for what the widget does not forward (paths, sourceIndex(), toggle()). Call render() after
   // changing it.
   TreeView & view() { return view_; }
+  const TreeView & view() const { return view_; }
 
   // Enter on a row with no children: its shown index.
   Signal<int> activated;
 
+  // For an owner that holds the focus itself (setFocusable(false)): the keys and the wheel it passes on, and whether
+  // the tree is drawn as focused. The pointer stays the tree's. They are what the widget's own handlers call.
+  bool keyDown(const KeyDown & e) {
+    const bool used = dispatchCommand(e.key, e.mods);
+    if (used) render();
+    return used;
+  }
+  bool wheel(const Wheel & e) {
+    const bool used = view_.wheel(e);
+    if (used) render();
+    return used;
+  }
+  void setFocused(bool on) {
+    if (focused_ == on) return;
+    focused_ = on;
+    render();
+  }
+
   void render() {
     if (!hasPlane() || getDim().first <= 0 || getDim().second <= 0) return;
-    view_.render(getPlane().getStyles(), focused_);
-    invalidate();
+    // Only a draw asks for a frame: an owner may call this every frame.
+    if (view_.render(getPlane().getStyles(), focused_)) invalidate();
   }
 
  protected:
@@ -59,8 +81,36 @@ class Tree : public Widget {
   }
 
  private:
+  void defineCommands() {
+    struct Entry {
+      const char * name;
+      const char * description;
+      void (TreeView::*move)();
+      const char * keys;      // both keymap profiles
+      const char * emacs;     // terminal profile only
+    };
+    const Entry entries[] = {
+        {"tree-previous", "Move to the previous row of the tree", &TreeView::previous, "Up", "C-p"},
+        {"tree-next", "Move to the next row of the tree", &TreeView::next, "Down", "C-n"},
+        {"tree-page-up", "Move a page up in the tree", &TreeView::pageUp, "PageUp", "M-v"},
+        {"tree-page-down", "Move a page down in the tree", &TreeView::pageDown, "PageDown", "C-v"},
+        {"tree-first", "Move to the first row of the tree", &TreeView::first, "Home", "M-<"},
+        {"tree-last", "Move to the last row of the tree", &TreeView::last, "End", "M->"},
+        {"tree-close-or-up", "Close the heading, else go up to the heading above", &TreeView::closeOrUp, "Left", "C-b"},
+        {"tree-open-or-in", "Open the heading, else go in to its first row", &TreeView::openOrIn, "Right", "C-f"},
+        {"tree-toggle-or-activate", "Open or close the heading, or activate the row", &TreeView::toggleOrActivate, "Enter", nullptr},
+    };
+    for (auto & e : entries) {
+      commands_.define(Command{e.name}, e.description, [this, move = e.move] { (view_.*move)(); });
+      keymap_.bind(e.keys, Command{e.name});
+      if (e.emacs) keymap_.bind(KeymapProfile::TERMINAL, e.emacs, Command{e.name});
+    }
+    assertCommandBindingsValid();
+  }
+
   void init() {
     setFocusable(true);
+    defineCommands();
     activated_ = view_.activated.connect([this](int index) { activated.emit(index); });
     handle<FocusIn>([this](const FocusIn &, EventContext &) { return focus(true); });
     handle<FocusOut>([this](const FocusOut &, EventContext &) { return focus(false); });
@@ -73,16 +123,8 @@ class Tree : public Widget {
       if (view_.animating()) render();
       return Handled::no;
     });
-    handle<KeyDown>([this](const KeyDown & e, EventContext &) {
-      const bool used = view_.keyDown(e);
-      if (used) render();
-      return used ? Handled::yes : Handled::no;
-    });
-    handle<Wheel>([this](const Wheel & e, EventContext &) {
-      const bool used = view_.wheel(e);
-      if (used) render();
-      return used ? Handled::yes : Handled::no;
-    });
+    handle<KeyDown>([this](const KeyDown & e, EventContext &) { return keyDown(e) ? Handled::yes : Handled::no; });
+    handle<Wheel>([this](const Wheel & e, EventContext &) { return wheel(e) ? Handled::yes : Handled::no; });
     handle<MouseDown>([this](const MouseDown & e, EventContext &) {
       if (e.button != 1) return Handled::no;
       view_.setPressed(view_.rowAt(e.row, e.col));
@@ -106,8 +148,7 @@ class Tree : public Widget {
   }
 
   Handled focus(bool on) {
-    focused_ = on;
-    render();
+    setFocused(on);
     return Handled::no;
   }
 

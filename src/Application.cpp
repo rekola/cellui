@@ -880,10 +880,10 @@ struct RenderingFrame {
 void Application::present() {
   syncQualityMotion();
   const auto now = std::chrono::steady_clock::now();
-  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), now);
 }
 
-void Application::presentFrame(int64_t frame_time_us) {
+void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start) {
   motion_change_pending_ = false;
   RenderingFrame rendering(rendering_frame_);
   const auto now = std::chrono::steady_clock::now();
@@ -919,6 +919,9 @@ void Application::presentFrame(int64_t frame_time_us) {
     info.planes = root_plane_.describe();
     if (focus_name_) info.focus = focus_name_();
   }
+  // Stop the clock before backend submission/presentation can block. An
+  // unused frame opportunity never reaches this measurement.
+  backend_->recordFramePreparation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count());
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
 }
 
@@ -926,12 +929,13 @@ void Application::wireLoop() {
   EventLoop & loop = backend_->eventLoop();
   syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
+    const auto preparation_start = std::chrono::steady_clock::now();
     RenderingFrame rendering(rendering_frame_);
     syncQualityMotion();
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
     if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_) {
-      presentFrame(frame_time_us);
+      presentFrame(frame_time_us, preparation_start);
       frames_presented_++;
     }
   });

@@ -85,6 +85,11 @@ class Renderer {
   // Rec.2020 PQ in packed 10-bit UNORM, including the default background outside the scene.
   bool toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error);
 
+  // Optional scene-only timestamp queries. Rendering already waits for its
+  // offscreen scene submission; reading the queries does not wait again.
+  bool enableCostTiming();
+  std::optional<double> lastSceneGpuMs() const;
+
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;
   // How many pictures are on the GPU now (for a test).

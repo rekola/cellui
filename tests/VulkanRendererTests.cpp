@@ -1576,3 +1576,26 @@ TEST(vulkan_hdr10_output_keeps_float_picture_light_and_its_bloom) {
     for (unsigned i = 0; i < 3; ++i) CHECK_NEAR(channel(pixel, i), pqCode(c[i] * scale * 203), 1.01);
   }
 }
+
+TEST(vulkan_scene_cost_uses_optional_gpu_queries_without_presentation) {
+  Fixture f;
+  if (!f) return;
+  CHECK(!f.renderer->lastSceneGpuMs());
+  const bool timed = f.renderer->enableCostTiming();
+  FrameParams params;
+  params.bloom = false;
+  CellBuffer frame(2, 3);
+  frame.put(0, 0, cellWithBg(Color(255, 0, 0)));
+  std::string error;
+  Image target = f.renderer->makeTarget(frame.rows(), frame.cols(), params, &error);
+  CHECK(target);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, target, &error));
+  const auto cost = f.renderer->lastSceneGpuMs();
+  if (timed) CHECK(cost && std::isfinite(*cost) && *cost >= 0);
+  else CHECK(!cost);
+  // A failed render must not reuse the previous successful query.
+  CellBuffer wrong_size(3, 3);
+  CHECK(!f.renderer->render(wrong_size, params, target, &error));
+  CHECK(!f.renderer->lastSceneGpuMs());
+}

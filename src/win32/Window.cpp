@@ -22,6 +22,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <utility>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -158,6 +159,7 @@ struct Window::Impl {
   Win32EventLoop loop;
   FrameGate gate;
   LinkMonitor link{{}, graphicalCadence()};
+  std::optional<double> next_preparation_ms;
   Connection frames_hook;
   HWND hwnd = nullptr;
   HMONITOR cadence_monitor = nullptr;
@@ -1332,7 +1334,11 @@ std::vector<BackendEvent> Window::poll() {
   return out;
 }
 
+void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
+
 void Window::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
+  const auto start = FrameGate::Clock::now();
+  const auto prep = std::exchange(impl_->next_preparation_ms, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -1342,6 +1348,13 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   if (info) impl_->mouse_cursors = info->mouse_cursors;
   impl_->text_runs = info ? info->text_runs : std::vector<TextRun>();
+  if (prep) {
+    const auto now = FrameGate::Clock::now();
+    // Direct2D EndDraw may wait for GPU/compositor work. Only the known
+    // preparation/copy phase is evidence until finer timing is available.
+    impl_->link.observeRenderingCost(now, {*prep + std::chrono::duration<double, std::milli>(now - start).count(), std::nullopt});
+    impl_->gate.setCadence(impl_->link.status().cadence);
+  }
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
 }
 

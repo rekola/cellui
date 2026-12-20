@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace cellui {
 
@@ -22,12 +23,35 @@ bool parseQualityLevel(const std::string & name, std::optional<QualityLevel> & p
 // "auto", "1/N" or a positive integer divisor up to kMaxCadenceDivisor.
 bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor> & pin);
 
+// Per-demanded-frame service measurements. UI preparation is elapsed time
+// inside frame-building work, not the interval between presentations. Scene
+// GPU time is optional and must exclude swapchain acquisition/presentation.
+struct RenderingCostSample {
+  double ui_ms = 0;
+  std::optional<double> gpu_ms;
+};
+
+struct RenderingCostStats {
+  double ui_p90_ms = 0;
+  std::optional<double> gpu_p90_ms;
+  bool operator==(const RenderingCostStats &) const = default;
+};
+
+struct RenderingCostConfig {
+  // Independent processing objective and resource reserve, not a fraction
+  // of the current monitor period. These are initial tunable defaults.
+  double service_ms = 20.0;
+  double utilization = 0.70;
+  std::chrono::milliseconds max_sample_gap{1000};
+};
+
 struct LinkStatus {
   QualityLevel quality_level = QualityLevel::FULL;
   std::string description;
   bool quality_pinned = false;
   bool quality_available = false;
   CadenceBudget cadence;
+  std::optional<RenderingCostStats> costs;
 
   bool operator==(const LinkStatus &) const = default;
 };
@@ -105,9 +129,10 @@ class QualityClassifier {
   void pin(std::optional<QualityLevel> pin) {
     pin_ = pin;
     if (pin) current_ = *pin;
-    below_since_.reset();
-    above_since_.reset();
+    resetEvidence();
   }
+  // Missing/idle measurements cannot count toward sustained pressure.
+  void resetEvidence() { below_since_.reset(); above_since_.reset(); }
   QualityLevel current() const { return current_; }
   bool pinned() const { return pin_.has_value(); }
   const QualityClassifierConfig & config() const { return config_; }
@@ -126,7 +151,8 @@ class LinkMonitor {
  public:
   using TimePoint = QualityClassifier::TimePoint;
   using Handler = std::function<void(const LinkStatus &)>;
-  explicit LinkMonitor(QualityClassifierConfig config = {}, CadenceBudget cadence = {}) : classifier_(config) {
+  explicit LinkMonitor(QualityClassifierConfig config = {}, CadenceBudget cadence = {}, RenderingCostConfig costs = {})
+      : classifier_(config), cost_config_(costs) {
     status_.cadence = cadence;
   }
 
@@ -136,6 +162,9 @@ class LinkMonitor {
   void pinCadence(std::optional<CadenceDivisor> divisor);
   void setGraphicalRefresh(double hz, RefreshSource source);
   void updateQuality(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin);
+  // Only for actual graphical frame work. No samples for skipped ticks,
+  // waits or idle. A backend can omit an unavailable GPU timing.
+  void observeRenderingCost(TimePoint now, RenderingCostSample sample);
   // `tell`: the handler hears of a changed description too.
   void setDescription(std::string description, bool tell = false);
   // The quality classifier has a transport/resource observation.
@@ -146,7 +175,17 @@ class LinkMonitor {
 
  private:
   void notifyIfChanged(const LinkStatus & before);
+  void resetCostEvidence();
+  bool adaptCadence(TimePoint now, double cost_ms);
+  CadenceBudget cadenceWithCost(double hz, RefreshSource source, std::optional<CadenceDivisor> pin) const;
   QualityClassifier classifier_;
+  RenderingCostConfig cost_config_;
+  std::deque<std::pair<TimePoint, RenderingCostSample>> cost_samples_;
+  std::optional<TimePoint> last_cost_, last_diagnostic_, cadence_since_, recovery_after_, trial_since_;
+  std::optional<QualityLevel> trial_from_;
+  int cadence_direction_ = 0;
+  double automatic_min_ms_ = 0.0;
+  double pending_min_ms_ = 0.0;
   LinkStatus status_;
   Handler handler_;
 };

@@ -59,8 +59,8 @@ actually displays a frame. Even native timing cannot guarantee an on-time
 presentation under load or on a variable-refresh display. When a
 graphical mode is unknown, the fallback autonomous interval is about
 16.667 ms, with no claimed refresh, reference or effective divisor.
-Resource-aware automatic adaptation and physical-display validation
-remain follow-up work in [the relative cadence plan](../plans/relative-frame-cadence.md).
+Automatic cadence uses independently measured frame cost, described below.
+Physical-display timing validation remains necessary for all native hosts.
 
 ## Transport pacing
 
@@ -74,8 +74,8 @@ more slowly according to its own useful update interval.
 
 Quality profiles are independent of cadence. Terminal bandwidth thresholds
 and the conservative no-fence fallback continue to select a profile.
-Graphical hosts have full visual quality by default until independent
-resource instrumentation is available.
+Graphical hosts start at full visual quality and adapt only with independent
+resource evidence. An unavailable measurement is not a slow display.
 
 | Quality | Reduced motion | Optional hover previews | Pointer shapes | Picture quality | Backdrop with pictures |
 | --- | --- | --- | --- | --- | --- |
@@ -95,6 +95,40 @@ available.
 `backend.setQualityPin(QualityLevel::REDUCED)` selects a profile;
 `std::nullopt` returns to automatic. `parseQualityLevel()` accepts
 `auto`, `full`, `economy`, `reduced`, `low` and `minimal`.
+
+## Automatic resource adaptation
+
+Only actual prepared frames supply evidence. The UI preparation measurement
+covers the frame hook, widget rendering and composition. It stops before
+backend submission, so skips, idle time, vblank and present waits are not
+charged to rendering. It is elapsed service time, not pure CPU time.
+GTK adds the matching snapshot-building time; neither its frame-clock rate
+nor the entire GSK paint phase is used as resource evidence. Vulkan also
+reads scene GPU execution timestamps where supported, from its existing
+completed offscreen submission, without another wait. Swapchain acquisition,
+output conversion and display presentation are outside the query. Win32
+currently measures application preparation and frame handoff only, not the
+Direct2D paint or EndDraw wait. GPU and UI measurements are separate; the
+controller uses the larger tail cost rather than summing overlapping work.
+
+The initial service objective is 20 ms per prepared frame, with a 70% work
+utilization ceiling. A bounded rolling p90 estimate determines a sustainable
+minimum autonomous interval, rounded **up** to whole physical refresh
+periods. The default hysteresis is two seconds of sustained pressure and
+15 seconds of recovery evidence with a 1.5x margin. Excess cadence is
+reduced before evaluating quality on fresh samples. Sustained slow work
+relative to the independent service objective can reduce quality one level
+at a time; spare headroom trials the next higher level, rolling back and
+backing off after a failed trial. Long gaps reset evidence, and no dummy
+frames are produced to recover. User pins override their respective policy
+independently. The status shows a cost-limited cadence and separately
+reports observed preparation and scene GPU p90 times when available.
+
+This first policy has partial resource evidence: it does not yet measure
+input processing outside frame preparation, GPU work outside the Vulkan
+scene, or application-declared useful autonomous demand. Native backdrop
+and picture reductions beyond the shared widget/application policies are
+also follow-up work. Terminal transport pacing and quality are unchanged.
 
 ## Reduced motion
 

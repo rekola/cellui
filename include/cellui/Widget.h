@@ -440,10 +440,11 @@ protected:
   std::optional<uint64_t> pending_prefix_;
 
   // Lets a widget with planes of its own draw on each through the ordinary
-  // drawing helpers: exchanges the plane the helpers draw on with `other`.
-  void swapPlane(std::unique_ptr<Plane> & other) {
+  // drawing helpers: exchanges the plane the helpers draw on with `other`. The plane swapped in becomes this widget's
+  // (a hit area for it) unless `owned` is false, for a plane that must not take the pointer events over what lies under it.
+  void swapPlane(std::unique_ptr<Plane> & other, bool owned = true) {
     plane_.swap(other);
-    if (plane_) plane_->setOwner(this);
+    if (plane_ && owned) plane_->setOwner(this);
   }
 
 private:

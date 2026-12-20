@@ -166,10 +166,11 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   viewport_.setSmooth(smooth);
   syncViewport();
   auto now = std::chrono::steady_clock::now();
-  auto seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
+  auto seconds = was_idle_ ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   viewport_.tick(seconds);
   tickCursor(seconds);
   last_tick_ = now;
+  was_idle_ = !animating();
 
   if (viewport_.rows.shown() != drawn_rows_shown_ || viewport_.cols.shown() != drawn_cols_shown_ || focused != drawn_focused_ ||
       cursor_y_ != drawn_cursor_y_) {
@@ -245,45 +246,51 @@ void TreeView::drawCursor(const StyleProvider & styles, bool focused) {
                        styles.theme.elevation.card});
 }
 
-bool TreeView::keyDown(const KeyDown & e) {
-  switch (e.key) {
-  case Key::Up:
-    moveCursorBy(-1);
-    return true;
-  case Key::Down:
+void TreeView::first() {
+  if (count() > 0) setCursor(0);
+}
+
+void TreeView::last() {
+  if (count() > 0) setCursor(count() - 1);
+}
+
+void TreeView::closeOrUp() {
+  if (cursor_ < 0 || cursor_ >= count()) return;
+  if (hasChildren(cursor_) && !collapsed(cursor_))
+    toggle(cursor_);
+  else
+    moveCursorBy(parentOf(cursor_) - cursor_);
+}
+
+void TreeView::openOrIn() {
+  if (cursor_ < 0 || cursor_ >= count()) return;
+  if (hasChildren(cursor_) && collapsed(cursor_))
+    toggle(cursor_);
+  else if (hasChildren(cursor_))
     moveCursorBy(1);
-    return true;
-  case Key::PageUp:
-    moveCursorBy(-cursorRows());
-    return true;
-  case Key::PageDown:
-    moveCursorBy(cursorRows());
-    return true;
-  case Key::Left:
-    if (cursor_ < 0 || cursor_ >= count()) return true;
-    // Closes an open heading, else goes up to the one it is under.
-    if (hasChildren(cursor_) && !collapsed(cursor_))
-      toggle(cursor_);
-    else
-      moveCursorBy(parentOf(cursor_) - cursor_);
-    return true;
-  case Key::Right:
-    if (cursor_ < 0 || cursor_ >= count()) return true;
-    // Opens a closed heading, else goes down into it.
-    if (hasChildren(cursor_) && collapsed(cursor_))
-      toggle(cursor_);
-    else if (hasChildren(cursor_))
-      moveCursorBy(1);
-    return true;
-  case Key::Enter:
-    if (cursor_ < 0 || cursor_ >= count()) return true;
-    if (hasChildren(cursor_))
-      toggle(cursor_);
-    else
-      activated.emit(cursor_);
-    return true;
-  default:
-    return false;
+}
+
+void TreeView::toggleOrActivate() {
+  if (cursor_ < 0 || cursor_ >= count()) return;
+  if (hasChildren(cursor_))
+    toggle(cursor_);
+  else
+    activated.emit(cursor_);
+}
+
+bool TreeView::keyDown(const KeyDown & e) {
+  if (e.mods.ctrl || e.mods.alt || e.mods.meta) return false;
+  switch (e.key) {
+  case Key::Up: previous(); return true;
+  case Key::Down: next(); return true;
+  case Key::PageUp: pageUp(); return true;
+  case Key::PageDown: pageDown(); return true;
+  case Key::Home: first(); return true;
+  case Key::End: last(); return true;
+  case Key::Left: closeOrUp(); return true;
+  case Key::Right: openOrIn(); return true;
+  case Key::Enter: toggleOrActivate(); return true;
+  default: return false;
   }
 }
 

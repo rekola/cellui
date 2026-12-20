@@ -1,6 +1,7 @@
 #include <cellui/LinkStatus.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -44,7 +45,18 @@ std::string linkStatusText(const LinkStatus & status) {
   // Presenting at every refresh is the normal case: only skipped refreshes are worth a word, as the
   // share of the refresh rate the description gives.
   const auto & swap = status.cadence.physical_swap_interval;
-  if (status.cadence.kind == PresentationKind::GRAPHICAL && swap && *swap > 1) parts.push_back("1/" + std::to_string(*swap));
+  if (status.cadence.kind == PresentationKind::GRAPHICAL && swap && *swap > 1)
+    parts.push_back("1/" + std::to_string(*swap) + (status.cadence.resource_limited ? " (cost limited)" : ""));
+  if (status.costs) {
+    auto msText = [](double ms) {
+      if (!std::isfinite(ms)) return std::string("unknown");
+      const auto tenths = static_cast<unsigned>(std::round(std::clamp(ms, 0.0, 100000.0) * 10));
+      return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " ms";
+    };
+    std::string costs = "prep p90 " + msText(status.costs->ui_p90_ms);
+    if (status.costs->gpu_p90_ms) costs += ", scene GPU p90 " + msText(*status.costs->gpu_p90_ms);
+    parts.push_back(costs);
+  }
   if (parts.empty()) return text + qualityLevelLabel(status.quality_level);
   for (size_t i = 0; i < parts.size(); i++) text += (i ? ", " : "") + parts[i];
   return text;
@@ -168,6 +180,10 @@ void LinkMonitor::pinQuality(std::optional<QualityLevel> pin) {
   if (!pin && status_.cadence.kind == PresentationKind::GRAPHICAL && !status_.quality_available)
     classifier_ = QualityClassifier(classifier_.config());
   classifier_.pin(pin);
+  resetCostEvidence();
+  trial_from_.reset();
+  trial_since_.reset();
+  recovery_after_.reset();
   status_.quality_level = classifier_.current();
   status_.quality_pinned = pin.has_value();
   notifyIfChanged(before);
@@ -197,22 +213,150 @@ void LinkMonitor::pinCadence(std::optional<CadenceDivisor> divisor) {
   const auto & cadence = status_.cadence;
   if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && !validCadenceDivisor(*divisor))) return;
   LinkStatus before = status_;
-  status_.cadence = graphicalCadence(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor, cadence.fallback_interval);
+  status_.cadence = cadenceWithCost(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor);
+  cadence_since_.reset();
+  cadence_direction_ = 0;
   notifyIfChanged(before);
 }
 
 void LinkMonitor::setGraphicalRefresh(double hz, RefreshSource source) {
   if (status_.cadence.kind != PresentationKind::GRAPHICAL) return;
   const auto & current = status_.cadence;
-  auto next = graphicalCadence(hz, source, current.requested_divisor, current.fallback_interval);
+  auto next = cadenceWithCost(hz, source, current.requested_divisor);
   if (next == current) return;
   LinkStatus before = status_;
   status_.cadence = next;
+  resetCostEvidence();
+  notifyIfChanged(before);
+}
+
+CadenceBudget LinkMonitor::cadenceWithCost(double hz, RefreshSource source, std::optional<CadenceDivisor> pin) const {
+  return graphicalCadence(hz, source, pin, status_.cadence.fallback_interval, automatic_min_ms_);
+}
+
+void LinkMonitor::resetCostEvidence() {
+  cost_samples_.clear();
+  status_.costs.reset();
+  last_diagnostic_.reset();
+  last_cost_.reset();
+  classifier_.resetEvidence();
+  cadence_since_.reset();
+  cadence_direction_ = 0;
+}
+
+bool LinkMonitor::adaptCadence(TimePoint now, double cost_ms) {
+  const auto & cadence = status_.cadence;
+  if (cadence.requested_divisor || !cadence.refresh_hz || !cadence.physical_swap_interval) return false;
+  const double utilization = cost_config_.utilization > 0 && cost_config_.utilization <= 1 ? cost_config_.utilization : 0.70;
+  const double limit = cost_ms / utilization;
+  const double margin = std::max(1.0, classifier_.config().up_margin);
+  auto forLimit = [&](double ms) {
+    return graphicalCadence(*cadence.refresh_hz, cadence.refresh_source, {}, cadence.fallback_interval, ms);
+  };
+  const auto current = *cadence.physical_swap_interval;
+  const auto slower = *forLimit(limit).physical_swap_interval;
+  const auto faster = *forLimit(limit * margin).physical_swap_interval;
+  const int direction = slower > current ? 1 : (faster < current ? -1 : 0);
+  if (direction == 0) {
+    cadence_since_.reset();
+    cadence_direction_ = 0;
+    return false;
+  }
+  const double target = direction > 0 ? limit : limit * margin;
+  if (!cadence_since_ || direction != cadence_direction_) {
+    cadence_since_ = now;
+    cadence_direction_ = direction;
+    pending_min_ms_ = target;
+  } else {
+    // Require consistently worse (or better) evidence throughout the window.
+    pending_min_ms_ = direction > 0 ? std::min(pending_min_ms_, target) : std::max(pending_min_ms_, target);
+  }
+  const auto hold = direction > 0 ? classifier_.config().down_after : classifier_.config().up_after;
+  if (now - *cadence_since_ < hold) return direction > 0;
+  automatic_min_ms_ = pending_min_ms_;
+  status_.cadence = cadenceWithCost(*cadence.refresh_hz, cadence.refresh_source, {});
+  // Let the new cadence collect fresh samples before evaluating quality.
+  resetCostEvidence();
+  return true;
+}
+
+void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample) {
+  if (status_.cadence.kind != PresentationKind::GRAPHICAL || !std::isfinite(sample.ui_ms) || sample.ui_ms < 0) return;
+  if (sample.gpu_ms && (!std::isfinite(*sample.gpu_ms) || *sample.gpu_ms < 0)) sample.gpu_ms.reset();
+  if (last_cost_ && (now < *last_cost_ || now - *last_cost_ > cost_config_.max_sample_gap)) {
+    resetCostEvidence();
+    // Idle time cannot certify a recovery trial either.
+    trial_since_.reset();
+  }
+  last_cost_ = now;
+  constexpr size_t kSamples = 64;
+  cost_samples_.emplace_back(now, sample);
+  while (cost_samples_.size() > kSamples || now - cost_samples_.front().first > std::chrono::seconds(2)) cost_samples_.pop_front();
+  if (cost_samples_.size() < 4) return;
+  std::array<double, kSamples> ui{}, gpu{};
+  size_t n = 0, g = 0;
+  for (const auto & [when, costs] : cost_samples_) {
+    (void)when;
+    ui[n++] = costs.ui_ms;
+    if (costs.gpu_ms) gpu[g++] = *costs.gpu_ms;
+  }
+  auto p90 = [](auto & values, size_t count) {
+    const size_t index = count - 1 - count / 10;
+    std::nth_element(values.data(), values.data() + index, values.data() + count);
+    return values[index];
+  };
+  const RenderingCostStats stats{p90(ui, n), g >= 4 ? std::optional<double>(p90(gpu, g)) : std::nullopt};
+  LinkStatus before = status_;
+  // Separate resources, rather than adding overlapping execution stages.
+  const double cost = std::max(stats.ui_p90_ms, stats.gpu_p90_ms.value_or(0));
+  if (!last_diagnostic_ || now - *last_diagnostic_ >= std::chrono::seconds(1)) {
+    status_.costs = stats;
+    last_diagnostic_ = now;
+  }
+  status_.quality_available = true;
+  if (adaptCadence(now, cost)) {
+    classifier_.resetEvidence();
+    notifyIfChanged(before);
+    return;
+  }
+  // With no declared autonomous workload objective, only independent slow
+  // processing, not a missed vblank or selected divisor, lowers fidelity.
+  const double objective = cost_config_.service_ms > 0 ? cost_config_.service_ms : 20.0;
+  const auto current = classifier_.current();
+  auto indicated = current, recovery = current;
+  if (cost > objective && current != QualityLevel::MINIMAL)
+    indicated = static_cast<QualityLevel>(static_cast<int>(current) + 1);
+  if (cost * std::max(1.0, classifier_.config().up_margin) < objective && current != QualityLevel::FULL &&
+      (!recovery_after_ || now >= *recovery_after_))
+    recovery = static_cast<QualityLevel>(static_cast<int>(current) - 1);
+  if (trial_from_) {
+    if (cost > objective) trial_since_.reset();
+    else if (!trial_since_) trial_since_ = now;
+    else if (now - *trial_since_ >= classifier_.config().up_after) {
+      trial_since_.reset();
+      trial_from_.reset();
+    }
+  }
+  const auto chosen = classifier_.update(now, indicated, recovery);
+  status_.quality_level = chosen;
+  if (chosen != current) {
+    if (chosen < current) {
+      trial_from_ = current;
+      trial_since_ = now;
+    } else if (trial_from_ && chosen >= *trial_from_) {
+      // Higher fidelity was trialed on real work and failed. Back off.
+      recovery_after_ = now + 2 * classifier_.config().up_after;
+      trial_from_.reset();
+      trial_since_.reset();
+    }
+    resetCostEvidence();
+  }
   notifyIfChanged(before);
 }
 
 void LinkMonitor::set(const LinkStatus & status) {
   LinkStatus before = status_;
+  resetCostEvidence();
   status_ = status;
   notifyIfChanged(before);
 }

@@ -1,5 +1,6 @@
 #include "Backend.h"
 
+#include <utility>
 
 namespace cellui::vulkan {
 
@@ -12,6 +13,7 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   if (!backend->host_->attach(*backend->device_, error)) return nullptr;
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
+  if (backend->host_->surface()) backend->renderer_->enableCostTiming();
   Backend * self = backend.get();
   backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
     if (auto feedback = self->host_->presentationTiming())
@@ -130,6 +132,7 @@ bool Backend::showScene() {
 }
 
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
+  const auto prep = std::exchange(next_preparation_ms_, std::nullopt);
   error_.clear();
   retries_ = 0;  // a new frame has its own tries
   retry_at_.reset();
@@ -155,8 +158,15 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   // Only the frame built in this gate dispatch uses its target. Retries
   // and explicit repaint of the old scene must never wait for it.
   host_->setPresentationTarget(gate_.presentationTarget());
+  const auto scene_gpu_ms = renderer_->lastSceneGpuMs();
   if (showScene()) frames_++;
   host_->setPresentationTarget(std::nullopt);
+  // The scene query ends before any swapchain acquisition/present, and
+  // preparation stopped before render submission. Never time showScene().
+  if (prep) {
+    link_.observeRenderingCost(FrameGate::Clock::now(), {*prep, scene_gpu_ms});
+    gate_.setCadence(link_.status().cadence);
+  }
 }
 
 double Backend::textWidth(const std::string & text, const TextFace & face) const {
