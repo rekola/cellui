@@ -46,6 +46,24 @@ class Tree : public Widget {
   // Enter on a row with no children: its shown index.
   Signal<int> activated;
 
+  // For an owner that holds the focus itself (setFocusable(false)): the keys and the wheel it passes on, and whether
+  // the tree is drawn as focused. The pointer stays the tree's. They are what the widget's own handlers call.
+  bool keyDown(const KeyDown & e) {
+    const bool used = view_.keyDown(e);
+    if (used) render();
+    return used;
+  }
+  bool wheel(const Wheel & e) {
+    const bool used = view_.wheel(e);
+    if (used) render();
+    return used;
+  }
+  void setFocused(bool on) {
+    if (focused_ == on) return;
+    focused_ = on;
+    render();
+  }
+
   void render() {
     if (!hasPlane() || getDim().first <= 0 || getDim().second <= 0) return;
     view_.render(getPlane().getStyles(), focused_);
@@ -73,16 +91,8 @@ class Tree : public Widget {
       if (view_.animating()) render();
       return Handled::no;
     });
-    handle<KeyDown>([this](const KeyDown & e, EventContext &) {
-      const bool used = view_.keyDown(e);
-      if (used) render();
-      return used ? Handled::yes : Handled::no;
-    });
-    handle<Wheel>([this](const Wheel & e, EventContext &) {
-      const bool used = view_.wheel(e);
-      if (used) render();
-      return used ? Handled::yes : Handled::no;
-    });
+    handle<KeyDown>([this](const KeyDown & e, EventContext &) { return keyDown(e) ? Handled::yes : Handled::no; });
+    handle<Wheel>([this](const Wheel & e, EventContext &) { return wheel(e) ? Handled::yes : Handled::no; });
     handle<MouseDown>([this](const MouseDown & e, EventContext &) {
       if (e.button != 1) return Handled::no;
       view_.setPressed(view_.rowAt(e.row, e.col));
@@ -106,8 +116,7 @@ class Tree : public Widget {
   }
 
   Handled focus(bool on) {
-    focused_ = on;
-    render();
+    setFocused(on);
     return Handled::no;
   }
 

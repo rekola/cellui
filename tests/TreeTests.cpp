@@ -71,3 +71,26 @@ TEST(tree_widget_a_release_off_the_pressed_row_does_nothing) {
   f.app->settle();
   CHECK(f.backend->text().find("Piano") != std::string::npos);
 }
+
+TEST(tree_widget_owned_by_a_focus_holder_takes_keys_only_from_the_owner_and_clicks_itself) {
+  Fixture f;
+  Tree tree(f.app->screen());
+  tree.setFocusable(false);
+  tree.resize(6, 30);
+  tree.setRows(rows());
+  tree.setFocused(true);
+  CHECK(!f.app->input().focusNext());
+  f.backend->pushKey(Key::Down);
+  f.app->settle();
+  CHECK(tree.cursor() == -1);
+  KeyDown down;
+  down.key = Key::Down;
+  CHECK(tree.keyDown(down));
+  CHECK(tree.cursor() == 0);
+  CHECK(tree.keyDown(down));
+  CHECK(tree.cursor() == 1);
+  f.backend->pushMouse(3, 3, Key::Button1);
+  f.backend->pushMouse(3, 3, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  CHECK(tree.cursor() == 3);
+}
