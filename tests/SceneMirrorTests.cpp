@@ -247,7 +247,7 @@ TEST(scenemirror_effects_reach_the_node_when_set_not_at_the_next_refresh) {
   auto & plane = static_cast<SurfacePlane &>(*child);
   plane.setElevation(3);
   plane.setBorder(Color(255, 0, 0), 2.0);
-  plane.setName("panel");
+  plane.setDebugLabel("panel");
   plane.setMouseCursor(MouseCursor::POINTER);
   auto look = [&] {
     const_cast<scene::Owner &>(root.sceneOwner()).drain();

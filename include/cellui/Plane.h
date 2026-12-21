@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cellui/Command.h>
+#include <cellui/UiContext.h>
+#include <cellui/scene/Scene.h>
 #include <cellui/FrameRequest.h>
 #include <cellui/Image.h>
 
@@ -30,14 +31,14 @@ struct SlotLink;
 
 // A rectangle of character cells that a widget draws into: its own position
 // and size under a parent plane, one current style (colours and attributes)
-// that putstr() writes with, and the places a backend can offer text entry.
-// A backend implements it for its screen; the
-// headless SurfacePlane implements it over a CellBuffer.
+// that putstr() writes with, and visual attributes.
+// SurfacePlane implements it over a private CellBuffer, publishing the visual
+// result to the scene. The plane itself is a UI-thread drawing facade.
 class Plane {
  public:
   // `styles` is the application's theme, which outlives every plane; a child
   // plane shares its parent's.
-  Plane(std::shared_ptr<void> app_context, const StyleProvider & styles) : app_context_(std::move(app_context)), styles_(styles) { }
+  Plane(std::shared_ptr<void> app_context, const StyleProvider & styles) : Plane(styles, std::make_shared<UiContext>(std::move(app_context))) { }
   virtual ~Plane() { }
 
   const StyleProvider & getStyles() const { return styles_; }
@@ -96,29 +97,12 @@ class Plane {
   // pointer.
   virtual void setMouseCursor(MouseCursor) {}
   virtual MouseCursor mouseCursor() const { return MouseCursor::INHERIT; }
-  // The text the tooltip service (Application::tooltips()) shows where the pointer rests over the plane's widget, or where
-  // that widget has the keyboard focus; empty is none. A declared property like the pointer's shape, kept with the plane on
-  // the UI thread and read when the tooltip is due, so a change while it shows updates it. Lines are split at '\n'.
-  // Default no-op for a plane that has no pointer.
-  virtual void setTooltip(std::string) {}
-  virtual const std::string & tooltip() const {
-    static const std::string none;
-    return none;
-  }
-  // Whether Caps Lock is a key of this plane's widget and not a lock: while the widget (or one inside it) has the keyboard
-  // focus, the application has the display leave the lock off after each press (Backend::releaseCapsLock()). A declared
-  // property like the pointer's shape. Default no-op, for a plane that takes no keys.
-  virtual void setCapsLockKey(bool) {}
-  virtual bool capsLockKey() const { return false; }
-  // A name for the plane in a test's or an inspector's view of the tree
-  // (PlaneInfo); default no-op.
-  virtual void setName(const std::string &) {}
+  // A diagnostic label for visual frame inspection, not a widget name.
+  virtual void setDebugLabel(const std::string &) {}
   // How much larger than at 96 dpi to draw anything sized in pixels
   // (icons, text, line widths; hairlines stay one pixel). A terminal
   // reports no DPI, so its backend guesses from the cell size.
   virtual double displayScale() const { return 1.0; }
-  // The family of key shortcuts this display uses (widgets bind per profile).
-  virtual KeymapProfile keymapProfile() const { return KeymapProfile::TERMINAL; }
   // Whether setScrollOffset() shifts a plane here.
   virtual bool smoothScroll() const { return false; }
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
@@ -394,51 +378,30 @@ class Plane {
   }
   virtual std::unique_ptr<Plane> createChild() = 0;
   virtual void drawBorder() = 0;
-  virtual bool offerKey(const KeyDown & e) = 0;
-
-  // A one-line text field. y/x/rows/cols position and size it in this
-  // plane's own coordinates: x == -1 (the default) means right after the
-  // prompt, and rows/cols == -1 mean the rest of the plane. initial_text
-  // seeds the field (editing an existing name starts from what it says);
-  // text_color is the typed text's colour, the theme's reader_text_color
-  // unless a caller needs another against its own backdrop.
-  virtual void showReader(const std::string & prompt = "", int y = 0, int x = -1, int rows = -1, int cols = -1,
-			   const std::string & initial_text = "",
-			   std::optional<Color> text_color = std::nullopt) = 0;
-  // Closes the field and returns what was typed.
-  // Makes the open field opaque in this colour, hiding what is under it (a
-  // header's own name); without one it is transparent. Default: no-op.
-  virtual void setReaderBackdrop(const Color &) { }
-  virtual std::string closeReader() = 0;
-  virtual bool readerActive() const = 0;
-  // What has been typed so far, without ending the session - a prompt with
-  // completion needs it on every Tab.
-  virtual std::string getReaderContents() const = 0;
-  // Replaces what has been typed, keeping the field open (a completed name).
-  virtual void setReaderContents(const std::string & text) = 0;
-  // Shows a short status ("[No match]") in a small floating plane of its own
-  // at column `x` of this plane's row 0, above the field. It is a plane of
-  // its own, not text drawn into the field's, because a backend's field may
-  // read its contents back from what is displayed. Calling again with a new
-  // `x` or text replaces what was shown. Only valid while readerActive().
-  virtual void showReaderIndicator(int x, const std::string & s) = 0;
-  // Hides it; a no-op if nothing is shown. Only valid while readerActive().
-  virtual void hideReaderIndicator() = 0;
   virtual void refresh() = 0;
   
   const std::pair<int, int> & getPosition() const { return plane_pos; }
   const std::pair<int, int> & getDim() const { return plane_dim; }
 
-  // The application's own object (opaque here), handed down to child planes.
-  const std::shared_ptr<void> & getAppContext() const { return app_context_; }
-  // Gives the plane its object after it was made (planes made from it afterwards share it).
-  void setAppContext(std::shared_ptr<void> app_context) { app_context_ = std::move(app_context); }
+  // UI-side construction bridge: a drawing parent shares its display context
+  // with newly created widgets. The context is never passed to the scene.
+  const std::shared_ptr<UiContext> & uiContext() const { return context_; }
+  [[deprecated("Use UiContext::appContext()")]]
+  const std::shared_ptr<void> & getAppContext() const { return context_->appContext(); }
+  [[deprecated("Use UiContext::setAppContext()")]]
+  void setAppContext(std::shared_ptr<void> context) { context_->setAppContext(std::move(context)); }
+  [[deprecated("Use UiContext::keymapProfile()")]]
+  KeymapProfile keymapProfile() const { return context_->keymapProfile(); }
+  [[deprecated("Use UiContext::invokeCommand()")]]
+  bool invokeCommand(const Command & command) { return context_->invokeCommand(command); }
+  [[deprecated("Use UiContext::bindingFor()")]]
+  std::string bindingFor(const Command & command) const { return context_->bindingFor(command); }
+  [[deprecated("Use Widget::setName() or setDebugLabel() for visual-only nodes")]]
+  void setName(const std::string & name) { setDebugLabel(name); }
 
-  // Requests a named command from the application hosting this plane. True means the request was handled,
-  // including reporting an unknown command. A standalone drawing plane has no command host.
-  virtual bool invokeCommand(const Command &) { return false; }
-  // The host's effective shortcut for this command, in the active profile; empty if unbound.
-  virtual std::string bindingFor(const Command &) const { return {}; }
+  // Visual drawing primitives used by the UI reader.
+  virtual void clearCells(int, int, int, int) {}
+  virtual void setCaret(std::optional<scene::Caret>) {}
 
   // Opaque owner tag, or zero for an unowned visual plane (a root, a scrim).
   // Only UI input routing resolves the number.
@@ -446,11 +409,18 @@ class Plane {
   virtual void setOwnerTag(uint64_t tag) { owner_tag_ = tag; }
 
 protected:
+  // Legacy PlaneInfo diagnostic; Reader owns all edit state.
+  bool readerOpen() const { return reader_open_; }
+  Plane(const StyleProvider & styles, std::shared_ptr<UiContext> context) : context_(std::move(context)), styles_(styles) {}
+  explicit Plane(Plane & parent) : context_(parent.context_), styles_(parent.styles_) {}
   void setDim(std::pair<int, int> dim) { plane_dim = dim; }
   void setPosition(std::pair<int, int> pos) { plane_pos = pos; }
   
 private:
-  std::shared_ptr<void> app_context_;
+  friend class Reader;
+  void setReaderOpen(bool open) { reader_open_ = open; }
+  std::shared_ptr<UiContext> context_;
+  bool reader_open_ = false;
   uint64_t owner_tag_ = 0;
   const StyleProvider & styles_;
   std::pair<int, int> plane_dim, plane_pos;

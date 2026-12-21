@@ -29,6 +29,7 @@ class FrameState {
   std::vector<CursorArea> mouse_cursors_;
   std::vector<CellBorder> borders_;
   std::vector<HitArea> hit_areas_;
+  std::optional<scene::Caret> caret_;
 };
 
 }  // namespace cellui

@@ -137,7 +137,7 @@ std::vector<std::string> SceneMirror::verify() {
   // The scene against the planes.
   std::vector<std::string> found_differences;
   auto differ = [&](const SurfacePlane & plane, const std::string & what) {
-    found_differences.push_back((plane.name_.empty() ? std::string("(unnamed)") : plane.name_) + ": " + what);
+    found_differences.push_back((plane.debug_label_.empty() ? std::string("(unnamed)") : plane.debug_label_) + ": " + what);
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
@@ -173,7 +173,7 @@ std::vector<std::string> SceneMirror::verify() {
         info.effects.blend != plane.blend_ || info.effects.blend_alpha != plane.blend_alpha_ || info.effects.mouse_cursor != plane.mouse_cursor_ ||
         info.effects.bands.size() != (plane.band_ ? 1u : 0u) || (plane.band_ && !(info.effects.bands[0] == *plane.band_)) ||
         info.effects.border.has_value() != (plane.border_px_ > 0) || info.effects.hit != (plane.ownerTag() != 0) || info.effects.base_bg != plane.base_bg_ ||
-        info.effects.see_through != plane.see_through_ || info.effects.label != plane.name_)
+        info.effects.see_through != plane.see_through_ || info.effects.label != plane.debug_label_)
       differ(plane, "effects");
     const auto * grid = std::get_if<std::shared_ptr<const scene::CellGrid>>(&info.content);
     if (!grid || !*grid) {
@@ -409,6 +409,7 @@ void SurfacePlane::composeFromScene() {
   out.mouse_cursors_ = frame.mouse_cursors;
   out.borders_ = frame.borders;
   out.hit_areas_ = frame.hits;
+  out.caret_ = frame.caret;
 }
 
 }  // namespace cellui

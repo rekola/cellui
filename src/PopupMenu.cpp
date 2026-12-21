@@ -51,7 +51,7 @@ void PopupMenu::layout(Plane & screen, int screen_rows, int screen_cols) {
   std::vector<std::string> shortcuts;
   for (const Item & item : items_) {
     widest = std::max(widest, utf8::displayWidth(item.label));
-    shortcuts.push_back(item.separator ? std::string{} : screen.bindingFor(item.command));
+    shortcuts.push_back(item.separator ? std::string{} : screen.uiContext()->bindingFor(item.command));
     shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
   }
   constexpr int gap = 3;

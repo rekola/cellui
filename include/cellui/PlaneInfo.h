@@ -9,7 +9,7 @@ namespace cellui {
 // What a plane is, as a test or an inspector sees it: its place inside its
 // parent, its size, whether it shows, and the planes on it, bottom to top.
 struct PlaneInfo {
-  std::string name;  // set by the application (Plane::setName()), may be empty
+  std::string name;  // set by the application (Plane::setDebugLabel()), may be empty
   int y = 0, x = 0;  // relative to the parent
   int rows = 0, cols = 0;
   bool visible = true;
