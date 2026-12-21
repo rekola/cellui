@@ -92,7 +92,7 @@ std::vector<BackendEvent> Backend::poll() {
   if (host_->takeRepaint() && scene_ && !dead_ && output == Host::OutputReady::READY) {
     retries_ = 0;
     gate_.resetPhase();
-    showScene();
+    submitScene();
   }
   // Acquiring the retained frame may itself have installed a different output.
   if (host_->takeOutputChanged()) {
@@ -111,7 +111,7 @@ std::optional<Backend::TimePoint> Backend::nextDeadline() const {
 void Backend::retryShow(FrameGate::TimePoint now) {
   if (!retry_at_ || now < *retry_at_ || !scene_ || dead_) return;
   retry_at_.reset();
-  showScene();
+  submitScene();
 }
 
 // Says a failure once however often it recurs; a run of them is more than the screen can be expected to recover from.
@@ -126,6 +126,19 @@ void Backend::fail(bool fatal) {
   reported_ = error_;
   reported_fatal_ |= fatal;
   failure_handler_(error_, fatal);
+}
+
+// Retained-scene repaints and retries cannot bypass the refresh bound.
+bool Backend::submitScene() {
+  const auto now = FrameGate::Clock::now();
+  if (!gate_.canSubmit(now)) {
+    // Retry at the hard gate's actual next deadline, rather than spin.
+    const auto due = gate_.nextSubmissionTime().value_or(now);
+    if (!retry_at_ || *retry_at_ < due) retry_at_ = due;
+    return false;
+  }
+  gate_.submitted(now);
+  return showScene();
 }
 
 bool Backend::showScene() {
