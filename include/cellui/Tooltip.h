@@ -10,6 +10,10 @@
 
 namespace cellui {
 
+// How far the quiet ink is from the normal one toward the note: a share, small, since the glass under the note
+// is darker than the note itself where the screen below is dark.
+inline constexpr float kQuietInk = 0.15f;
+
 // What a tooltip shows: the program's own, a table (`TooltipTable`) or a picture, say. It says how many cells it needs and paints
 // them; the `Tooltip` makes the panel round it.
 class TooltipContent {
@@ -25,7 +29,7 @@ class TooltipContent {
 };
 
 // A small panel that opens where the pointer rests (a table's cell, say) and takes no input, so the pointer is still what it was
-// over: it floats at the overlay height over everything below, on glass where the display has it (as `PopupMenu` is), under the cell
+// over: it floats at the overlay height over everything below, on glass where the display has it (mostly its own colour), under the cell
 // it is shown from, or over it where there is no room under, with a cell of margin and another of breathing room round the content.
 // Hiding is the owner's: on the pointer leaving the cell, a press, a key.
 class Tooltip {

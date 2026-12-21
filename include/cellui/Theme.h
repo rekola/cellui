@@ -275,8 +275,8 @@ struct Theme {
     t.picker_fg = Color("#c0c0c0");
     // One light blue in every theme, apart from the accent and from the ivory of the spinner.
     t.tooltip_bg = Color("#a9d8f0");
-    t.tooltip_fg = Color("#0c1c26");
-    t.tooltip_emphasis = Color("#5a2400");
+    t.tooltip_fg = Color("#03101a");
+    t.tooltip_emphasis = Color("#4a1700");
     return t;
   }
 
