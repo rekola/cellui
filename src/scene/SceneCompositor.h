@@ -72,7 +72,7 @@ class SceneCompositor {
                     int max_rows = -1, int max_cols = -1);
   void coverBorders(int row, int col);
   void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
-  int frameRun(const View & view, std::vector<int> & map, int mark);
+  int frameRun(const View & view, std::vector<int> & map, int mark, int row = 0, int col = 0);
   static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }
 
   Display display_;

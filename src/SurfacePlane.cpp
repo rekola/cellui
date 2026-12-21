@@ -237,6 +237,9 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
   putstr(y, x, std::string(static_cast<size_t>(cols), ' '), kPlainFace);
   TextRun run;
   run.text = text;
+  run.box_row = y;
+  run.box_col = x;
+  run.box_cols = cols;
   run.fg = style_.fg;
   run.weight = std::clamp(style.face.weight, 100, 900);
   run.italic = style.face.slant == TextSlant::ITALIC;
@@ -252,8 +255,7 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
   }
   // The same run again (a widget redrawing without an erase) is the same one.
   auto same = [&](const TextRun & o) {
-    return o.text == run.text && o.fg == run.fg && o.weight == run.weight && o.italic == run.italic && o.underline == run.underline &&
-           o.font == run.font && o.overflow == run.overflow && o.align == run.align && o.emphasis == run.emphasis && o.emphasis_fg == run.emphasis_fg;
+    return o == run;
   };
   int mark = 0;
   for (size_t i = texts_.size(); i-- > 0 && texts_.size() - i <= 64;) {

@@ -24,12 +24,15 @@ Color contrasting(const Color & fg, const Color & bg) {
 
 }  // namespace
 
-int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mark) {
+int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mark, int row, int col) {
   if (mark <= 0 || static_cast<size_t>(mark) > (*view.texts).size()) return 0;
   map.resize((*view.texts).size(), 0);
   int & mapped = map[static_cast<size_t>(mark - 1)];
   if (mapped == 0) {
     frame_.text_runs.push_back((*view.texts)[static_cast<size_t>(mark - 1)]);
+    auto & run = frame_.text_runs.back();
+    run.box_row += row;
+    run.box_col += col;
     mapped = static_cast<int>(frame_.text_runs.size());
   }
   return mapped;
@@ -412,7 +415,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         put.fg_contrast = false;
       }
       put.lift = cell.lift > 0.0f ? height + cell.lift : 0.0f;
-      if (cell.text_run > 0) put.text_run = frameRun(view, run_map, cell.text_run);
+      if (cell.text_run > 0) put.text_run = frameRun(view, run_map, cell.text_run, row, col);
       out.put(r, c, put);
       coverBorders(r, c);
     }

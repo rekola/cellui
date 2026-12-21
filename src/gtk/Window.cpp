@@ -1316,13 +1316,18 @@ void Window::Impl::appendTextRuns(GtkSnapshot * snap, const CellBuffer & cells) 
     if (static_cast<size_t>(index) > text_runs.size()) continue;
     const TextRun & run = text_runs[static_cast<size_t>(index - 1)];
     for (const MarkedRun & box : list) {
-      GskRenderNode * node = runNode(run, box.rows, box.cols);
+      const bool placed = run.box_cols > 0;
+      GskRenderNode * node = runNode(run, placed ? 1 : box.rows, placed ? run.box_cols : box.cols);
       if (!node) continue;
-      graphene_point_t at = GRAPHENE_POINT_INIT(static_cast<float>(box.col * cell_w), static_cast<float>(box.row * cell_h));
+      graphene_rect_t visible = GRAPHENE_RECT_INIT(static_cast<float>(box.col * cell_w), static_cast<float>(box.row * cell_h),
+                                                  static_cast<float>(box.cols * cell_w), static_cast<float>(box.rows * cell_h));
+      gtk_snapshot_push_clip(snap, &visible);
+      graphene_point_t at = GRAPHENE_POINT_INIT(static_cast<float>((placed ? run.box_col : box.col) * cell_w), static_cast<float>((placed ? run.box_row : box.row) * cell_h));
       gtk_snapshot_save(snap);
       gtk_snapshot_translate(snap, &at);
       gtk_snapshot_append_node(snap, node);
       gtk_snapshot_restore(snap);
+      gtk_snapshot_pop(snap);
     }
   }
 }
@@ -1727,6 +1732,9 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         const TextRun & run = text_runs[k];
         Print p;
         p.add(run.text);
+        p.add(static_cast<uint64_t>(static_cast<uint32_t>(run.box_row)));
+        p.add(static_cast<uint64_t>(static_cast<uint32_t>(run.box_col)));
+        p.add(static_cast<uint64_t>(run.box_cols));
         p.add(run.fg);
         p.add(static_cast<uint64_t>(run.weight) << 2 | static_cast<uint64_t>(run.italic) << 1 | static_cast<uint64_t>(run.underline));
         p.add(static_cast<uint64_t>(run.font) << 16 | static_cast<uint64_t>(run.overflow) << 8 | static_cast<uint64_t>(run.align));
@@ -2122,7 +2130,9 @@ std::string Window::Impl::rowText(int row, int from, int to) const {
       while (start > 0 && same(start - 1)) start--;
       while (end + 1 < spot.cells->cols() && same(end + 1)) end++;
       const int last = std::min(end, spot.col + (to - col));
-      out += runPiece(text_runs[static_cast<size_t>(cell.text_run - 1)], end - start + 1, spot.col - start, last - start);
+      const TextRun & run = text_runs[static_cast<size_t>(cell.text_run - 1)];
+      const int origin = run.box_cols > 0 ? run.box_col : start;
+      out += runPiece(run, run.box_cols > 0 ? run.box_cols : end - start + 1, spot.col - origin, last - origin);
       col += last - spot.col + 1;
       continue;
     }
