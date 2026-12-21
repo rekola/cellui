@@ -193,7 +193,7 @@ void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row
                                int max_rows, int max_cols) {
   int rows = max_rows >= 0 ? std::min(max_rows, out.rows()) : out.rows();
   int cols = max_cols >= 0 ? std::min(max_cols, out.cols()) : out.cols();
-  const size_t first_area = frame_.elevations.size();
+  const auto first_area = static_cast<std::vector<ElevatedArea>::difference_type>(frame_.elevations.size());
   std::vector<ElevatedArea> open;
   for (int r = 0; r < rows; r++) {
     std::vector<ElevatedArea> next;
