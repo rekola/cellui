@@ -83,3 +83,23 @@ TEST(cellslot_disallowed_clears_and_refuses_and_the_plane_closes_it) {
   CHECK(!w.open());
   CHECK(!w.publish(bar(1, 4, "#")));
 }
+
+TEST(cellslot_has_a_writer_key_but_no_widget_owner_tag) {
+  Screen s;
+  CellSlot slot(s.root, 0, 0, 1, 4);
+  slot.setAllowed(true);
+  auto writer = slot.writer();
+  CHECK(writer.publish(bar(1, 4, "#")));
+  s.root.refresh();
+  bool found = false;
+  for (const auto & node : s.root.sceneOwner().describe()) {
+    if (!node.effects.writer) continue;
+    CHECK(node.tag == 0);
+    CHECK(node.effects.writer_key != 0);
+    found = true;
+  }
+  CHECK(found);
+  CHECK(s.root.takeHitAreas().empty());
+  CHECK(!slot.fresh());
+  CHECK(writer.wanted());
+}

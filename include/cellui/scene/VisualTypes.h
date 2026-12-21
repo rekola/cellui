@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -144,6 +145,13 @@ inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<Bac
 struct CursorArea {
   int row = 0, col = 0, rows = 0, cols = 0;
   MouseCursor cursor = MouseCursor::DEFAULT;
+};
+
+// A hit target in frame coordinates. Zero means unowned; resolving a tag
+// into a widget is the input router's business, never the compositor's.
+struct HitArea {
+  int row = 0, col = 0, rows = 0, cols = 0;
+  uint64_t tag = 0;
 };
 
 // The pointer's shape over a cell.

@@ -26,7 +26,6 @@
 
 namespace cellui {
 
-class Widget;
 struct SlotLink;
 
 // A rectangle of character cells that a widget draws into: its own position
@@ -441,11 +440,10 @@ class Plane {
   // The host's effective shortcut for this command, in the active profile; empty if unbound.
   virtual std::string bindingFor(const Command &) const { return {}; }
 
-  // The widget that draws on this plane, or null for a plane no widget owns
-  // (a root, a scrim). Set by the widget; used to find the widget under a
-  // point from the plane that covers it.
-  Widget * owner() const { return owner_; }
-  virtual void setOwner(Widget * widget) { owner_ = widget; }
+  // Opaque owner tag, or zero for an unowned visual plane (a root, a scrim).
+  // Only UI input routing resolves the number.
+  uint64_t ownerTag() const { return owner_tag_; }
+  virtual void setOwnerTag(uint64_t tag) { owner_tag_ = tag; }
 
 protected:
   void setDim(std::pair<int, int> dim) { plane_dim = dim; }
@@ -453,7 +451,7 @@ protected:
   
 private:
   std::shared_ptr<void> app_context_;
-  Widget * owner_ = nullptr;
+  uint64_t owner_tag_ = 0;
   const StyleProvider & styles_;
   std::pair<int, int> plane_dim, plane_pos;
 };

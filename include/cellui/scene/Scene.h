@@ -82,8 +82,10 @@ struct Effects {
   std::string label;             // a name for logs and elevated areas
   std::optional<PicturePlacement> picture;  // set: the node is a picture on its parent's plane
   // A writer thread publishes this node's content (cells), as it does a slot's picture: the frame that composes it
-  // consumes it, and it has an area wherever it has cells to draw in, pictures or not. Its tag is its key.
+  // consumes it, and it has an area wherever it has cells to draw in, pictures or not.
   bool writer = false;
+  // Producer slot key (zero for a writer without a slot); unrelated to the widget owner tag.
+  uint64_t writer_key = 0;
 };
 
 struct Scroll {
@@ -235,7 +237,7 @@ struct Op {
   Size size;
   bool flag = false;    // SHOW
   int order = 0;
-  uint64_t tag = 0;
+  uint64_t tag = 0;  // opaque owner tag, zero for an unowned node
   Effects effects;
   Scroll scroll;
   std::optional<Caret> caret;
@@ -313,7 +315,7 @@ struct NodeInfo {
   bool shown = true;
   bool allowed = false;  // shown and every ancestor is
   int order = 0;
-  uint64_t tag = 0;
+  uint64_t tag = 0;  // opaque owner tag, zero for an unowned node
   Effects effects;
   Scroll scroll;
   std::optional<Caret> caret;

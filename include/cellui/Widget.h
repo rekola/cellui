@@ -25,6 +25,7 @@
 namespace cellui {
 
 class ModalDialog;
+class InputDispatcher;
 
 class Widget;
 
@@ -55,7 +56,8 @@ class Widget {
     setPlane(parent.createChild());
   }
   virtual ~Widget() {
-    if (plane_) plane_->setOwner(nullptr);
+    owner_registration_.reset();
+    if (plane_) plane_->setOwnerTag(0);
     table_->kill();
     detach();
     // The children outlive it as roots of their own trees.
@@ -350,9 +352,9 @@ class Widget {
   
 protected:
   void setPlane(std::unique_ptr<Plane> plane) {
-    if (plane_) plane_->setOwner(nullptr);
+    if (plane_) plane_->setOwnerTag(0);
     plane_ = std::move(plane);
-    if (plane_) plane_->setOwner(this);
+    if (plane_) plane_->setOwnerTag(owner_registration_.tag);
   }
   Plane & getPlane() { return *plane_; }
   const Plane & getPlane() const { return *plane_; }
@@ -444,7 +446,7 @@ protected:
   // (a hit area for it) unless `owned` is false, for a plane that must not take the pointer events over what lies under it.
   void swapPlane(std::unique_ptr<Plane> & other, bool owned = true) {
     plane_.swap(other);
-    if (plane_ && owned) plane_->setOwner(this);
+    if (plane_ && owned) plane_->setOwnerTag(owner_registration_.tag);
   }
 
 private:
@@ -557,6 +559,17 @@ private:
     return Handled::no;
   }
 
+  // Only UI input routing resolves the number. A registration also unwinds
+  // if a widget constructor throws, before any stale frame can name it.
+  friend class InputDispatcher;
+  struct OwnerRegistration {
+    explicit OwnerRegistration(Widget & widget);
+    ~OwnerRegistration() { reset(); }
+    void reset();
+    uint64_t tag = 0;
+  };
+  static Widget * resolveOwnerTag(uint64_t tag);
+  OwnerRegistration owner_registration_{*this};
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focusable_ = false;

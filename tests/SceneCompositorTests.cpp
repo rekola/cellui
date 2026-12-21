@@ -49,3 +49,38 @@ TEST(compositor_draws_clipped_nodes_in_order_and_reports_opaque_tags) {
     CHECK(frame.hits[0].rows == 2 && frame.hits[0].cols == 4);
   }
 }
+
+TEST(compositor_reports_writer_slot_keys_separately_from_owner_tags) {
+  Owner owner = makeScene();
+  Display display;
+  display.size = { 2, 4 };
+  auto root = owner.root();
+  auto tx = owner.begin();
+  tx.display(display);
+  tx.content(root, CellGrid::make(CellBuffer(2, 4)));
+  auto writer = tx.create(root);
+  tx.resize(writer, { 1, 2 });
+  Effects effects;
+  effects.writer = true;
+  effects.writer_key = 77;
+  tx.effects(writer, effects);
+  tx.content(writer, CellGrid::make(CellBuffer(1, 2)));
+  auto control = tx.create(root);
+  tx.place(control, { 1, 0 });
+  tx.resize(control, { 1, 2 });
+  tx.tag(control, 77);  // the owner and producer key spaces may overlap
+  Effects hit;
+  hit.hit = true;
+  tx.effects(control, hit);
+  tx.content(control, CellGrid::make(CellBuffer(1, 2)));
+  tx.commit();
+  owner.drain();
+  SceneCompositor compositor;
+  const auto frame = compositor.compose(owner.describe(), display);
+  CHECK(frame.slots == std::vector<uint64_t>{77});
+  CHECK(frame.hits.size() == 1);
+  if (frame.hits.size() == 1) {
+    CHECK(frame.hits[0].tag == 77);
+    CHECK(frame.hits[0].row == 1);
+  }
+}
