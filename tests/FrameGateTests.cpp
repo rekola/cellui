@@ -199,7 +199,8 @@ TEST(estimated_frame_gate_uses_native_feedback_and_never_targets_urgent_frames) 
   gate.requestAutonomous();
   gate.request();
   gate.run(t0 + milliseconds(44));
-  CHECK(!target);
+  CHECK(target == t0 + microseconds(39500));
+  CHECK(gate.dirty());
   gate.run(t0 + milliseconds(47));
   CHECK(!target);
   gate.observePresentation(t0 + milliseconds(52), milliseconds(20)); // wrong mode
