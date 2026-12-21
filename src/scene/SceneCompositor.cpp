@@ -361,8 +361,9 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         }
       }
     }
-    // Its raised cells cast shadows, shifted with it.
-    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols, shown_rows, shown_cols);
+    // The stationary clip is not the outline of a moving raised cell region.
+    // Include the source extent, including the fractional-scroll guard cells.
+    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols);
     content.row = row;
     content.col = col;
     content.rows = shown_rows;

@@ -1887,6 +1887,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             // below by the band's alpha: a blend node with a part-transparent
             // top darkens instead of mixing.
             tint.alpha = 1.0f;
+            gtk_snapshot_push_clip(s, &shown);
             gtk_snapshot_push_clip(s, &strip);
             gtk_snapshot_push_cross_fade(s, static_cast<double>(band.alpha));
             gtk_snapshot_append_node(s, under);
@@ -1898,6 +1899,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             gtk_snapshot_pop(s);
             gtk_snapshot_pop(s);
             appendBandBorder(s, band, content, cell_w, cell_h);
+            gtk_snapshot_pop(s);
             gtk_snapshot_pop(s);
             gsk_render_node_unref(under);
           }

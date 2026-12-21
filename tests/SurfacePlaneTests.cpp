@@ -1763,3 +1763,20 @@ TEST(lifted_cells_keep_horizontal_viewport_geometry) {
   CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 0 && a.col == -2 && a.cols == 5; }));
   CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 1 && a.col == 5 && a.cols == 5; }));
 }
+
+TEST(scroll_layer_lift_outline_keeps_source_width) {
+  StyleProvider styles;
+  CellBuffer b(3, 5);
+  SurfacePlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto plane = root.createChild();
+  plane->resize(2, 8);
+  plane->setScrollOffset(0, 0.25);
+  plane->setLift(1);
+  plane->putstr(0, 0, "abcdefgh");
+  root.refresh();
+  auto areas = root.takeElevations();
+  CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) {
+    return a.row == 0 && a.col == 0 && a.cols == 8 && a.shift_col == 0.25;
+  }));
+}
