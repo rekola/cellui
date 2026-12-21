@@ -292,7 +292,7 @@ class SurfacePlane : public Plane {
   const SurfacePlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class SceneMirror;
   // Brings the scene up to the planes and composes the frame from it (root only).
-  void composeFromScene(scene::SceneCompositor & compositor);
+  void composeFromScene(scene::SceneCompositor & compositor, uint64_t source);
   static bool sceneChecksDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<FrameState> frame_;

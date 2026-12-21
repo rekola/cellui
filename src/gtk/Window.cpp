@@ -313,16 +313,39 @@ struct Window::Impl {
   };
   std::map<const Image *, ImageTexture> image_textures;
   std::vector<Painted> painted;
-  // What is composed up to a layer with a backdrop (the stack, blurred and dimmed), kept as a texture once it has
-  // been the same for two frames: a dialog scrolling moves only the layer above it, so the blur is not made again
-  // each frame. `key` is a print of everything the stack is made of.
+  // Only the covered rectangle is frozen at a reduced temporal budget. Unlike
+  // a live stack key, this key deliberately does not depend on the scene below.
+  struct FrozenBackdropKey {
+    uint64_t source_scene, source_node;
+    int width, height, cell_w, cell_h, scale_factor;
+    double display_scale;
+    Color fg, bg;
+    int row, col, rows, cols;
+    Backdrop effect;
+    bool operator==(const FrozenBackdropKey &) const = default;
+  };
+  // The full live stack is keyed by its contents and kept as a texture
+  // when stable. A frozen backdrop instead holds only the affected region.
   struct StackCache {
     uint64_t key = 0;
     int same = 0;
     GdkTexture * texture = nullptr;
-    void release() {
+    std::optional<FrozenBackdropKey> frozen_key;
+    GdkTexture * frozen = nullptr;
+    void releaseLive() {
       if (texture) g_object_unref(texture);
       texture = nullptr;
+      key = 0;
+      same = 0;
+    }
+    void releaseFrozen() {
+      if (frozen) g_object_unref(frozen);
+      frozen = nullptr;
+      frozen_key.reset();
+    }
+    void release() {
+      releaseLive();
+      releaseFrozen();
     }
   };
   std::vector<StackCache> stack_cache;
@@ -1725,7 +1748,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
       std::vector<GskRenderNode *> stacks;
       // The slots paint() will be asked for are all there before any is held, so none moves.
       if (painted.size() < 2 * layers.size() + 2) painted.resize(2 * layers.size() + 2);
-      stack_cache.resize(layers.size());
+      if (stack_cache.size() < layers.size()) stack_cache.resize(layers.size());
       // A print of what a layer's cells show, pictures and runs of text included.
       std::vector<uint64_t> run_prints(text_runs.size());
       for (size_t k = 0; k < text_runs.size(); k++) {
@@ -1782,11 +1805,34 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         last_backdrop = i;
         any_backdrop = true;
       }
+      bool has_frozen_stack = false;
       for (size_t i = 0; i < layers.size(); i++) {
         const BackdropLayer & layer = layers[i];
+        StackCache & kept = stack_cache[i];
+        graphene_rect_t region = GRAPHENE_RECT_INIT(static_cast<float>(layer.col * cell_w), static_cast<float>(layer.row * cell_h),
+                                                    static_cast<float>(layer.cols * cell_w), static_cast<float>(layer.rows * cell_h));
+        graphene_rect_t visible_region;
+        // Pure dimming is cheap and stays live. Cadence alone never freezes an effect.
+        const bool freeze = link.status().quality_level != QualityLevel::FULL && layer.backdrop.blur > 0 &&
+                            layer.source_node && layer.source_scene && graphene_rect_intersection(&region, &all, &visible_region);
+        // A live stack above a frozen region cannot be identified solely by
+        // today's cells. Do not retain it across frames or quality changes.
+        has_frozen_stack = has_frozen_stack || freeze;
+        if (has_frozen_stack || !layer.backdrop.active()) kept.releaseLive();
+        if (freeze) {
+          const FrozenBackdropKey key{layer.source_scene, layer.source_node, width, height, cell_w, cell_h,
+                                      gtk_widget_get_scale_factor(view), display_info.display_scale, fg, bg,
+                                      layer.row, layer.col, layer.rows, layer.cols, layer.backdrop};
+          if (kept.frozen_key != key) {
+            kept.releaseFrozen();
+            kept.frozen_key = key;
+          }
+        } else {
+          kept.releaseFrozen();
+        }
         const Painted & layer_painted = paint(i, layer.cells, i > 0);
         const Painted * scroll_painted = layer.scroll ? &paint(layers.size() + 1 + scrolls++, layer.scroll->cells, true) : nullptr;
-        const bool keepable = any_backdrop && i <= last_backdrop;
+        const bool keepable = !has_frozen_stack && any_backdrop && i <= last_backdrop;
         Print stack_print;
         if (keepable) {
           stack_print.add(chain);
@@ -1817,7 +1863,6 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
           }
         }
         chain = stack_print.value();
-        StackCache & kept = stack_cache[i];
         // A layer over a good part of the screen (a dialog's scrim) is the costly one to blur.
         const bool big = static_cast<long>(layer.rows) * layer.cols * 4 >= static_cast<long>(frame.rows()) * frame.cols();
         if (layer.backdrop.active() && kept.texture && kept.key == chain) {
@@ -1907,9 +1952,10 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
 
         s = gtk_snapshot_new();
         gtk_snapshot_append_node(s, composed);
-        graphene_rect_t region = GRAPHENE_RECT_INIT(static_cast<float>(layer.col * cell_w), static_cast<float>(layer.row * cell_h),
-                                                    static_cast<float>(layer.cols * cell_w), static_cast<float>(layer.rows * cell_h));
-        if (layer.backdrop.blur > 0) {
+        if (freeze && kept.frozen) {
+          gtk_snapshot_append_texture(s, kept.frozen, &visible_region);
+          stats.frozen_backdrop_hits++;
+        } else if (layer.backdrop.blur > 0) {
           // A Gaussian whose spread grows with the backdrop's blur, as two
           // passes of half a row per step would (a blur node's radius is
           // twice its spread).
@@ -1944,13 +1990,26 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
           gtk_snapshot_pop(s);
           gtk_snapshot_pop(s);
         }
-        if (layer.backdrop.dim > 0.0f) {
+        if (!(freeze && kept.frozen) && layer.backdrop.dim > 0.0f) {
           GdkRGBA tint = channel(layer.backdrop.tint.value_or(bg), layer.backdrop.dim);
           gtk_snapshot_append_color(s, &tint, &region);
         }
-        gsk_render_node_unref(composed);
         below = gtk_snapshot_free_to_node(s);
-        if (layer.backdrop.active()) {
+        if (freeze) {
+          if (!kept.frozen) {
+            if (GdkTexture * texture = renderTexture(below, visible_region)) {
+              kept.frozen = texture;
+              stats.frozen_backdrops_kept++;
+              // Display the cached region immediately, avoiding a second blur
+              // pass. Content outside the region continues to use the live stack.
+              GtkSnapshot * cached = gtk_snapshot_new();
+              gtk_snapshot_append_node(cached, composed);
+              gtk_snapshot_append_texture(cached, texture, &visible_region);
+              gsk_render_node_unref(below);
+              below = gtk_snapshot_free_to_node(cached);
+            }
+          }
+        } else if (layer.backdrop.active() && !has_frozen_stack) {
           // The same stack twice running is made into a texture, which later frames draw as it is; a big layer is made
           // one at its first frame.
           if (kept.key != chain) {
@@ -1970,6 +2029,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             }
           }
         }
+        gsk_render_node_unref(composed);
         stacks.push_back(below);
       }
       gtk_snapshot_append_node(snap, below);
