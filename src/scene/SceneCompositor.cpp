@@ -117,13 +117,19 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     if (p.view->info->effects.mouse_cursor != MouseCursor::INHERIT) {
       frame_.mouse_cursors.push_back(CursorArea{ r0, c0, r1 - r0, c1 - c0, p.view->info->effects.mouse_cursor });
     }
+    // The viewport clips cells and hit areas, not the plane's physical outline.
+    // Shadows, borders and rounded corners belong to the full plane: clipping
+    // this rectangle to the screen invents a new rim (and therefore a shadow)
+    // at the screen edge whenever a plane is partially off-screen.
+    const int outline_rows = std::min(p.view->rows(), rows);
+    const int outline_cols = std::min(p.view->cols(), cols);
     const bool has_area = elevated && p.view->info->effects.elevation_area;
     if (has_area) {
-      frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
+      frame_.elevations.push_back(ElevatedArea{ p.row, p.col, outline_rows, outline_cols, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
     }
     if (bordered) {
-      // The border goes with the view's area, or is an area of its own that casts nothing.
-      if (!has_area) frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
+      // The border goes with the view's full outline, or is an area of its own that casts nothing.
+      if (!has_area) frame_.elevations.push_back(ElevatedArea{ p.row, p.col, outline_rows, outline_cols, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
       ElevatedArea & area = frame_.elevations.back();
       area.border_px = p.view->info->effects.border->px;
       area.border_color = p.view->info->effects.border->color;
