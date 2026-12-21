@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -31,7 +32,7 @@ struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{40, 80};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   CardView view{root, *charts};
   Fixture(int rows = 40, int cols = 80) : buffer(rows, cols), root(buffer, styles) {
     view.setSections(sample());

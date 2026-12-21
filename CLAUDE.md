@@ -489,13 +489,19 @@ finished picture, and ask for a frame.
   it off for a slow link, and then only the focus tooltip shows. A program that has its own loop calls
   `tooltips().tick()` and waits for `due()`.
 - The time axis of a trace is in `TraceLook`, not a second renderer (`at`, `domain`, `broken`; `timed()`): `trace_image::sampleTrace()` samples the trace at one column per pixel column (the picture) or per dot column (braille), the one place that maps a value to a column, so the two versions agree; `placeOf()` is where along the box a value is (the cursor). A trace with none of the three is `resample()` as before, so the table, cards and `LineChart` are unchanged. Columns outside the line (before the first value, after the last) are blank; a `broken` stretch has no fill, is dashed and dimmer (`kDashedLine`; in cells two dot columns on and two off, the cell in the dim colour) and a lone dot where it ends at the last value. `PixelCharts`' picture print includes all three (as doubles: seconds do not fit a float).
-- Charts (`cellui/Charts.h`, `chartsFor(display)` picks the display's): the
+- Charts (`cellui/Charts.h`, `Backend::createCharts()` supplies the display's): the
   application asks `Charts` for a trace (the one line chart: `TraceLook` has an optional value `range` and a `cursor`; `LineChart` and `ChartModal` draw through it), a heatmap, a sparkline or a
   waveform row and the display draws it as it can. Cell versions
-  (`term/CellCharts.h`: sparkline bars in octants (`DisplayInfo::octants`, Unicode 16, claimed only by `CELLUI_OCTANTS=1`), else sextants, else braille, with `SparklineLook::label` written over the bottom row in a background averaging the bars under it, as the heatmap's labels are; quadrant/sextant heatmap and waveform;
+  (`term/CellCharts.h`: sparkline bars in octants (`term::Capabilities::octants`, Unicode 16, claimed only by `CELLUI_OCTANTS=1`), else sextants, else braille, with `SparklineLook::label` written over the bottom row in a background averaging the bars under it, as the heatmap's labels are; quadrant/sextant heatmap and waveform;
   glyph tables in `term/SubcellGlyphs.h`, `GlyphMeter.h`) are drawn by hand,
   never through canvas, and nothing outside `cellui/term/` knows those
-  glyphs. Pixel versions are images drawn with canvas (`TraceImage.h`,
+  glyphs. `Application::charts()` forwards to the active backend renderer;
+  background producers obtain an independently owned renderer with
+  `Backend::createCharts()`. Only the terminal renderer chooses its
+  alternate representation when picture geometry is unavailable.
+  The graphical renderer never substitutes a terminal representation.
+  `Charts::sparklineSteps()` and `traceSteps()` report the drawable
+  resolution without exposing representation details. Pixel versions are images drawn with canvas (`TraceImage.h`,
   `SparklineImage.h`; `src/PixelCharts.cpp` in the app); the heatmap's grid is enlarged by
   `scaleImageNearest()` (`ImageScale.h`: each cell a block of one colour, no canvas; the terminal's stretched
   pictures use `scaleImage()`, bilinear, from the same header).
@@ -524,7 +530,7 @@ finished picture, and ask for a frame.
 
 `cellui::Backend` (`cellui/Backend.h`) is all the app needs of a display:
 `DisplayInfo` (cell size in pixels, whether pictures can be shown, default
-colours, display scale, sextants, `hdr`, size, keymap profile, escape-as-meta,
+colours, display scale, `hdr`, size, keymap profile, escape-as-meta,
 smooth scroll, proportional text), `BackendEvent`s (`cellui/BackendEvent.h`:
 input, resize, paste, close, display changed, focus), a frame to show, and
 `setNativeSelection()` (the user selects text with the mouse instead of the

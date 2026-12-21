@@ -5,6 +5,11 @@
 
 namespace cellui::term {
 
+// Terminal-only renderers. The terminal chooses its own representation from
+// the capabilities of the target plane.
+std::unique_ptr<Charts> cellCharts(bool sextants = false, bool octants = false);
+std::unique_ptr<Charts> terminalCharts(bool sextants, bool octants);
+
 // The scopes drawn in cells by hand - braille bars, a quadrant or sextant
 // heatmap, a quadrant or sextant waveform, the labels in text - for a display
 // that shows no pictures. Nothing outside the terminal backend knows these

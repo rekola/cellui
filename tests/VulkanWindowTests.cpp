@@ -313,7 +313,7 @@ TEST(sdl_window_shows_the_gallery_page) {
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);
   plane.setHdrPictures(display.hdr_pictures);
-  cellui::Gallery gallery(plane, theme, display);
+  cellui::Gallery gallery(plane, theme, w.backend->createCharts());
   plane.refresh();
   cellui::FrameInfo info;
   info.text_runs = plane.takeTextRuns();

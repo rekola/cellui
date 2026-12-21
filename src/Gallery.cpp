@@ -78,8 +78,7 @@ Color readableOn(const Color & bg) {
 
 }  // namespace
 
-Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display) {
-  charts_ = chartsFor(display);
+Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> renderer) : charts_(std::move(renderer)) {
   const Charts & charts = *charts_;
   const StyleProvider & styles = plane.getStyles();
   int width = plane.getDim().second;

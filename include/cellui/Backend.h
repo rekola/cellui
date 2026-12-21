@@ -20,6 +20,8 @@
 
 namespace cellui {
 
+class Charts;
+
 // What an application needs of the thing it is shown on: the display and its
 // size, the events that come from it, and somewhere to put a frame.
 // term::TerminalSession is the terminal's, test::TestBackend keeps the
@@ -32,6 +34,9 @@ class Backend {
   virtual ~Backend() = default;
 
   virtual const DisplayInfo & display() const = 0;
+  // Create a renderer owned by the caller (the default is graphical). Separate instances may be used on
+  // a worker thread with private planes; never share a mutable renderer across threads.
+  virtual std::unique_ptr<Charts> createCharts() const;
   virtual int rows() const = 0;
   virtual int cols() const = 0;
 

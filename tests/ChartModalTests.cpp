@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -23,7 +24,7 @@ struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{30, 90};
   SurfacePlane screen{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Widget root;
   InputDispatcher dispatcher{root};
   PlatformEventLoop loop;
@@ -369,7 +370,7 @@ TEST(trace_cells_leave_the_blank_part_blank_and_dash_a_broken_stretch) {
   StyleProvider styles;
   CellBuffer buffer{4, 40};
   SurfacePlane plane{buffer, styles};
-  auto charts = cellCharts();
+  auto charts = cellui::term::cellCharts();
   const std::vector<float> values = {1, 2, 3, 3.5f};
   const std::vector<double> at = {20, 30, 40, 100};
   const std::vector<uint8_t> broken = {0, 0, 0, 1};

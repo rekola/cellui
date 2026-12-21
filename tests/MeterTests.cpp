@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -10,7 +11,7 @@ TEST(linechart_redraws_only_when_the_curve_changes) {
   StyleProvider styles;
   CellBuffer b(4, 30);
   SurfacePlane root(b, styles);
-  auto charts = cellCharts();
+  auto charts = cellui::term::cellCharts();
   LineChart meter(root, *charts);
   meter.resize(4, 30);
   std::vector<float> values(60, 0.4f);

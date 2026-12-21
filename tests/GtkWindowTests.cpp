@@ -178,13 +178,34 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   CHECK(w->stats().zoom_runs == runs + 3);
 }
 
+TEST(gtk_chart_renderer_keeps_meter_pictures_at_every_quality) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  StyleProvider styles;
+  CellBuffer b(5, 6);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(w->display().cell_px_height, w->display().cell_px_width);
+  for (auto quality : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED,
+                       QualityLevel::LOW, QualityLevel::MINIMAL, QualityLevel::FULL}) {
+    w->setQualityPin(quality);
+    auto charts = w->createCharts();
+    root.erase();
+    charts->drawSparkline(root, 0, 0, 5, SparklineReading{0.3f, 0.9f},
+                          SparklineLook{styles.window_bg_color, std::nullopt}, 0, 5, 1);
+    root.refresh();
+    CHECK(root.images().size() == 1);
+    CHECK(b.at(1, 0).image != 0);
+  }
+  w->setQualityPin(std::nullopt);
+}
+
 // A picture's light past white is blurred once, into textures the window keeps, not in every frame that shows it:
 // a table of traces redrawn as it scrolls blurs only the pictures that are new.
 TEST(gtk_window_blooms_a_lit_picture_once_however_often_it_is_shown) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
-  auto charts = chartsFor(w->display());
+  auto charts = w->createCharts();
   const std::vector<float> rising = {0.0f, 0.2f, 0.5f, 0.4f, 1.0f};
   const std::vector<float> falling = {1.0f, 0.6f, 0.7f, 0.2f, 0.0f};
   // One root plane for every frame, as an application keeps: it knows a picture it drew before.

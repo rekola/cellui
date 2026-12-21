@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -165,7 +166,7 @@ TEST(scrolling_a_table_moves_its_icons) {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   root.setCellPixelSize(16, 8);
   table.setColumns({{.title = "", .width = 2, .sortable = false, .icon = true}, {.title = "Name", .width = 10}});

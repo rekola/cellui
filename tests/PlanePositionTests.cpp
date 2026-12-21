@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -80,7 +81,7 @@ TEST(a_tree_view_maps_the_pointer_and_places_its_rows_in_its_parents_cells) {
 TEST(a_card_view_maps_the_pointer_and_places_its_cards_in_its_parents_cells) {
   {
     Screen s;
-    auto charts = cellCharts();
+    auto charts = cellui::term::cellCharts();
     CardView view(*s.panel, *charts);
     CardContent card;
     card.title = "Alpha";

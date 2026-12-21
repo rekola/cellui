@@ -23,11 +23,7 @@ namespace cellui {
 // only, so any backend can show it.
 class Gallery {
  public:
-  // The charts are the ones chartsFor() picks for `display`: pictures when
-  // it shows them (the root plane then needs its cell size,
-  // SurfacePlane::setCellPixelSize()), braille cells for a default
-  // DisplayInfo.
-  Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display = {});
+  Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> charts);
 
   // The number of rows the page uses.
   int rows() const { return rows_; }

@@ -373,6 +373,8 @@ class CellCharts : public Charts {
   CellCharts(bool sextants, bool octants)
     : sextants_(sextants), meter_glyphs_(octants ? glyph_meter::Glyphs::OCTANTS : sextants ? glyph_meter::Glyphs::BLOCKS : glyph_meter::Glyphs::BRAILLE) { }
 
+  int sparklineSteps(const Plane &, int rows) const override { return rows * glyph_meter::stepsPerCell(meter_glyphs_); }
+  int traceSteps(const Plane &, int rows) const override { return rows * 4; }
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
     return std::make_shared<CellHeatmapChart>(parent, grid_cols, grid_rows, sextants_);
   }
@@ -393,10 +395,43 @@ class CellCharts : public Charts {
   glyph_meter::Glyphs meter_glyphs_;
 };
 
+// Only the terminal renderer may choose glyph charts when the target has no
+// picture geometry (including private planes used by background producers).
+class TerminalCharts : public Charts {
+ public:
+  TerminalCharts(bool sextants, bool octants) : cells_(sextants, octants), pixels_(pixelCharts()) {}
+
+  int sparklineSteps(const Plane & plane, int rows) const override { return forPlane(plane).sparklineSteps(plane, rows); }
+  int traceSteps(const Plane & plane, int rows) const override { return forPlane(plane).traceSteps(plane, rows); }
+  std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
+    return forPlane(parent).heatmap(parent, grid_cols, grid_rows);
+  }
+  void drawSparkline(Plane & plane, int row, int col, int rows, const std::vector<SparklineReading> & readings, const SparklineLook & look,
+                     int clip_top, int clip_bottom, uint64_t id) const override {
+    forPlane(plane).drawSparkline(plane, row, col, rows, readings, look, clip_top, clip_bottom, id);
+  }
+  void drawTrace(Plane & plane, int row, int col, int rows, int cols, std::span<const float> values, const TraceLook & look,
+                 int clip_top, int clip_bottom, uint64_t id) const override {
+    forPlane(plane).drawTrace(plane, row, col, rows, cols, values, look, clip_top, clip_bottom, id);
+  }
+  void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
+    forPlane(plane).drawWaveformRow(plane, row, col, width, slices, look);
+  }
+
+ private:
+  const Charts & forPlane(const Plane & plane) const {
+    int h = 0, w = 0;
+    if (pixels_ && plane.cellPixelSize(h, w) && h > 0 && w > 0) return *pixels_;
+    return cells_;
+  }
+  CellCharts cells_;
+  std::unique_ptr<Charts> pixels_;
+};
+
 }  // namespace
 
+std::unique_ptr<Charts> cellCharts(bool sextants, bool octants) { return std::make_unique<CellCharts>(sextants, octants); }
+std::unique_ptr<Charts> terminalCharts(bool sextants, bool octants) { return std::make_unique<TerminalCharts>(sextants, octants); }
+
 }  // namespace term
-
-std::unique_ptr<Charts> cellCharts(bool sextants, bool octants) { return std::make_unique<term::CellCharts>(sextants, octants); }
-
 }  // namespace cellui

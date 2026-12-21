@@ -125,10 +125,8 @@ class CanvasRasterizer : public CellRasterizer {
     }
   }
 
-  // Block elements and braille, drawn as shapes, exactly, when the cells hold
-  // a terminal's fallback charts (a font may lack them, and a meter is made
-  // of them); otherwise they are text like any glyph. False for a glyph that
-  // is text.
+  // Render geometric Unicode characters as exact shapes when requested, even
+  // when the font does not provide them. False for ordinary text.
   bool drawShape(Pixels & px, const CellBuffer::Cell & cell, double x, double y, double w, double h, const Color & fg) {
     uint32_t cp = firstCodepoint(cell.text);
     if (cp == 0 || cp == ' ') return true;
