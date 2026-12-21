@@ -28,15 +28,12 @@ uint64_t nextKey() {
 
 }  // namespace
 
-SurfacePlane::SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
-  : SurfacePlane(target, std::make_shared<UiContext>(std::move(app_context)), styles) {}
-
-SurfacePlane::SurfacePlane(CellBuffer & target, std::shared_ptr<UiContext> context, const StyleProvider & styles)
-  : Plane(styles, std::move(context)), local_(target.rows(), target.cols()), target_(&target) {
+SurfacePlane::SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context)
+  : Plane(styles, context ? std::move(context) : std::make_shared<UiContext>()), local_(rows, cols) {
   frame_ = std::make_unique<FrameState>();
   mirror_ = std::make_shared<SceneMirror>();
   check_scene_ = sceneChecksDefaultOn();
-  setDim(std::pair(target.rows(), target.cols()));
+  setDim(std::pair(rows, cols));
   setPosition(std::pair(0, 0));
   node_ = mirror_->createPlane(scene::Node(), {}, {}, 0);
   effectsChanged();
@@ -332,7 +329,8 @@ void SurfacePlane::drawBorder() {
 
 void SurfacePlane::refresh() {
   SurfacePlane & top = root();
-  top.composeFromScene();
+  top.flushScene();
+  if (top.present_) top.present_(top);
 }
 
 bool SurfacePlane::pixelSize(int & height, int & width) const {

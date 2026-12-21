@@ -28,12 +28,35 @@ class TextInput : public Widget {
     if (text == field_.text()) return;
     field_.setText(text);
     render();
+    semanticsChanged(SemanticChange::Value);
     changed.emit();
   }
   std::string text() const { return field_.text(); }
   void setHint(std::string hint) {
     hint_ = std::move(hint);
     render();
+  }
+
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(Role::TextInput);
+    info.value = text();
+    info.actions.push_back(Action::SetValue);
+    info.actions.push_back(Action::Press);
+    return info;
+  }
+  ActionResult perform(const ActionRequest & request) override {
+    if (request.action == Action::Press) {
+      if (!semanticActionAvailable()) return ActionResult::Unavailable;
+      submit();
+      return ActionResult::Applied;
+    }
+    if (request.action != Action::SetValue) return Widget::perform(request);
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    auto value = std::get_if<std::string>(&request.argument);
+    if (!value) return ActionResult::InvalidArgument;
+    field_.editor().selectAll();
+    pasteText(*value);
+    return ActionResult::Applied;
   }
 
   Signal<> changed;
@@ -101,12 +124,21 @@ class TextInput : public Widget {
       return Handled::no;
     });
     handle<Paste>([this](const Paste & e, EventContext &) {
-      const std::string before = field_.text();
-      field_.paste(e.text);
-      render();
-      if (field_.text() != before) changed.emit();
+      pasteText(e.text);
       return Handled::yes;
     });
+  }
+
+  void submit() { submitted.emit(); }
+
+  void pasteText(const std::string & text) {
+    const std::string before = field_.text();
+    field_.paste(text);
+    render();
+    if (field_.text() != before) {
+      semanticsChanged(SemanticChange::Value);
+      changed.emit();
+    }
   }
 
   Handled setFocused(bool on) {
@@ -117,7 +149,7 @@ class TextInput : public Widget {
 
   bool key(const KeyDown & e) {
     if (e.key == Key::Enter && !e.mods.ctrl && !e.mods.alt && !e.mods.meta) {
-      if (!e.repeat) submitted.emit();
+      if (!e.repeat) submit();
       return true;
     }
     const KeymapProfile profile = keymapProfile();
@@ -127,6 +159,7 @@ class TextInput : public Widget {
       if (e.key == 'x') {
         field_.editor().deleteSelection();
         render();
+        semanticsChanged(SemanticChange::Value);
         changed.emit();
       }
       return true;
@@ -134,7 +167,10 @@ class TextInput : public Widget {
     const std::string before = field_.text();
     if (!field_.key(e, profile)) return false;
     render();
-    if (field_.text() != before) changed.emit();
+    if (field_.text() != before) {
+      semanticsChanged(SemanticChange::Value);
+      changed.emit();
+    }
     return true;
   }
 

@@ -139,6 +139,9 @@ class Application {
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
   void setRootWidget(Widget & root);
+  // Additional logical roots share display input/services, but remember their own focus.
+  bool registerWidgetRoot(Widget & root);
+
   InputDispatcher & input() { return *dispatcher_; }
   // The one service that shows the tooltips widgets declare (Widget::setTooltip()): it is fed every input the application
   // sees, ticks in run()'s loop and in present(), and draws its popup above everything. Its delays are set here
@@ -206,9 +209,9 @@ class Application {
   // The program's named commands and the keys bound to them (see above).
   // Defines a named command and optionally binds a shortcut in one checked step. Returns false without changing
   // anything if the command has no name, is already defined, or any of the shortcut's bindings cannot be made.
-  bool command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn) {
+  bool command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
     if (action.empty() || commands_.has(action) || !keymap_.bind(shortcut, action)) return false;
-    commands_.define(std::move(action), std::move(description), std::move(fn));
+    commands_.define(std::move(action), std::move(label), std::move(description), std::move(fn));
     return true;
   }
   CommandRegistry & commands() { return commands_; }
@@ -245,6 +248,7 @@ class Application {
     // execute() runs them.
     std::function<bool(const std::string &)> accepts_args;
     std::function<bool(const std::string & name, const std::string & args)> execute_with_args;
+    std::function<std::string(const std::string &)> label = {};
   };
   void setCommandSource(CommandSource source) { command_source_ = std::move(source); }
 
@@ -354,6 +358,7 @@ class Application {
   void makeTooltipService();
   void resizeTo(int rows, int cols);
   void installRootHandlers();
+  void installRootHandlers(Widget & root);
   // The key the focused widget left: a binding of the keymap, or the start of a prefix.
   bool keyBinding(const KeyDown & e);
   // The key after a prefix, whatever has the focus.
@@ -408,7 +413,6 @@ class Application {
   // Runs what a key is bound to: commands(), then the source's.
   bool runBinding(Command command);
   void executeOrReport(const Command & command);
-  std::vector<Connection> root_handlers_;
   // The line prompt of the dumb platform.
   std::unique_ptr<LineShell> shell_;
   std::unique_ptr<PlainConsole> console_;

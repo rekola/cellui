@@ -14,7 +14,7 @@
 
 namespace cellui {
 
-// Turns a display's input into events on one widget tree.
+// Turns a display's input into events on its registered widget trees.
 //
 // - Keys go to the focused widget (the root when none is), as targeted
 //   posts: capture from the root down, bubble back up.
@@ -27,12 +27,79 @@ namespace cellui {
 //   one); a press moves the focus to the nearest focusable widget it is on.
 //
 // Widgets may be destroyed at any time, in a handler included; the
-// dispatcher keeps only pointers it can tell are alive. The root must
-// outlive the dispatcher.
+// dispatcher keeps only pointers it can tell are alive. Roots unregister on destruction.
 class InputDispatcher {
  public:
-  explicit InputDispatcher(Widget & root) : root_(&root) {
-    start_drag_ = root.on<StartDrag>([this](const StartDrag & e, EventContext &) { return startDrag(e) ? Handled::yes : Handled::no; });
+  explicit InputDispatcher(Widget & root) { registerRoot(root); }
+  ~InputDispatcher() {
+    for (auto & scope : roots_) scope.root->dispatcher_ = nullptr;
+  }
+  InputDispatcher(const InputDispatcher &) = delete;
+  InputDispatcher & operator=(const InputDispatcher &) = delete;
+
+  // One registry per display. No implicit keyboard binding for cycling scopes.
+  bool registerRoot(Widget & root) {
+    if (root.parent() || root.dispatcher_) return false;
+    root.dispatcher_ = this;
+    roots_.push_back(Scope{&root, {}, false,
+      root.on<StartDrag>([this](const StartDrag & e, EventContext &) {
+        return startDrag(e) ? Handled::yes : Handled::no;
+      }), {}});
+    if (!root_) root_ = &root;
+    modalChanged(root);
+    return true;
+  }
+  void unregisterRoot(Widget & root) {
+    if (root.dispatcher_ != this) return;
+    root.dispatcher_ = nullptr;
+    std::erase_if(modals_, [&](const Modal & modal) { return modal.root == &root; });
+    std::erase_if(roots_, [&](const Scope & scope) { return scope.root == &root; });
+    if (root_ == &root) {
+      root_ = nullptr;
+      focus_.set(nullptr);
+      if (auto * modal = modalRoot()) activateRoot(*modal);
+      else if (!roots_.empty()) activateRoot(*roots_.front().root);
+    }
+  }
+  // An existing synchronous dialog captures input at its logical root, even
+  // if another root was active when the modal opened.
+  ModalDialog * activeModal() const { return modals_.empty() ? nullptr : modals_.back().dialog; }
+  void modalChanged(Widget & root) {
+    auto * dialog = root.activeModal();
+    // Closing a nested dialog restores the earlier entry, without raising
+    // it above intervening dialogs of other trees.
+    auto previous = std::find_if(modals_.begin(), modals_.end(), [&](const Modal & modal) {
+      return modal.root == &root && modal.dialog == dialog;
+    });
+    if (previous != modals_.end()) {
+      modals_.erase(std::remove_if(std::next(previous), modals_.end(), [&](const Modal & modal) {
+        return modal.root == &root;
+      }), modals_.end());
+    } else if (dialog) modals_.push_back({&root, dialog});
+    else std::erase_if(modals_, [&](const Modal & modal) { return modal.root == &root; });
+  }
+  bool activateRoot(Widget & root) {
+    if (!scopeFor(&root) || (modalRoot() && (modalRoot() != &root || (root_ && root_ != &root)))) return false;
+    if (root_ == &root) return true;
+    const Ref old = focus_;
+    if (auto * previous = scopeFor(root_)) {
+      previous->remembered = focus_;
+      previous->needs_focusable = focus_needs_focusable_;
+    }
+    auto * next = scopeFor(&root);
+    root_ = &root;
+    focus_ = next->remembered;
+    focus_needs_focusable_ = next->needs_focusable;
+    if (auto * widget = focus_.get(); !inTree(widget) || &widget->root() != root_ ||
+        !widget->shown() || !widget->enabled() || (focus_needs_focusable_ && !widget->focusable())) focus_.set(nullptr);
+    notifyFocus(old, focus_);
+    return true;
+  }
+
+  template <class E> void broadcast(const E & event) {
+    std::vector<Ref> roots;
+    for (auto & scope : roots_) { Ref ref; ref.set(scope.root); roots.push_back(ref); }
+    for (const Ref & ref : roots) if (auto * root = ref.get(); scopeFor(root)) root->broadcast(event);
   }
 
   // Whether StartDrag begins a session (DisplayInfo::drag_drop); turning it
@@ -45,13 +112,12 @@ class InputDispatcher {
 
   void setHitAreas(std::vector<HitArea> areas) { areas_ = std::move(areas); }
 
-  // The topmost widget of this tree at a cell; null where no plane of it
-  // reaches.
+  // The topmost eligible widget of any registered tree at a cell.
   Widget * hitTest(int row, int col) const {
     for (auto area = areas_.rbegin(); area != areas_.rend(); ++area) {
       if (row < area->row || row >= area->row + area->rows || col < area->col || col >= area->col + area->cols) continue;
       Widget * widget = Widget::resolveOwnerTag(area->tag);
-      if (!inTree(widget)) continue;
+      if (!inTree(widget) || !widget->shown() || !widget->enabled() || (modalRoot() && &widget->root() != modalRoot())) continue;
       return widget;
     }
     return nullptr;
@@ -59,20 +125,26 @@ class InputDispatcher {
 
   // --- Focus
 
-  Widget * focused() const { return focus_.get(); }
+  Widget * focused() const {
+    Widget * widget = focus_.get();
+    return inTree(widget) && &widget->root() == root_ && widget->shown() && widget->enabled() && (!modalRoot() || modalRoot() == root_) ? widget : nullptr;
+  }
 
   // Moves the focus (null clears it): FocusOut to the old widget, FocusIn to
-  // the new. A widget of another tree is ignored.
+  // the new. A registered tree can be activated; an unregistered one is ignored.
   void setFocus(Widget * widget) {
-    if (widget && !inTree(widget)) return;
-    Widget * old = focus_.get();
-    if (old == widget) return;
+    Ref requested;
+    requested.set(widget);
+    if (widget && (!inTree(widget) || !widget->enabled() || !activateRoot(widget->root()))) return;
+    if (widget) {
+      widget = requested.get();
+      if (!inTree(widget) || &widget->root() != root_) return;
+    }
+    const Ref old = focus_;
+    if (old.get() == widget) return;
     focus_.set(widget);
-    // A widget given the focus by name though it takes none by Tab keeps it until hidden; one that was focusable keeps
-    // it only while it is.
     focus_needs_focusable_ = widget && widget->focusable();
-    if (old) old->postDirect(FocusOut{});
-    if (Widget * now = focus_.get(); now && now == widget) now->postDirect(FocusIn{});
+    notifyFocus(old, focus_);
   }
 
   // The next or previous focusable widget in tree order, wrapping round.
@@ -87,32 +159,36 @@ class InputDispatcher {
       endDrag(false, nullptr);
       return Handled::yes;
     }
-    return target(eligibleFocus()).post(event);
+    return route(eligibleFocus(), event);
   }
-  Handled paste(const Paste & event) { return target(eligibleFocus()).post(event); }
-  Handled keyUp(const KeyUp & event) { return target(eligibleFocus()).post(event); }
+  Handled paste(const Paste & event) { return route(eligibleFocus(), event); }
+  Handled keyUp(const KeyUp & event) { return route(eligibleFocus(), event); }
 
   Handled mouseDown(const MouseDown & event) {
     if (drag_ || after_drag_) {
       pressed_ |= bit(event.button);
       return Handled::yes;
     }
-    Widget * hit = hitTest(event.row, event.col);
-    if (pressed_ == 0) grab_.set(hit);
+    Ref hit;
+    hit.set(hitTest(event.row, event.col));
+    if (pressed_ == 0) {
+      grab_ = hit;
+      if (auto * widget = hit.get(); widget && !modalRoot()) activateRoot(widget->root());
+    }
     pressed_ |= bit(event.button);
-    Widget * to = grab_.get() ? grab_.get() : hit;
-    updateHover(to, event.row, event.col);
-    if (hit == to) focusOn(to);
-    return target(to).post(event);
+    Ref to = grab_.get() ? grab_ : hit;
+    updateHover(to.get(), event.row, event.col);
+    if (!modalRoot() && hit.get() == to.get()) focusOn(to.get());
+    return route(to.get(), event);
   }
 
   Handled mouseMove(const MouseMove & event) {
     if (drag_) return dragMove(event);
     if (after_drag_) return Handled::yes;
-    Widget * hit = hitTest(event.row, event.col);
-    Widget * to = grab_.get() ? grab_.get() : hit;
-    updateHover(to, event.row, event.col);
-    Handled handled = target(to).post(event);
+    Ref to = grab_;
+    if (!to.get()) to.set(hitTest(event.row, event.col));
+    updateHover(to.get(), event.row, event.col);
+    Handled handled = route(to.get(), event);
     // The move that started a session is its first one.
     if (drag_) return dragMove(event);
     return handled;
@@ -132,16 +208,17 @@ class InputDispatcher {
       }
       return Handled::yes;
     }
-    Widget * hit = hitTest(event.row, event.col);
-    Widget * to = grab_.get() ? grab_.get() : hit;
+    Ref hit;
+    hit.set(hitTest(event.row, event.col));
+    Ref to = grab_.get() ? grab_ : hit;
     pressed_ &= ~bit(event.button);
     if (pressed_ == 0) grab_.set(nullptr);
-    Handled handled = target(to).post(event);
-    if (pressed_ == 0) updateHover(hit, event.row, event.col);
+    Handled handled = route(to.get(), event);
+    if (pressed_ == 0) updateHover(hit.get(), event.row, event.col);
     return handled;
   }
 
-  Handled wheel(const Wheel & event) { return target(hitTest(event.row, event.col)).post(event); }
+  Handled wheel(const Wheel & event) { return route(hitTest(event.row, event.col), event); }
 
   // The pointer left the display: clear hover and the current drop target,
   // but keep the grab and any drag session until the gesture ends.
@@ -155,7 +232,7 @@ class InputDispatcher {
   }
 
   Handled resize(const Resize & event) {
-    root_->broadcast(event);
+    broadcast(event);
     return Handled::no;
   }
 
@@ -215,9 +292,43 @@ class InputDispatcher {
 
   static unsigned bit(int button) { return button >= 1 && button <= 32 ? 1u << (button - 1) : 0u; }
 
-  bool inTree(Widget * widget) const { return widget && &widget->root() == root_; }
+  struct Scope {
+    Widget * root;
+    Ref remembered;
+    bool needs_focusable;
+    Connection start_drag;
+    std::vector<Connection> host_handlers;
+  };
+  Scope * scopeFor(Widget * root) {
+    for (auto & scope : roots_) if (scope.root == root) return &scope;
+    return nullptr;
+  }
+  bool inTree(Widget * widget) const {
+    return widget && std::any_of(roots_.begin(), roots_.end(), [&](const Scope & scope) { return &widget->root() == scope.root; });
+  }
+  struct Modal { Widget * root; ModalDialog * dialog; };
+  Widget * modalRoot() const { return modals_.empty() ? nullptr : modals_.back().root; }
+  friend class Application;
+  void setRootHandlers(Widget & root, std::vector<Connection> handlers) {
+    if (auto * scope = scopeFor(&root)) scope->host_handlers = std::move(handlers);
+  }
+  template <class E> Handled route(Widget * widget, const E & event) {
+    Widget * modal = modalRoot();
+    Widget * to = inTree(widget) && (!modal || &widget->root() == modal) ? widget : (modal ? modal : root_);
+    return to && (modal || to->enabled() || widget == to) ? to->post(event) : Handled::no;
+  }
 
-  Widget & target(Widget * widget) { return widget && inTree(widget) ? *widget : *root_; }
+  void notifyFocus(Ref old, Ref next) {
+    if (old.get() == next.get()) return;
+    if (Widget * widget = old.get()) {
+      widget->semanticsChanged(SemanticChange::Focus);
+      if (auto * alive = old.get()) alive->postDirect(FocusOut{});
+    }
+    if (Widget * widget = next.get(); widget && focus_.get() == widget) {
+      widget->semanticsChanged(SemanticChange::Focus);
+      if (auto * alive = next.get()) alive->postDirect(FocusIn{});
+    }
+  }
 
   static void appendUtf8(std::string & out, int cp) {
     if (cp < 0x80) out += static_cast<char>(cp);
@@ -252,7 +363,7 @@ class InputDispatcher {
       if (widget->canFocus()) out.push_back(widget);
       for (Widget * child : widget->children()) self(self, child);
     };
-    walk(walk, root_);
+    if (root_) walk(walk, root_);
     return out;
   }
 
@@ -260,7 +371,8 @@ class InputDispatcher {
   // and the keys go to the root, as they do with nothing focused.
   Widget * eligibleFocus() {
     Widget * widget = focus_.get();
-    if (widget && (!widget->shown() || (focus_needs_focusable_ && !widget->focusable()))) {
+    if (modalRoot() && modalRoot() != root_) return nullptr;
+    if (widget && (!inTree(widget) || &widget->root() != root_ || !widget->shown() || !widget->enabled() || (focus_needs_focusable_ && !widget->focusable()))) {
       setFocus(nullptr);
       return nullptr;
     }
@@ -268,6 +380,7 @@ class InputDispatcher {
   }
 
   bool moveFocus(int step) {
+    if (modalRoot()) return false;
     eligibleFocus();
     std::vector<Widget *> order = focusOrder();
     if (order.empty()) return false;
@@ -339,7 +452,7 @@ class InputDispatcher {
     Widget * old = drag_->over.get();
     if (old && old != hit) old->postDirect(DragLeave{});
     drag_->over.set(hit);
-    drag_->accepted = hit && target(hit).post(DragOver{ drag_->payload, e.x, e.y, e.row, e.col, e.mods }) == Handled::yes;
+    drag_->accepted = hit && route(hit, DragOver{ drag_->payload, e.x, e.y, e.row, e.col, e.mods }) == Handled::yes;
     if (Widget * s = drag_->source.get()) s->postDirect(DragMove{ e.x, e.y, e.row, e.col, e.mods, drag_->accepted });
     return Handled::yes;
   }
@@ -354,14 +467,15 @@ class InputDispatcher {
     Widget * over = d.over.get();
     bool dropped = false;
     if (drop && up && over && d.accepted) {
-      dropped = target(over).post(Drop{ d.payload, up->x, up->y, up->row, up->col, up->mods }) == Handled::yes;
+      dropped = route(over, Drop{ d.payload, up->x, up->y, up->row, up->col, up->mods }) == Handled::yes;
     }
     if (Widget * w = d.over.get()) w->postDirect(DragLeave{});
     if (Widget * s = d.source.get()) s->postDirect(DragEnd{ dropped });
   }
 
-  Widget * root_;
-  Connection start_drag_;
+  Widget * root_ = nullptr;
+  std::vector<Scope> roots_;
+  std::vector<Modal> modals_;
   bool drag_enabled_ = false;
   std::optional<Drag> drag_;
   // After a cancel the button may still be held: its moves and release belong to nobody.

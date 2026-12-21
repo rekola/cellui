@@ -9,6 +9,7 @@
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/Keymap.h>
 #include <cellui/Plane.h>
+#include <cellui/Semantics.h>
 
 #include <algorithm>
 #include <cassert>
@@ -55,20 +56,7 @@ class Widget {
     table_->widget = this;
     setPlane(parent.createChild());
   }
-  virtual ~Widget() {
-    owner_registration_.reset();
-    if (plane_) plane_->setOwnerTag(0);
-    table_->kill();
-    detach();
-    // The children outlive it as roots of their own trees.
-    std::vector<Widget *> orphans = std::move(children_);
-    children_.clear();
-    for (Widget * child : orphans) {
-      child->parent_ = nullptr;
-      child->epoch_++;
-      registerSubtree(*child);
-    }
-  }
+  virtual ~Widget();
 
   // --- The widget tree. Links only: a widget does not own its children, and
   // one that goes away leaves its children as roots of their own trees.
@@ -76,22 +64,26 @@ class Widget {
   const std::vector<Widget *> & children() const { return children_; }
   // Makes this the last child of `parent`, leaving its current parent.
   void attach(Widget & parent) {
+    leaveRootRegistry();
     detach();
     parent_ = &parent;
     if (!plane_) setUiContext(parent.uiContext());
     parent.children_.push_back(this);
     root().epoch_++;
     registerSubtree(*this);
+    parent.semanticsChanged(SemanticChange::Children);
   }
   void detach() {
     if (!parent_) return;
     Widget & old_root = root();
+    auto * old_parent = parent_;
     auto & siblings = parent_->children_;
     siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
     parent_ = nullptr;
     old_root.epoch_++;
     epoch_++;
     registerSubtree(*this);
+    old_parent->semanticsChanged(SemanticChange::Children);
   }
   Widget & root() {
     Widget * widget = this;
@@ -102,7 +94,7 @@ class Widget {
   // The modal dialog that has the input, kept on the root of the tree
   // (ModalDialog::showModal() sets and clears it). Null when there is none.
   ModalDialog * activeModal() { return root().modal_; }
-  void setActiveModal(ModalDialog * dialog) { root().modal_ = dialog; }
+  void setActiveModal(ModalDialog * dialog);
 
   // --- Posted events (see EventTypes.h). An event is any struct.
 
@@ -166,8 +158,24 @@ class Widget {
   std::weak_ptr<void> life() const { return alive_; }
 
   // Whether the keyboard focus may rest here (InputDispatcher).
-  void setFocusable(bool focusable) { focusable_ = focusable; }
+  void setFocusable(bool focusable) {
+    if (focusable_ == focusable) return;
+    focusable_ = focusable;
+    semanticsChanged(SemanticChange::State);
+  }
   bool focusable() const { return focusable_; }
+
+  // An inherited interaction state. Disabling a container also disables its
+  // descendants for hit routing, keyboard traversal and semantic actions.
+  void setEnabled(bool enabled) {
+    if (enabled_ == enabled) return;
+    enabled_ = enabled;
+    semanticsChanged(SemanticChange::State);
+  }
+  bool enabled() const {
+    for (auto * widget = this; widget; widget = widget->parent_) if (!widget->enabled_) return false;
+    return true;
+  }
 
   // The loop clock the contexts of this tree's events carry; set on the
   // root. Defaults to seconds on a steady clock.
@@ -245,12 +253,26 @@ class Widget {
   // The widget's tooltip: shown by the application's tooltip service where the pointer rests over the
   // widget or the widget has the focus. Empty is none.
   Widget & setTooltip(std::string text) {
-    tooltip_ = std::move(text);
+    setDescription(std::move(text));
     return *this;
   }
-  const std::string & tooltip() const {
-    return tooltip_;
+  virtual std::string tooltip() const { return description_; }
+  void setDescription(std::string text) {
+    if (description_ == text) return;
+    description_ = std::move(text);
+    semanticsChanged(SemanticChange::Properties);
   }
+  void setAccessibleName(std::string name) {
+    if (accessible_name_ == name) return;
+    accessible_name_ = std::move(name);
+    semanticsChanged(SemanticChange::Properties);
+  }
+
+  // UI thread only. Derived controls project their live model and reuse their
+  // ordinary input handlers. The hook is local; no publication/notification yet.
+  virtual SemanticInfo semantics() const;
+  virtual ActionResult perform(const ActionRequest & request);
+
   // Caps Lock is a key of this widget's: while it, or a widget inside it, has the focus, a press of
   // Caps Lock does not leave the lock on where the display can prevent that.
   Widget & setCapsLockKey(bool key) {
@@ -271,6 +293,8 @@ class Widget {
 
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
+    semantic_visible_ = visible;
+    semanticsChanged(SemanticChange::State);
     return *this;
   }
   // Says the application that what this widget shows changed, so a frame is presented: call it after drawing. The
@@ -280,12 +304,12 @@ class Widget {
   // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
   bool shown() const {
     for (const Widget * widget = this; widget; widget = widget->parent_) {
-      if (widget->plane_ && !widget->plane_->isShown()) return false;
+      if (widget->plane_ ? !widget->plane_->isShown() : !widget->semantic_visible_) return false;
     }
     return true;
   }
   // Whether the focus may rest here and keys go here: focusable and shown.
-  bool canFocus() const { return focusable_ && shown(); }
+  bool canFocus() const { return focusable_ && shown() && enabled(); }
   Widget & resize(int rows, int cols) {
     if (plane_) plane_->resize(rows, cols);
     onResize();
@@ -364,6 +388,9 @@ class Widget {
   }
   
 protected:
+  SemanticInfo semanticInfo(Role role, std::string default_name = {}) const;
+  bool semanticActionAvailable() const;
+  virtual void semanticsChanged(SemanticChange) {}
   void setPlane(std::unique_ptr<Plane> plane) {
     if (plane_) plane_->setOwnerTag(0);
     plane_ = std::move(plane);
@@ -585,9 +612,12 @@ private:
     uint64_t tag = 0;
   };
   static Widget * resolveOwnerTag(uint64_t tag);
+  void leaveRootRegistry();
   OwnerRegistration owner_registration_{*this};
   std::shared_ptr<UiContext> context_;
-  std::string name_, tooltip_;
+  std::string name_, accessible_name_, description_;
+  bool semantic_visible_ = true, enabled_ = true;
+  InputDispatcher * dispatcher_ = nullptr;  // enrolled logical roots only
   bool caps_lock_key_ = false;
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);

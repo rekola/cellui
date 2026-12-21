@@ -14,6 +14,8 @@ namespace cellui {
 class Reader;
 class Plane;
 
+struct CommandText { std::string label, description; };
+
 // Display-wide UI-thread services. A widget may use this context without
 // a drawing surface (for example a headless command handler).
 class UiContext {
@@ -36,6 +38,12 @@ class UiContext {
     return !command.empty() && binding ? binding(command) : std::string{};
   }
 
+  void setCommandTextProvider(std::function<CommandText(const Command &)> provider) { command_text_ = std::move(provider); }
+  CommandText commandText(const Command & command) const {
+    auto provider = command_text_;
+    return !command.empty() && provider ? provider(command) : CommandText{};
+  }
+
   bool insertIntoReader(const std::string & text);
 
  private:
@@ -45,6 +53,7 @@ class UiContext {
   KeymapProfile keymap_profile_ = KeymapProfile::TERMINAL;
   std::shared_ptr<void> app_context_;
   std::function<bool(const Command &)> invoke_;
+  std::function<CommandText(const Command &)> command_text_;
   std::function<std::string(const Command &)> binding_;
 };
 

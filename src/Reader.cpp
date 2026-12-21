@@ -11,6 +11,7 @@ constexpr int kIndicatorCols = 20;
 void Reader::showReader(const std::string & prompt, int y, int x, int rows, int cols, const std::string & initial_text,
                              std::optional<Color> text_color) {
   if (!canOpen()) return;
+  prompt_ = prompt;
   // Whatever was on the row (a longer earlier message) goes, from the
   // field's column on.
   int erase_x = x == -1 ? 0 : x;
@@ -82,6 +83,12 @@ void Reader::setReaderContents(const std::string & text) {
   if (!editor_) return;
   editor_->setText(text);
   drawReader();
+}
+
+void Reader::replaceReaderText(const std::string & text) {
+  if (!editor_) return;
+  editor_->editor().selectAll();
+  insertReaderText(text);
 }
 
 void Reader::insertReaderText(const std::string & text) {

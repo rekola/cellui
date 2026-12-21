@@ -22,6 +22,8 @@ class Reader {
   bool readerActive() const { return editor_ != nullptr; }
   std::string getReaderContents() const { return editor_ ? editor_->text() : ""; }
   void setReaderContents(const std::string & text);
+  void replaceReaderText(const std::string & text);
+  const std::string & prompt() const { return prompt_; }
   void showReaderIndicator(int x, const std::string & text);
   void hideReaderIndicator() { indicator_.reset(); }
   bool offerKey(const KeyDown & e);
@@ -38,6 +40,7 @@ class Reader {
   Color reader_color_;
   std::optional<Color> reader_backdrop_;
   int reader_x_ = 0;
+  std::string prompt_;
 };
 
 }  // namespace cellui

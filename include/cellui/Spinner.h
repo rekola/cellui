@@ -43,8 +43,8 @@ class Spinner : public Widget {
   // Draws it, true if anything was drawn: `refresh` draws whatever has not changed, and so does a slide in progress. `focused`
   // lights the chosen value, `wrong` marks it.
   bool render(const StyleProvider & styles, bool refresh = false);
-  void setFocused(bool focused) { focused_ = focused; }
-  void setWrong(bool wrong) { wrong_ = wrong; }
+  void setFocused(bool focused) { focused_ = focused; semanticsChanged(SemanticChange::Focus); }
+  void setWrong(bool wrong) { wrong_ = wrong; semanticsChanged(SemanticChange::State); }
   // Whether it is still sliding to its new value, so another frame is due.
   bool animating() const { return active_; }
   // Turns the slide off (a test reads the screen at once).
@@ -89,7 +89,11 @@ class Spinner : public Widget {
     edit_buffer_.clear();
   }
 
+  SemanticInfo semantics() const override;
+  ActionResult perform(const ActionRequest & request) override;
+
  private:
+  void changeValue(int value);
   struct Slots {
     int arrow = 2, slot = 3, sides = 0, first = 2;
   };

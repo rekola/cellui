@@ -41,6 +41,22 @@ class Checkbox : public Widget {
     handle<MouseDown>([this](const MouseDown & e, EventContext &) { return e.button == 1 && toggle() ? Handled::yes : Handled::no; });
   }
 
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(Role::CheckBox, label_);
+    const bool value = checked();
+    info.value = value;
+    info.state.checked = value;
+    info.state.focused = info.state.visible && info.state.enabled && focused_;
+    info.actions.push_back(Action::Toggle);
+    return info;
+  }
+  ActionResult perform(const ActionRequest & request) override {
+    if (request.action != Action::Toggle) return Widget::perform(request);
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    toggle();
+    return ActionResult::Applied;
+  }
+
   // The columns the box and its label need.
   int preferredWidth() const { return utf8::displayWidth(kOn) + 1 + utf8::displayWidth(label_); }
 
@@ -48,13 +64,19 @@ class Checkbox : public Widget {
   bool focused() const { return focused_; }
   void setFocused(bool focused) {
     focused_ = focused;
+    semanticsChanged(SemanticChange::Focus);
     render();
   }
 
   // Flips the flag; always true (the event was used).
   bool toggle() {
-    set_value_(!get_value_());
-    render();
+    auto alive = life();
+    auto set = set_value_;
+    set(!get_value_());
+    if (!alive.expired()) {
+      semanticsChanged(SemanticChange::Value);
+      render();
+    }
     return true;
   }
 
