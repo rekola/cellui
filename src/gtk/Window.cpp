@@ -1467,6 +1467,18 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
   GdkRGBA ambient = { 0, 0, 0, dark ? 0.4f : 0.12f };
   GdkRGBA highlight = { 1, 1, 1, dark ? 0.14f : 0.55f };
   GdkRGBA edge = { 0, 0, 0, dark ? 0.3f : 0.1f };
+  struct ScopedAreaClip {
+    GtkSnapshot * snap;
+    bool active;
+    ScopedAreaClip(GtkSnapshot * target, const ElevatedArea & a, double w, double h) : snap(target), active(a.scroll_clip.has_value()) {
+      if (!active) return;
+      const auto & c = *a.scroll_clip;
+      graphene_rect_t clip = GRAPHENE_RECT_INIT(static_cast<float>(c[1] * w), static_cast<float>(c[0] * h),
+                                                static_cast<float>(c[3] * w), static_cast<float>(c[2] * h));
+      gtk_snapshot_push_clip(snap, &clip);
+    }
+    ~ScopedAreaClip() { if (active) gtk_snapshot_pop(snap); }
+  };
   auto rectOf = [&](const ElevatedArea & a) {
     return GRAPHENE_RECT_INIT(static_cast<float>((a.col - a.shift_col) * cell_w), static_cast<float>((a.row - a.shift_row) * cell_h), static_cast<float>(a.cols * cell_w),
                               static_cast<float>(a.rows * cell_h));
@@ -1549,6 +1561,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
       if (!elevations[k].shadow) continue;
+      ScopedAreaClip area_clip(snap, elevations[k], cell_w, cell_h);
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1596,6 +1609,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
         if (!shown(elevations[j]) || elevations[j].scrim) continue;
         graphene_rect_t above = rectOf(elevations[j]), meet;
         if (!graphene_rect_intersection(&above, &reach, &meet)) continue;
+        ScopedAreaClip area_clip(snap, elevations[j], cell_w, cell_h);
         GskRoundedRect shape;
         gsk_rounded_rect_init_from_rect(&shape, &above, radiusOf(elevations[j]));
         gtk_snapshot_push_rounded_clip(snap, &shape);
@@ -1604,7 +1618,8 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       }
       for (size_t k = i; k < level_end; k++) {
         if (!edgeShown(elevations[k]) || !elevations[k].shadow || radiusOf(elevations[k]) <= 0.0f) continue;
-        graphene_rect_t rect = rectOf(elevations[k]);
+        ScopedAreaClip area_clip(snap, elevations[k], cell_w, cell_h);
+      graphene_rect_t rect = rectOf(elevations[k]);
         GskRoundedRect outline;
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
         fillCorners(elevations[k], outline, dx, dy, blur, ambient_blur);
@@ -1619,7 +1634,8 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       // nor an area with a border of its own has one: the border is its edge.
       for (size_t k = i; k < level_end; k++) {
         if (!edgeShown(elevations[k]) || !elevations[k].shadow || elevations[k].scrim || elevations[k].border_px > 0) continue;
-        graphene_rect_t rect = rectOf(elevations[k]);
+        ScopedAreaClip area_clip(snap, elevations[k], cell_w, cell_h);
+      graphene_rect_t rect = rectOf(elevations[k]);
         GskRoundedRect outline;
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
         float widths[4] = { 1, 0, 1, 0 };
@@ -1630,6 +1646,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     // A rounded area that casts no shadow (a bordered chart box) still has its corners cut: what lay under them shows, the body is clipped.
     for (size_t k = i; k < level_end; k++) {
       if (!edgeShown(elevations[k]) || elevations[k].shadow || elevations[k].scrim || radiusOf(elevations[k]) <= 0.0f) continue;
+      ScopedAreaClip area_clip(snap, elevations[k], cell_w, cell_h);
       graphene_rect_t rect = rectOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
@@ -1644,6 +1661,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
   // composed, so one a covered area has (under a backdrop) is left out with it.
   for (const ElevatedArea & a : elevations) {
     if (a.border_px <= 0 || a.border_alpha <= 0.0f) continue;
+    ScopedAreaClip area_clip(snap, a, cell_w, cell_h);
     graphene_rect_t rect = rectOf(a);
     GskRoundedRect outline;
     gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(a));

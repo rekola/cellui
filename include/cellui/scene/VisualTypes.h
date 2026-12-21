@@ -70,6 +70,8 @@ struct ElevatedArea {
   // Where a plane painted after this one shows content over it (screen cells {row, col, rows, cols}, inside the
   // area): the border is not drawn over what lies there, as it would be over the cells of any other plane.
   std::vector<std::array<int, 4>> covers;
+  // Stationary scroll viewport, independent of the shifted outline.
+  std::optional<std::array<int, 4>> scroll_clip = std::nullopt;
 };
 
 // Whether a backdrop at or above the area's layer lies over some of its cells: what the display draws over the

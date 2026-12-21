@@ -1777,6 +1777,7 @@ TEST(scroll_layer_lift_outline_keeps_source_width) {
   root.refresh();
   auto areas = root.takeElevations();
   CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) {
-    return a.row == 0 && a.col == 0 && a.cols == 8 && a.shift_col == 0.25;
+    return a.row == 0 && a.col == 0 && a.cols == 8 && a.shift_col == 0.25 &&
+           a.scroll_clip == std::optional<std::array<int, 4>>({0, 0, 2, 5});
   }));
 }

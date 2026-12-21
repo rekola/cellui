@@ -364,6 +364,14 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     // The stationary clip is not the outline of a moving raised cell region.
     // Include the source extent, including the fractional-scroll guard cells.
     collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols);
+    // collectLifts sorts by elevation, so identify the new scroll areas by
+    // their layer before collecting the stationary cells below them.
+    for (auto & area : frame_.elevations) {
+      if (area.layer == frame_.layers.size() && area.name.empty() &&
+          area.shift_row == view.info->scroll.rows && area.shift_col == view.info->scroll.cols &&
+          (area.shift_row != 0 || area.shift_col != 0))
+        area.scroll_clip = std::array<int, 4>{row, col, shown_rows, shown_cols};
+    }
     content.row = row;
     content.col = col;
     content.rows = shown_rows;
