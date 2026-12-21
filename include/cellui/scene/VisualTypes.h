@@ -31,6 +31,9 @@ struct TextRun {
   // One colour for each range, when they differ (then `emphasis_fg` is the first), and whether they are bold.
   std::vector<Color> emphasis_colors;
   bool emphasis_bold = true;
+  // Original layout box in the coordinate space of the cells carrying this run.
+  // Zero width denotes a legacy run whose box is inferred from its marks.
+  int box_row = 0, box_col = 0, box_cols = 0;
   bool operator==(const TextRun &) const = default;
 };
 
