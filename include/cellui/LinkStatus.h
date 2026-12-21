@@ -2,6 +2,7 @@
 
 #include <cellui/CadenceBudget.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -43,6 +44,10 @@ struct RenderingCostConfig {
   double service_ms = 20.0;
   double utilization = 0.70;
   std::chrono::milliseconds max_sample_gap{1000};
+  // Successively stronger service-cost evidence to enter ECONOMY,
+  // REDUCED, LOW and MINIMAL. Invalid/non-increasing sets use the defaults.
+  static constexpr std::array<double, 4> kDefaultQualityMultipliers{1.0, 1.5, 2.5, 4.0};
+  std::array<double, 4> quality_multipliers = kDefaultQualityMultipliers;
 };
 
 struct LinkStatus {

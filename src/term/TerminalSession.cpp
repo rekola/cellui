@@ -711,8 +711,8 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   if (any_hdr) flat = flattenPictures(raw_images);
   else flattened_.clear();
   const std::vector<ImagePlacement> & images = any_hdr ? flat : raw_images;
-  const auto budget = renderingBudget();
-  images_.setPictureQuality(budget.quality.picture_quality);
+  const auto quality = link_.status().quality_level;
+  images_.setPictureQuality(pictureQualityFor(quality));
   // Sixel pictures that are moving are left out until they have settled.
   CellBuffer settled_frame{0, 0};
   std::vector<ImagePlacement> settled_images;
@@ -735,7 +735,7 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   if (!layers.empty() || backdrops_.holdsState()) {
     CellBuffer shown = base;
     std::vector<ImagePlacement> placements = drawn;
-    backdrops_.setMode(budget.quality.backdrop_mode);
+    backdrops_.setMode(backdropModeFor(quality, caps_.display.pictures && caps_.display.cell_px_height > 0));
     backdrops_.apply(shown, placements, layers, caps_.display);
     std::string pixels = images_.encode(shown, placements, encoder_.willClear(shown), borders);
     body = encoder_.encode(shown, cursor, pixels);

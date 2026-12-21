@@ -138,3 +138,89 @@ TEST(rendering_cost_pins_and_missing_gpu_evidence_remain_independent) {
   CHECK(unknown.status().costs && !unknown.status().costs->gpu_p90_ms);
   CHECK(unknown.status().quality_level == QualityLevel::FULL);
 }
+
+TEST(moderate_resource_pressure_never_disables_visible_scopes_or_scroll_easing) {
+  for (double hz : {25., 30., 50., 59.997, 120., 240.}) {
+    for (auto divisor : {std::optional<CadenceDivisor>{}, std::optional<CadenceDivisor>{1}, std::optional<CadenceDivisor>{4}, std::optional<CadenceDivisor>{13}}) {
+      for (double cost : {20., 25., 30., 1000.0 / 30.0}) {
+        LinkMonitor monitor(quick(), graphicalCadence(hz, RefreshSource::MODE, divisor));
+        samples(monitor, 0, 30000, cost);
+        auto quality = monitor.status().quality_level;
+        CHECK(quality == (cost <= 20.0 ? QualityLevel::FULL : cost <= 30.0 ? QualityLevel::ECONOMY : QualityLevel::REDUCED));
+        const auto budget = qualityBudgetFor(quality);
+        CHECK(budget.optional_previews == PreviewMode::CONTINUOUS);
+        CHECK(!budget.reduced_motion);
+        CHECK(monitor.status().cadence.requested_divisor == divisor);
+        CHECK(budget.picture_quality == PictureQuality::FULL);
+      }
+    }
+  }
+}
+
+TEST(stronger_pressure_requires_fresh_evidence_after_each_graphical_quality_change) {
+  LinkMonitor monitor(quick(), graphicalCadence(60, RefreshSource::MODE, 4));
+  int t = 0;
+  auto reach = [&](QualityLevel expected, double cost) {
+    int deadline = t + 4000;
+    while (t < deadline && monitor.status().quality_level != expected) {
+      samples(monitor, t, t, 1, cost);
+      t += 50;
+    }
+    CHECK(monitor.status().quality_level == expected);
+  };
+  reach(QualityLevel::ECONOMY, 90);
+  CHECK(monitor.status().quality_level == QualityLevel::ECONOMY);
+  samples(monitor, t, t + 200, 1, 90);
+  CHECK(monitor.status().quality_level == QualityLevel::ECONOMY);
+  t += 250;
+  reach(QualityLevel::REDUCED, 90);
+  reach(QualityLevel::LOW, 90);
+  reach(QualityLevel::MINIMAL, 90);
+  CHECK(qualityBudgetFor(monitor.status().quality_level).optional_previews == PreviewMode::PAUSED);
+  CHECK(monitor.status().cadence.requested_divisor == 4);
+
+  // Moderate work recovers across severe boundaries, without requiring the
+  // full-quality service objective to be met first.
+  reach(QualityLevel::LOW, 32);
+  reach(QualityLevel::REDUCED, 32);
+  samples(monitor, t, t + 8000, 32);
+  CHECK(monitor.status().quality_level == QualityLevel::REDUCED);
+  t += 8050;
+  reach(QualityLevel::ECONOMY, 5);
+  reach(QualityLevel::FULL, 5);
+}
+
+TEST(quality_recovery_trial_uses_the_boundary_it_is_trying_to_cross) {
+  LinkMonitor monitor(quick(), graphicalCadence(60, RefreshSource::MODE, 2));
+  samples(monitor, 0, 6000, 55);
+  CHECK(monitor.status().quality_level == QualityLevel::LOW);
+  // A 25 ms profile can recover across the LOW boundary, but not across
+  // the REDUCED boundary. 35 ms in REDUCED is not a failed trial.
+  samples(monitor, 6050, 10500, 25);
+  CHECK(monitor.status().quality_level == QualityLevel::REDUCED);
+  samples(monitor, 10550, 15000, 35);
+  CHECK(monitor.status().quality_level == QualityLevel::REDUCED);
+  // A genuine new overload drops one step; the earlier successful trial
+  // must not impose a failed-trial backoff.
+  int t = 15050;
+  while (t < 19000 && monitor.status().quality_level != QualityLevel::LOW) {
+    samples(monitor, t, t, 55);
+    t += 50;
+  }
+  CHECK(monitor.status().quality_level == QualityLevel::LOW);
+  samples(monitor, t, t + 4300, 25);
+  CHECK(monitor.status().quality_level == QualityLevel::REDUCED);
+}
+
+TEST(configurable_quality_thresholds_cannot_reintroduce_the_single_threshold_cascade) {
+  RenderingCostConfig custom;
+  custom.service_ms = 10;
+  custom.quality_multipliers = {1, 2, 4, 8};
+  LinkMonitor configured(quick(), graphicalCadence(60, RefreshSource::MODE, 4), custom);
+  samples(configured, 0, 10000, 25);
+  CHECK(configured.status().quality_level == QualityLevel::REDUCED);
+  custom.quality_multipliers = {1, 1, 1, 1};
+  LinkMonitor invalid(quick(), graphicalCadence(60, RefreshSource::MODE, 4), custom);
+  samples(invalid, 0, 10000, 12);
+  CHECK(invalid.status().quality_level == QualityLevel::ECONOMY);
+}

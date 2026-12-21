@@ -517,6 +517,27 @@ cadence and quality API. Remaining work includes fuller native renderer,
 input-service and worker cost evidence, useful autonomous demand,
 temporal-first backend and producer adaptation, and hardware validation.
 
+The shared temporal-first policy now separates graphical recommendations
+from terminal encoding/backdrop fallbacks. Its tunable entry boundaries
+are 1, 1.5, 2.5 and 4 times the service objective (20, 30, 50 and 80 ms
+by default); recovery uses the boundary being trialed with the existing
+margin and fresh evidence. Moderate load remains at ECONOMY or REDUCED.
+The budget recommends full-quality cached backdrops from ECONOMY,
+decorative and chart update intervals independent of cadence, scroll
+snapping from LOW, and optional preview activity continuous, hover-only
+or paused. These are policy recommendations, not an implementation of
+the native backdrop cache or the application's producer scheduling.
+
+Coordination: native renderer work consumes `backdrop_mode` (LIVE or
+STATIC only for graphical budgets) and must measure cache reuse and
+invalidate full-quality cached effects correctly. Producers consume
+`decorative_update_interval`, `chart_update_interval` and
+`optional_previews` from the budget, combining them only with useful
+demand and independent presentation timing. Keep essential meters live
+and the user motion preference separate. Tests that expect graphical
+scroll snapping must select LOW instead of REDUCED. Native spatial
+conformance and real-hardware timing remain follow-ups.
+
 Each step should build, preserve line-mode commands, and have tests.
 
 1. **Split the policy/API.** `include/cellui/LinkStatus.h`,

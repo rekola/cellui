@@ -16,19 +16,20 @@ QualityClassifier::TimePoint at(int ms) { return t0 + Ms(ms); }
 
 }  // namespace
 
-TEST(quality_budget_is_independent_of_cadence_and_uses_picture_support) {
+TEST(graphical_quality_budget_is_temporal_and_independent_of_cadence) {
   struct Expected {
     QualityLevel level;
-    bool reduced_motion, previews, shapes;
-    PictureQuality picture;
-    BackdropMode with_pictures, without_pictures;
+    bool reduced_motion, previews;
+    BackdropMode backdrop;
+    Ms decorative, charts;
+    PreviewMode optional;
   };
   const Expected expected[] = {
-    {QualityLevel::FULL, false, true, true, PictureQuality::FULL, BackdropMode::LIVE, BackdropMode::LIVE},
-    {QualityLevel::ECONOMY, false, true, true, PictureQuality::FULL, BackdropMode::STATIC, BackdropMode::LIVE},
-    {QualityLevel::REDUCED, true, false, true, PictureQuality::REDUCED, BackdropMode::STATIC, BackdropMode::STATIC},
-    {QualityLevel::LOW, true, false, false, PictureQuality::LOW, BackdropMode::CELLS, BackdropMode::STATIC},
-    {QualityLevel::MINIMAL, true, false, false, PictureQuality::LOW, BackdropMode::FLAT, BackdropMode::FLAT}
+    {QualityLevel::FULL, false, true, BackdropMode::LIVE, Ms(0), Ms(0), PreviewMode::CONTINUOUS},
+    {QualityLevel::ECONOMY, false, true, BackdropMode::STATIC, Ms(33), Ms(0), PreviewMode::CONTINUOUS},
+    {QualityLevel::REDUCED, false, true, BackdropMode::STATIC, Ms(50), Ms(40), PreviewMode::CONTINUOUS},
+    {QualityLevel::LOW, true, true, BackdropMode::STATIC, Ms(100), Ms(80), PreviewMode::HOVER_ONLY},
+    {QualityLevel::MINIMAL, true, false, BackdropMode::STATIC, Ms(100), Ms(80), PreviewMode::PAUSED}
   };
   for (const auto & e : expected) {
     for (bool pictures : {false, true}) {
@@ -38,12 +39,27 @@ TEST(quality_budget_is_independent_of_cadence_and_uses_picture_support) {
           CHECK(budget.quality.level == e.level);
           CHECK(budget.quality.reduced_motion == e.reduced_motion);
           CHECK(budget.quality.hover_previews == e.previews);
-          CHECK(budget.quality.pointer_shapes == e.shapes);
-          CHECK(budget.quality.picture_quality == e.picture);
-          CHECK(budget.quality.backdrop_mode == (pictures ? e.with_pictures : e.without_pictures));
+          CHECK(budget.quality.pointer_shapes);
+          CHECK(budget.quality.picture_quality == PictureQuality::FULL);
+          CHECK(budget.quality.backdrop_mode == e.backdrop);
+          CHECK(budget.quality.decorative_update_interval == e.decorative);
+          CHECK(budget.quality.chart_update_interval == e.charts);
+          CHECK(budget.quality.optional_previews == e.optional);
         }
       }
     }
+  }
+}
+
+TEST(transport_quality_keeps_interactive_recommendations_without_exporting_encoding_policy) {
+  for (auto level : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+    const auto budget = qualityBudgetFor(level, PresentationKind::TRANSPORT);
+    CHECK(budget.level == level);
+    CHECK(budget.reduced_motion == (level >= QualityLevel::REDUCED));
+    CHECK(budget.hover_previews == (level < QualityLevel::REDUCED));
+    CHECK(budget.pointer_shapes == (level < QualityLevel::LOW));
+    CHECK(budget.picture_quality == PictureQuality::FULL);
+    CHECK(budget.backdrop_mode == (level == QualityLevel::FULL ? BackdropMode::LIVE : BackdropMode::STATIC));
   }
 }
 
