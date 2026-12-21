@@ -1,6 +1,8 @@
 #include "SdlHost.h"
 #include "Output.h"
 
+#include <cellui/CadenceBudget.h>
+
 #include <utility>
 
 #include <SDL3/SDL.h>
@@ -211,6 +213,8 @@ struct SdlHost::Impl {
   bool dirty = true, recheck_output = true;
   uint32_t next_present_id = 1, latest_present_id = 0, observed_present_id = 0;
   std::optional<std::chrono::steady_clock::time_point> presentation_target;
+  // Survives swapchain recreation: a new surface is not a new refresh opportunity.
+  std::optional<std::chrono::steady_clock::time_point> last_present_call;
   // Frames in flight: each owns what the GPU is still using for it (the encoded picture, a command buffer, the
   // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
   // when it comes round again.
@@ -1168,6 +1172,17 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     present.swapchainCount = 1;
     present.pSwapchains = &s.swapchain;
     present.pImageIndices = &index;
+    // Frame dispatch is paced separately. Rendering and image acquisition can
+    // take different amounts of time, so enforce the physical bound again
+    // here, after preparation, for every actual queue-present call.
+    const auto cadence = graphicalCadence(refreshHz(), RefreshSource::MODE);
+    const auto period = cadence.refresh_hz
+        ? std::chrono::ceil<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / *cadence.refresh_hz))
+        : cadence.fallback_interval;
+    if (s.last_present_call) {
+      const auto due = *s.last_present_call + period;
+      while (std::chrono::steady_clock::now() < due) std::this_thread::sleep_until(due);
+    }
     // When the driver exposes native timing, tag all frames for actual
     // presentation feedback. A future target is only an earliest bound
     // within the selected physical period; urgent and retry frames have 0.
@@ -1189,6 +1204,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       times.pTimes = &timing;
       present.pNext = &times;
     }
+    s.last_present_call = std::chrono::steady_clock::now();
     r = vkQueuePresentKHR(s.device->queue(), &present);
     // Let the real present consume the semaphore before simulating a status.
     if (r == VK_SUCCESS && s.faults.present != VK_SUCCESS) r = std::exchange(s.faults.present, VK_SUCCESS);
