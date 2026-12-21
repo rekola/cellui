@@ -1742,3 +1742,24 @@ TEST(proportional_text_retains_layout_box_across_both_viewport_edges) {
     CHECK(buffer.at(1, 7).text_run == 2);
   }
 }
+
+TEST(lifted_cells_keep_horizontal_viewport_geometry) {
+  StyleProvider styles;
+  CellBuffer b(2, 8);
+  SurfacePlane root(b, styles);
+  auto left = root.createChild();
+  left->resize(1, 5);
+  left->move(0, -2);
+  left->setLift(1);
+  left->putstr(0, 0, "abcde");
+  auto right = root.createChild();
+  right->resize(1, 5);
+  right->move(1, 5);
+  right->setLift(1);
+  right->putstr(0, 0, "abcde");
+  root.refresh();
+  auto areas = root.takeElevations();
+  CHECK(areas.size() == 2);
+  CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 0 && a.col == -2 && a.cols == 5; }));
+  CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 1 && a.col == 5 && a.cols == 5; }));
+}

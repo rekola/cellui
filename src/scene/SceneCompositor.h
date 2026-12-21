@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -75,6 +76,11 @@ class SceneCompositor {
   int frameRun(const View & view, std::vector<int> & map, int mark, int row = 0, int col = 0);
   static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }
 
+  // Only offscreen lift metadata, never an expanded display buffer.
+  struct Lift { float height; bool joined, shadow; };
+  std::map<std::pair<int, int>, Lift> outside_lifts_;
+  int outline_r0_ = 0, outline_c0_ = 0, outline_r1_ = 0, outline_c1_ = 0;
+  void extendLifts(std::vector<ElevatedArea> & areas, const CellBuffer & visible);
   Display display_;
   SceneFrame frame_;
 };

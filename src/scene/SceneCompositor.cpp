@@ -40,6 +40,7 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
 
 SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
   display_ = display;
+  outside_lifts_.clear();
   frame_ = SceneFrame{};
   frame_.cells = CellBuffer(display.size.rows, display.size.cols);
   CellBuffer & target = frame_.cells;
@@ -119,6 +120,10 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
           corner_bg[static_cast<size_t>(k)] = target.at(r, col).bg;
       }
     }
+    outline_r0_ = outline_r0;
+    outline_c0_ = outline_c0;
+    outline_r1_ = outline_r1;
+    outline_c1_ = outline_c1;
     composeNode(*p.view, target, p.row, p.col, p.clip_row, p.clip_col, p.clip_rows, p.clip_cols, p.elevation);
     // A bordered view painted before this one is covered where this one shows content: all of the overlap if it is
     // raised, else the cells that are not blank.
@@ -188,6 +193,7 @@ void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row
                                int max_rows, int max_cols) {
   int rows = max_rows >= 0 ? std::min(max_rows, out.rows()) : out.rows();
   int cols = max_cols >= 0 ? std::min(max_cols, out.cols()) : out.cols();
+  const auto first_area = static_cast<std::vector<ElevatedArea>::difference_type>(frame_.elevations.size());
   std::vector<ElevatedArea> open;
   for (int r = 0; r < rows; r++) {
     std::vector<ElevatedArea> next;
@@ -214,9 +220,41 @@ void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row
     open = std::move(next);
   }
   frame_.elevations.insert(frame_.elevations.end(), open.begin(), open.end());
+  if (&out == &frame_.cells) {
+    std::vector<ElevatedArea> added(frame_.elevations.begin() + first_area, frame_.elevations.end());
+    extendLifts(added, out);
+    std::copy(added.begin(), added.end(), frame_.elevations.begin() + first_area);
+    outside_lifts_.clear();
+  }
   std::stable_sort(frame_.elevations.begin(), frame_.elevations.end(), [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
 }
 
+ 
+void SceneCompositor::extendLifts(std::vector<ElevatedArea> & areas, const CellBuffer & visible) {
+  for (auto & a : areas) {
+    auto matches = [&](int r, int c, bool joined) {
+      auto it = outside_lifts_.find({r, c});
+      return it != outside_lifts_.end() && it->second.height == a.elevation &&
+             it->second.shadow == a.shadow && (!joined || it->second.joined);
+    };
+    auto column = [&](int c) {
+      for (int r = a.row; r < a.row + a.rows; ++r)
+        if (!matches(r, c, false)) return false;
+      return true;
+    };
+    auto row = [&](int r, bool above) {
+      for (int c = a.col; c < a.col + a.cols; ++c) {
+        if (!matches(r, c, !above)) return false;
+        if (above && c >= 0 && c < visible.cols() && !visible.at(0, c).lift_joined) return false;
+      }
+      return true;
+    };
+    if (a.col == 0) while (column(a.col - 1)) { --a.col; ++a.cols; }
+    if (a.col + a.cols == visible.cols()) while (column(a.col + a.cols)) ++a.cols;
+    if (a.row == 0) while (row(a.row - 1, a.row == 0)) { --a.row; ++a.rows; }
+    if (a.row + a.rows == visible.rows()) while (row(a.row + a.rows, false)) ++a.rows;
+  }
+}
 
 void SceneCompositor::collect(const View & view, std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols,
                         float base) const {
@@ -363,6 +401,28 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         for (int c = c_min; c < c_max; c++) {
           if (view.at(r - row, c - col).backdrop.active()) coverBorders(r, c);
         }
+      }
+    }
+  }
+  // Compose lift metadata beyond the viewport in the same paint order as
+  // visible cells. Actual ancestor boundaries still limit the source.
+  if (!blended(view.info->effects)) {
+    const int rr = std::min(outline_r1_, row + view_rows);
+    const int cc = std::min(outline_c1_, col + view_cols);
+    for (int r = outline_r0_; r < rr; ++r) {
+      auto span = [&](int from, int to) {
+        for (int c = from; c < to; ++c) {
+          const auto & cell = view.at(r - row, c - col);
+          if (CellBuffer::isBlank(cell) && (!view.info->effects.base_bg || cell.backdrop.active())) continue;
+          if (cell.lift > 0.0f && !CellBuffer::isBlank(cell))
+            outside_lifts_[{r, c}] = Lift{height + cell.lift, cell.lift_joined, cell.lift_shadow};
+          else outside_lifts_.erase({r, c});
+        }
+      };
+      if (r < 0 || r >= out.rows()) span(outline_c0_, cc);
+      else {
+        span(outline_c0_, std::min(cc, 0));
+        span(std::max(outline_c0_, out.cols()), cc);
       }
     }
   }
