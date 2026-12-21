@@ -111,6 +111,27 @@ TEST(estimated_frame_gate_preserves_fractional_phase_despite_timer_rounding) {
   }
 }
 
+TEST(estimated_frame_gate_hard_caps_all_urgent_frames_to_physical_refresh) {
+  for (double hz : {50., 60., 119.88, 144., 240.}) {
+    FrameGate gate;
+    gate.setCadence(graphicalCadence(hz, RefreshSource::MODE, 4));
+    int frames = 0;
+    gate.setHandler([&](int64_t) { ++frames; });
+    gate.request();
+    gate.run(t0);
+    CHECK(frames == 1);
+    gate.request();
+    const auto due = *gate.deadline();
+    CHECK(due >= t0 + duration_cast<Clock::duration>(duration<double>(1.0 / hz)));
+    gate.run(due - nanoseconds(1));
+    CHECK(frames == 1);
+    gate.run(due);
+    CHECK(frames == 2);
+    CHECK(!gate.canSubmit(due));
+    CHECK(gate.canSubmit(due + ceil<Clock::duration>(duration<double>(1.0 / hz))));
+  }
+}
+
 TEST(estimated_frame_gate_urgent_bypasses_only_cadence_and_missed_frames_do_not_burst) {
   FrameGate gate(milliseconds(3));
   gate.setCadence(graphicalCadence(100, RefreshSource::MODE, 4));
@@ -123,7 +144,7 @@ TEST(estimated_frame_gate_urgent_bypasses_only_cadence_and_missed_frames_do_not_
   CHECK(gate.deadline() == t0 + milliseconds(40));
   gate.request();
   gate.request();
-  CHECK(gate.deadline() == t0 + milliseconds(3));
+  CHECK(gate.deadline() == t0 + milliseconds(10));
   gate.run(t0 + milliseconds(2));
   CHECK(frames == 1);
   gate.run(t0 + milliseconds(10));
@@ -139,6 +160,8 @@ TEST(estimated_frame_gate_urgent_bypasses_only_cadence_and_missed_frames_do_not_
   CHECK(frames == 3);
   gate.setCadence(graphicalCadence(50, RefreshSource::MODE, 4));
   gate.run(t0 + milliseconds(129));
+  CHECK(frames == 3);
+  gate.run(t0 + milliseconds(145));
   CHECK(frames == 4);
 }
 
@@ -176,10 +199,13 @@ TEST(estimated_frame_gate_uses_native_feedback_and_never_targets_urgent_frames) 
   gate.requestAutonomous();
   gate.request();
   gate.run(t0 + milliseconds(44));
+  CHECK(target == t0 + microseconds(39500));
+  CHECK(gate.dirty());
+  gate.run(t0 + milliseconds(47));
   CHECK(!target);
   gate.observePresentation(t0 + milliseconds(52), milliseconds(20)); // wrong mode
   gate.requestAutonomous();
-  CHECK(gate.deadline() == t0 + milliseconds(84));
+  CHECK(gate.deadline() == t0 + milliseconds(87));
   gate.observePresentation(t0 + milliseconds(52), milliseconds(10));
   gate.run(t0 + milliseconds(100));  // missed the target, no delayed present
   CHECK(!target);

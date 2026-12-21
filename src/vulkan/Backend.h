@@ -67,6 +67,7 @@ class Backend : public cellui::Backend {
   // Shows the scene again, or for the first time; says whether it reached the screen.
   bool showScene();
   void retryShow(FrameGate::TimePoint now);
+  bool submitScene();
   void fail(bool fatal);
 
   // Declared in the order they are made: they go the other way round, the host's images before the device.

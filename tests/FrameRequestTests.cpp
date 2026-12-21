@@ -124,6 +124,13 @@ TEST(autonomous_application_requests_wait_for_cadence_but_input_does_not) {
   // includes both updates, without waiting for the scheduled interval.
   f.backend->pushKey('a');
   f.app->settle();
+  if (f.backend->frameCount() == before) {
+    const auto urgent = f.backend->nextDeadline();
+    CHECK(urgent.has_value());
+    CHECK(urgent && due && *urgent < *due);
+    if (urgent) std::this_thread::sleep_until(*urgent);
+    f.app->settle();
+  }
   CHECK(f.backend->frameCount() > before);
   f.app->requestAutonomousFrame();
   const auto next = f.backend->nextDeadline();
