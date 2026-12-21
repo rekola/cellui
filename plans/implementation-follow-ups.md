@@ -21,7 +21,7 @@ The renderer finishes `render()` using `Device::submitAndWait()`. Together with 
 
 ## High-value future differentiators
 
-1. **Interaction-preserving degradation:** a toolkit-wide rendering budget where widgets keep their logical structure and keyboard semantics while lowering update rates, image quality and optional effects.
+1. **Temporal-first, interaction-preserving adaptation:** a toolkit-wide rendering budget that preserves spatial fidelity and keyboard semantics on graphical displays, refreshing expensive cached backdrops and other optional content less frequently. Terminal transport can impose separate spatial constraints.
 2. **Deterministic concurrent UI replay:** record committed scene transactions, input events and display-capability changes; reproduce multi-threaded rendering bugs headlessly.
 3. **Backend conformance tests:** render the same scenes and input scripts across terminal, GTK, Vulkan and Win32, compare structural outputs and defined fallbacks. This would turn cross-device portability into a demonstrated guarantee rather than a promise.
 4. **Adaptive semantic output:** use one semantic interaction model to render pixel-rich controls, text controls and potentially screen-reader views without maintaining separate applications.
@@ -31,6 +31,6 @@ These are proposals, not shipped capabilities.
 
 ## Adaptive rendering design
 
-Introduce a presentation budget for frame rate, picture bytes per second, animation permission, backdrop quality, latency and user overrides. Components declare optional rendering costs and fallbacks. Preserve logical widgets and keyboard semantics. Test hysteresis, recovery and accessibility overrides.
+Follow the [relative cadence and independent rendering quality plan](relative-frame-cadence.md#design-principle-preserve-spatial-fidelity-adapt-temporal-fidelity). Preserve full spatial fidelity on graphical displays; reduce backdrop refresh, decorative animation and other optional update frequencies in that order before pausing nonessential previews. Keep input, logical widgets and keyboard semantics independent of presentation. Test hysteresis, recovery, cache invalidation and accessibility overrides.
 
 Coordinate HDR and Vulkan work with [cellui-hdr.md](cellui-hdr.md) and [cellui-vulkan-backend.md](cellui-vulkan-backend.md).
