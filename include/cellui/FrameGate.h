@@ -106,6 +106,12 @@ class FrameGate {
   void request() { demand_.request(); }
   void requestAutonomous() { demand_.requestAutonomous(); }
   void setMinInterval(std::chrono::microseconds interval) { min_interval_ = interval; }
+  // Retained-scene presents are also subject to the hard graphical cap.
+  bool canSubmit(TimePoint now) const { return !last_ || now >= *last_ + hardInterval(); }
+  void submitted(TimePoint now) { last_ = now; }
+  std::optional<TimePoint> nextSubmissionTime() const {
+    return last_ ? std::optional<TimePoint>(*last_ + hardInterval()) : std::nullopt;
+  }
   void setHandler(Handler handler) { handler_ = std::move(handler); }
   bool dirty() const { return demand_.dirty(); }
 
@@ -139,7 +145,7 @@ class FrameGate {
   // only the autonomous cadence, never the existing backend's hard gate.
   std::optional<TimePoint> deadline() const {
     if (!dirty()) return std::nullopt;
-    auto due = last_ ? *last_ + min_interval_ : TimePoint{};
+    auto due = last_ ? *last_ + hardInterval() : TimePoint{};
     if (!demand_.urgent() && phase_) {
       if (auto interval = autonomousInterval())
         due = std::max(due, std::chrono::ceil<Clock::duration>(*phase_ + *interval));
@@ -174,12 +180,24 @@ class FrameGate {
     }
     native_.reset();
     demand_.clear();
-    last_ = now;
+    submitted(now);
     handler_(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
     presentation_target_ = previous_target;
   }
 
  private:
+  Clock::duration hardInterval() const {
+    auto minimum = std::chrono::duration_cast<Clock::duration>(min_interval_);
+    if (cadence_.kind == PresentationKind::GRAPHICAL) {
+      if (cadence_.refresh_hz && std::isfinite(*cadence_.refresh_hz) && *cadence_.refresh_hz > 0) {
+        minimum = std::max(minimum, std::chrono::ceil<Clock::duration>(Seconds(1.0 / *cadence_.refresh_hz)));
+      } else {
+        minimum = std::max(minimum, cadence_.fallback_interval);
+      }
+    }
+    return minimum;
+  }
+
   std::optional<Seconds> autonomousInterval() const {
     if (native_ && cadence_.physical_swap_interval) return native_->period * *cadence_.physical_swap_interval;
     if (cadence_.autonomous_hz) return Seconds(1.0 / *cadence_.autonomous_hz);
