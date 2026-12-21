@@ -703,6 +703,8 @@ TEST(application_quality_motion_preserves_cadence_and_user_preference) {
   const auto frames = backend->frameCount();
   backend->setQualityPin(QualityLevel::REDUCED);
   app->settle();
+  if (auto due = backend->nextDeadline()) std::this_thread::sleep_until(*due);
+  app->settle();
   CHECK(backend->frameCount() > frames);
   CHECK(styles.reducedMotion() && !styles.reduced_motion);
   CHECK(styles.snapshot()->reducedMotion());
