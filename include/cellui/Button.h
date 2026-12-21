@@ -19,11 +19,13 @@ inline constexpr const char * kInfoGlyph = "\xF0\x9F\x9B\x88";
 // none, is one more member here, and nothing that takes a face changes.
 struct ButtonFace {
   std::string glyph;
+  std::string label;  // optional human-readable name; glyph alone is not a name
 
   ButtonFace() = default;
   ButtonFace(std::string g) : glyph(std::move(g)) {}
   ButtonFace(const char * g) : glyph(g) {}
-  static ButtonFace info() { return ButtonFace(kInfoGlyph); }
+  ButtonFace(std::string g, std::string name) : glyph(std::move(g)), label(std::move(name)) {}
+  static ButtonFace info() { return ButtonFace(kInfoGlyph, "Information"); }
 
   // The cells it takes.
   int width() const { return utf8::displayWidth(glyph); }
@@ -45,13 +47,16 @@ class Button : public Widget {
   bool pressed() const { return pressed_; }
 
   // Bind an application action to activation, or leave the button as a signal-only control.
-  void bind(Command command) { command_ = std::move(command); }
+  void bind(Command command) { command_ = std::move(command); semanticsChanged(SemanticChange::Properties); }
   void unbind() { bind({}); }
   const Command & command() const { return command_; }
 
   // Local notification, emitted after the command if the button still exists.
   Signal<> clicked;
 
+  SemanticInfo semantics() const override;
+  ActionResult perform(const ActionRequest & request) override;
+  std::string tooltip() const override;
   void render();
 
  protected:

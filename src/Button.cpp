@@ -15,6 +15,7 @@ void Button::init() {
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     pressed_ = true;
+    semanticsChanged(SemanticChange::State);
     render();
     return Handled::yes;
   });
@@ -24,6 +25,7 @@ void Button::init() {
     const bool over = inside(e.row, e.col);
     if (over != pressed_) {
       pressed_ = over;
+      semanticsChanged(SemanticChange::State);
       render();
     }
     return Handled::yes;
@@ -31,6 +33,7 @@ void Button::init() {
   handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button != 1 || !pressed_) return Handled::no;
     pressed_ = false;
+    semanticsChanged(SemanticChange::State);
     render();
     if (inside(e.row, e.col)) activate();
     return Handled::yes;
@@ -57,7 +60,33 @@ void Button::init() {
   });
 }
 
+std::string Button::tooltip() const {
+  if (uiContext() && !command_.empty()) {
+    auto description = uiContext()->commandText(command_).description;
+    if (!description.empty()) return description;
+  }
+  return Widget::tooltip();
+}
+
+SemanticInfo Button::semantics() const {
+  std::string label = face_.label;
+  if (label.empty() && uiContext()) label = uiContext()->commandText(command_).label;
+  auto info = semanticInfo(Role::Button, std::move(label));
+  if (!command_.empty()) info.command = command_;
+  info.state.pressed = pressed_;
+  info.actions.push_back(Action::Press);
+  return info;
+}
+
+ActionResult Button::perform(const ActionRequest & request) {
+  if (request.action != Action::Press) return Widget::perform(request);
+  if (!semanticActionAvailable()) return ActionResult::Unavailable;
+  activate();
+  return ActionResult::Applied;
+}
+
 void Button::activate() {
+  if (!shown() || !enabled()) return;
   auto alive = life();
   if (!command_.empty()) invokeCommand(command_);
   if (!alive.expired()) clicked.emit();
@@ -65,6 +94,7 @@ void Button::activate() {
 
 void Button::setFace(ButtonFace face) {
   face_ = std::move(face);
+  semanticsChanged(SemanticChange::Properties);
   render();
 }
 

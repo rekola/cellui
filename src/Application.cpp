@@ -300,8 +300,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   // unless what has the focus wants it at once, or the palette or a modal dialog is up.
   key_reader_.takeEscape = [this](const Input & escape) {
     Widget * focused = dispatcher_->focused();
-    if (!palette_.isOpen() && !own_root_widget_.activeModal() && (!focused || !focused->wantsBareEscape())) return false;
-    escape_given_to_widget_ = !palette_.isOpen() && !own_root_widget_.activeModal();
+    if (!palette_.isOpen() && !dispatcher_->activeModal() && (!focused || !focused->wantsBareEscape())) return false;
+    escape_given_to_widget_ = !palette_.isOpen() && !dispatcher_->activeModal();
     tooltips_->dismiss();
     dispatcher_->offer(escape);
     return true;
@@ -333,6 +333,12 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     return true;
   });
   uiContext()->setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
+  uiContext()->setCommandTextProvider([this](const Command & command) {
+    CommandText text{commands_.label(command), commands_.description(command)};
+    if (text.label.empty() && command_source_.label) text.label = command_source_.label(command.name);
+    if (text.description.empty() && command_source_.description) text.description = command_source_.description(command.name);
+    return text;
+  });
   installRootHandlers();
   if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
@@ -393,9 +399,7 @@ LineShell::Host Application::shellHost() {
     return names;
   };
   host.description = [this](const std::string & name) {
-    std::string text = commands_.description(name);
-    if (text.empty() && command_source_.description) text = command_source_.description(name);
-    return text;
+    return uiContext()->commandText(Command{name}).description;
   };
   host.detail = [this](const std::string & name) { return commands_.detail(name); };
   host.accepts_args = [this](const std::string & name) {
@@ -506,20 +510,23 @@ void Application::runLine(const std::string & line) {
 // and the keymap for a key the focused widget left (bubble), unless the
 // program offers keys to it itself (KeymapOrder::PROGRAM).
 void Application::installRootHandlers() {
-  root_handlers_.clear();
-  Widget & root = *root_widget_;
+  installRootHandlers(*root_widget_);
+}
+
+void Application::installRootHandlers(Widget & root) {
+  std::vector<Connection> root_handlers;
   auto yes = [](bool taken) { return taken ? Handled::yes : Handled::no; };
-  root_handlers_.push_back(root.on<Command>([this, yes](const Command & command, EventContext &) {
+  root_handlers.push_back(root.on<Command>([this, yes](const Command & command, EventContext &) {
     return yes(uiContext()->invokeCommand(command));
   }));
 
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
-  root_handlers_.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
+  root_handlers.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
     if (rendering_frame_) backend_->requestAutonomousFrame();
     else backend_->requestFrame();
     return Handled::no;
   }));
-  root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
+  root_handlers.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
     if (palette_.isOpen()) {
       paletteResult(palette_.key(e));
       return Handled::yes;
@@ -527,44 +534,45 @@ void Application::installRootHandlers() {
     return yes(prefixedKey(e));
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<Paste>([this, yes](const Paste & e, EventContext &) {
+  root_handlers.push_back(root.on<Paste>([this, yes](const Paste & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     paletteResult(palette_.paste(e.text));
     return Handled::yes;
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<CopyToClipboard>([this](const CopyToClipboard & e, EventContext &) {
+  root_handlers.push_back(root.on<CopyToClipboard>([this](const CopyToClipboard & e, EventContext &) {
     backend_->setClipboardText(e.text);
     return Handled::yes;
   }));
-  root_handlers_.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
-  root_handlers_.push_back(root.on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  root_handlers.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
+  root_handlers.push_back(root.on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.button == 1) paletteResult(palette_.press(e.row, e.col));
     return Handled::yes;
   },
                                               Phase::capture));
-  root_handlers_.push_back(root.on<MouseMove>([this](const MouseMove & e, EventContext &) {
+  root_handlers.push_back(root.on<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.buttons & 1u) paletteResult(palette_.drag(e.row, e.col));
     return Handled::yes;
   },
                                               Phase::capture));
-  root_handlers_.push_back(root.on<MouseUp>([this](const MouseUp & e, EventContext &) {
+  root_handlers.push_back(root.on<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.button == 1) paletteResult(palette_.click(e.row, e.col));
     return Handled::yes;
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<Wheel>([this](const Wheel & e, EventContext &) {
+  root_handlers.push_back(root.on<Wheel>([this](const Wheel & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.dy != 0) paletteResult(palette_.wheel(e.dy > 0));
     return Handled::yes;
   },
                                           Phase::capture));
-  root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
+  root_handlers.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
     return yes(keymap_order_ == KeymapOrder::AFTER_FOCUS && keyBinding(e));
   }));
+  dispatcher_->setRootHandlers(root, std::move(root_handlers));
 }
 
 namespace {
@@ -641,8 +649,7 @@ void Application::openCommandPalette() {
   }
   std::vector<PaletteEntry> entries;
   for (const std::string & name : names) {
-    std::string description = commands_.description(name);
-    if (description.empty() && command_source_.description) description = command_source_.description(name);
+    std::string description = uiContext()->commandText(Command{name}).description;
     entries.push_back({name, std::move(description), bindingFor(name)});
   }
   palette_.open(std::move(entries));
@@ -668,6 +675,7 @@ void Application::paletteResult(CommandPalette::Result result) {
 Application::~Application() {
   uiContext()->setCommandInvoker({});
   uiContext()->setCommandBindingProvider({});
+  uiContext()->setCommandTextProvider({});
   // A worker still holding a poster finds it closed; the inbox goes after it can no longer be reached.
   std::lock_guard<std::mutex> lock(poster_state_->mutex);
   poster_state_->sink = nullptr;
@@ -719,7 +727,7 @@ void Application::syncQualityMotion() {
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
-  root_widget_->broadcast(StylesChanged{});
+  dispatcher_->broadcast(StylesChanged{});
   if (palette_.isOpen()) layoutPalette();
   backend_->requestFrame();
 }
@@ -758,10 +766,18 @@ void Application::setRootWidget(Widget & root) {
   root_widget_ = &root;
   if (screen_) screen_->attach(root);
   tooltips_.reset();  // before the dispatcher it reads
+  dispatcher_.reset();
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
   installRootHandlers();
+}
+
+bool Application::registerWidgetRoot(Widget & root) {
+  if (!dispatcher_->registerRoot(root)) return false;
+  root.setUiContext(uiContext());
+  installRootHandlers(root);
+  return true;
 }
 
 void Application::setKeymapProfile(KeymapProfile profile) {
@@ -776,7 +792,7 @@ void Application::resizeTo(int rows, int cols) {
   if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
-  root_widget_->broadcast(Resize{rows, cols});
+  dispatcher_->broadcast(Resize{rows, cols});
   resized.emit(rows, cols);
 }
 
@@ -904,7 +920,7 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
-  root_widget_->broadcast(FrameStarted{seconds});
+  dispatcher_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {

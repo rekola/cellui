@@ -204,7 +204,6 @@ std::vector<std::string> SceneMirror::verify() {
   return found_differences;
 }
 
-scene::SceneFrame SceneMirror::compose() { return compositor_.compose(owner_.describe(), owner_.display()); }
 
 void SceneMirror::tookSlots(const std::vector<uint64_t> & keys, const std::vector<uint64_t> & covered) {
   for (uint64_t key : keys) {
@@ -372,8 +371,13 @@ size_t SurfacePlane::sceneComposes() const { return root().mirror_ ? root().mirr
 size_t SurfacePlane::sceneReuses() const { return root().mirror_ ? root().mirror_->reuses() : 0; }
 size_t SurfacePlane::sceneCheckMismatches() const { return root().mirror_ ? root().mirror_->mismatches() : 0; }
 
-void SurfacePlane::composeFromScene() {
-  if (!target_ || !mirror_) return;
+void SurfacePlane::setSceneLog(std::function<void(const scene::Commit &)> log) {
+  if (auto * scene = sceneMirror()) scene->setLog(std::move(log));
+}
+
+void SurfacePlane::flushScene() {
+  if (parent_) { root().flushScene(); return; }
+  if (!mirror_) return;
   SceneMirror & scene = *mirror_;
   scene.update(*this);
   if (check_scene_) {
@@ -390,26 +394,6 @@ void SurfacePlane::composeFromScene() {
       }
     }
   }
-  // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
-  // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
-  const bool reuse = scene.unchanged() && scene.sizedAs(target_->rows(), target_->cols());
-  if (!reuse) {
-    scene::SceneFrame frame = scene.compose();
-    scene.tookSlots(frame.slots, frame.covered);
-    *target_ = std::move(frame.cells);
-    scene.last() = std::move(frame);  // the cells in it are gone: they are the target's
-  }
-  scene.composed(reuse, target_->rows(), target_->cols());
-  const scene::SceneFrame & frame = scene.last();
-  FrameState & out = *frame_;
-  out.placements_ = frame.placements;
-  out.text_runs_ = frame.text_runs;
-  out.layers_ = frame.layers;
-  out.elevations_ = frame.elevations;
-  out.mouse_cursors_ = frame.mouse_cursors;
-  out.borders_ = frame.borders;
-  out.hit_areas_ = frame.hits;
-  out.caret_ = frame.caret;
 }
 
 }  // namespace cellui

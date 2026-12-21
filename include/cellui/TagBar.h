@@ -46,6 +46,8 @@ class TagBar : public Widget {
   // The lines the tags take where the bar is `cols` wide, at least one.
   int lines(int cols) const;
 
+  SemanticInfo semantics() const override;
+  ActionResult perform(const ActionRequest & request) override;
   Signal<int> chosen;
 
   void render();

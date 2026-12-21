@@ -24,6 +24,35 @@ The widget tree owns interaction and meaning. The scene owns **what is drawn, wh
 | Applications do not test cells except one golden per widget state; scene independent | Agree with the default, disagree with the universal determinism premise. Theme, display metrics/capabilities, clocks, animation and concurrent producers also affect content. Text goldens cannot detect color, picture clipping, hit areas, compositing or fractional scrolling errors. Retain focused visual-contract and input-routing integration tests as well as state-based drawing goldens. |
 | Non-widget painter unit tests | Agree, but a separate publication/visibility/pacing integration test is necessary when a worker publishes asynchronously. Painter tests alone cannot detect missed wakes, starvation or publishing over a destroyed slot. |
 
+
+### Reviewed first cut (implementation scope)
+
+The reviewed sequence supersedes the older implementation list below: target split;
+opaque owner tags; UI reader/caret/context boundary; live basic-widget semantics and
+root registration; injectable UI clock; opt-in driver and real pipe tests; composite
+models/semantic coverage; remaining mirror cleanup; fixture migration and removal of
+public TestBackend. Each step retains the existing tests until the last migration.
+There is no compatibility release for TestBackend.
+
+Step 4 is **UI-thread-only**: live role/name/description/value/state, the seven
+reviewed actions (Press, Toggle, Focus, SetValue, Select, Expand, Collapse), and a
+local change hook. The widget tree is the source of meaning. A named set of actions
+is supported only where the widget has an existing input path. Command short labels
+are optional and descriptions are shared with help and tooltips. A semantic name
+does not come from a debug label or icon glyph. No describe-focus command.
+A publication-only SurfacePlane and the widget test target use the real scene and
+its commit log without linking the compositor; this is a narrow extraction, not
+the remaining mirror cleanup.
+
+**Deferred until a platform adapter is started:** published immutable cross-thread
+semantic snapshots, posted actions and completion tokens, change notifications and
+announcements, immutable versioned table data, model versions on action requests,
+screen bounds/presentation epochs, and text redaction. The detailed designs for
+these remain below as future directions, not step 4 requirements. In step 7, extend
+the existing TableModel and read headers, stable row keys where present, cell text
+and numeric value and view state from the live UI-thread model. Line queries read
+the full model/domain, never the screen's visible range.
+
 ## 2. Source audit: how far the scene work has got
 
 The new scene is not speculative. It is the renderer's input today, even though its producer is still mostly the old plane tree.
@@ -290,7 +319,7 @@ SemanticInfo is a value built from actual fields (e.g. Checkbox::checked(), Spin
 
 Text indices are logical Unicode scalar positions; convert the current editor's internal byte/grapheme positions explicitly; editing still respects graphemes. Password/sensitive values are redacted (including logs/snapshots) and not leaked via accessible descriptions or test helpers. Status/log can announce meaningful changes, coalesced; don't broadcast every meter sample, scroll animation frame or playhead update. Expose their current values when queried at an appropriate UI sampling interval. Keyboard traversal and visible focus are necessary but not sufficient accessibility; name controls, use keyboard-operable actions, preserve user-visible errors and row/column context. Platform adapters remain future backend work.
 
-### Tables, lists, trees and charts
+### Tables, lists, trees and charts (live UI-thread first; immutable versions deferred)
 
 There is a substantial TableModel already in Table.h: rowCount/text, numeric sort value, compare, optional rowKey, trace/light/span, icon/fallback/color, buttonShown; Table stores columns (titles, widths, layout/buttons), sorting, selection and view/cursor state. Do not introduce a parallel generic table that the screen doesn't use. Extend this existing model/split its semantic/read-only contract from optional drawing extensions, moving header definitions to the common model (or adapting existing setColumns into headers initially). Use durable row keys for live models and a stable column key. For rows without a durable domain key, index identity is valid only for the immutable model revision. Keep present sorting semantics (numeric values when available; existing compare overrides). Model order is not the same as sorted view order.
 
@@ -349,7 +378,7 @@ The screen still asks the model for only visible rows. Build/reuse an immutable 
 
 Likewise TreeView has TreeRow/path, expansion/cursor; ChoiceList/menu/palette have choices, selection and activation; expose read-only model plus view state, not per-row virtual widgets. synth grids need meaningful time/track/slot/note/FX coordinates, selection and action metadata. Column labels include track and note/FX column; cell values are notes/delays/clip names/state, not formatted border glyphs. Extend model types for tracker grids/heatmaps as required (a scalar table text contract is not enough for arbitrary multidimensional editing). Prefer existing domain IDs with stable composite keys (track ID, scene ID, clip ID, row or tick + column); do not change musical editing to fit generic Table. Use key actions/command execution for edits; direct model assertions can verify note data, while semantic view state verifies cursor/selection. Chart semantic series/axes come from underlying samples; heatmap can supply immutable axis/grid/summary data, meter a throttled meaningful numeric value. No worker accesses a live Widget from a Publisher.
 
-### Snapshot and requests
+### Snapshot and requests (deferred until a platform adapter)
 
 ```cpp
 struct SemanticNode {

@@ -47,9 +47,38 @@ Spinner::Spinner(Plane & parent, Form form, std::string label, std::vector<std::
   numeric_ = false;
 }
 
+SemanticInfo Spinner::semantics() const {
+  auto info = semanticInfo(Role::SpinButton, label_);
+  const int value = get_value_();
+  if (numeric_) info.value = RangeValue{static_cast<double>(value), static_cast<double>(min_value_), static_cast<double>(max_value_), 1};
+  else info.value = textOf(value);
+  info.state.invalid = wrong_;
+  info.state.focused = info.state.visible && info.state.enabled && focused_;
+  info.actions.push_back(numeric_ ? Action::SetValue : Action::Select);
+  return info;
+}
+
+ActionResult Spinner::perform(const ActionRequest & request) {
+  if (request.action != (numeric_ ? Action::SetValue : Action::Select)) return Widget::perform(request);
+  if (!semanticActionAvailable()) return ActionResult::Unavailable;
+  auto value = std::get_if<int64_t>(&request.argument);
+  if (!value || *value < min_value_ || *value > max_value_ || (!numeric_ && options_.empty())) return ActionResult::InvalidArgument;
+  cancelEditing();
+  changeValue(static_cast<int>(*value));
+  return ActionResult::Applied;
+}
+
+void Spinner::changeValue(int value) {
+  auto alive = life();
+  auto set = set_value_;
+  set(value);
+  if (!alive.expired()) semanticsChanged(SemanticChange::Value);
+}
+
 void Spinner::setOptions(std::vector<std::string> options) {
   options_ = std::move(options);
   max_value_ = std::max(0, static_cast<int>(options_.size()) - 1);
+  semanticsChanged(SemanticChange::Model);
 }
 
 std::string Spinner::textOf(int value) const {
@@ -131,14 +160,14 @@ void Spinner::step(int delta) {
   const int n = count();
   if (n <= 0) return;
   const int now = get_value_();
-  if (numeric_) set_value_(std::clamp(now + delta, min_value_, max_value_));
-  else set_value_((now - min_value_ + (delta < 0 ? n - 1 : 1)) % n + min_value_);
+  if (numeric_) changeValue(std::clamp(now + delta, min_value_, max_value_));
+  else changeValue((now - min_value_ + (delta < 0 ? n - 1 : 1)) % n + min_value_);
 }
 
 void Spinner::turnTo(int offset) {
   int target = 0;
   if (offset == 0 || !valueAt(offset, target)) return;
-  set_value_(target);
+  changeValue(target);
 }
 
 bool Spinner::hitsArrow(int screen_y, int screen_x) const {
@@ -219,8 +248,10 @@ int Spinner::parsedBuffer() const {
 }
 
 void Spinner::commitEdit() {
-  if (!edit_buffer_.empty()) set_value_(std::clamp(parsedBuffer(), min_value_, max_value_));
+  const bool commit = !edit_buffer_.empty();
+  const int value = commit ? std::clamp(parsedBuffer(), min_value_, max_value_) : 0;
   cancelEditing();
+  if (commit) changeValue(value);
 }
 
 std::string Spinner::fieldText() const {
