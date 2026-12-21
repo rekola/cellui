@@ -1718,3 +1718,27 @@ TEST(reader_context_routes_paste_and_only_the_active_reader_has_a_caret) {
   CHECK(!root.uiContext()->insertIntoReader("ignored"));
   CHECK(a.closeReader() == "one!");
 }
+
+TEST(proportional_text_retains_layout_box_across_both_viewport_edges) {
+  StyleProvider styles;
+  CellBuffer buffer(2, 8);
+  SurfacePlane root(buffer, styles);
+  root.setProportionalText(true);
+  auto left = root.createChild();
+  left->resize(1, 6);
+  left->move(0, -2);
+  left->putText(0, 0, 6, "name", TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS});
+  auto right = root.createChild();
+  right->resize(1, 6);
+  right->move(1, 5);
+  right->putText(0, 0, 6, "name", TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS});
+  root.refresh();
+  auto runs = root.takeTextRuns();
+  CHECK(runs.size() == 2);
+  if (runs.size() == 2) {
+    CHECK(runs[0].box_row == 0 && runs[0].box_col == -2 && runs[0].box_cols == 6);
+    CHECK(runs[1].box_row == 1 && runs[1].box_col == 5 && runs[1].box_cols == 6);
+    CHECK(buffer.at(0, 0).text_run == 1);
+    CHECK(buffer.at(1, 7).text_run == 2);
+  }
+}
