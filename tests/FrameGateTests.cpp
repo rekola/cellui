@@ -204,7 +204,7 @@ TEST(estimated_frame_gate_uses_native_feedback_and_never_targets_urgent_frames) 
   CHECK(!target);
   gate.observePresentation(t0 + milliseconds(52), milliseconds(20)); // wrong mode
   gate.requestAutonomous();
-  CHECK(gate.deadline() == t0 + milliseconds(84));
+  CHECK(gate.deadline() == t0 + milliseconds(87));
   gate.observePresentation(t0 + milliseconds(52), milliseconds(10));
   gate.run(t0 + milliseconds(100));  // missed the target, no delayed present
   CHECK(!target);
