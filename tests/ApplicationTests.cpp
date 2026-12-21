@@ -68,15 +68,24 @@ TEST(application_rendering_budget_follows_independent_backend_policies) {
   f.backend->setLinkHandler({});
 }
 
-TEST(application_rendering_budget_accounts_for_picture_support) {
-  DisplayInfo display;
-  display.pictures = true;
-  display.cell_px_height = 16;
-  display.cell_px_width = 8;
-  auto owned = std::make_unique<test::TestBackend>(10, 40, display);
-  auto app = Application::adopt(std::move(owned));
-  app->backend().setQualityPin(QualityLevel::LOW);
-  CHECK(app->renderingBudget().quality.backdrop_mode == BackdropMode::CELLS);
+TEST(application_graphical_budget_preserves_picture_and_backdrop_fidelity) {
+  for (bool pictures : {false, true}) {
+    DisplayInfo display;
+    display.pictures = pictures;
+    display.cell_px_height = pictures ? 16 : 0;
+    display.cell_px_width = pictures ? 8 : 0;
+    auto owned = std::make_unique<test::TestBackend>(10, 40, display);
+    LinkStatus status;
+    status.cadence = graphicalCadence(60, RefreshSource::MODE);
+    owned->setLinkStatus(status);
+    auto app = Application::adopt(std::move(owned));
+    for (auto level : {QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+      app->backend().setQualityPin(level);
+      const auto budget = app->renderingBudget().quality;
+      CHECK(budget.picture_quality == PictureQuality::FULL);
+      CHECK(budget.backdrop_mode == BackdropMode::STATIC);
+    }
+  }
 }
 
 TEST(application_runs_draws_a_widget_and_keeps_it_filling_after_a_resize) {
@@ -702,6 +711,9 @@ TEST(application_quality_motion_preserves_cadence_and_user_preference) {
   app->setFrameHook([] { return false; });
   const auto frames = backend->frameCount();
   backend->setQualityPin(QualityLevel::REDUCED);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::LOW);
   app->settle();
   if (auto due = backend->nextDeadline()) std::this_thread::sleep_until(*due);
   app->settle();

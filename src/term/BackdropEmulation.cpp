@@ -247,7 +247,14 @@ class BackdropSource {
 }  // namespace
 
 BackdropMode backdropModeFor(QualityLevel cls, bool pictures) {
-  return qualityBudgetFor(cls, pictures).backdrop_mode;
+  switch (cls) {
+    case QualityLevel::FULL: return BackdropMode::LIVE;
+    case QualityLevel::ECONOMY: return pictures ? BackdropMode::STATIC : BackdropMode::LIVE;
+    case QualityLevel::REDUCED: return BackdropMode::STATIC;
+    case QualityLevel::LOW: return pictures ? BackdropMode::CELLS : BackdropMode::STATIC;
+    case QualityLevel::MINIMAL: return BackdropMode::FLAT;
+  }
+  return BackdropMode::LIVE;
 }
 
 BackdropEmulation::BackdropEmulation(std::shared_ptr<CellRasterizer> rasterizer) : rasterizer_(std::move(rasterizer)) { }
