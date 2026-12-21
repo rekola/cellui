@@ -500,6 +500,36 @@ TEST(bufferplane_backdrop_sets_the_layer_below_aside) {
 
 
 
+TEST(backdrop_cache_identity_tracks_scene_node_and_style_not_content) {
+  StyleProvider styles;
+  CellBuffer b(3, 8), other(3, 8);
+  SurfacePlane root(b, styles), second(other, styles);
+  auto scrim = scrimOver(root, Backdrop{2, 0.3f});
+  auto second_scrim = scrimOver(second, Backdrop{2, 0.3f});
+  auto layer = [](SurfacePlane & surface) {
+    surface.refresh();
+    auto layers = surface.takeBackdropLayers();
+    CHECK(layers.size() == 1);
+    return layers.at(0);
+  };
+  const auto initial = layer(root);
+  CHECK(initial.source_node != 0 && initial.source_scene != 0);
+  root.putstr(1, 1, "changed");
+  const auto changed = layer(root);
+  CHECK(changed.source_node == initial.source_node);
+  CHECK(changed.source_scene == initial.source_scene);
+  CHECK(layer(second).source_scene != initial.source_scene);
+  root.restyleSlots();
+  const auto restyled = layer(root);
+  CHECK(restyled.source_node == initial.source_node);
+  CHECK(restyled.source_scene != initial.source_scene);
+  scrim.reset();
+  scrim = scrimOver(root, Backdrop{2, 0.3f});
+  const auto replacement = layer(root);
+  CHECK(replacement.source_node != restyled.source_node);
+  CHECK(replacement.source_scene == restyled.source_scene);
+}
+
 // A scrolled plane keeps a column beyond the area it is given, which a parent's edge cuts off: it is still a layer, showing only the part inside.
 TEST(bufferplane_a_scrolled_plane_cut_by_its_parent_is_a_layer_of_the_part_inside) {
   StyleProvider styles;

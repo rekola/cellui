@@ -1205,6 +1205,7 @@ TEST(gtk_window_measures_text_in_its_proportional_face_in_cells) {
 TEST(gtk_window_keeps_the_blurred_stack_while_only_the_layer_above_changes) {
   gtk::Window * w = theWindow();
   if (!w) return;
+  w->setQualityPin(QualityLevel::FULL);
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
   SurfacePlane root(screen, styles);
@@ -1242,6 +1243,89 @@ TEST(gtk_window_keeps_the_blurred_stack_while_only_the_layer_above_changes) {
   frame("six");
   frame("seven");
   CHECK(w->stats().stack_hits == hits + 2);
+  w->setQualityPin(std::nullopt);
+}
+
+// A partial scrim at reduced quality retains its full-quality effect even
+// while the content beneath it changes; geometry, style and identity do
+// invalidate the cache.
+TEST(gtk_window_freezes_only_blurred_backdrop_regions_at_reduced_quality) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  w->setQualityPin(QualityLevel::ECONOMY);
+  StyleProvider styles;
+  CellBuffer screen(w->rows(), w->cols());
+  SurfacePlane root(screen, styles);
+  auto createScrim = [&](Backdrop effect = Backdrop{2, 0.3f}) {
+    auto scrim = root.createChild();
+    const int rows = w->rows() / 2, cols = w->cols() - 2;
+    scrim->resize(rows, cols);
+    scrim->move(1, 1);
+    scrim->setBackdrop(effect);
+    for (int r = 0; r < rows; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(cols), ' '));
+    return scrim;
+  };
+  auto scrim = createScrim();
+  auto frame = [&](const char * value) {
+    root.putstr(0, 0, value);
+    root.putstr(2, 2, value);
+    root.refresh();
+    FrameInfo info;
+    info.backdrops = root.takeBackdropLayers();
+    size_t before = w->stats().frames;
+    w->present(screen, {}, root.images(), &info);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+  };
+  const size_t kept = w->stats().frozen_backdrops_kept;
+  size_t hits = w->stats().frozen_backdrop_hits;
+  frame("one");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+  frame("two");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+  CHECK(w->stats().frozen_backdrop_hits > hits);
+  w->setQualityPin(QualityLevel::MINIMAL);
+  frame("three");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+
+  scrim->move(2, 1);
+  frame("four");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 2);
+  root.restyleSlots();
+  frame("five");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 3);
+  scrim.reset();
+  scrim = createScrim();
+  scrim->move(2, 1);
+  frame("six");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 4);
+
+  w->setQualityPin(QualityLevel::FULL);
+  hits = w->stats().frozen_backdrop_hits;
+  frame("seven");
+  frame("eight");
+  CHECK(w->stats().frozen_backdrop_hits == hits);
+  CHECK(w->stats().frozen_backdrops_kept == kept + 4);
+  w->setQualityPin(QualityLevel::ECONOMY);
+  frame("nine");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 5);
+  scrim.reset();
+  frame("ten");
+  scrim = createScrim();
+  frame("eleven");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 6);
+  scrim->setBackdrop(Backdrop{2, 0.5f});
+  auto [rows, cols] = scrim->getDim();
+  for (int r = 0; r < rows; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(cols), ' '));
+  frame("twelve");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 7);
+  scrim.reset();
+  scrim = createScrim(Backdrop{0, 0.3f});
+  hits = w->stats().frozen_backdrop_hits;
+  frame("thirteen");
+  frame("fourteen");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 7);
+  CHECK(w->stats().frozen_backdrop_hits == hits);  // pure dimming stays live
+  w->setQualityPin(std::nullopt);
 }
 
 namespace {
