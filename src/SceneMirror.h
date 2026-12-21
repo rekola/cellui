@@ -81,7 +81,7 @@ class SceneMirror : public SlotHost {
   scene::Node attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   void destroy(const std::vector<scene::Node> & nodes);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
-  scene::Node createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order);
+  scene::Node createPlane(const scene::Node & parent, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }
   // What a plane's setter changed, written at once (a change shows at the next frame, which asks for none).
   void place(const scene::Node & node, scene::Position position);
@@ -90,6 +90,7 @@ class SceneMirror : public SlotHost {
   void order(const scene::Node & node, int order);
   void scroll(const scene::Node & node, scene::Scroll scroll);
   void effects(const scene::Node & node, const scene::Effects & effects);
+  void ownerTag(const scene::Node & node, uint64_t tag, const scene::Effects & effects);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
   // The style the writers draw with has changed (SurfacePlane::restyleSlots()).
   void restyle(SurfacePlane & root);

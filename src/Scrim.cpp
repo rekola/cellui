@@ -14,7 +14,7 @@ void Scrim::show(Plane & parent, int rows, int cols, const Backdrop & backdrop) 
     plane_->setMouseCursor(MouseCursor::DEFAULT);
     plane_->setScrim(true);
   }
-  plane_->setName("scrim");
+  plane_->setDebugLabel("scrim");
   // Under the modal dialog it is drawn for, which floats at the same height
   // and is raised above it.
   plane_->setElevation(plane_->getStyles().theme.elevation.modal);

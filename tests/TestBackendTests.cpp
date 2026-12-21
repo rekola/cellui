@@ -1,3 +1,4 @@
+#include <cellui/Reader.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -121,7 +122,7 @@ TEST(testbackend_frame_gives_text_styles_planes_and_focus) {
   root.setFgColor(0, 255, 0);
   root.putstr(0, 2, "c");
   auto child = root.createChild();
-  child->setName("box");
+  child->setDebugLabel("box");
   child->resize(1, 3);
   child->move(1, 2);
   child->putstr(0, 0, "xyz");
@@ -144,7 +145,8 @@ TEST(testbackend_frame_reports_the_cursor_and_images) {
   SurfacePlane root(screen, styles);
   root.setCellPixelSize(10, 5);
   root.drawImageAt(0, 1, std::vector<uint32_t>(10 * 5 * 2, 0xFF0000FFu), 10, 10);
-  root.showReader("", 1, 0, 1, 4, "ab", std::nullopt);
+  Reader reader(root);
+  reader.showReader("", 1, 0, 1, 4, "ab", std::nullopt);
   root.refresh();
   FrameInfo info;
   info.planes = root.describe();

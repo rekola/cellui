@@ -141,6 +141,7 @@ add_library(cellui STATIC
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
+  src/Widget.cpp
   src/SurfacePlane.cpp
   
   src/SceneMirror.cpp
@@ -162,6 +163,7 @@ add_library(cellui STATIC
   src/ChartModal.cpp
   src/FormModal.cpp
   src/Spinner.cpp
+  src/Reader.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
   src/EventLoop.cpp

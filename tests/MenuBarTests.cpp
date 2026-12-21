@@ -74,7 +74,7 @@ TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
   CHECK(keymap.bind(Shortcut{"C-x C-s"}, Command{"save"}));
   CHECK(keymap.bind(Shortcut{.terminal = "C-x C-c", .desktop = "C-q"}, Command{"quit"}));
   CHECK(keymap.bind(Shortcut{.desktop = "Esc"}, Command{"cancel"}));
-  root.setCommandBindingProvider([&](const Command & command) { return keymap.bindingFor(command, root.keymapProfile()); });
+  root.uiContext()->setCommandBindingProvider([&](const Command & command) { return keymap.bindingFor(command, root.uiContext()->keymapProfile()); });
   menu.setSections({{"File", 'f', {
     {.label = "Save", .command = Command{"save"}},
     {.label = "Quit", .command = Command{"quit"}},
@@ -87,7 +87,7 @@ TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
   std::string text = b.toPlainText();
   CHECK(text.find("C-x C-s") != std::string::npos && text.find("C-x C-c") != std::string::npos);
   CHECK(text.find("Ctrl+") == std::string::npos && text.find("Esc") == std::string::npos);
-  root.setKeymapProfile(KeymapProfile::DESKTOP);
+  root.uiContext()->setKeymapProfile(KeymapProfile::DESKTOP);
   menu.draw();
   root.refresh();
   text = b.toPlainText();

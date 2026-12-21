@@ -103,6 +103,59 @@ TEST(a_destroyed_widget_is_not_hit_from_an_old_frame) {
   CHECK(s.dispatcher.hitTest(1, 1) == &s.top);
 }
 
+TEST(an_old_hit_tag_cannot_route_to_a_recreated_widget_at_the_same_address) {
+  Screen s;
+  // optional reuses the same in-place widget storage. We deliberately keep
+  // the old composed frame in the dispatcher until after recreation.
+  std::optional<Panel> a;
+  a.emplace(s.top.plane(), 0, 0, 5, 5);
+  a->attach(s.top);
+  const uint64_t old_tag = a->plane().ownerTag();
+  s.refresh();
+  CHECK(s.dispatcher.hitTest(1, 1) == &*a);
+  a.reset();
+  a.emplace(s.top.plane(), 0, 0, 5, 5);
+  a->attach(s.top);
+  CHECK(a->plane().ownerTag() != old_tag);
+  CHECK(s.dispatcher.hitTest(1, 1) == &s.top);
+  Log log;
+  s.watch<MouseDown>(*a, log, "new");
+  s.dispatcher.mouseDown(down(1, 1));
+  s.dispatcher.mouseUp(up(1, 1));
+  CHECK(log.empty());
+  s.refresh();
+  CHECK(s.dispatcher.hitTest(1, 1) == &*a);
+  s.dispatcher.mouseDown(down(1, 1));
+  s.dispatcher.mouseUp(up(1, 1));
+  CHECK(log == (Log{"new"}));
+}
+
+TEST(two_widget_trees_share_a_scene_with_an_unowned_visual) {
+  StyleProvider styles;
+  CellBuffer cells(10, 40);
+  SurfacePlane root(cells, styles);
+  Panel first(root, 0, 0, 5, 10);
+  Panel second(root, 0, 10, 5, 10);
+  auto decoration = root.createChild();
+  decoration->move(0, 20);
+  decoration->resize(5, 10);
+  decoration->putstr(1, 1, "visual", {});
+  CHECK(decoration->ownerTag() == 0);
+  CHECK(first.plane().ownerTag() != second.plane().ownerTag());
+  InputDispatcher first_input(first), second_input(second);
+  root.refresh();
+  auto hits = root.takeHitAreas();
+  CHECK(hits.size() == 2);
+  first_input.setHitAreas(hits);
+  second_input.setHitAreas(std::move(hits));
+  CHECK(first_input.hitTest(1, 1) == &first);
+  CHECK(first_input.hitTest(1, 11) == nullptr);
+  CHECK(second_input.hitTest(1, 11) == &second);
+  CHECK(second_input.hitTest(1, 1) == nullptr);
+  CHECK(first_input.hitTest(1, 21) == nullptr);
+  CHECK(second_input.hitTest(1, 21) == nullptr);
+}
+
 TEST(mouse_events_reach_the_widget_under_the_pointer_and_bubble) {
   Screen s;
   Panel a(s.top.plane(), 1, 1, 4, 10);

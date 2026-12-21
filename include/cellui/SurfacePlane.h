@@ -3,7 +3,6 @@
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/Image.h>
-#include <cellui/TextField.h>
 #include <cellui/PlaneInfo.h>
 #include <cellui/scene/Scene.h>
 #include <cellui/Plane.h>
@@ -30,10 +29,7 @@ namespace cellui {
 // included: an image under one is shown filtered, whole.
 //
 // It is what the terminal backend draws: the terminal shows the composed
-// buffer. So it also has the reader (a one-line field over its own child
-// plane, edited with LineEditor's keys, its cursor reported by
-// cursorPosition()), and the reader's indicator. Widgets can be laid out, drawn and read back in a test, or
-// printed by the gallery.
+// buffer. Widgets can be laid out, drawn and read back in a test.
 class FrameState;
 class SceneMirror;
 struct PlaneMirror;
@@ -42,6 +38,7 @@ class SurfacePlane : public Plane {
  public:
   // The root plane covers the whole buffer.
   SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context = nullptr);
+  SurfacePlane(CellBuffer & target, std::shared_ptr<UiContext> context, const StyleProvider & styles);
   ~SurfacePlane() override;
   SurfacePlane(const SurfacePlane &) = delete;
   SurfacePlane & operator=(const SurfacePlane &) = delete;
@@ -82,17 +79,13 @@ class SurfacePlane : public Plane {
     effectsChanged();
   }
   MouseCursor mouseCursor() const override { return mouse_cursor_; }
-  void setTooltip(std::string text) override { tooltip_ = std::move(text); }
-  const std::string & tooltip() const override { return tooltip_; }
-  void setCapsLockKey(bool key) override { caps_lock_key_ = key; }
-  bool capsLockKey() const override { return caps_lock_key_; }
   bool isVisible() const { return visible_; }
   bool isShown() const override { return shown(); }
-  void setName(const std::string & name) override {
-    name_ = name;
+  void setDebugLabel(const std::string & name) override {
+    debug_label_ = name;
     effectsChanged();
   }
-  void setOwner(Widget * widget) override;
+  void setOwnerTag(uint64_t tag) override;
   // This plane and the planes on it, as they are now.
   PlaneInfo describe() const;
 
@@ -179,26 +172,12 @@ class SurfacePlane : public Plane {
   std::vector<TextRun> takeTextRuns();
   std::unique_ptr<Plane> createChild() override;
   void drawBorder() override;
-  // Feeds the reader when it is open.
-  bool offerKey(const KeyDown & e) override;
-  // Composes the whole tree into the root's buffer.
+  void clearCells(int row, int col, int rows, int cols) override {
+    touched();
+    local_.clear(row, col, rows, cols);
+  }
+  void setCaret(std::optional<scene::Caret> caret) override;
   void refresh() override;
-
-  void showReader(const std::string & prompt, int y, int x, int rows, int cols, const std::string & initial_text,
-                  std::optional<Color> text_color) override;
-  void setReaderBackdrop(const Color & c) override;
-  std::string closeReader() override;
-  bool readerActive() const override { return editor_ != nullptr; }
-  std::string getReaderContents() const override { return editor_ ? editor_->text() : ""; }
-  void setReaderContents(const std::string & text) override;
-  // Inserts text at the reader's cursor (a paste).
-  void insertReaderText(const std::string & text);
-  // The same, into whichever reader of the tree is open; newlines become
-  // spaces, as a field is one line. Returns whether one was (root only).
-  bool insertIntoReader(const std::string & text);
-  void showReaderIndicator(int x, const std::string & s) override;
-  void hideReaderIndicator() override { indicator_.reset(); }
-
 
   // The colours a translucent cell over nothing blends with: the terminal's
   // own (root only).
@@ -253,18 +232,16 @@ class SurfacePlane : public Plane {
   // The cell borders of the bands the last refresh() laid over whole cells (the display cannot draw a
   // band by parts of a cell), minus the cells a plane above wrote to (root only).
   std::vector<CellBorder> takeBorders();
-  // The areas of the planes that have an owner (Plane::owner()) in the last
+  // The areas of the planes that have an owner (Plane::ownerTag()) in the last
   // refresh(), lowest first: the last one over a cell is the topmost (root
   // only).
   std::vector<HitArea> takeHitAreas();
-  // What keymapProfile() reports, for the whole tree (root only).
-  void setKeymapProfile(KeymapProfile profile) { keymap_profile_ = profile; }
-  KeymapProfile keymapProfile() const override { return root().keymap_profile_; }
-  // The host for named commands invoked by controls on this plane tree (root only).
-  void setCommandInvoker(std::function<bool(const Command &)> invoke) { root().command_invoker_ = std::move(invoke); }
-  bool invokeCommand(const Command & command) override;
-  void setCommandBindingProvider(std::function<std::string(const Command &)> binding) { root().command_binding_ = std::move(binding); }
-  std::string bindingFor(const Command & command) const override;
+  [[deprecated("Use UiContext::setKeymapProfile()")]]
+  void setKeymapProfile(KeymapProfile profile) { uiContext()->setKeymapProfile(profile); }
+  [[deprecated("Use UiContext::setCommandInvoker()")]]
+  void setCommandInvoker(std::function<bool(const Command &)> invoke) { uiContext()->setCommandInvoker(std::move(invoke)); }
+  [[deprecated("Use UiContext::setCommandBindingProvider()")]]
+  void setCommandBindingProvider(std::function<std::string(const Command &)> binding) { uiContext()->setCommandBindingProvider(std::move(binding)); }
 
   // What displayScale() reports, for the whole tree (root only).
   void setDisplayScale(double scale) {
@@ -272,7 +249,7 @@ class SurfacePlane : public Plane {
     display_scale_ = scale;
   }
   double displayScale() const override { return root().display_scale_; }
-  // Where the terminal's cursor goes: in the open reader, if any (root only).
+  // Where the composed frame places its visible caret (root only).
   std::optional<std::pair<int, int>> cursorPosition() const;
   // This plane's top-left corner on the screen.
   std::pair<int, int> screenPosition() const override;
@@ -317,7 +294,6 @@ class SurfacePlane : public Plane {
   std::shared_ptr<SceneMirror> mirror_;
   bool check_scene_ = false;
   bool shown() const;
-  void drawReader();
 
   // The plane's cells, runs or pictures were written: the root sends them to the scene at the next refresh.
   void touched() {
@@ -360,27 +336,13 @@ class SurfacePlane : public Plane {
   bool scrim_ = false;
   bool elevation_area_ = true;
   MouseCursor mouse_cursor_ = MouseCursor::INHERIT;
-  std::string tooltip_;
-  bool caps_lock_key_ = false;
-  std::string name_;
-
-  // The reader: the text, the plane it shows in, its colour and column.
-  std::unique_ptr<TextField> editor_;
-  std::unique_ptr<SurfacePlane> reader_plane_;
-  Color reader_color_;
-  std::optional<Color> reader_backdrop_;
-  int reader_x_ = 0;
-  int reader_cursor_ = 0;
-  std::unique_ptr<SurfacePlane> indicator_;
+  std::optional<scene::Caret> caret_;
+  std::string debug_label_;  // visual diagnostic label
 
   // Root only.
-  SurfacePlane * active_reader_ = nullptr;
   Color default_fg_ = Color(255, 255, 255), default_bg_ = Color(0, 0, 0);
   double display_scale_ = 1.0;
   bool hdr_pictures_ = false;
-  KeymapProfile keymap_profile_ = KeymapProfile::TERMINAL;
-  std::function<bool(const Command &)> command_invoker_;
-  std::function<std::string(const Command &)> command_binding_;
   bool smooth_scroll_ = false;
   std::function<double(const std::string &, const TextFace &)> text_measure_;
   bool cell_borders_ = false;

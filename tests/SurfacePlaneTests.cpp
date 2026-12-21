@@ -1,3 +1,4 @@
+#include <cellui/Reader.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -116,7 +117,7 @@ TEST(bufferplane_carries_style_and_app_context) {
   auto context = std::make_shared<int>(42);
   SurfacePlane root(b, styles, context);
   auto child = root.createChild();
-  CHECK(child->getAppContext() == std::shared_ptr<void>(context));
+  CHECK(child->uiContext()->appContext() == std::shared_ptr<void>(context));
   CHECK(&child->getStyles() == &styles);
   child->setFgColor(1, 2, 3);
   child->setBgColor(4, 5, 6);
@@ -252,23 +253,24 @@ TEST(bufferplane_reader_edits_a_field_and_places_the_cursor) {
   line->resize(1, 20);
   line->move(1, 0);
   line->putstr(0, 0, "an old long message");
-  line->showReader("M-x ");
-  CHECK(line->readerActive());
-  for (char c : std::string("sav")) line->offerKey(InputDispatcher::keyDownFor(Input(c, -1, -1, false, false, false, false)));
-  line->offerKey(InputDispatcher::keyDownFor(Input(cellui::Key::Left, -1, -1, false, false, false, false)));
-  line->offerKey(InputDispatcher::keyDownFor(Input('X', -1, -1, false, true, false, false, Input::Kind::UNKNOWN, 'X')));
+  Reader reader(*line);
+  reader.showReader("M-x ");
+  CHECK(reader.readerActive());
+  for (char c : std::string("sav")) reader.offerKey(InputDispatcher::keyDownFor(Input(c, -1, -1, false, false, false, false)));
+  reader.offerKey(InputDispatcher::keyDownFor(Input(cellui::Key::Left, -1, -1, false, false, false, false)));
+  reader.offerKey(InputDispatcher::keyDownFor(Input('X', -1, -1, false, true, false, false, Input::Kind::UNKNOWN, 'X')));
   root.refresh();
   CHECK(b.toPlainText() == "\nM-x saXv\n");
-  auto & bp = static_cast<SurfacePlane &>(*line);
   CHECK(root.cursorPosition() == std::optional(std::pair(1, 7)));
-  CHECK(line->getReaderContents() == "saXv");
-  line->setReaderContents("save-song");
-  line->showReaderIndicator(9, " [Sole completion]");
+  CHECK(reader.getReaderContents() == "saXv");
+  reader.setReaderContents("save-song");
+  reader.showReaderIndicator(9, " [Sole completion]");
   root.refresh();
   CHECK(b.toPlainText() == "\nM-x save-song [Sole\n");
-  line->hideReaderIndicator();
-  CHECK(bp.closeReader() == "save-song");
-  CHECK(!line->readerActive() && !root.cursorPosition());
+  reader.hideReaderIndicator();
+  CHECK(reader.closeReader() == "save-song");
+  root.refresh();
+  CHECK(!reader.readerActive() && !root.cursorPosition());
 }
 
 TEST(bufferplane_translucent_cells_blend_with_what_is_below) {
@@ -846,7 +848,7 @@ TEST(bufferplane_higher_planes_draw_over_lower_ones_wherever_they_are_in_the_tre
   CellBuffer b(1, 6);
   SurfacePlane root(b, styles);
   auto high = root.createChild();
-  high->setName("high");
+  high->setDebugLabel("high");
   high->resize(1, 3);
   high->setElevation(8);
   high->putstr(0, 0, "HHH");
@@ -890,12 +892,12 @@ TEST(bufferplane_reports_the_areas_above_the_base) {
   CellBuffer b(5, 10);
   SurfacePlane root(b, styles);
   auto panel = root.createChild();
-  panel->setName("panel");
+  panel->setDebugLabel("panel");
   panel->resize(3, 6);
   panel->move(1, 1);
   panel->setElevation(2);
   auto popup = panel->createChild();
-  popup->setName("popup");
+  popup->setDebugLabel("popup");
   popup->resize(4, 4);  // reaches past the panel: only the part inside counts
   popup->move(1, 3);
   popup->setElevation(8);
@@ -953,7 +955,7 @@ TEST(bufferplane_reports_lifted_cells_as_pieces) {
   CellBuffer b(5, 10);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
-  plane->setName("plane");
+  plane->setDebugLabel("plane");
   plane->resize(5, 10);
   plane->setElevation(1);
   plane->setLift(0.5f);
@@ -968,7 +970,7 @@ TEST(bufferplane_reports_lifted_cells_as_pieces) {
   plane->putstr(4, 0, "dd");
   plane->setLift(0);
   auto cover = root.createChild();
-  cover->setName("cover");
+  cover->setDebugLabel("cover");
   cover->resize(1, 1);
   cover->move(4, 1);
   cover->setElevation(1);
@@ -999,7 +1001,7 @@ TEST(bufferplane_reports_corner_radius_and_what_lies_under_corners) {
   root.setBgColor(0x11, 0x22, 0x33);
   for (int r = 0; r < 6; r++) root.putstr(r, 0, "          ");
   auto dialog = root.createChild();
-  dialog->setName("dialog");
+  dialog->setDebugLabel("dialog");
   dialog->resize(3, 4);
   dialog->move(1, 2);
   dialog->setElevation(2);
@@ -1007,7 +1009,7 @@ TEST(bufferplane_reports_corner_radius_and_what_lies_under_corners) {
   dialog->setBgColor(0xff, 0xff, 0xff);
   for (int r = 0; r < 3; r++) dialog->putstr(r, 0, "    ");
   auto square = root.createChild();
-  square->setName("square");
+  square->setDebugLabel("square");
   square->resize(1, 1);
   square->move(0, 0);
   square->setElevation(2);
@@ -1036,7 +1038,7 @@ TEST(bufferplane_reports_shadowless_lifted_cells) {
   CellBuffer b(2, 10);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
-  plane->setName("plane");
+  plane->setDebugLabel("plane");
   plane->resize(2, 10);
   plane->setLift(1);
   plane->putstr(0, 0, "aa");
@@ -1685,4 +1687,34 @@ TEST(bufferplane_a_raised_plane_hides_the_border_under_it_unless_it_says_it_does
       if (a.border_px > 0) border_covered = !a.covers.empty();
     CHECK(border_covered == covers);
   }
+}
+
+TEST(reader_context_routes_paste_and_only_the_active_reader_has_a_caret) {
+  StyleProvider styles;
+  CellBuffer cells(3, 10);
+  SurfacePlane root(cells, styles);
+  auto first = root.createChild();
+  first->resize(1, 10);
+  auto second = root.createChild();
+  second->move(1, 0);
+  second->resize(1, 10);
+  Reader a(*first);
+  Reader b(*second);
+  a.showReader("", 0, 0, 1, 10, "one");
+  root.refresh();
+  CHECK(root.cursorPosition() == std::optional(std::pair(0, 3)));
+  b.showReader("", 0, 0, 1, 10, "two");
+  CHECK(root.uiContext()->insertIntoReader("\nX"));
+  CHECK(a.getReaderContents() == "one");
+  CHECK(b.getReaderContents() == "two X");
+  root.refresh();
+  CHECK(root.cursorPosition() == std::optional(std::pair(1, 5)));
+  a.insertReaderText("!");
+  root.refresh();
+  CHECK(root.cursorPosition() == std::optional(std::pair(1, 5)));
+  b.closeReader();
+  root.refresh();
+  CHECK(!root.cursorPosition());
+  CHECK(!root.uiContext()->insertIntoReader("ignored"));
+  CHECK(a.closeReader() == "one!");
 }

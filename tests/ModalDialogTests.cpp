@@ -240,7 +240,7 @@ TEST(popupmenu_is_glass_where_the_display_blurs_pixels_and_opaque_elsewhere) {
 
 TEST(popup_menu_shows_the_commands_effective_shortcut) {
   Fixture f;
-  f.screen.setCommandBindingProvider([](const Command & command) {
+  f.screen.uiContext()->setCommandBindingProvider([](const Command & command) {
     return command == Command{"open"} ? "Ctrl+O" : "";
   });
   class LayoutPopup : public PopupMenu {

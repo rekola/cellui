@@ -3,7 +3,6 @@
 #include "FrameState.h"
 
 #include <cellui/SurfacePlane.h>
-#include <cellui/Widget.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -26,8 +25,6 @@ bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std:
   return true;
 }
 
-uint64_t tagOf(const SurfacePlane * plane) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(plane)); }
-
 }  // namespace
 
 namespace scene {
@@ -39,7 +36,7 @@ static bool sameBorder(const std::optional<scene::Border> & a, const std::option
 bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
   return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
          a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
-         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture && a.writer == b.writer;
+         a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture && a.writer == b.writer && a.writer_key == b.writer_key;
 }
 
 }  // namespace scene
@@ -85,7 +82,6 @@ void SceneMirror::update(SurfacePlane & root) {
       if (!pic.created) {
         pic.node = tx.create(plane.node_);
         pic.created = true;
-        tx.tag(pic.node, key);
       }
       const scene::Position at{placed.row, placed.col};
       if (!(at == pic.position)) {
@@ -141,7 +137,7 @@ std::vector<std::string> SceneMirror::verify() {
   // The scene against the planes.
   std::vector<std::string> found_differences;
   auto differ = [&](const SurfacePlane & plane, const std::string & what) {
-    found_differences.push_back((plane.name_.empty() ? std::string("(unnamed)") : plane.name_) + ": " + what);
+    found_differences.push_back((plane.debug_label_.empty() ? std::string("(unnamed)") : plane.debug_label_) + ": " + what);
   };
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
@@ -156,7 +152,7 @@ std::vector<std::string> SceneMirror::verify() {
       continue;
     }
     const scene::NodeInfo & info = info_it->second;
-    if (info.tag != tagOf(&plane)) differ(plane, "tag");
+    if (info.tag != plane.ownerTag()) differ(plane, "tag");
     if (item.parent && info.parent != item.parent->node_.id()) differ(plane, "parent");
     if (!(info.position == scene::Position{plane.getPosition().first, plane.getPosition().second})) differ(plane, "position");
     if (!(info.size == scene::Size{plane.getDim().first, plane.getDim().second})) differ(plane, "size");
@@ -176,8 +172,8 @@ std::vector<std::string> SceneMirror::verify() {
         info.effects.covers_borders != plane.covers_borders_ || info.effects.elevation_area != plane.elevation_area_ || info.effects.scrim != plane.scrim_ ||
         info.effects.blend != plane.blend_ || info.effects.blend_alpha != plane.blend_alpha_ || info.effects.mouse_cursor != plane.mouse_cursor_ ||
         info.effects.bands.size() != (plane.band_ ? 1u : 0u) || (plane.band_ && !(info.effects.bands[0] == *plane.band_)) ||
-        info.effects.border.has_value() != (plane.border_px_ > 0) || info.effects.hit != (plane.owner() != nullptr) || info.effects.base_bg != plane.base_bg_ ||
-        info.effects.see_through != plane.see_through_ || info.effects.label != plane.name_)
+        info.effects.border.has_value() != (plane.border_px_ > 0) || info.effects.hit != (plane.ownerTag() != 0) || info.effects.base_bg != plane.base_bg_ ||
+        info.effects.see_through != plane.see_through_ || info.effects.label != plane.debug_label_)
       differ(plane, "effects");
     const auto * grid = std::get_if<std::shared_ptr<const scene::CellGrid>>(&info.content);
     if (!grid || !*grid) {
@@ -259,7 +255,6 @@ scene::Node SceneMirror::attachSlot(SurfacePlane & root, SurfacePlane & plane, u
   if (!plane.node_) return {};
   auto tx = owner_.begin();
   scene::Node node = tx.create(plane.node_);
-  tx.tag(node, key);
   tx.place(node, scene::Position{row, col});
   tx.resize(node, scene::Size{rows, cols});
   // Pictures are drawn in their order, a slot's after the plane's own.
@@ -279,12 +274,12 @@ scene::Node SceneMirror::attachCellSlot(SurfacePlane & root, SurfacePlane & plan
   if (!plane.node_) return {};
   auto tx = owner_.begin();
   scene::Node node = tx.create(plane.node_);
-  tx.tag(node, key);
   tx.place(node, scene::Position{row, col});
   tx.resize(node, scene::Size{rows, cols});
   tx.order(node, 1 << 20);
   scene::Effects effects;
   effects.writer = true;
+  effects.writer_key = key;
   tx.effects(node, effects);
   tx.show(node, false);
   tx.commit(false);
@@ -293,10 +288,9 @@ scene::Node SceneMirror::attachCellSlot(SurfacePlane & root, SurfacePlane & plan
   return node;
 }
 
-scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, scene::Position position, scene::Size size, int order) {
+scene::Node SceneMirror::createPlane(const scene::Node & parent, scene::Position position, scene::Size size, int order) {
   auto tx = owner_.begin();
   scene::Node node = parent ? tx.create(parent) : owner_.root();
-  tx.tag(node, tag);
   if (parent) {
     if (!(position == scene::Position{})) tx.place(node, position);
     tx.resize(node, size);
@@ -308,6 +302,13 @@ scene::Node SceneMirror::createPlane(const scene::Node & parent, uint64_t tag, s
 
 void SceneMirror::effects(const scene::Node & node, const scene::Effects & effects) {
   auto tx = owner_.begin();
+  tx.effects(node, effects);
+  tx.commit(false);
+}
+
+void SceneMirror::ownerTag(const scene::Node & node, uint64_t tag, const scene::Effects & effects) {
+  auto tx = owner_.begin();
+  tx.tag(node, tag);
   tx.effects(node, effects);
   tx.commit(false);
 }
@@ -407,12 +408,8 @@ void SurfacePlane::composeFromScene() {
   out.elevations_ = frame.elevations;
   out.mouse_cursors_ = frame.mouse_cursors;
   out.borders_ = frame.borders;
-  out.hit_areas_.clear();
-  for (const scene::SceneFrame::Hit & hit : frame.hits) {
-    Widget * owner = reinterpret_cast<const SurfacePlane *>(static_cast<uintptr_t>(hit.tag))->owner();
-    if (!owner) continue;
-    out.hit_areas_.push_back(HitArea{ hit.row, hit.col, hit.rows, hit.cols, owner, owner->life() });
-  }
+  out.hit_areas_ = frame.hits;
+  out.caret_ = frame.caret;
 }
 
 }  // namespace cellui

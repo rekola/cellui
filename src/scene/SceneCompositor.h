@@ -15,10 +15,7 @@ namespace cellui::scene {
 
 // A frame composed from a scene: what the plane compositor makes from a plane tree, except the pictures.
 struct SceneFrame {
-  struct Hit {
-    int row = 0, col = 0, rows = 0, cols = 0;
-    uint64_t tag = 0;  // the node's owner tag
-  };
+  using Hit = HitArea;
   CellBuffer cells{0, 0};
   std::vector<TextRun> text_runs;
   std::vector<BackdropLayer> layers;
@@ -26,6 +23,7 @@ struct SceneFrame {
   std::vector<CursorArea> mouse_cursors;
   std::vector<CellBorder> borders;
   std::vector<Hit> hits;
+  std::optional<Caret> caret;  // topmost visible, in display cells
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
   std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)

@@ -6,12 +6,10 @@
 
 namespace cellui {
 
-class Widget;
-
 // What a plane is, as a test or an inspector sees it: its place inside its
 // parent, its size, whether it shows, and the planes on it, bottom to top.
 struct PlaneInfo {
-  std::string name;  // set by the application (Plane::setName()), may be empty
+  std::string name;  // set by the application (Plane::setDebugLabel()), may be empty
   int y = 0, x = 0;  // relative to the parent
   int rows = 0, cols = 0;
   bool visible = true;
@@ -19,15 +17,6 @@ struct PlaneInfo {
   MouseCursor mouse_cursor = MouseCursor::INHERIT;  // Plane::setMouseCursor()
   bool reader = false;  // a text field is open on this plane
   std::vector<PlaneInfo> children;
-};
-
-// The part of the screen a plane covers, with the widget that owns the plane:
-// what the input dispatcher tests a pointer position against. `life` expires
-// with the widget, so an area from an older frame never names a dead one.
-struct HitArea {
-  int row = 0, col = 0, rows = 0, cols = 0;
-  Widget * widget = nullptr;
-  std::weak_ptr<void> life;
 };
 
 // What an application tells a backend about a frame besides its cells.

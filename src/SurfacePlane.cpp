@@ -6,7 +6,6 @@
 
 #include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
-#include <cellui/Widget.h>
 
 #include <algorithm>
 #include <array>
@@ -22,9 +21,6 @@ namespace {
 // The shared pictures the plane tree keeps by key at most.
 constexpr size_t kSharedPictureLimit = 1024;
 
-// Wide enough for the longest status the reader's indicator shows.
-constexpr int kIndicatorCols = 20;
-
 uint64_t nextKey() {
   static uint64_t key = 0;
   return ++key;
@@ -33,25 +29,28 @@ uint64_t nextKey() {
 }  // namespace
 
 SurfacePlane::SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
-  : Plane(std::move(app_context), styles), local_(target.rows(), target.cols()), target_(&target) {
+  : SurfacePlane(target, std::make_shared<UiContext>(std::move(app_context)), styles) {}
+
+SurfacePlane::SurfacePlane(CellBuffer & target, std::shared_ptr<UiContext> context, const StyleProvider & styles)
+  : Plane(styles, std::move(context)), local_(target.rows(), target.cols()), target_(&target) {
   frame_ = std::make_unique<FrameState>();
   mirror_ = std::make_shared<SceneMirror>();
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(target.rows(), target.cols()));
   setPosition(std::pair(0, 0));
-  node_ = mirror_->createPlane(scene::Node(), static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {}, 0);
+  node_ = mirror_->createPlane(scene::Node(), {}, {}, 0);
   effectsChanged();
   touched();
 }
 
 SurfacePlane::SurfacePlane(SurfacePlane & parent)
-  : Plane(parent.getAppContext(), parent.getStyles()),
+  : Plane(parent),
     local_(parent.getDim().first, parent.getDim().second), parent_(&parent) {
   setDim(parent.getDim());
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
   if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
-    node_ = scene->createPlane(parent.node_, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(this)), {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
+    node_ = scene->createPlane(parent.node_, {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
   effectsChanged();
   touched();
 }
@@ -66,7 +65,6 @@ SurfacePlane::~SurfacePlane() {
       scene->destroy({node_});
     }
   }
-  if (editor_ && root().active_reader_ == this) root().active_reader_ = nullptr;
   if (dirty_ && parent_) {
     auto & list = root().dirty_planes_;
     list.erase(std::remove(list.begin(), list.end(), this), list.end());
@@ -106,10 +104,10 @@ scene::Effects SurfacePlane::effectsNow() const {
   effects.blend = blend_;
   effects.blend_alpha = blend_alpha_;
   effects.mouse_cursor = mouse_cursor_;
-  effects.hit = owner() != nullptr;
+  effects.hit = ownerTag() != 0;
   effects.base_bg = base_bg_;
   effects.see_through = see_through_;
-  effects.label = name_;
+  effects.label = debug_label_;
   return effects;
 }
 
@@ -123,9 +121,15 @@ void SurfacePlane::effectsChanged() {
   effects_sent_ = std::move(now);
 }
 
-void SurfacePlane::setOwner(Widget * widget) {
-  Plane::setOwner(widget);
-  effectsChanged();
+void SurfacePlane::setOwnerTag(uint64_t tag) {
+  if (ownerTag() == tag) return;
+  Plane::setOwnerTag(tag);
+  if (!node_) return;
+  if (SceneMirror * scene = sceneMirror()) {
+    auto now = effectsNow();
+    scene->ownerTag(node_, tag, now);
+    effects_sent_ = std::move(now);
+  }
 }
 
 const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->owner(); }
@@ -166,17 +170,6 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
     if (SceneMirror * scene = sceneMirror()) scene->scroll(node_, scroll);
     scroll_sent_ = scroll;
   }
-}
-
-bool SurfacePlane::invokeCommand(const Command & command) {
-  // The command can change the host or destroy the plane.
-  auto invoke = root().command_invoker_;
-  return !command.empty() && invoke && invoke(command);
-}
-
-std::string SurfacePlane::bindingFor(const Command & command) const {
-  auto binding = root().command_binding_;
-  return !command.empty() && binding ? binding(command) : std::string{};
 }
 
 void SurfacePlane::moveToTop() {
@@ -586,13 +579,13 @@ std::pair<int, int> SurfacePlane::screenPosition() const {
 
 PlaneInfo SurfacePlane::describe() const {
   PlaneInfo info;
-  info.name = name_;
+  info.name = debug_label_;
   std::tie(info.y, info.x) = getPosition();
   std::tie(info.rows, info.cols) = getDim();
   info.visible = visible_;
   info.elevation = elevation_;
   info.mouse_cursor = mouse_cursor_;
-  info.reader = editor_ != nullptr;
+  info.reader = readerOpen();
   for (const SurfacePlane * child : children_) info.children.push_back(child->describe());
   return info;
 }
@@ -601,115 +594,18 @@ bool SurfacePlane::shown() const {
   return visible_ && (!parent_ || parent_->shown());
 }
 
+void SurfacePlane::setCaret(std::optional<scene::Caret> caret) {
+  if (!node_ || caret == caret_) return;
+  auto tx = node_.begin();
+  tx.caret(node_, caret);
+  tx.commit(false);
+  caret_ = caret;
+}
+
 std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
-  const SurfacePlane * reader = root().active_reader_;
-  if (!reader || !reader->reader_plane_ || !reader->reader_plane_->shown()) return std::nullopt;
-  auto [y, x] = reader->reader_plane_->screenPosition();
-  return std::pair(y, x + reader->reader_cursor_);
-}
-
-// The reader.
-
-void SurfacePlane::showReader(const std::string & prompt, int y, int x, int rows, int cols, const std::string & initial_text,
-                             std::optional<Color> text_color) {
-  if (editor_) return;
-  // Whatever was on the row (a longer earlier message) goes, from the
-  // field's column on.
-  int erase_x = x == -1 ? 0 : x;
-  touched();
-  local_.clear(y, erase_x, 1, std::max(getDim().second - erase_x, 1));
-  // The prompt is set in the display's proportional face (cells where the display has none); the field starts after it.
-  int prompt_cols = 0;
-  if (!prompt.empty()) {
-    const TextStyle style{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::LEFT};
-    prompt_cols = std::max(1, static_cast<int>(std::ceil(textWidth(prompt, style.face))));
-    prompt_cols = std::min(prompt_cols, std::max(getDim().second - 1, 1));
-    putText(y, 0, prompt_cols, prompt, style);
-  }
-  reader_x_ = x == -1 ? prompt_cols : x;
-  auto [plane_rows, plane_cols] = getDim();
-  int reader_rows = rows == -1 ? plane_rows : rows;
-  int reader_cols = cols == -1 ? std::max(1, plane_cols - reader_x_) : std::max(1, cols);
-  reader_color_ = text_color.value_or(getStyles().reader_text_color);
-  reader_plane_ = makeChild();
-  reader_plane_->mouse_cursor_ = MouseCursor::TEXT;
-  reader_plane_->effectsChanged();
-  reader_plane_->move(y, reader_x_);
-  reader_plane_->resize(std::max(1, reader_rows), reader_cols);
-  editor_ = std::make_unique<TextField>();
-  editor_->setText(initial_text);
-  root().active_reader_ = this;
-  drawReader();
-}
-
-void SurfacePlane::drawReader() {
-  if (!editor_ || !reader_plane_) return;
-  SurfacePlane & p = *reader_plane_;
-  p.erase();
-  p.style_ = CellBuffer::Style{};
-  p.style_.fg = reader_color_;
-  if (reader_backdrop_) {
-    p.style_.bg = *reader_backdrop_;
-    p.putstr(0, 0, std::string(static_cast<size_t>(p.getDim().second), ' '));
-  }
-  reader_cursor_ = editor_->draw(p, 0, 0, p.getDim().second).cursor_column;
-}
-
-void SurfacePlane::setReaderBackdrop(const Color & c) {
-  reader_backdrop_ = c;
-  drawReader();
-}
-
-std::string SurfacePlane::closeReader() {
-  std::string text = editor_ ? editor_->text() : "";
-  if (root().active_reader_ == this) root().active_reader_ = nullptr;
-  editor_.reset();
-  reader_backdrop_.reset();
-  reader_plane_.reset();
-  indicator_.reset();
-  return text;
-}
-
-void SurfacePlane::setReaderContents(const std::string & text) {
-  if (!editor_) return;
-  editor_->setText(text);
-  drawReader();
-}
-
-void SurfacePlane::insertReaderText(const std::string & text) {
-  if (!editor_) return;
-  editor_->paste(text);
-  drawReader();
-}
-
-bool SurfacePlane::insertIntoReader(const std::string & text) {
-  SurfacePlane * reader = root().active_reader_;
-  if (!reader) return false;
-  reader->insertReaderText(text);
-  return true;
-}
-
-void SurfacePlane::showReaderIndicator(int x, const std::string & s) {
-  if (!editor_) return;
-  if (!indicator_) {
-    indicator_ = makeChild();
-    indicator_->setElevation(getStyles().theme.elevation.overlay);
-    indicator_->resize(1, kIndicatorCols);
-    indicator_->style_.fg = Color(0xff, 0xff, 0xff);
-  }
-  indicator_->move(0, reader_x_ + x);
-  indicator_->erase();
-  indicator_->putstr(0, 0, s);
-  indicator_->moveToTop();
-}
-
-bool SurfacePlane::offerKey(const KeyDown & e) {
-  if (editor_) {
-    editor_->key(e);
-    drawReader();
-    return true;
-  }
-  return false;
+  const auto & caret = root().frame_->caret_;
+  if (!caret) return std::nullopt;
+  return std::pair(caret->row, caret->col);
 }
 
 std::vector<TextRun> SurfacePlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
