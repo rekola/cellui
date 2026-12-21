@@ -89,11 +89,32 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
         frame_.caret = Caret{p.row + caret->row, p.col + caret->col, caret->shape};
       }
     }
+    // Preserve the outline outside the display, but respect actual ancestor
+    // boundaries. The root is the viewport, not a physical clipping edge.
+    int outline_r0 = p.row, outline_c0 = p.col;
+    int outline_r1 = p.row + rows, outline_c1 = p.col + cols;
+    int ancestor_row = p.row, ancestor_col = p.col;
+    const NodeInfo * node = p.view->info;
+    while (node->parent != 0) {
+      ancestor_row -= node->position.row;
+      ancestor_col -= node->position.col;
+      const View & ancestor = views.at(node->parent);
+      node = ancestor.info;
+      if (node->parent == 0) break;
+      outline_r0 = std::max(outline_r0, ancestor_row);
+      outline_c0 = std::max(outline_c0, ancestor_col);
+      outline_r1 = std::min(outline_r1, ancestor_row + std::min(ancestor.rows(), node->size.rows));
+      outline_c1 = std::min(outline_c1, ancestor_col + std::min(ancestor.cols(), node->size.cols));
+    }
     // What lies under the corners, before this view covers it.
     std::array<std::optional<Color>, 4> corner_bg{};
     if (elevated && inside && p.view->info->effects.corner_radius_px > 0) {
-      const int rs[2] = { r0, r1 - 1 }, cs[2] = { c0, c1 - 1 };
-      for (int k = 0; k < 4; k++) corner_bg[static_cast<size_t>(k)] = target.at(rs[k / 2], cs[k % 2]).bg;
+      const int rs[2] = { outline_r0, outline_r1 - 1 }, cs[2] = { outline_c0, outline_c1 - 1 };
+      for (int k = 0; k < 4; k++) {
+        const int r = rs[k / 2], col = cs[k % 2];
+        if (r >= r0 && r < r1 && col >= c0 && col < c1)
+          corner_bg[static_cast<size_t>(k)] = target.at(r, col).bg;
+      }
     }
     composeNode(*p.view, target, p.row, p.col, p.clip_row, p.clip_col, p.clip_rows, p.clip_cols, p.elevation);
     // A bordered view painted before this one is covered where this one shows content: all of the overlap if it is
@@ -127,11 +148,11 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     }
     const bool has_area = elevated && p.view->info->effects.elevation_area;
     if (has_area) {
-      frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
+      frame_.elevations.push_back(ElevatedArea{ outline_r0, outline_c0, outline_r1 - outline_r0, outline_c1 - outline_c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
     }
     if (bordered) {
       // The border goes with the view's area, or is an area of its own that casts nothing.
-      if (!has_area) frame_.elevations.push_back(ElevatedArea{ r0, c0, r1 - r0, c1 - c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
+      if (!has_area) frame_.elevations.push_back(ElevatedArea{ outline_r0, outline_c0, outline_r1 - outline_r0, outline_c1 - outline_c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
       ElevatedArea & area = frame_.elevations.back();
       area.border_px = p.view->info->effects.border->px;
       area.border_color = p.view->info->effects.border->color;
