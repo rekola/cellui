@@ -65,3 +65,16 @@ while(pending)
     endforeach()
   endforeach()
 endwhile()
+
+# Chart representation belongs to the backend. No shared or native renderer
+# may depend on the terminal's glyph chart implementation.
+file(GLOB_RECURSE chart_boundary_files ${DIR}/include/cellui/*.h ${DIR}/src/*.h ${DIR}/src/*.cpp)
+foreach(f IN LISTS chart_boundary_files)
+  if(f MATCHES "/(src|include/cellui)/term/" OR f MATCHES "/src/TestBackend.cpp$")
+    continue()
+  endif()
+  file(STRINGS "${f}" forbidden REGEX "(term/(CellCharts|GlyphMeter|SubcellGlyphs)\\.h|term::(cellCharts|terminalCharts|drawCellSparkline|drawCellTrace|drawCellWaveformRow)|\\.(sextants|octants))")
+  if(forbidden)
+    message(FATAL_ERROR "terminal chart dependency outside terminal backend: ${f}: ${forbidden}")
+  endif()
+endforeach()

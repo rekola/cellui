@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -33,7 +34,7 @@ struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   std::shared_ptr<Quotes> model = std::make_shared<Quotes>();
   Fixture() {
@@ -284,7 +285,7 @@ TEST(trace_in_cells_shows_no_cursor) {
   StyleProvider styles;
   CellBuffer plain_buffer(4, 20), marked_buffer(4, 20);
   SurfacePlane plain(plain_buffer, styles), marked(marked_buffer, styles);
-  auto charts = cellCharts();
+  auto charts = cellui::term::cellCharts();
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};
   const std::vector<float> values{1, 2, 3, 2, 1, 2, 3, 4};
   charts->drawTrace(plain, 0, 0, 4, 20, values, look, 0, 4);
@@ -301,7 +302,7 @@ TEST(trace_in_cells_keeps_the_light_past_white_for_the_terminals_tone_map) {
   StyleProvider styles;
   CellBuffer buffer(2, 10);
   SurfacePlane root(buffer, styles);
-  auto charts = cellCharts();
+  auto charts = cellui::term::cellCharts();
   const std::vector<float> values{1, 2, 3, 4, 5};
   const std::vector<float> bright(values.size(), 1.0f), dim(values.size(), 0.0f);
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};
@@ -323,7 +324,7 @@ TEST(trace_in_cells_lights_a_high_line_past_white_when_the_light_is_its_height) 
   StyleProvider styles;
   CellBuffer buffer(2, 10);
   SurfacePlane root(buffer, styles);
-  auto charts = cellCharts();
+  auto charts = cellui::term::cellCharts();
   const std::vector<float> values{1, 2, 3, 4, 5};
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};  // no light series at all
   auto strongest = [&] {
@@ -486,7 +487,7 @@ TEST(table_cells_are_text_runs_of_their_column_alignment_on_a_display_with_propo
   CellBuffer buffer(8, 30);
   SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table(root, *charts);
   table.setColumns({{"Name", 10, Align::LEFT, true, false}, {"Price", 8, Align::RIGHT, true, false}});
   table.resize(4, 30);
@@ -506,7 +507,7 @@ struct SmoothFixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   SmoothFixture(bool smooth) {
     root.setSmoothScroll(smooth);
@@ -599,7 +600,7 @@ struct IconFixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   IconFixture(bool pictures) {
     if (pictures) root.setCellPixelSize(16, 8);
@@ -623,7 +624,7 @@ TEST(table_icon_symbol_has_the_colour_the_model_says_and_the_text_colour_otherwi
   StyleProvider styles;
   CellBuffer buffer{8, 30};
   SurfacePlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   table.setColumns({{.title = "", .width = 2, .sortable = false, .icon = true, .icon_fallback = true}, {.title = "Name", .width = 10}, {.title = "Price", .width = 8}});
   table.resize(6, 30);

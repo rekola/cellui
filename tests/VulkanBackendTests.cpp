@@ -126,7 +126,7 @@ TEST(vulkan_backend_shows_the_gallery_page_and_draws_it_the_same_every_time) {
   plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
   plane.setDisplayScale(display.display_scale);
   plane.setHdrPictures(display.hdr_pictures);
-  cellui::Gallery gallery(plane, theme, display);
+  cellui::Gallery gallery(plane, theme, f.backend->createCharts());
   plane.refresh();
   cellui::FrameInfo info;
   info.text_runs = plane.takeTextRuns();

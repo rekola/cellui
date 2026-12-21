@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -16,7 +17,7 @@ std::string renderPage(int & rows) {
   StyleProvider styles(theme);
   CellBuffer buffer(120, 72);
   SurfacePlane plane(buffer, styles);
-  Gallery gallery(plane, theme);
+  Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();
   rows = gallery.rows();
   return buffer.toPlainText();
@@ -56,7 +57,7 @@ TEST(gallery_ansi_carries_the_theme_colours) {
   StyleProvider styles(theme);
   CellBuffer buffer(120, 72);
   SurfacePlane plane(buffer, styles);
-  Gallery gallery(plane, theme);
+  Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();
   std::string ansi = buffer.toAnsi(gallery.rows());
   // The accent token #75d4eb is a background in the accent list.

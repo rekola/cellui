@@ -44,12 +44,6 @@ struct DisplayInfo {
   // 1 for a 96-dpi display, 2 for a typical HiDPI one; what the application
   // draws in pixels is scaled by it.
   double display_scale = 1.0;
-  // Whether the terminal fallback charts (cellCharts()) can use the finer
-  // sextant glyphs. A display that shows pictures has no use for it.
-  bool sextants = false;
-  // The same for the Unicode 16 octant glyphs (2x4), finer still; no terminal
-  // is assumed to have them, `CELLUI_OCTANTS=1` says one does.
-  bool octants = false;
   // Unset for a backend with no HDR presentation path. Independent of
   // whether it can consume and tone-map HDR pictures. It changes while
   // the program runs (HDR toggled in the OS, a window moved to another

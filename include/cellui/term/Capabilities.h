@@ -49,6 +49,9 @@ struct Capabilities {
   std::string sixel_setup;
 
   bool half_blocks = true, quadrants = false, braille = true;
+  bool sextants = false;
+  // Unicode 16 octants, opt in via CELLUI_OCTANTS.
+  bool octants = false;
   bool undercurl = false;
   // kitty draws a background equal to its own default as the default
   // (translucent under background opacity), so an explicit one must differ.

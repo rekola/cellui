@@ -76,6 +76,7 @@ class TerminalSession : public Backend {
   // What start-up learned; display() is its part the application sees.
   const Capabilities & capabilities() const { return caps_; }
   const DisplayInfo & display() const override { return caps_.display; }
+  std::unique_ptr<Charts> createCharts() const override;
   int rows() const override { return rows_; }
   int cols() const override { return cols_; }
 

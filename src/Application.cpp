@@ -36,7 +36,10 @@ namespace cellui {
 // it, and it follows the display when its pictures, cell size or scale change.
 class Application::DisplayCharts : public Charts {
  public:
-  void reset(const DisplayInfo & display) { inner_ = chartsFor(display); }
+  void reset(const Backend & backend) { inner_ = backend.createCharts(); }
+
+  int sparklineSteps(const Plane & plane, int rows) const override { return inner_->sparklineSteps(plane, rows); }
+  int traceSteps(const Plane & plane, int rows) const override { return inner_->traceSteps(plane, rows); }
 
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
     return inner_->heatmap(parent, grid_cols, grid_rows);
@@ -747,7 +750,7 @@ void Application::configurePlane() {
   } else {
     root_plane_.setCellPixelSize(0, 0);
   }
-  charts_->reset(display);
+  charts_->reset(*backend_);
 }
 
 void Application::setRootWidget(Widget & root) {

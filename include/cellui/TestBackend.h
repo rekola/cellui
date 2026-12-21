@@ -30,6 +30,7 @@ class TestBackend : public Backend {
 
   // Backend.
   const DisplayInfo & display() const override { return display_; }
+  std::unique_ptr<Charts> createCharts() const override;
   int rows() const override { return rows_; }
   int cols() const override { return cols_; }
   EventLoop & eventLoop() override { return loop_; }

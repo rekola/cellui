@@ -105,8 +105,8 @@ class TableModel {
 // act when the button is released over what it was pressed on, and show a
 // pressed look while it is held (moving off cancels); the wheel scrolls and the arrow, page, Home and End keys move the selection.
 // A trace column shows each row's series as a small line chart in the
-// display's own version (pictures where it has them, braille dots where it
-// has not), with the area under the line filled in the line's colour; a series that
+// backend's own representation, with the area under the line filled in the
+// line's colour where supported; a series that
 // covers only part of the span (`traceSpan()`) takes that part of the cell, at its right end.
 //
 // It lays out with the plane's own position in the parent, so a table sits on

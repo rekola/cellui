@@ -115,8 +115,7 @@ class Plane {
   // Whether the display draws a band's border (DisplayInfo::cell_borders): the application tints where not.
   virtual bool cellBorders() const { return false; }
   // The plane's size in pixels, when the display can show pixels here;
-  // false when it cannot (no image protocol, or the cell size unknown), and
-  // a chart then draws in cells.
+  // false when it cannot (no image protocol, or the cell size unknown).
   virtual bool pixelSize(int & height, int & width) const {
     (void)height;
     (void)width;

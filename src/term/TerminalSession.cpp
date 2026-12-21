@@ -1,3 +1,4 @@
+#include <cellui/term/CellCharts.h>
 #include <cellui/term/TerminalSession.h>
 
 #include <cellui/HdrBloom.h>
@@ -22,6 +23,8 @@
 #endif
 
 namespace cellui::term {
+
+std::unique_ptr<Charts> TerminalSession::createCharts() const { return terminalCharts(caps_.sextants, caps_.octants); }
 
 namespace {
 

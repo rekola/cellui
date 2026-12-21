@@ -346,10 +346,10 @@ Capabilities Discovery::result() const {
   else if (name == "alacritty" || name == "iterm2") caps.sync = SyncForm::DCS;
 
   // Glyph repertoire.
-  caps.display.sextants = name == "kitty" || name == "vte" || name == "foot" || name == "contour" ||
+  caps.sextants = name == "kitty" || name == "vte" || name == "foot" || name == "contour" ||
                   (name == "wezterm" && version >= "20210610");
-  caps.display.octants = env_.octants_override == "1";
-  caps.quadrants = caps.display.sextants || name == "wezterm" || name == "alacritty" || name == "iterm2" ||
+  caps.octants = env_.octants_override == "1";
+  caps.quadrants = caps.sextants || name == "wezterm" || name == "alacritty" || name == "iterm2" ||
                    name == "konsole" || name == "mlterm" || name == "terminology" || name == "rxvt" || name == "windows";
   caps.braille = name != "rxvt" && name != "linux";
   caps.half_blocks = name != "linux";
