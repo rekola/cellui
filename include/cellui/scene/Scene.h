@@ -4,6 +4,7 @@
 // one compositor applies in order, rejecting invalid operations; callers hold handles, never pointers into the tree, and read only
 // immutable snapshots.
 
+#include <cellui/Hatch.h>
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/FrameRequester.h>
@@ -68,6 +69,7 @@ struct Effects {
   float elevation = 0;  // height above the parent
   double corner_radius_px = 0;
   std::optional<Border> border;
+  std::optional<Hatch> hatch;  // lines over the cells nothing was written to
   bool casts_shadow = true;
   bool covers_borders = true;
   bool elevation_area = true;

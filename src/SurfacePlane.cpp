@@ -93,6 +93,7 @@ scene::Effects SurfacePlane::effectsNow() const {
   effects.elevation = elevation_;
   effects.corner_radius_px = corner_radius_;
   if (border_px_ > 0) effects.border = scene::Border{border_color_, border_px_, border_alpha_};
+  effects.hatch = hatch_;
   effects.casts_shadow = casts_shadow_;
   effects.covers_borders = covers_borders_;
   effects.elevation_area = elevation_area_;

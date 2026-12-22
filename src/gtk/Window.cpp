@@ -713,6 +713,7 @@ void Window::Impl::measure(const WindowOptions & options) {
   display_info.smooth_scroll = true;
   display_info.proportional_text = true;
   display_info.frosted_popups = true;
+  display_info.caps_lock_key = true;
   display_info.keymap_profile = KeymapProfile::DESKTOP;
   display_info.escape_as_meta = false;
   display_info.key_release = true;

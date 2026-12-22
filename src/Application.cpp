@@ -747,6 +747,7 @@ void Application::configurePlane() {
   root_plane_.setHdrPictures(display.hdr_pictures);
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
+  root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
   root_plane_.setTextMeasure([this](const std::string & text, const TextFace & face) { return backend_->textWidth(text, face); });
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBorders(display.cell_borders);

@@ -107,6 +107,7 @@ endif()
 # The scene and its compositor can be built and tested without the UI toolkit.
 add_library(cellui_scene STATIC
   src/scene/Scene.cpp
+  src/ImageVersion.cpp
   src/CellBuffer.cpp
   src/BlendMode.cpp
   src/Color.cpp
@@ -522,6 +523,7 @@ add_executable(cellui_tests
   tests/SurfacePlaneTests.cpp
   tests/SceneMirrorTests.cpp
   tests/UiClockTests.cpp
+  tests/SceneReplayTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp

@@ -1633,3 +1633,17 @@ TEST(flatten_hdr_without_quantising_hands_sixel_the_floats_of_stage_a_and_no_pix
   next.hdr[(5u * 48u + 5u) * 4] = 9.0f;
   CHECK(flattenHdr(next, 20, &state, false).encoded == flattenEncoded(next, 20));
 }
+
+TEST(kitty_border_with_a_radius_draws_a_corner_cell_as_one_picture_with_its_transparency) {
+  CellBuffer b(4, 8);
+  ImageEncoder enc(profile(PixelProtocol::KITTY));
+  CellBorder corner = border(1, 2, EDGE_TOP | EDGE_LEFT);
+  corner.radius = 2;
+  std::string first = enc.encode(b, {}, false, { corner });
+  CHECK(uploads(first) == 1);
+  CHECK(placements(first) == 1);
+  CHECK(count(first, "a=t,f=32,") == 1);
+  CHECK(enc.encode(b, {}, false, { corner }).empty());
+  std::string gone = enc.encode(b, {}, false, {});
+  CHECK(removals(gone) == 1);
+}

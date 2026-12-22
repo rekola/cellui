@@ -6,6 +6,7 @@
 #include <cellui/scene/VisualTypes.h>
 #include <cellui/scene/Scene.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -72,6 +73,13 @@ class SceneCompositor {
   void collectLifts(const CellBuffer & cells, size_t layer, int row = 0, int col = 0, float base = 0.0f, double shift_row = 0.0, double shift_col = 0.0,
                     int max_rows = -1, int max_cols = -1);
   void coverBorders(int row, int col);
+  // The pictures of the hatched cells of a view, one for each run of unwritten cells in a row.
+  void hatchPictures(const View & view, std::vector<Shown> & out);
+  std::shared_ptr<const Image> hatchImage(const Hatch & hatch, int cells, int phase, bool left, bool right, bool top, bool bottom, double radius);
+  void addPlaneBorder(const View & view, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
+  // The hatch pictures of the last frame and of this one: a picture that stays keeps its version.
+  using HatchKey = std::array<int64_t, 12>;
+  std::map<HatchKey, std::shared_ptr<const Image>> hatch_images_, hatch_used_;
   void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
   int frameRun(const View & view, std::vector<int> & map, int mark, int row = 0, int col = 0);
   static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }

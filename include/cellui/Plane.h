@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Hatch.h>
 #include <cellui/UiContext.h>
 #include <cellui/scene/Scene.h>
 #include <cellui/FrameRequest.h>
@@ -75,10 +76,14 @@ class Plane {
   // A border of `px` pixels at 96 dpi (scaled by displayScale()) drawn inside the plane's rectangle in `color`
   // at `alpha`, on any plane; 0 pixels is none. It follows the corner radius (setCornerRadius()), so an
   // elevated plane, whose corners are cut, is a rounded box, and any other plane has the corner pixels
-  // softened. Only a display that draws by pixels (the GTK window) shows it: it is drawn over everything
-  // composed under it, which a terminal's pictures could not keep to the plane's own stacking, so a
-  // terminal shows none (a Band's border, which is meant to lie over everything, is the one it draws). Default no-op.
+  // softened. A display that draws by pixels (the GTK window) draws it over what is composed. One that draws
+  // by whole cells and has pictures (kitty) draws it opaque as pictures over the rim cells, left out where a
+  // plane painted later has written. Others show none. Default no-op.
   virtual void setBorder(const Color &, double, float = 1.0f) { }
+  // Diagonal lines in the cells nothing was written to, over the hatch's background; a written cell, the
+  // spaces of a text included, is left as written. The lines are pictures (cut to the corner radius), so a
+  // display without pictures shows the background alone. Unset removes it. Default no-op.
+  virtual void setHatch(const std::optional<Hatch> &) { }
   // Whether an elevated plane casts a shadow and edge shading of its own; one
   // laid over another at the same height (a list on a dialog) does not.
   virtual void setCastsShadow(bool) {}
@@ -278,6 +283,8 @@ class Plane {
   virtual void setCoversBorders(bool) { }
   // Whether menus and popups are glass on this display (DisplayInfo::frosted_popups).
   virtual bool frostedPopups() const { return false; }
+  // Whether the display delivers the Caps Lock key (DisplayInfo::caps_lock_key), for a hint that names the key.
+  virtual bool displayReportsCapsLock() const { return false; }
   // Makes what is written next glass tinted `tint`: the planes below show through it blurred, text and
   // all, and its own background is left out. A menu or popup calls it for every row it writes, and
   // paints an opaque background itself when it says no (the terminal). Selected rows stay opaque:

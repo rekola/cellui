@@ -377,9 +377,16 @@ end of stdin too.
   with a GSK border over what is composed, except where a plane painted after it
   shows content (`ElevatedArea::covers`: the cells that are not blank, or all of
   a raised plane's overlap), where the composed cells are drawn again over it. A
-  terminal, kitty included, shows no border for a plane: it would lie over planes
-  stacked above it, which only a `Band`'s border is meant to do (the cell edges
-  of `FrameInfo::borders` are the band's alone).
+  display that draws by whole cells and has pictures has no such overlay: there `SceneCompositor` puts the
+  plane's rim cells into `FrameInfo::borders` (with the line's width and corner radius), which a plane painted
+  later takes away cell by cell, and kitty draws them as pictures over the cells (alpha is not used). Sixel
+  and iTerm2 show no border.
+- `Plane::setHatch()` (`Hatch.h`: line and background colour, spacing, width) puts diagonal lines in the
+  cells nothing was written to; a written cell, a text's spaces included, is left alone. `SceneCompositor`
+  makes them as ordinary pictures, one for each run of unwritten cells in a row, placed from the plane's own
+  corner so the lines meet, with no lines past a rounded corner (the pictures stay opaque), and cached by what they look like (a picture keeps its
+  version, so it is not sent again). So every display with pictures shows it, Sixel included, and one
+  without shows the background.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed
   below each one aside as a `BackdropLayer` (cells, blur, dim, tint,
   rectangle; `FrameInfo::backdrops`, bottom first) and leaves the frame with
@@ -729,7 +736,7 @@ brightest: what is near a bright line reaches full strength, so the line looks w
 carries, as an overexposed filament does. The glow has a clip of its own, wider than the picture's cells: a
 lamp at the picture's edge glows past it. A frame without light past white costs only the first texture.
 **The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with its own constants (`kPictureCore*`/`kPictureHalo*`, read only by `Window.cpp`; the CPU path's are `kCpuBloom`, so changing one leaves the other alone), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
-Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
+`DisplayInfo::caps_lock_key` (the GTK and Vulkan windows; `Plane::displayReportsCapsLock()`) says the display delivers Caps Lock, so a hint names it there and another key elsewhere. Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
 is reported as `Key::CapsLock` whatever the widget says; after a press `Application` has the backend turn the lock off
 (`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key. The GTK window does that on X11 (with
 Xlib found at configure time, `CELLUI_HAS_X11`) through XKB (`src/gtk/X11CapsLock.cpp`, its own file because Xlib's macros
