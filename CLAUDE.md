@@ -101,8 +101,8 @@ Shift+Tab that nothing took moves the focus; the key after a prefix is the
 prefix's whatever has the focus (a root capture handler). `command-palette` is
 defined and bound (M-x, Ctrl+Shift+P), and so is `quit` (C-x C-c, Ctrl+Q). Built-ins (`CommandRegistry::defineBuiltin()`)
 are replaced by a program's command of the name; quit also by one its `CommandSource` runs, and its keys are
-`Keymap::bindDefault()`s, which any `bind()` of the same keys takes over. A quit that has lost both is not offered in the
-palette or run, since that program leaves its own way (asking about unsaved work, say); `redraw-screen` (terminal keymap `C-l`, Emacs's) draws the next frame whole, pictures included, for a screen damaged from outside; the open palette takes every key and
+`Keymap::bindDefault()`s, which any `bind()` of the same keys takes over. Taking the keys does not replace the command: a
+program that asks about unsaved work registers its own `quit`; `redraw-screen` (terminal keymap `C-l`, Emacs's) draws the next frame whole, pictures included, for a screen damaged from outside; the open palette takes every key and
 pointer event and a bare Escape at once, and the chosen command runs once it has
 closed. `message` says "C-x-", "C-x C-z is undefined" and "ESC-" (a bare
 Escape waiting for its key) for the program's echo line. A program whose

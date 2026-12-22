@@ -88,9 +88,9 @@ struct ApplicationOptions {
 // one nothing takes moves the focus if it is Tab or Shift+Tab. A prefix (C-x)
 // takes the key after it whatever has the focus. "command-palette",
 // "redraw-screen" and "quit" (C-x C-c, Ctrl+Q) are built in; a program's command
-// of the same name replaces one (quit also by one the command source runs), and its bindings take a built-in quit's keys
-// over (with both of them taken, quit is not offered at all: the program has a
-// way of its own to leave). While the palette is open it has every key and pointer event, Escape
+// of the same name replaces one (quit also by one the command source runs). A program's bindings take the
+// built-in quit's keys over; one that leaves under another name (asking about unsaved work, say) still has to
+// replace "quit", which the palette otherwise offers. While the palette is open it has every key and pointer event, Escape
 // included at once.
 //
 // The command line: `--ui auto|terminal|window|vulkan|dumb|line|headless` (or `--ui=...`) picks the
@@ -386,11 +386,6 @@ class Application {
   static Startup start(int argc, char ** argv, ApplicationOptions options);
   static Startup start(ApplicationOptions options);
   static std::unique_ptr<Application> opened(Startup && startup, std::string * error);
-  // Whether the built-in quit has lost its keys to the program's own commands, and is then not offered.
-  bool quitWithdrawn() const {
-    return builtinQuit("quit") && keymap_.bindingFor("quit", KeymapProfile::TERMINAL).empty() &&
-           keymap_.bindingFor("quit", KeymapProfile::DESKTOP).empty();
-  }
   std::vector<std::string> commandNamesShown() const;
   // Whether `name` is the toolkit's own quit, which the program's command of that name, wherever it is kept, replaces.
   bool builtinQuit(const std::string & name) const { return name == "quit" && commands_.isBuiltin(name); }

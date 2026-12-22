@@ -1215,7 +1215,7 @@ TEST(application_a_programs_quit_replaces_the_built_in_one_on_its_keys_too) {
   }
 }
 
-TEST(application_a_program_that_takes_the_quit_keys_for_its_own_command_is_not_offered_quit) {
+TEST(application_a_program_can_take_the_quit_keys_for_a_command_of_another_name) {
   Fixture f(20, 60);
   int asked = 0;
   CHECK(f.app->keymap().bind(Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, Command{"ask-and-leave"}));
@@ -1223,11 +1223,7 @@ TEST(application_a_program_that_takes_the_quit_keys_for_its_own_command_is_not_o
   press(*f.app, 'x', kModCtrl);
   press(*f.app, 'c', kModCtrl);
   CHECK(asked == 1);
-  CHECK(!f.app->execute("quit"));
-  f.app->openCommandPalette();
-  f.app->present();
-  CHECK(f.backend->text().find("ask-and-leave") != std::string::npos);
-  CHECK(f.backend->text().find("quit") == std::string::npos);
+  CHECK(f.app->bindingFor("quit").empty());
 }
 
 TEST(application_a_key_of_the_programs_own_wins_over_the_built_in_quit) {

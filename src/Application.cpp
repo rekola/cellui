@@ -663,7 +663,7 @@ bool Application::dispatch(const Command & command, const std::function<bool(con
   const bool builtin = builtinQuit(command.name);
   if (!builtin && commands_.execute(command)) return true;
   if (source && source(command.name)) return true;
-  return builtin && !quitWithdrawn() && commands_.execute(command);
+  return builtin && commands_.execute(command);
 }
 
 bool Application::sourceLists(const std::string & name) const {
@@ -689,10 +689,9 @@ std::string Application::bindingFor(const std::string & command) const {
 // commands()'s names, then the command source's that are not among them.
 std::vector<std::string> Application::commandNamesShown() const {
   std::vector<std::string> names = commands_.names();
-  if (quitWithdrawn()) names.erase(std::remove(names.begin(), names.end(), "quit"), names.end());
   if (command_source_.names) {
     for (std::string & name : command_source_.names()) {
-      if (!commands_.has(name) || (name == "quit" && quitWithdrawn())) names.push_back(std::move(name));
+      if (!commands_.has(name)) names.push_back(std::move(name));
     }
   }
   return names;
