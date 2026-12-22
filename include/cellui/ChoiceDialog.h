@@ -60,6 +60,12 @@ class ChoiceDialog {
   Result wheel(bool up);
 
   int selected() const { return list_.selected(); }
+  const std::string & title() const { return title_; }
+  const std::vector<std::string> & labels() const { return labels_; }
+  // The entry marked as in use, -1 for none.
+  int current() const { return current_; }
+  // Moves the selection; show() draws it.
+  void select(int index) { list_.select(index); }
 
  private:
   int visibleRows() const { return rows_ - 5; }  // see kChromeRows

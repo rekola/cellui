@@ -3,6 +3,7 @@
 #include <cellui/Utf8.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace cellui {
 
@@ -245,6 +246,59 @@ bool MenuBar::keyDown(const KeyDown & e) {
     return false;
   }
   return true;
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+std::vector<SemanticPart> MenuBar::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  for (size_t s = 0; s < sections_.size(); s++) {
+    SemanticPart section;
+    section.id = "s" + std::to_string(s);
+    section.role = Role::Menu;
+    section.name = sections_[s].name;
+    const bool open = open_ == static_cast<int>(s);
+    section.state.expanded = open;
+    section.actions = {open ? Action::Collapse : Action::Expand};
+    for (size_t i = 0; i < sections_[s].items.size(); i++) {
+      const Item & item = sections_[s].items[i];
+      if (item.separator) continue;
+      SemanticPart part;
+      part.id = section.id + "/" + std::to_string(i);
+      part.role = Role::MenuItem;
+      part.name = item.label;
+      part.state.enabled = item.enabled;
+      part.state.selected = open && selected_ == static_cast<int>(i);
+      if (!item.command.empty()) part.value = item.command.name;
+      if (item.enabled) part.actions = {Action::Select, Action::Press};
+      section.children.push_back(std::move(part));
+    }
+    parts.push_back(std::move(section));
+  }
+  return parts;
+}
+
+ActionResult MenuBar::performPart(const std::string & id, const ActionRequest & request) {
+  if (id.size() < 2 || id[0] != 's') return ActionResult::Unavailable;
+  const size_t slash = id.find('/');
+  const int section = std::atoi(id.c_str() + 1);
+  if (section < 0 || section >= static_cast<int>(sections_.size())) return ActionResult::Unavailable;
+  if (slash == std::string::npos) {
+    if (request.action == Action::Expand) open(section);
+    else if (request.action == Action::Collapse) close();
+    else return ActionResult::Unsupported;
+    return ActionResult::Applied;
+  }
+  const int item = std::atoi(id.c_str() + slash + 1);
+  if (!selectable(section, item)) return ActionResult::Unavailable;
+  if (request.action != Action::Select && request.action != Action::Press) return ActionResult::Unsupported;
+  if (open_ != section) open(section);
+  selected_ = item;
+  if (request.action == Action::Press) activate(section, item);
+  else draw();
+  return ActionResult::Applied;
 }
 
 }  // namespace cellui

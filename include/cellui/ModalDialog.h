@@ -19,7 +19,7 @@ namespace cellui {
 // none), and ending when it calls done(). The application only needs to know
 // that a modal dialog has the input (Widget::activeModal()) so as not to
 // offer it the events itself.
-class ModalDialog {
+class ModalDialog : public SemanticDialog {
  public:
   // `root` is the widget tree the events come through, `screen` the plane the
   // dialog is drawn under, `loop` the one showModal() runs.

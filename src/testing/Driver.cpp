@@ -105,19 +105,57 @@ Target Driver::find(Role role, std::string_view name, const Target * within) {
   return {};
 }
 
+namespace {
+// What a Target names: a widget of the tree or the dialog that has the input, both read the same way.
+struct Subject {
+  Widget * widget = nullptr;
+  SemanticDialog * modal = nullptr;
+  explicit operator bool() const { return widget || modal; }
+  SemanticInfo semantics() const { return widget ? widget->semantics() : modal->semantics(); }
+  std::vector<SemanticPart> parts() const { return widget ? widget->semanticParts() : modal->semanticParts(); }
+  ActionResult performPart(const std::string & id, const ActionRequest & r) const {
+    return widget ? widget->performPart(id, r) : modal->performPart(id, r);
+  }
+};
+
+Subject subjectOf(Application & app, const Target & target) {
+  if (target.modal) return Subject{nullptr, app.activeDialog()};
+  return Subject{resolvePath(app.widgets(), target.path), nullptr};
+}
+}  // namespace
+
+Target Driver::modal() {
+  error_.clear();
+  SemanticDialog * dialog = app_->activeDialog();
+  if (!dialog) {
+    error_ = "no dialog has the input";
+    return {};
+  }
+  SemanticInfo info = dialog->semantics();
+  if (info.role == Role::None) {
+    error_ = "the dialog that has the input says nothing about itself";
+    return {};
+  }
+  Target t;
+  t.modal = true;
+  t.role = info.role;
+  t.name = info.name;
+  return t;
+}
+
 std::vector<SemanticPart> Driver::parts(const Target & control) const {
-  Widget * widget = resolvePath(app_->widgets(), control.path);
+  Subject widget = subjectOf(*app_, control);
   if (!widget) return {};
   if (!control.part.empty()) {
     // A part scopes its own children (a row's cells).
-    std::vector<SemanticPart> all = widget->semanticParts();
+    std::vector<SemanticPart> all = widget.parts();
     const SemanticPart * part = findById(all, control.part);
     if (!part || part->role != control.role || part->name != control.name) return {};
     return part->children;
   }
-  SemanticInfo info = widget->semantics();
+  SemanticInfo info = widget.semantics();
   if (info.role != control.role || info.name != control.name) return {};
-  return widget->semanticParts();
+  return widget.parts();
 }
 
 Target Driver::findPart(const Target & control, Role role, std::string_view name) {
@@ -138,26 +176,27 @@ Target Driver::findPart(const Target & control, Role role, std::string_view name
 }
 
 SemanticInfo Driver::read(const Target & target) const {
-  Widget * widget = resolvePath(app_->widgets(), target.path);
+  Subject widget = subjectOf(*app_, target);
   if (!widget) return {};
   if (!target.part.empty()) {
     // The control is still where it was; the part is looked up afresh by its id and must still be what it was.
-    std::vector<SemanticPart> all = widget->semanticParts();
+    std::vector<SemanticPart> all = widget.parts();
     const SemanticPart * part = findById(all, target.part);
     if (!part || part->role != target.role || part->name != target.name) return {};
     return infoOf(*part);
   }
-  SemanticInfo info = widget->semantics();
+  SemanticInfo info = widget.semantics();
   if (info.role != target.role || info.name != target.name) return {};
   return info;
 }
 
 ActionResult Driver::act(const Target & target, Action action, Value argument) {
-  Widget * widget = resolvePath(app_->widgets(), target.path);
+  Subject widget = subjectOf(*app_, target);
   if (!widget) return ActionResult::Unavailable;
   if (read(target).role == Role::None) return ActionResult::Unavailable;
-  ActionResult result = target.part.empty() ? widget->perform(ActionRequest{action, std::move(argument)})
-                                            : widget->performPart(target.part, ActionRequest{action, std::move(argument)});
+  ActionResult result = !target.part.empty() ? widget.performPart(target.part, ActionRequest{action, std::move(argument)})
+                        : widget.widget      ? widget.widget->perform(ActionRequest{action, std::move(argument)})
+                                             : ActionResult::Unsupported;
   settle();
   return result;
 }

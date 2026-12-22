@@ -35,3 +35,53 @@ void ChoiceModal::wheel(const Wheel & e) {
 }
 
 }  // namespace cellui
+
+namespace cellui {
+
+namespace {
+std::string itemId(size_t i) { return "i" + std::to_string(i); }
+}  // namespace
+
+SemanticInfo ChoiceModal::semantics() const {
+  SemanticInfo info;
+  info.role = Role::Dialog;
+  info.name = dialog_.title();
+  return info;
+}
+
+std::vector<SemanticPart> ChoiceModal::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  const auto & labels = dialog_.labels();
+  for (size_t i = 0; i < labels.size(); i++) {
+    SemanticPart item;
+    item.id = itemId(i);
+    item.role = Role::ListItem;
+    item.name = labels[i];
+    item.state.selected = static_cast<int>(i) == dialog_.selected();
+    item.state.checked = static_cast<int>(i) == dialog_.current();
+    item.actions = {Action::Select, Action::Press};
+    parts.push_back(std::move(item));
+  }
+  return parts;
+}
+
+ActionResult ChoiceModal::performPart(const std::string & id, const ActionRequest & request) {
+  const auto & labels = dialog_.labels();
+  for (size_t i = 0; i < labels.size(); i++) {
+    if (id != itemId(i)) continue;
+    if (request.action == Action::Select) {
+      dialog_.select(static_cast<int>(i));
+      relayout();
+      return ActionResult::Applied;
+    }
+    if (request.action == Action::Press) {
+      dialog_.select(static_cast<int>(i));
+      done(static_cast<int>(i));
+      return ActionResult::Applied;
+    }
+    return ActionResult::Unsupported;
+  }
+  return ActionResult::Unavailable;
+}
+
+}  // namespace cellui

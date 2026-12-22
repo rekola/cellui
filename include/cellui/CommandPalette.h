@@ -5,8 +5,10 @@
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/Semantics.h>
 
 #include <memory>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -31,7 +33,7 @@ struct PaletteEntry {
 // A program opens it with Application::openCommandPalette(), which routes the
 // events to it, lays it out and runs the choice; the calls below are what the
 // application uses, and what this widget's own tests drive.
-class CommandPalette {
+class CommandPalette : public SemanticDialog {
  public:
   enum class Result { NONE,
                       CHOSEN,
@@ -78,6 +80,15 @@ class CommandPalette {
   std::string query() const { return query_.text(); }
   // What the last Tab had to say ("[No match]"), "" if nothing.
   const std::string & note() const { return note_; }
+  // A Dialog "Command palette": a TextInput part "query" (SetValue edits it) and a ListItem for each command shown, best
+  // match first, the highlighted one selected, its value the binding. Select moves the highlight; Press chooses it, which the
+  // application then runs (choose() says so by returning CHOSEN, as a key does).
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+  // The shown command that performPart(Press) chose, for the application to run: set by performPart, taken by the reader.
+  bool takeChosen() { return std::exchange(chosen_by_part_, false); }
+
   // The names shown, best match first.
   std::vector<std::string> shownNames() const;
 
@@ -94,6 +105,7 @@ class CommandPalette {
   bool inPanel(int screen_y, int screen_x) const;
 
   bool open_ = false;
+  bool chosen_by_part_ = false;
   std::unique_ptr<Plane> plane_;
   // The commands' rows, a plane of their own over the panel's, so the display can shift them by the part of a row
   // the list is scrolled into while it eases.

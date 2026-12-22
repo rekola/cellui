@@ -167,3 +167,28 @@ TEST(menubar_open_section_floats_over_the_planes_below) {
   root.refresh();
   CHECK(root.takeElevations().empty());
 }
+
+TEST(menubar_describes_its_sections_and_acts_on_them_by_id) {
+  StyleProvider styles;
+  CellBuffer b(8, 30);
+  SurfacePlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  auto parts = menu.semanticParts();
+  CHECK(parts.size() == 2);
+  CHECK(parts[0].role == Role::Menu && parts[0].name == "File");
+  CHECK(!parts[0].state.expanded.value_or(true));
+  CHECK(parts[0].children.size() == 2);  // the separator is not an item
+  CHECK(menu.performPart(parts[0].id, ActionRequest{Action::Expand}) == ActionResult::Applied);
+  CHECK(menu.isOpen() && menu.openSection() == 0);
+  CHECK(menu.semanticParts()[0].state.expanded.value_or(false));
+  const std::string quit = menu.semanticParts()[0].children[1].id;
+  CHECK(menu.performPart(quit, ActionRequest{Action::Select}) == ActionResult::Applied);
+  CHECK(menu.semanticParts()[0].children[1].state.selected);
+  CHECK(menu.performPart(quit, ActionRequest{Action::Press}) == ActionResult::Applied);
+  CHECK(!menu.isOpen());
+  CHECK(menu.takeActivated() == std::optional(std::pair(0, 2)));
+  CHECK(menu.performPart("s9", ActionRequest{Action::Expand}) == ActionResult::Unavailable);
+}

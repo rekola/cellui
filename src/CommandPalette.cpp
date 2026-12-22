@@ -327,3 +327,64 @@ CommandPalette::Result CommandPalette::paste(const std::string & text) {
 }
 
 }  // namespace cellui
+
+namespace cellui {
+
+SemanticInfo CommandPalette::semantics() const {
+  SemanticInfo info;
+  info.role = open_ ? Role::Dialog : Role::None;
+  info.name = "Command palette";
+  return info;
+}
+
+std::vector<SemanticPart> CommandPalette::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  SemanticPart query;
+  query.id = "query";
+  query.role = Role::TextInput;
+  query.name = "Command";
+  query.value = query_.text();
+  query.state.focused = true;
+  query.actions = {Action::SetValue};
+  parts.push_back(std::move(query));
+  for (size_t i = 0; i < shown_.size(); i++) {
+    const PaletteEntry & entry = entries_[shown_[i].entry];
+    SemanticPart item;
+    item.id = "c" + entry.name;
+    item.role = Role::ListItem;
+    item.name = entry.name;
+    item.value = entry.binding;
+    item.state.selected = static_cast<int>(i) == list_.selected();
+    item.actions = {Action::Select, Action::Press};
+    parts.push_back(std::move(item));
+  }
+  return parts;
+}
+
+ActionResult CommandPalette::performPart(const std::string & id, const ActionRequest & request) {
+  if (!open_) return ActionResult::Unavailable;
+  if (id == "query") {
+    if (request.action != Action::SetValue) return ActionResult::Unsupported;
+    const auto * text = std::get_if<std::string>(&request.argument);
+    if (!text) return ActionResult::Unsupported;
+    query_.setText(*text);
+    refilter();
+    return ActionResult::Applied;
+  }
+  for (size_t i = 0; i < shown_.size(); i++) {
+    if (id != "c" + entries_[shown_[i].entry].name) continue;
+    if (request.action == Action::Select) {
+      list_.select(static_cast<int>(i));
+      return ActionResult::Applied;
+    }
+    if (request.action == Action::Press) {
+      list_.select(static_cast<int>(i));
+      chosen_by_part_ = true;
+      return ActionResult::Applied;
+    }
+    return ActionResult::Unsupported;
+  }
+  return ActionResult::Unavailable;
+}
+
+}  // namespace cellui
