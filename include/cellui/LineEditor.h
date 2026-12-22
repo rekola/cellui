@@ -52,7 +52,13 @@ class LineEditor {
   bool deleteSelection();
   // Puts the cursor at `column` of the field as last drawn (0 is its first column), extending the selection from where
   // the cursor was when `extend`.
+  // A column left of the field (negative) puts the cursor one cluster before the first one shown, so a drag past the
+  // edge scrolls as it repeats.
   void placeCursor(int column, bool extend);
+  // Selects the word under `column` (as placeCursor() reads it), or the run of non-word characters there.
+  void selectWordAt(int column);
+  // Moves the cursor by `delta` clusters, extending the selection (a drag held past the field's edge).
+  void extendBy(int delta);
 
   void insert(const std::string & text);
   // Returns whether the key was an editing key.
@@ -80,6 +86,7 @@ class LineEditor {
   size_t wordForward(size_t from) const;
   void kill(size_t from, size_t to);
   void moveTo(size_t to, bool extend);
+  size_t clusterAt(int column) const;
   bool desktopKey(const KeyDown & e);
   int width(size_t from, size_t to) const;
 

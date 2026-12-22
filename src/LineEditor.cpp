@@ -104,7 +104,8 @@ void LineEditor::moveTo(size_t to, bool extend) {
   cursor_ = std::min(to, clusters_.size());
 }
 
-void LineEditor::placeCursor(int column, bool extend) {
+size_t LineEditor::clusterAt(int column) const {
+  if (column < 0) return scroll_ > 0 ? scroll_ - 1 : 0;
   size_t at = scroll_;
   int used = 0;
   while (at < clusters_.size()) {
@@ -113,7 +114,25 @@ void LineEditor::placeCursor(int column, bool extend) {
     used += w;
     at++;
   }
-  moveTo(at, extend);
+  return at;
+}
+
+void LineEditor::placeCursor(int column, bool extend) { moveTo(clusterAt(column), extend); }
+
+void LineEditor::selectWordAt(int column) {
+  if (clusters_.empty()) return;
+  const size_t at = std::min(clusterAt(column), clusters_.size() - 1);
+  const bool word = isWordCluster(at);
+  size_t from = at, to = at + 1;
+  while (from > 0 && isWordCluster(from - 1) == word) from--;
+  while (to < clusters_.size() && isWordCluster(to) == word) to++;
+  anchor_ = from;
+  cursor_ = to;
+}
+
+void LineEditor::extendBy(int delta) {
+  const long to = std::clamp(static_cast<long>(cursor_) + delta, 0L, static_cast<long>(clusters_.size()));
+  moveTo(static_cast<size_t>(to), true);
 }
 
 // The desktop's editing keys; false for any other key (the shared ones follow).
