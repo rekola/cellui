@@ -544,6 +544,7 @@ add_executable(cellui_tests
   tests/TerminfoTests.cpp
   tests/SurfacePlaneTests.cpp
   tests/SceneMirrorTests.cpp
+  tests/UiClockTests.cpp
   tests/SceneReplayTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp

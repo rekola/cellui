@@ -177,9 +177,6 @@ class Widget {
     return true;
   }
 
-  // The loop clock the contexts of this tree's events carry; set on the
-  // root. Defaults to seconds on a steady clock.
-  void setEventClock(std::function<double()> clock) { clock_ = std::move(clock); }
 
   // Emacs-style named-command dispatch: subclasses populate keymap_/
   // commands_ (typically in their constructor) and call dispatchCommand()
@@ -288,6 +285,14 @@ class Widget {
   }
   const std::string & name() const { return name_; }
   const std::shared_ptr<UiContext> & uiContext() const { return context_; }
+  // The display's UI time (UiClock.h); the real clock for a widget with no context.
+  // A widget with no context of its own reads its tree root's.
+  std::chrono::steady_clock::time_point uiNow() const {
+    if (context_) return context_->now();
+    const Widget * top = this;
+    while (top->parent_) top = top->parent_;
+    return top->context_ ? top->context_->now() : std::chrono::steady_clock::now();
+  }
   void setUiContext(std::shared_ptr<UiContext> context) {
     context_ = std::move(context);
     for (Widget * child : children_) if (!child->plane_) child->setUiContext(context_);
@@ -561,11 +566,7 @@ private:
     return entry.tables;
   }
 
-  double now() {
-    Widget & top = root();
-    if (top.clock_) return top.clock_();
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
+  double now() { return std::chrono::duration<double>(uiNow().time_since_epoch()).count(); }
 
   Handled dispatchTargeted(TypeKey type, const void * event) {
     // Snapshots, so a handler may add or remove handlers and widgets.
@@ -639,7 +640,6 @@ private:
   uint64_t epoch_ = 0;
   ModalDialog * modal_ = nullptr;
   std::unique_ptr<Registry> registry_;
-  std::function<double()> clock_;
 };
 
 }  // namespace cellui

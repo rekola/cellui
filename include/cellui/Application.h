@@ -140,6 +140,11 @@ class Application {
   // tree (attach() a widget to it to give it keys, the mouse and focus).
   SurfacePlane & root() { return root_plane_; }
   const std::shared_ptr<UiContext> & uiContext() const { return ui_context_; }
+  // The UI thread's time (UiClock.h): animations, tooltip delays, the escape deadline, the prompt's quiet time. A test
+  // sets a ManualClock and moves it with step()/settle(); the frame after it then eases by the time the clock moved,
+  // not by the backend's frame times. The backend's pacing and the audio and wall clocks are not UI time.
+  UiClock::Clock::time_point now() const { return ui_context_->now(); }
+  void setClock(std::shared_ptr<UiClock> clock);
   Widget & widgets() { return *root_widget_; }
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
@@ -403,6 +408,7 @@ class Application {
   bool light_;
   CellBuffer buffer_;
   std::shared_ptr<UiContext> ui_context_;
+  bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;

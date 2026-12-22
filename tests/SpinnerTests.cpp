@@ -79,13 +79,15 @@ TEST(compact_spinner_slides_when_the_value_changes) {
 
 TEST(spinner_on_a_smooth_display_settles_on_the_new_value) {
   Fixture f;
+  auto clock = std::make_shared<ManualClock>();
+  f.root.uiContext()->setClock(clock);
   f.root.setSmoothScroll(true);
   f.spin.setAnimated(true);
   f.spin.render(f.styles, true);
   f.value = 5;
   CHECK(f.spin.render(f.styles, false));
   CHECK(f.spin.animating());
-  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  clock->advance(std::chrono::milliseconds(250));
   CHECK(f.spin.render(f.styles, false));
   CHECK(!f.spin.animating());
   f.root.refresh();

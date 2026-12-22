@@ -142,7 +142,7 @@ class CardView {
   ScrollbarDrag drag_;
   CardPos cursor_;
   std::optional<CardPos> pressed_;
-  std::chrono::steady_clock::time_point last_tick_ = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point last_tick_{};  // set by the first render
 
   // What the last draw showed.
   bool dirty_ = true;

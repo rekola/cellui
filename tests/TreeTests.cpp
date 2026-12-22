@@ -214,6 +214,8 @@ TEST(tree_first_frame_after_an_idle_period_does_not_jump_by_the_idle_time) {
   display.smooth_scroll = true;
   auto owned = std::make_unique<test::TestBackend>(8, 30, display);
   auto app = Application::adopt(std::move(owned));
+  auto clock = std::make_shared<ManualClock>();
+  app->setClock(clock);
   app->styles().reduced_motion = false;
   app->stylesChanged();
   Tree tree(app->screen());
@@ -222,7 +224,7 @@ TEST(tree_first_frame_after_an_idle_period_does_not_jump_by_the_idle_time) {
   for (int i = 0; i < 30; i++) many.push_back({0, "row " + std::to_string(i), false});
   tree.setRows(many);
   app->settle();
-  std::this_thread::sleep_for(std::chrono::milliseconds(250));  // idle past the longest tick
+  clock->advance(std::chrono::milliseconds(250));  // idle past the longest tick
   Wheel down{0, 0, 1, 1, 0, -1, {}};
   CHECK(tree.wheel(down));
   // The scroll starts from where it was: no step for the time spent idle.
