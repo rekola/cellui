@@ -77,18 +77,32 @@ and the conservative no-fence fallback continue to select a profile.
 Graphical hosts start at full visual quality and adapt only with independent
 resource evidence. An unavailable measurement is not a slow display.
 
-| Quality | Reduced motion | Optional hover previews | Pointer shapes | Picture quality | Backdrop with pictures |
-| --- | --- | --- | --- | --- | --- |
-| `FULL` | No | Yes | Yes | Full | Live |
-| `ECONOMY` | No | Yes | Yes | Full | Static |
-| `REDUCED` | Yes | No | Yes | Reduced | Static |
-| `LOW` | Yes | No | No | Low | Cell blur |
-| `MINIMAL` | Yes | No | No | Low | Dim only |
+Graphical quality preserves picture resolution, HDR, colour, text,
+antialiasing, shadows, bloom and backdrop blur. The budget limits when
+optional work is recomputed, not its spatial appearance. The default
+temporal recommendations are:
 
-Without pictures, economy uses live cell blur and low uses static cell
-blur. The terminal backend applies picture and backdrop choices.
-Basic hover detection and tooltips are capabilities, not optional
-previews; do not disable them because of quality or cadence.
+| Quality | Backdrop | Decorative updates | Chart updates | Scroll easing | Optional live previews |
+| --- | --- | --- | --- | --- | --- |
+| `FULL` | Live | Normal | Normal | Enabled | Continuous |
+| `ECONOMY` | Cached full blur | At least 33 ms apart | Normal | Enabled | Continuous |
+| `REDUCED` | Cached full blur | At least 50 ms apart | At least 40 ms apart | Enabled | Continuous |
+| `LOW` | Cached full blur | At least 100 ms apart | At least 80 ms apart | Snap | Hover only |
+| `MINIMAL` | Cached full blur | At least 100 ms apart | At least 80 ms apart | Snap | Paused |
+
+These are optional producer intervals, not a monitor-derived update rate
+or a requirement to redraw unchanged content. Essential updates are exempt.
+Backdrop caching must invalidate on geometry, scale, style or output
+configuration changes; the native cache implementation is separate.
+Applications should explicitly identify paused or stale monitoring content.
+
+Constrained terminal encoders retain their existing bandwidth-driven
+picture-colour and backdrop fallbacks internally. Their interactive
+recommendations still request reduced motion from REDUCED, disable
+optional pointer previews from REDUCED and simplify pointer shapes from
+LOW. Graphical hosts never degrade picture quality or the spatial
+backdrop mode. Basic hover detection and tooltips are capabilities, not
+optional previews; do not disable them because of quality or cadence.
 Essential information, keyboard access and explicit interaction remain
 available.
 
@@ -116,10 +130,16 @@ utilization ceiling. A bounded rolling p90 estimate determines a sustainable
 minimum autonomous interval, rounded **up** to whole physical refresh
 periods. The default hysteresis is two seconds of sustained pressure and
 15 seconds of recovery evidence with a 1.5x margin. Excess cadence is
-reduced before evaluating quality on fresh samples. Sustained slow work
-relative to the independent service objective can reduce quality one level
-at a time; spare headroom trials the next higher level, rolling back and
-backing off after a failed trial. Long gaps reset evidence, and no dummy
+reduced before evaluating quality on fresh samples. Quality uses separate,
+progressively stronger service-cost boundaries: defaults of 20, 30, 50 and 80 ms to enter
+ECONOMY, REDUCED, LOW and MINIMAL. They are the configured service
+objective multiplied by 1, 1.5, 2.5 and 4 respectively, not FPS thresholds.
+A sustained cost of 25 ms can enter ECONOMY and 33 ms can enter REDUCED,
+but neither can progress to hover-only or paused previews. Evaluate
+fresh evidence after every change, advance only one tier at a time, and
+apply the recovery margin to the relevant boundary. Trial the next
+higher tier with actual work, rolling back and backing off if its
+boundary is exceeded again. Long gaps reset evidence, and no dummy
 frames are produced to recover. User pins override their respective policy
 independently. The status shows a cost-limited cadence and separately
 reports observed preparation and scene GPU p90 times when available.
@@ -127,13 +147,14 @@ reports observed preparation and scene GPU p90 times when available.
 This first policy has partial resource evidence: it does not yet measure
 input processing outside frame preparation, GPU work outside the Vulkan
 scene, or application-declared useful autonomous demand. Native backdrop
-and picture reductions beyond the shared widget/application policies are
-also follow-up work. Terminal transport pacing and quality are unchanged.
+cache reuse and producer throttling remain follow-up work. Terminal
+transport pacing and quality are unchanged.
 
 ## Reduced motion
 
 Standard scrolling controls, selectors and spinners move directly to
-their target state when the quality budget calls for reduced motion.
+their target state when the quality budget calls for reduced motion
+(LOW and MINIMAL graphically; REDUCED and below on constrained terminals).
 Selection, scroll targets and commands are unchanged.
 
 Applications can also request reduced motion independently of quality
@@ -168,17 +189,23 @@ work independently of the backend, without quantizing the display clock:
 
 ```cpp
 const auto budget = app->renderingBudget();
-if (requested || budget.cadence.autonomousFrameDue(elapsed, preferred_interval)) {
-    // Update from current state.
+const auto chart_interval = std::max<CadenceBudget::Duration>(preferred_interval, budget.quality.chart_update_interval);
+const auto mode = budget.quality.optional_previews;
+if (requested || (mode != PreviewMode::PAUSED &&
+                  (mode != PreviewMode::HOVER_ONLY || hovered) &&
+                  budget.cadence.autonomousFrameDue(elapsed, chart_interval))) {
+    // Update from current state at full spatial quality.
 }
-const auto picture_quality = budget.quality.picture_quality;
 ```
 
-Here `requested` is an explicit update; `elapsed` is time since the last
-update and `preferred_interval` is the application's own useful minimum
-interval (e.g. 1/60 s for meters even on a 240 Hz display). The quality
-recommendations are separate, and the budget does not replace backend
-pacing. No-screen backends have no autonomous presentation budget.
+Here `requested` is an essential update; `elapsed` is time since the last
+update, `hovered` indicates an optional preview under the pointer, and
+`preferred_interval` is the application's own useful minimum interval.
+Use `decorative_update_interval` similarly for nonessential animation
+sampling. Do not pause essential meters or musical/control processing.
+Keep aggregation of readings independent of their display rate. These
+recommendations do not replace backend pacing. No-screen backends have
+no autonomous presentation budget.
 
 Use the link-status callback for changes to either policy. Applications
 previously using the combined `LinkClass` API must migrate their quality

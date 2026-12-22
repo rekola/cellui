@@ -34,9 +34,16 @@ class Label : public Widget {
 
   void setText(std::string text) {
     text_ = std::move(text);
+    semanticsChanged(SemanticChange::Value);
     render();
   }
   const std::string & text() const { return text_; }
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(Role::Text);
+    info.value = text_;
+    info.state.read_only = true;
+    return info;
+  }
   // The text's colour and the background's; the window's text and background by default.
   void setColors(Paint fg, Paint bg) {
     fg_ = fg;

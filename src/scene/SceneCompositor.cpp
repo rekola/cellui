@@ -394,7 +394,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     }
     if (found) {
       collectLifts(out, frame_.layers.size());
-      frame_.layers.push_back(BackdropLayer{ setAside(out), *found, r_min, c_min, r_max - r_min, c_max - c_min, std::nullopt });
+      frame_.layers.push_back(BackdropLayer{ setAside(out), *found, r_min, c_min, r_max - r_min, c_max - c_min, std::nullopt, view.info->id });
       // The borders of what lies under the backdrop are placed over the whole frame, so they would show
       // sharp through the blur: they go where it covers them.
       for (int r = r_min; r < r_max; r++) {

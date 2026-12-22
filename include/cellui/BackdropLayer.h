@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -171,6 +172,9 @@ struct BackdropLayer {
   Backdrop backdrop;
   int row = 0, col = 0, rows = 0, cols = 0;
   std::optional<ScrollContent> scroll;
+  // Identity of the backdrop, not its contents. The presenter supplies a namespace
+  // that changes with the scene or its style. Zero means no stable cache identity.
+  uint64_t source_node = 0, source_scene = 0;
 };
 
 }  // namespace cellui

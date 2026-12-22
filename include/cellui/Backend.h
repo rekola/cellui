@@ -91,9 +91,8 @@ class Backend {
   virtual LinkStatus linkStatus() const { return {}; }
   // Cadence and visual quality are independent policies from the status snapshot.
   RenderingBudget renderingBudget() const {
-    const auto & d = display();
     const auto status = linkStatus();
-    return {status.cadence, qualityBudgetFor(status.quality_level, d.pictures && d.cell_px_height > 0)};
+    return {status.cadence, qualityBudgetFor(status.quality_level, status.cadence.kind)};
   }
   // The handler is called on the UI thread when cadence, quality or pins change.
   using LinkHandler = std::function<void(const LinkStatus &)>;

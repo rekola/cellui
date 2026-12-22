@@ -120,3 +120,40 @@ TEST(text_input_a_click_places_the_cursor_and_a_drag_selects) {
   f.app->settle();
   CHECK(in.text() == "adef");
 }
+
+TEST(text_input_a_second_press_selects_the_word) {
+  Fixture f;
+  f.app->setKeymapProfile(KeymapProfile::DESKTOP);
+  TextInput in(f.app->screen());
+  in.resize(1, 20);
+  in.setText("foo bar baz");
+  f.app->settle();
+  for (int i = 0; i < 2; i++) {
+    f.backend->pushMouse(0, 5, Key::Button1);
+    f.backend->pushMouse(0, 5, Key::Button1, 0, Input::Kind::RELEASE);
+  }
+  f.app->settle();
+  f.backend->pushKey('X');
+  f.app->settle();
+  CHECK(in.text() == "foo X baz");
+}
+
+TEST(text_input_a_drag_held_past_the_edge_scrolls_and_selects_on) {
+  Fixture f;
+  f.app->setKeymapProfile(KeymapProfile::DESKTOP);
+  TextInput in(f.app->screen());
+  in.resize(1, 6);
+  in.setText("abcdefghijklmnop");
+  f.app->settle();
+  f.backend->pushMouse(0, 3, Key::Button1);  // focuses it (elsewhere than the press below, which would be a double click)
+  f.backend->pushMouse(0, 3, Key::Button1, 0, Input::Kind::RELEASE);
+  f.backend->pushKey(Key::Home);
+  f.app->settle();
+  f.backend->pushMouse(0, 0, Key::Button1);
+  for (int i = 0; i < 8; i++) f.backend->pushMotion(0, 12);  // well past the right edge
+  f.backend->pushMouse(0, 12, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  f.backend->pushKey(Key::Backspace);
+  f.app->settle();
+  CHECK(in.text() == "ijklmnop");  // eight moves selected eight clusters, not the whole line
+}

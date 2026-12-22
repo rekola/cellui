@@ -16,10 +16,15 @@ namespace cellui {
 // line, the keys of the application's keymap profile). Enter emits `submitted`; every change of the text emits
 // `changed`; Escape, Tab and the other keys the field does not use go on to the keymap and the focus order.
 // Under the desktop profile Ctrl+A selects all, Shift with the arrows selects, Ctrl+C and Ctrl+X copy and cut (a
-// paste arrives as a Paste), and a press or drag of the left button places the cursor or selects. While it has
+// paste arrives as a Paste), and a press or drag of the left button places the cursor or selects; a second press
+// close to the first selects the word, and a drag held past either end scrolls the text on, one cluster for each
+// move and for each `kAutoscrollInterval` the pointer rests. While it has
 // the focus the cursor cell is drawn in the highlight; with no focus and no text it shows `hint` quietly.
 class TextInput : public Widget {
  public:
+  static constexpr double kDoubleClickSeconds = 0.4;
+  static constexpr double kAutoscrollInterval = 0.05;
+
   explicit TextInput(Plane & parent) : Widget(parent) { init(); }
   // In a container widget: drawn and heard through it (Widget(ChildOf)).
   explicit TextInput(ChildOf parent) : Widget(parent) { init(); }
@@ -28,12 +33,35 @@ class TextInput : public Widget {
     if (text == field_.text()) return;
     field_.setText(text);
     render();
+    semanticsChanged(SemanticChange::Value);
     changed.emit();
   }
   std::string text() const { return field_.text(); }
   void setHint(std::string hint) {
     hint_ = std::move(hint);
     render();
+  }
+
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(Role::TextInput);
+    info.value = text();
+    info.actions.push_back(Action::SetValue);
+    info.actions.push_back(Action::Press);
+    return info;
+  }
+  ActionResult perform(const ActionRequest & request) override {
+    if (request.action == Action::Press) {
+      if (!semanticActionAvailable()) return ActionResult::Unavailable;
+      submit();
+      return ActionResult::Applied;
+    }
+    if (request.action != Action::SetValue) return Widget::perform(request);
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    auto value = std::get_if<std::string>(&request.argument);
+    if (!value) return ActionResult::InvalidArgument;
+    field_.editor().selectAll();
+    pasteText(*value);
+    return ActionResult::Applied;
   }
 
   Signal<> changed;
@@ -83,30 +111,68 @@ class TextInput : public Widget {
     handle<FocusOut>([this](const FocusOut &, EventContext &) { return setFocused(false); });
     handle<StylesChanged>([this](const StylesChanged &, EventContext &) { render(); return Handled::no; });
     handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
-    handle<MouseDown>([this](const MouseDown & e, EventContext &) {
+    handle<MouseDown>([this](const MouseDown & e, EventContext & ctx) {
       if (e.button != 1) return Handled::no;
       dragging_ = true;
-      field_.editor().placeCursor(localCell(e.row, e.col).second, e.mods.shift);
+      const int column = localCell(e.row, e.col).second;
+      const bool again = last_press_ >= 0 && ctx.time - last_press_ <= kDoubleClickSeconds && column == last_column_;
+      last_press_ = again ? -1 : ctx.time;
+      last_column_ = column;
+      if (again) {
+        field_.editor().selectWordAt(column);
+        dragging_ = false;  // the word stays as chosen; a drag after it would only undo it
+      } else {
+        field_.editor().placeCursor(column, e.mods.shift);
+      }
       render();
       return Handled::yes;
     });
     handle<MouseMove>([this](const MouseMove & e, EventContext &) {
       if (!dragging_ || !(e.buttons & 1u)) return Handled::no;
-      field_.editor().placeCursor(localCell(e.row, e.col).second, true);
-      render();
+      drag_column_ = localCell(e.row, e.col).second;
+      dragTo(drag_column_);
       return Handled::yes;
+    });
+    handle<FrameStarted>([this](const FrameStarted & e, EventContext &) {
+      if (!dragging_ || (drag_column_ >= 0 && drag_column_ < getDim().second - 1)) return Handled::no;
+      rest_ += e.seconds;
+      if (rest_ >= kAutoscrollInterval) {
+        rest_ = 0;
+        dragTo(drag_column_);  // render() asks for the next frame only if the cursor moved
+      }
+      return Handled::no;
     });
     handle<MouseUp>([this](const MouseUp &, EventContext &) {
       dragging_ = false;
+      rest_ = 0;
       return Handled::no;
     });
     handle<Paste>([this](const Paste & e, EventContext &) {
-      const std::string before = field_.text();
-      field_.paste(e.text);
-      render();
-      if (field_.text() != before) changed.emit();
+      pasteText(e.text);
       return Handled::yes;
     });
+  }
+
+  void submit() { submitted.emit(); }
+
+  // The drag reaches `column`; past either end it steps one cluster on instead, which scrolls the view.
+  void dragTo(int column) {
+    const size_t before = field_.editor().cursor();
+    if (column < 0) field_.editor().extendBy(-1);
+    else if (column >= getDim().second - 1) field_.editor().extendBy(1);
+    else field_.editor().placeCursor(column, true);
+    // At an end with nothing left to scroll to, drawing again would only keep frames coming.
+    if (field_.editor().cursor() != before || (column >= 0 && column < getDim().second - 1)) render();
+  }
+
+  void pasteText(const std::string & text) {
+    const std::string before = field_.text();
+    field_.paste(text);
+    render();
+    if (field_.text() != before) {
+      semanticsChanged(SemanticChange::Value);
+      changed.emit();
+    }
   }
 
   Handled setFocused(bool on) {
@@ -117,7 +183,7 @@ class TextInput : public Widget {
 
   bool key(const KeyDown & e) {
     if (e.key == Key::Enter && !e.mods.ctrl && !e.mods.alt && !e.mods.meta) {
-      if (!e.repeat) submitted.emit();
+      if (!e.repeat) submit();
       return true;
     }
     const KeymapProfile profile = keymapProfile();
@@ -127,6 +193,7 @@ class TextInput : public Widget {
       if (e.key == 'x') {
         field_.editor().deleteSelection();
         render();
+        semanticsChanged(SemanticChange::Value);
         changed.emit();
       }
       return true;
@@ -134,7 +201,10 @@ class TextInput : public Widget {
     const std::string before = field_.text();
     if (!field_.key(e, profile)) return false;
     render();
-    if (field_.text() != before) changed.emit();
+    if (field_.text() != before) {
+      semanticsChanged(SemanticChange::Value);
+      changed.emit();
+    }
     return true;
   }
 
@@ -142,6 +212,10 @@ class TextInput : public Widget {
   std::string hint_;
   bool focused_ = false;
   bool dragging_ = false;
+  int drag_column_ = 0;
+  double rest_ = 0;
+  double last_press_ = -1;
+  int last_column_ = -1;
 };
 
 }  // namespace cellui

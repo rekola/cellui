@@ -22,6 +22,17 @@ class CommandRegistry {
   void define(Command command, std::string description, std::function<void()> fn) {
     if (!command.empty()) define(std::move(command.name), std::move(description), std::move(fn));
   }
+  void define(Command command, std::string label, std::string description, std::function<void()> fn) {
+    if (command.empty()) return;
+    setLabel(command, std::move(label));
+    define(std::move(command), std::move(description), std::move(fn));
+  }
+  void setLabel(const Command & command, std::string label) { labels_[command.name] = std::move(label); }
+  const std::string & label(const Command & command) const {
+    static const std::string kNone;
+    auto it = labels_.find(command.name);
+    return it == labels_.end() ? kNone : it->second;
+  }
   void defineWithArgs(Command command, std::string description, std::function<void(const std::string &)> fn) {
     if (!command.empty()) defineWithArgs(std::move(command.name), std::move(description), std::move(fn));
   }
@@ -120,6 +131,7 @@ class CommandRegistry {
   void undefine(const std::string & name) {
     if (commands_.erase(name) == 0) return;
     descriptions_.erase(name);
+    labels_.erase(name);
     details_.erase(name);
     arg_commands_.erase(name);
     for (size_t len = 0; len <= name.size(); len++) {
@@ -142,7 +154,7 @@ class CommandRegistry {
  private:
   std::unordered_map<std::string, std::function<void()>> commands_;
   std::unordered_map<std::string, std::vector<std::string>> prefixes_;
-  std::unordered_map<std::string, std::string> descriptions_;
+  std::unordered_map<std::string, std::string> descriptions_, labels_;
   std::unordered_map<std::string, std::string> details_;
   std::unordered_map<std::string, std::function<void(const std::string &)>> arg_commands_;
 };

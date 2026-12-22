@@ -1081,7 +1081,14 @@ int pictureColours(PictureQuality quality) {
 }
 
 PictureQuality pictureQualityFor(QualityLevel cls) {
-  return qualityBudgetFor(cls, true).picture_quality;
+  switch (cls) {
+    case QualityLevel::FULL:
+    case QualityLevel::ECONOMY: return PictureQuality::FULL;
+    case QualityLevel::REDUCED: return PictureQuality::REDUCED;
+    case QualityLevel::LOW:
+    case QualityLevel::MINIMAL: return PictureQuality::LOW;
+  }
+  return PictureQuality::FULL;
 }
 
 namespace {

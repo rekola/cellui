@@ -33,6 +33,30 @@ class StatusLine : public Widget {
     getPlane().setBgDefault();
   }
 
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(isReaderActive() ? Role::TextInput : Role::Status, isReaderActive() ? reader_.prompt() : "");
+    info.value = isReaderActive() ? reader_.getReaderContents() : message_;
+    info.state.read_only = !isReaderActive();
+    if (isReaderActive()) {
+      info.actions.push_back(Action::SetValue);
+      info.actions.push_back(Action::Press);
+    }
+    return info;
+  }
+  ActionResult perform(const ActionRequest & request) override {
+    if (!isReaderActive() || (request.action != Action::SetValue && request.action != Action::Press)) return Widget::perform(request);
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    if (request.action == Action::Press) submitReader();
+    else {
+      auto value = std::get_if<std::string>(&request.argument);
+      if (!value) return ActionResult::InvalidArgument;
+      showIndicator("");
+      reader_.replaceReaderText(*value);
+      semanticsChanged(SemanticChange::Value);
+    }
+    return ActionResult::Applied;
+  }
+
   // The shortcut that opens the command prompt: Meta-x on the terminal keymap
   // (a terminal's ESC then x is folded into one Meta event by KeyReader),
   // Ctrl+Shift+P on the desktop one.
@@ -48,6 +72,8 @@ class StatusLine : public Widget {
       pending_message_ = std::move(s);
       pending_line_.reset();
     } else {
+      message_ = s;
+      semanticsChanged(SemanticChange::Value);
       erase();
       putText(0, 0, getDim().second, s, TextStyle{font_, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
     }
@@ -69,6 +95,8 @@ class StatusLine : public Widget {
       pending_line_ = line;
       return;
     }
+    message_ = line.plain();
+    semanticsChanged(SemanticChange::Value);
     erase();
     const auto & styles = getPlane().getStyles();
     std::string text;
@@ -101,6 +129,7 @@ class StatusLine : public Widget {
     if (before_show_prompt_) before_show_prompt_();
     on_submit_ = std::move(on_submit);
     reader_.showReader(prompt, 0, -1, -1, -1, initial_text);
+    semanticsChanged(SemanticChange::Properties);
   }
 
   // The prompt with Tab completion against `candidates_for(text)`: every full
@@ -135,6 +164,7 @@ class StatusLine : public Widget {
         // A copy: finishing the prompt reassigns tab_completer_ under the call.
         auto completer = tab_completer_;
         completer();
+        semanticsChanged(SemanticChange::Value);
       } else if (e.key == Key::Enter) {
         submitReader();
       } else if (e.mods.ctrl && e.key == 'g') {
@@ -142,7 +172,9 @@ class StatusLine : public Widget {
       } else {
         // Typing on makes an indicator from an earlier Tab stale.
         showIndicator("");
-        return reader_.offerKey(e);
+        const bool handled = reader_.offerKey(e);
+        if (handled) semanticsChanged(SemanticChange::Value);
+        return handled;
       }
       return true;
     }
@@ -156,6 +188,7 @@ class StatusLine : public Widget {
   std::string closeReader() {
     tab_completer_ = nullptr;
     auto text = reader_.closeReader();
+    semanticsChanged(SemanticChange::Properties);
     if (pending_message_.empty()) {
       setMessage("");
     } else if (pending_line_) {
@@ -257,7 +290,7 @@ class StatusLine : public Widget {
 
   bool indicator_shown_ = false;
   TextFont font_ = TextFont::PROPORTIONAL;
-  std::string pending_message_;
+  std::string message_, pending_message_;
   std::optional<StyledLine> pending_line_;
   std::function<void(const std::string &)> on_submit_;
   std::function<void()> before_show_prompt_;

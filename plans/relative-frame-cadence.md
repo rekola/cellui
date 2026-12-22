@@ -171,38 +171,75 @@ Platform API references for implementation:
 
 ## Independent quality budget
 
-### Policy
+### Design principle: preserve spatial fidelity, adapt temporal fidelity
 
-Use separate named quality tiers (proposed `QualityLevel`):
-FULL, ECONOMY, REDUCED, LOW, MINIMAL. Reuse the current visual
-recommendations as initial profiles, including the distinction between
-image-capable and cell-only backdrops. Never look up a quality profile by
-cadence or by measured presentation FPS. The usual preference is to
-retain fidelity while pacing optional work; lowering quality is a
-response to independently established resource pressure or a user
-preference.
+A graphical backend must preserve the application's intended spatial
+appearance at every automatic quality level: layout, typography, colour
+and HDR range, picture resolution, antialiasing, shadows, bloom and
+backdrop blur. A lower budget changes **when** expensive optional content
+is recomputed, not **how** it looks when drawn. This keeps applications
+recognizable on slower machines and screenshots representative of the
+intended visual quality. It is not a license to render essential state
+late or conceal that a monitoring instrument has stopped updating.
 
-| Quality | Example recommendations (initial policy) |
+Use the least perceptible temporal reduction that meaningfully relieves
+the measured bottleneck, in this default order:
+
+1. **Backdrop refresh first.** Cache the full-quality blurred backdrop;
+   then reduce its refresh frequency or freeze it beneath a dialog or
+   menu. Preserve the blur, tint and geometry. Changes of backdrop
+   geometry, scale, style or output configuration invalidate the cache;
+   current controls, focus, and newly exposed content must remain correct.
+2. Reduce the sampling frequency of decorative animations and effects.
+3. Reduce the painting frequency of scopes and charts, coalescing the
+   latest data, without reducing their spatial resolution or bloom.
+4. Reduce or disable scroll easing and transitions. Essential navigation
+   must still apply immediately; the final position and look are unchanged.
+5. Under severe sustained resource pressure, run optional live scopes
+   only while hovered, then pause them. Identify paused/stale monitoring
+   content clearly; never present it as live. Basic pointer interaction
+   and tooltips still work.
+
+Keep static, fully rendered content until a new full-quality update is
+needed. Reuse cached effects rather than repeatedly calculating the same
+pixels. Throttle expensive producers independently of presentation and
+avoid submitting unchanged frames merely to satisfy a cadence. In GTK,
+cache the bloom with its picture and geometry. In Vulkan, a frame-wide
+bloom can still run when only unrelated content changes; measure and
+avoid redundant work where composition permits correct reuse. Do not
+assume that skipping a scope repaint also skips the global bloom pass.
+
+Use separate named quality tiers (`QualityLevel`): FULL, ECONOMY,
+REDUCED, LOW, MINIMAL. These are temporal profiles, independent of the
+native display rate, selected divisor, or observed presentation FPS.
+The following table defines the intended cumulative graphical policy;
+producer frequencies and cache refresh intervals are tunable, not
+monitor-derived. Applications choose their own useful update frequencies.
+
+| Quality | Graphical temporal recommendations |
 | --- | --- |
-| FULL | Live backdrop; full pictures; hover and pointer detail; normal motion |
-| ECONOMY | Cache expensive backdrops where useful; full pictures; hover |
-| REDUCED | Reduced picture quality and motion; static backdrop; optional hover previews off |
-| LOW | Low-cost images/cell backdrop; inexpensive pointer behaviour |
-| MINIMAL | Essential updates; flat dimming; optional effects off |
+| FULL | Live backdrop; normal animation and continuous monitoring |
+| ECONOMY | Throttle or freeze full-quality backdrops first; reduce decorative animation updates as needed; all scopes stay live |
+| REDUCED | Retain cached backdrops; slow decorative work and scope/chart paints (e.g. synth's 40 ms interval); all scopes stay live |
+| LOW | Snap scrolling/transitions when needed; optional scopes hover-only under severe pressure |
+| MINIMAL | Essential updates; pause nonessential live previews; retain spatial fidelity and explicit paused status |
 
-These are policy recommendations, not new restrictions on commands,
-keyboard access, activation, essential state, or accessibility. Static
-content should retain full fidelity wherever its cost is negligible.
-Keep basic hover hit testing and tooltips/contextual information available
-whenever the backend supports them, including at MINIMAL. Optional
-animated effects, continuous previews and other expensive hover rendering
-are separate from essential pointer interaction.
+Scrolling, editing, command execution, keyboard access, activation,
+essential state, accessibility actions and basic hover hit testing must
+remain available at every tier. Meters must continue to represent current
+levels and retain peaks and clipping information between updates. Audio
+analysis, control and musical timing must not depend on presentation.
+Respect an explicit reduced-motion preference separately from quality.
 
-Picture support, reduced-motion preference and other real capabilities
-are independent constraints. Avoid degrading a cheap effect merely
-because an unrelated resource is constrained when the backend can
-distinguish them; start with the existing coarse profiles rather than
-a per-widget cost-estimation framework.
+Physical backend and display capabilities remain independent: an SDR
+monitor cannot display HDR; a terminal without pictures cannot draw
+pixel images. For constrained terminal transport, prefer lowering update
+frequency and caching first, but the terminal backend may reduce image
+colour count, choose cell-based representations or simplify effects as
+necessary for the actual byte/credit/latency constraints. Terminal-only
+fallbacks stay inside the terminal backend; they are not graphical
+quality levels or application choices. No-screen command behavior is
+unchanged.
 
 ### What to measure
 
@@ -255,7 +292,14 @@ optional work. For a first implementation, propose:
   optional cadence before reducing quality.
 
 These are tunable latency/load policy starting points to validate with
-real workloads; they are not display rates or new FPS classes.
+real workloads; they are not display rates or new FPS classes. The 20 ms
+input-service objective and utilization reserve are not universal
+thresholds for every quality reduction. Moderate load capable of useful
+30–50 updates/sec must not by itself cause hover-only or paused scopes.
+Treat 30–50 as a workload example, not measured-FPS classification.
+Use progressively stronger, sustained resource/latency evidence for
+more disruptive temporal reductions. Do not repeatedly step through
+every quality level merely because the same mild service overrun persists.
 A backend need not implement every metric before using the independent
 ones it has.
 
@@ -306,11 +350,16 @@ do not infer quality from its selected cadence or lack of vblank.
 - Quality: stay at FULL whenever the service objective is met. If
   expensive autonomous rendering fills a resource at high cadence,
   reduce excessive autonomous demand first (down to a useful cadence
-  where feasible). Reduce quality one or more levels only for sustained
-  resource pressure at the normal useful demand, slow essential
-  processing, or a constrained transport/capability. Do not classify a
-  physical rate cap, a deliberate cadence pin, or missing vblanks alone
-  as low quality. A user can independently request lower quality.
+  where feasible). Under sustained measured pressure, apply the temporal
+  reductions in the order above: start with full-quality cached backdrops
+  and move to more disruptive producer limits only when the less disruptive
+  measures do not adequately relieve pressure. Use per-tier thresholds and
+  hysteresis; evaluate fresh evidence after each change. Recover gradually
+  when headroom returns. Severe tiers require correspondingly severe
+  resource or essential-service pressure, not repeated crossing of the
+  same mild threshold. Do not classify a physical rate cap, a deliberate
+  cadence pin, or missing vblanks alone as low quality. A user can
+  independently request lower quality.
 - Avoid feedback loops. Track the reason for a cadence limitation (hardware, application/user
 preference, resource pressure) independently of the divisor; a deliberate
 limit is not evidence that higher fidelity would fit a heavier workload.
@@ -465,8 +514,29 @@ snapshot work to submitted frames; Win32 preparation excludes Direct2D
 EndDraw. Neither a low cadence pin nor a slow physical refresh selects a
 reduced visual profile. Consumers synth and stocks migrated to the separate
 cadence and quality API. Remaining work includes fuller native renderer,
-input-service and worker cost evidence, useful autonomous demand, backend
-fidelity reductions, and hardware validation.
+input-service and worker cost evidence, useful autonomous demand,
+temporal-first backend and producer adaptation, and hardware validation.
+
+The shared temporal-first policy now separates graphical recommendations
+from terminal encoding/backdrop fallbacks. Its tunable entry boundaries
+are 1, 1.5, 2.5 and 4 times the service objective (20, 30, 50 and 80 ms
+by default); recovery uses the boundary being trialed with the existing
+margin and fresh evidence. Moderate load remains at ECONOMY or REDUCED.
+The budget recommends full-quality cached backdrops from ECONOMY,
+decorative and chart update intervals independent of cadence, scroll
+snapping from LOW, and optional preview activity continuous, hover-only
+or paused. These are policy recommendations, not an implementation of
+the native backdrop cache or the application's producer scheduling.
+
+Coordination: native renderer work consumes `backdrop_mode` (LIVE or
+STATIC only for graphical budgets) and must measure cache reuse and
+invalidate full-quality cached effects correctly. Producers consume
+`decorative_update_interval`, `chart_update_interval` and
+`optional_previews` from the budget, combining them only with useful
+demand and independent presentation timing. Keep essential meters live
+and the user motion preference separate. Tests that expect graphical
+scroll snapping must select LOW instead of REDUCED. Native spatial
+conformance and real-hardware timing remain follow-ups.
 
 Each step should build, preserve line-mode commands, and have tests.
 
@@ -516,15 +586,25 @@ Each step should build, preserve line-mode commands, and have tests.
 5. **Application migration.** Update synth's `src/ui/PerformanceProfile.h`,
    `InteractiveUI.cpp`, `src/main.cpp`, menu/help, tests and cellui
    dependency. Use cadence only for when optional work is scheduled.
-   Scope continuous/hover-only/paused, cell meters and page-scroll
-   fallback depend on quality/relevant capability (and user motion
-   preferences), not the cadence divisor or `autonomous_fps < 60` /
-   `<= 5` from synth PR #640. Keep meters readable and retain peaks
-   between updates. Feature-specific useful update needs may guide
-   cadence preferences or independent cost policy. Use shared
+   Scope continuous/slower/hover-only/paused, meter ballistics and
+   page-scroll fallback depend on the independent quality budget and user
+   motion preferences, not the cadence divisor. Preserve graphical meter
+   representation; terminal representation belongs to the backend alone.
+   Keep meters readable and retain peaks between updates. Feature-specific
+   useful update needs may guide cadence preferences or independent cost policy. Use shared
    autonomous scheduling for audio/scene redraws; never block the
    audio thread. Verify screen and line-mode operation. Search stocks
    for the renamed API and rebuild it on the new dependency.
+
+6. **Temporal-first adaptation.** Revise the graphical recommendations in
+   `include/cellui/RenderingBudget.h` and the independent thresholds in
+   `LinkStatus.cpp`. Keep terminal encoding and backdrop policy separate.
+   Prioritize full-quality backdrop cache reuse and refresh limits in the
+   graphical backends; instrument cache hits/misses, blur and bloom work
+   rather than infer their cost from presented FPS. Apply the producer
+   priority order to application animations, charts and scopes. Coordinate
+   with the cadence and application agents; preserve the physical swap cap
+   and independent motion preference.
 
 ## Acceptance tests
 
@@ -548,6 +628,17 @@ Each step should build, preserve line-mode commands, and have tests.
   cadence before fidelity; expensive input processing or slow transport
   can reduce quality regardless of monitor rate. Verify quality
   recovery trials, rollback, hysteresis and no forced idle work.
+- Preserve equal spatial fidelity for the same graphical content and
+  output configuration across quality levels (images, text, bloom,
+  shadows, blur, colour). Test that a frozen full-quality backdrop reuses
+  its blur, refreshes on geometry/style/output changes, and does not
+  obstruct interaction. Verify that moderate sustained active work uses
+  backdrop/producer throttling without deactivating visible scopes; only
+  severe measured overload permits hover-only or paused monitoring.
+  Test that repeated mild overruns do not cascade through the tiers.
+  Confirm peak/clipping retention, explicit paused status, and recovery
+  without dummy frames. Measure actual saved blur/bloom work as well as
+  paint frequency; terminal fallbacks must not leak into graphical paths.
 - Simulated time over thousands of native ticks at 59.997, 50, 119.88,
   240, 30 and 25 Hz; autonomous presents select exactly every Nth
   physical refresh when work is ready, including fractional rates.

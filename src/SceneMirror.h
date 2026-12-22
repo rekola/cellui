@@ -52,8 +52,6 @@ class SceneMirror : public SlotHost {
   void update(SurfacePlane & root);
   // The scene against the planes it was just brought up to: what differs, empty when nothing does.
   std::vector<std::string> verify();
-  // Composes a frame from the scene.
-  scene::SceneFrame compose();
   // Whether anything was applied to the scene since the last frame was composed (call after update()): when not, the
   // last frame is the frame, whatever asked for another.
   bool unchanged() const { return have_last_ && owner_.counters().applied == last_applied_; }
@@ -99,6 +97,7 @@ class SceneMirror : public SlotHost {
   void setPauseUnderBackdrop(const scene::Node & node, bool on) override { owner_.setPauseUnderBackdrop(node, on); }
   size_t checks() const { return checks_; }
   size_t mismatches() const { return mismatches_; }
+  void setLog(std::function<void(const scene::Commit &)> log) { owner_.setLog(std::move(log)); }
   const scene::Owner & owner() const { return owner_; }
 
  private:
@@ -111,7 +110,6 @@ class SceneMirror : public SlotHost {
   std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
   scene::Size root_size_{-1, -1};
-  scene::SceneCompositor compositor_;
   scene::Display display_;
   bool display_sent_ = false;
   scene::Display displayFor(SurfacePlane & root) const;

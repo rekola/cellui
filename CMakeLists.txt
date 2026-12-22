@@ -126,66 +126,76 @@ add_library(cellui::compositor ALIAS cellui_compositor)
 target_link_libraries(cellui_compositor PUBLIC cellui_scene)
 target_include_directories(cellui_compositor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/scene)
 
+# UI-thread widget and surface code that can run against the real scene alone.
+add_library(cellui_widgets STATIC
+  src/Scrim.cpp
+  src/Wakeup.cpp
+  src/EventLoop.cpp
+  src/ModalDialog.cpp
+  src/Widget.cpp
+  src/SurfacePlane.cpp
+  src/SceneMirror.cpp
+  src/StyleProvider.cpp
+  src/Spinner.cpp
+  src/Reader.cpp
+  src/LineEditor.cpp
+  src/TextField.cpp
+  src/LineSyntax.cpp
+  src/KeyStrokeNames.cpp
+  src/TagBar.cpp
+  src/Button.cpp
+  src/ImageSlot.cpp
+  src/CellSlot.cpp
+  src/ImageScale.cpp
+  src/StyledText.cpp
+  src/Completion.cpp
+)
+target_include_directories(cellui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(cellui_widgets SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
+target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
+
 add_library(cellui STATIC
   src/Application.cpp
   src/BackendChoice.cpp
   src/SystemInfo.cpp
   src/Daemon.cpp
-  src/Completion.cpp
   src/LinePrompt.cpp
-  src/StyledText.cpp
   src/LineShell.cpp
-  src/LineSyntax.cpp
   src/NoScreenBackend.cpp
   src/PlainConsole.cpp
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
-  src/Widget.cpp
-  src/SurfacePlane.cpp
+  src/SurfacePresentation.cpp
   
-  src/SceneMirror.cpp
-  src/StyleProvider.cpp
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
   src/ScrollBody.cpp
   src/TreeView.cpp
   src/Card.cpp
   src/CardView.cpp
-  src/ModalDialog.cpp
   src/PopupMenu.cpp
   src/CommandPalette.cpp
   src/FuzzyMatch.cpp
-  src/KeyStrokeNames.cpp
   src/Gallery.cpp
   src/InfoDialog.cpp
   src/InfoModal.cpp
   src/ChartModal.cpp
   src/FormModal.cpp
-  src/Spinner.cpp
-  src/Reader.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
-  src/EventLoop.cpp
-  src/Wakeup.cpp
   src/FrameRequest.cpp
-  src/ImageSlot.cpp
-  src/CellSlot.cpp
   src/ThreadPosts.cpp
   src/LinkStatus.cpp
   src/KeyReader.cpp
-  src/LineEditor.cpp
-  src/TextField.cpp
   src/Markdown.cpp
   src/MenuBar.cpp
   src/Table.cpp
   src/Tooltip.cpp
   src/TooltipService.cpp
-  src/TagBar.cpp
   src/Charts.cpp
   src/term/CellCharts.cpp
   src/LineChart.cpp
-  src/Scrim.cpp
   src/term/SubcellGlyphs.cpp
   src/term/BackdropEmulation.cpp
   src/term/Discovery.cpp
@@ -194,7 +204,6 @@ add_library(cellui STATIC
   src/term/Deflate.cpp
   src/term/ImageEncoder.cpp
   src/term/PictureSettle.cpp
-  src/ImageScale.cpp
   src/term/KittyImages.cpp
   src/term/InputParser.cpp
   src/term/Sgr.cpp
@@ -392,7 +401,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/Charset.cpp src/Button.cpp src/Dial.cpp src/DialImage.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
@@ -413,7 +422,7 @@ endif()
 target_compile_definitions(cellui PRIVATE CELLUI_PIXEL_SCOPES)
 # canvas' headers are reached as SYSTEM includes.
 target_include_directories(cellui SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
-target_link_libraries(cellui PUBLIC canvas cellui_compositor)
+target_link_libraries(cellui PUBLIC cellui_widgets canvas cellui_compositor)
 # The headers use C++20 (std::span): a program that links cellui gets it whatever it sets itself.
 target_compile_features(cellui PUBLIC cxx_std_20)
 target_include_directories(cellui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -496,6 +505,9 @@ target_include_directories(cellui_compositor_tests PRIVATE ${CMAKE_CURRENT_SOURC
 target_link_libraries(cellui_compositor_tests PRIVATE cellui::compositor)
 set_target_properties(cellui_compositor_tests PROPERTIES CXX_STANDARD 17)
 add_test(NAME cellui_compositor_tests COMMAND cellui_compositor_tests)
+add_executable(cellui_widget_tests tests/test_main.cpp tests/SemanticsTests.cpp)
+target_link_libraries(cellui_widget_tests PRIVATE cellui_widgets)
+add_test(NAME cellui_widget_tests COMMAND cellui_widget_tests)
 add_executable(cellui_tests
   tests/test_main.cpp
   tests/BackendChoiceTests.cpp
@@ -596,11 +608,11 @@ if(WIN32)
   set_tests_properties(cellui_win32_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")
 endif()
 if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
-  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
+  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests cellui_widget_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
 endif()
 if(CELLUI_ENABLE_SANITIZERS AND CELLUI_STANDALONE)
   # fontconfig and cairo keep caches for the life of the process; leaks inside them are not ours to report.
-  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests cellui_widget_tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 endif()
 
 # No text-to-float conversion that consults the locale (strtod, atof, scanf %f ...): use std::from_chars.

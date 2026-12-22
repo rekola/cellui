@@ -213,9 +213,10 @@ void LinkMonitor::pinCadence(std::optional<CadenceDivisor> divisor) {
   const auto & cadence = status_.cadence;
   if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && !validCadenceDivisor(*divisor))) return;
   LinkStatus before = status_;
-  status_.cadence = cadenceWithCost(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor);
-  cadence_since_.reset();
-  cadence_direction_ = 0;
+  auto next = cadenceWithCost(cadence.refresh_hz.value_or(0), cadence.refresh_source, divisor);
+  if (next == cadence) return;
+  status_.cadence = next;
+  resetCostEvidence();
   notifyIfChanged(before);
 }
 
@@ -242,6 +243,8 @@ void LinkMonitor::resetCostEvidence() {
   classifier_.resetEvidence();
   cadence_since_.reset();
   cadence_direction_ = 0;
+  // Any gap or profile/cadence change requires fresh evidence for a trial.
+  trial_since_.reset();
 }
 
 bool LinkMonitor::adaptCadence(TimePoint now, double cost_ms) {
@@ -285,8 +288,6 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
   if (sample.gpu_ms && (!std::isfinite(*sample.gpu_ms) || *sample.gpu_ms < 0)) sample.gpu_ms.reset();
   if (last_cost_ && (now < *last_cost_ || now - *last_cost_ > cost_config_.max_sample_gap)) {
     resetCostEvidence();
-    // Idle time cannot certify a recovery trial either.
-    trial_since_.reset();
   }
   last_cost_ = now;
   constexpr size_t kSamples = 64;
@@ -316,21 +317,33 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
   status_.quality_available = true;
   if (adaptCadence(now, cost)) {
     classifier_.resetEvidence();
+    trial_since_.reset();
     notifyIfChanged(before);
     return;
   }
-  // With no declared autonomous workload objective, only independent slow
-  // processing, not a missed vblank or selected divisor, lowers fidelity.
-  const double objective = cost_config_.service_ms > 0 ? cost_config_.service_ms : 20.0;
+  // The service objective is the first downgrade boundary, not a
+  // mandate to keep reducing quality for the same moderate overrun.
+  const double objective = std::isfinite(cost_config_.service_ms) && cost_config_.service_ms > 0 ? cost_config_.service_ms : 20.0;
+  const auto & configured = cost_config_.quality_multipliers;
+  bool valid = std::isfinite(configured.front()) && configured.front() >= 1.0;
+  for (size_t i = 1; i < configured.size(); ++i)
+    valid = valid && std::isfinite(configured[i]) && configured[i] > configured[i - 1];
+  const auto & multipliers = valid ? configured : RenderingCostConfig::kDefaultQualityMultipliers;
+  auto threshold = [&](QualityLevel lower) {
+    return objective * multipliers[static_cast<size_t>(lower) - 1];
+  };
   const auto current = classifier_.current();
   auto indicated = current, recovery = current;
-  if (cost > objective && current != QualityLevel::MINIMAL)
-    indicated = static_cast<QualityLevel>(static_cast<int>(current) + 1);
-  if (cost * std::max(1.0, classifier_.config().up_margin) < objective && current != QualityLevel::FULL &&
+  if (current != QualityLevel::MINIMAL) {
+    const auto next = static_cast<QualityLevel>(static_cast<int>(current) + 1);
+    if (cost > threshold(next)) indicated = next;
+  }
+  // Recover across the same boundary, with the recovery margin applied.
+  if (current != QualityLevel::FULL && cost * std::max(1.0, classifier_.config().up_margin) < threshold(current) &&
       (!recovery_after_ || now >= *recovery_after_))
     recovery = static_cast<QualityLevel>(static_cast<int>(current) - 1);
   if (trial_from_) {
-    if (cost > objective) trial_since_.reset();
+    if (cost > threshold(*trial_from_)) trial_since_.reset();
     else if (!trial_since_) trial_since_ = now;
     else if (now - *trial_since_ >= classifier_.config().up_after) {
       trial_since_.reset();
@@ -342,7 +355,6 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
   if (chosen != current) {
     if (chosen < current) {
       trial_from_ = current;
-      trial_since_ = now;
     } else if (trial_from_ && chosen >= *trial_from_) {
       // Higher fidelity was trialed on real work and failed. Back off.
       recovery_after_ = now + 2 * classifier_.config().up_after;

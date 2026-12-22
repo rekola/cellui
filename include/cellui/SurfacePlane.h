@@ -30,6 +30,7 @@ namespace cellui {
 //
 // It is what the terminal backend draws: the terminal shows the composed
 // buffer. Widgets can be laid out, drawn and read back in a test.
+namespace scene { class SceneCompositor; }
 class FrameState;
 class SceneMirror;
 struct PlaneMirror;
@@ -39,6 +40,10 @@ class SurfacePlane : public Plane {
   // The root plane covers the whole buffer.
   SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context = nullptr);
   SurfacePlane(CellBuffer & target, std::shared_ptr<UiContext> context, const StyleProvider & styles);
+  // A real, publication-only surface tree; refresh flushes its scene without composing.
+  SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context = {});
+  void flushScene();
+  void setSceneLog(std::function<void(const scene::Commit &)> log);
   ~SurfacePlane() override;
   SurfacePlane(const SurfacePlane &) = delete;
   SurfacePlane & operator=(const SurfacePlane &) = delete;
@@ -287,7 +292,7 @@ class SurfacePlane : public Plane {
   const SurfacePlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class SceneMirror;
   // Brings the scene up to the planes and composes the frame from it (root only).
-  void composeFromScene();
+  void composeFromScene(scene::SceneCompositor & compositor, uint64_t source);
   static bool sceneChecksDefaultOn();
   // The frame the last refresh() composed (root only).
   std::unique_ptr<FrameState> frame_;
@@ -305,6 +310,7 @@ class SurfacePlane : public Plane {
   std::vector<SurfacePlane *> dirty_planes_;  // root only: the planes written since the last refresh
 
   CellBuffer local_;
+  std::function<void(SurfacePlane &)> present_;
   CellBuffer * target_ = nullptr;  // the root's output
   SurfacePlane * parent_ = nullptr;
   std::vector<SurfacePlane *> children_;  // bottom to top
