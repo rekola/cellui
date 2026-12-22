@@ -278,6 +278,8 @@ class Plane {
   virtual void setCoversBorders(bool) { }
   // Whether menus and popups are glass on this display (DisplayInfo::frosted_popups).
   virtual bool frostedPopups() const { return false; }
+  // Whether the display delivers the Caps Lock key (DisplayInfo::caps_lock_key), for a hint that names the key.
+  virtual bool displayReportsCapsLock() const { return false; }
   // Makes what is written next glass tinted `tint`: the planes below show through it blurred, text and
   // all, and its own background is left out. A menu or popup calls it for every row it writes, and
   // paints an opaque background itself when it says no (the terminal). Selected rows stay opaque:

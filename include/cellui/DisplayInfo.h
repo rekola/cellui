@@ -77,6 +77,8 @@ struct DisplayInfo {
   // checks the flag and offers another way when it is unset.
   // Key releases (KeyUp); otherwise only presses arrive.
   bool key_release = false;
+  // The Caps Lock key as a key (Key::CapsLock); a terminal is told nothing of it, so there a hint names another key.
+  bool caps_lock_key = false;
   // Pointer positions finer than a cell (MouseDown::x and y have fractions).
   bool precise_mouse = false;
   // The pointer moving with no button held (MouseMove, Enter and Leave); a
