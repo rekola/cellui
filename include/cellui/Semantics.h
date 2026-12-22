@@ -11,7 +11,7 @@
 namespace cellui {
 
 // Live UI-thread values, not a second tree or a published snapshot.
-enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList };
+enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList, Table, Row, ColumnHeader, Cell, Tree, TreeItem };
 enum class Action { Press, Toggle, Focus, SetValue, Select, Expand, Collapse };
 enum class ActionResult { Applied, Unsupported, Unavailable, InvalidArgument };
 enum class SemanticChange { Properties, Value, State, Focus, Children, Model };
@@ -35,6 +35,19 @@ struct SemanticInfo {
   SemanticState state;
   std::vector<Action> actions;
   std::optional<Command> command;
+};
+
+// A part of a composite control (a table's row, a tree's item), made from the control's own model when asked: not a
+// widget and not kept. `id` names it within the control and stays the same while the item is in the model (a row key
+// where the model has one, else its place), never its name or where it is drawn.
+struct SemanticPart {
+  std::string id;
+  Role role = Role::None;
+  std::string name;
+  Value value;
+  SemanticState state;
+  std::vector<Action> actions;
+  std::vector<SemanticPart> children;
 };
 
 struct ActionRequest {

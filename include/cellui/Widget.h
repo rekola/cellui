@@ -269,6 +269,10 @@ class Widget {
   // ordinary input handlers. The hook is local; no publication/notification yet.
   virtual SemanticInfo semantics() const;
   virtual ActionResult perform(const ActionRequest & request);
+  // The parts of a composite control, read from its model when asked (UI thread), and an action on one by its id.
+  // Parts are nested (a row's cells are its children). A control with none says so and answers Unsupported.
+  virtual std::vector<SemanticPart> semanticParts() const { return {}; }
+  virtual ActionResult performPart(const std::string & /*id*/, const ActionRequest & /*request*/) { return ActionResult::Unsupported; }
 
   // Caps Lock is a key of this widget's: while it, or a widget inside it, has the focus, a press of
   // Caps Lock does not leave the lock on where the display can prevent that.
