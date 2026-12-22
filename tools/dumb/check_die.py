@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the README's counter application on a line-oriented terminal."""
+"""Exercise the README's die on a line-oriented terminal, through pipes and on a tty."""
 
 import os
 import pty
@@ -9,22 +9,25 @@ import subprocess
 import sys
 import time
 
-counter = sys.argv[1]
+die, source = sys.argv[1], sys.argv[2]
 env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb"}
-commands = b"help\nincrement\nincrement\nquit\nincrement\n"
+
+# The program leaves by the toolkit's own quit.
+with open(source, encoding="utf-8") as f:
+    assert "quit" not in f.read()
 
 
 def check_output(output):
-    assert re.search(rb"^increment +Increase the counter", output, re.M), output
-    assert re.search(rb"^quit +Quit", output, re.M), output
-    assert re.findall(rb"^Count: (\d+)", output, re.M) == [b"1", b"2"], output
+    assert re.search(rb"^roll +Roll a die", output, re.M), output
+    assert re.search(rb"^quit +Leave the program", output, re.M), output
+    assert re.search(rb"^roll - Roll a die", output, re.M), output
+    assert len(re.findall(rb"^Rolled [1-6]\r?$", output, re.M)) == 2, output
     assert b"\x1b" not in output, output
 
 
-# With and without an explicit request for the terminal, through a pipe.
-for args in (["--ui", "terminal"], []):
-    result = subprocess.run([counter, *args], input=commands, capture_output=True,
-                            env=env, timeout=5)
+commands = b"help\nroll\nhelp roll\nroll\nquit\nroll\n"
+for args in (["--ui", "dumb"], ["--ui", "terminal"], []):
+    result = subprocess.run([die, *args], input=commands, capture_output=True, env=env, timeout=5)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert b"> " not in result.stdout, result.stdout
     check_output(result.stdout)
@@ -32,8 +35,7 @@ for args in (["--ui", "terminal"], []):
 # Both input and output attached to a tty: the prompt must work as well.
 master, slave = pty.openpty()
 try:
-    with subprocess.Popen([counter, "--ui", "terminal"], stdin=slave, stdout=slave,
-                          stderr=slave, env=env) as proc:
+    with subprocess.Popen([die, "--ui", "terminal"], stdin=slave, stdout=slave, stderr=slave, env=env) as proc:
         os.close(slave)
         slave = None
         output = b""
@@ -65,3 +67,7 @@ finally:
     if slave is not None:
         os.close(slave)
     os.close(master)
+
+# A start that fails says why and returns 1.
+result = subprocess.run([die, "--ui", "nonsense"], capture_output=True, env=env, timeout=5)
+assert result.returncode == 1 and b"unknown --ui" in result.stderr, (result.returncode, result.stderr)

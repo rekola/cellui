@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace cellui {
@@ -43,7 +44,15 @@ class CommandRegistry {
   }
   const std::string & description(const Command & command) const { return description(command.name); }
 
+  // A command the toolkit supplies, which any later definition of the name replaces.
+  void defineBuiltin(std::string name, std::string description, std::function<void()> fn) {
+    define(name, std::move(description), std::move(fn));
+    builtins_.insert(std::move(name));
+  }
+  bool isBuiltin(const std::string & name) const { return builtins_.count(name) > 0; }
+
   void define(std::string name, std::function<void()> fn) {
+    builtins_.erase(name);
     // Defining a name again replaces what it does; it is indexed once.
     if (auto it = commands_.find(name); it != commands_.end()) {
       it->second = std::move(fn);
@@ -134,6 +143,7 @@ class CommandRegistry {
     labels_.erase(name);
     details_.erase(name);
     arg_commands_.erase(name);
+    builtins_.erase(name);
     for (size_t len = 0; len <= name.size(); len++) {
       auto it = prefixes_.find(name.substr(0, len));
       if (it == prefixes_.end()) continue;
@@ -156,6 +166,7 @@ class CommandRegistry {
   std::unordered_map<std::string, std::vector<std::string>> prefixes_;
   std::unordered_map<std::string, std::string> descriptions_, labels_;
   std::unordered_map<std::string, std::string> details_;
+  std::unordered_set<std::string> builtins_;
   std::unordered_map<std::string, std::function<void(const std::string &)>> arg_commands_;
 };
 

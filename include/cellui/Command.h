@@ -9,6 +9,8 @@ struct Command {
   std::string name;
 
   bool empty() const { return name.empty(); }
+  // Whether it names an action: false for what a failed Application::command() returns.
+  explicit operator bool() const { return !name.empty(); }
   bool operator==(const Command &) const = default;
 };
 

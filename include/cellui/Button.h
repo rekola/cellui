@@ -33,8 +33,9 @@ struct ButtonFace {
 
 // A small button on one row: its face, drawn in the accent colour, pressed while the left button is held on it, focused
 // with the theme's highlight. A press and release on it (or Space or Enter while it has the focus) emits `clicked`; a
-// release elsewhere does not. An activation can also invoke a named command. It lays out like any widget (resize it
-// to preferredWidth() x 1) and draws itself again whenever something changes.
+// release elsewhere does not. An activation can also invoke a named command. It is as large as its face
+// (preferredWidth() x 1) and follows it when the face changes, until resize() gives it a size, which then stays.
+// It draws itself again whenever something changes.
 class Button : public Widget {
  public:
   explicit Button(Plane & parent, ButtonFace face = {}, Command command = {});
@@ -60,16 +61,21 @@ class Button : public Widget {
   void render();
 
  protected:
-  void onResize() override { render(); }
+  void onResize() override {
+    if (!fitting_) sized_ = true;
+    render();
+  }
 
  private:
   void init();
+  void fit();
   void activate();
   bool inside(int screen_row, int screen_col) const;
 
   ButtonFace face_;
   Command command_;
   bool pressed_ = false, focused_ = false;
+  bool fitting_ = false, sized_ = false;  // resizing to the face; resize() was called by someone else
 };
 
 }  // namespace cellui

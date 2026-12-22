@@ -138,11 +138,51 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 
 }  // namespace
 
+struct Application::Startup {
+  std::unique_ptr<Backend> backend;
+  std::vector<std::string> arguments;
+  ApplicationOptions options;
+  PlatformSelection platform;
+  bool light = false;
+  std::string error;
+
+  // A start that failed: no screen and no input, so the program's widgets and commands are objects that do
+  // nothing until run() says why.
+  static Startup failed(ApplicationOptions && options, std::string error) {
+    if (error.empty()) error = "no display could be opened";
+    return {nullptr, {}, std::move(options), {BackendKind::HEADLESS, "the start failed"}, false, std::move(error)};
+  }
+};
+
+Application::Application(Startup && startup)
+    : Application(startup.backend ? std::move(startup.backend) : std::make_unique<NoScreenBackend>(false, 0, false), std::move(startup.arguments),
+                  std::move(startup.options), std::move(startup.platform), startup.light) {
+  error_ = std::move(startup.error);
+}
+
+Application::Application(int argc, char ** argv, ApplicationOptions base) : Application(start(argc, argv, std::move(base))) {}
+
+std::unique_ptr<Application> Application::opened(Startup && startup, std::string * error) {
+  if (!startup.error.empty()) {
+    if (error) *error = startup.error;
+    return nullptr;
+  }
+  return std::unique_ptr<Application>(new Application(std::move(startup)));
+}
+
 std::unique_ptr<Application> Application::open(int argc, char ** argv, std::string * error) {
   return open(argc, argv, ApplicationOptions{}, error);
 }
 
-std::unique_ptr<Application> Application::open(int argc, char ** argv, ApplicationOptions options, std::string * error) {
+std::unique_ptr<Application> Application::open(int argc, char ** argv, ApplicationOptions base, std::string * error) {
+  return opened(start(argc, argv, std::move(base)), error);
+}
+
+std::unique_ptr<Application> Application::open(ApplicationOptions options, std::string * error) {
+  return opened(start(std::move(options)), error);
+}
+
+Application::Startup Application::start(int argc, char ** argv, ApplicationOptions options) {
   std::vector<std::string> rest;
   for (int i = 1; i < argc; i++) {
     std::string_view arg = argv[i];
@@ -151,8 +191,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (arg == "--ui") {
       is_ui = true;
       if (i + 1 >= argc) {
-        if (error) *error = "--ui needs a platform: auto, terminal, window, dumb, line or headless";
-        return nullptr;
+        return Startup::failed(std::move(options), "--ui needs a platform: auto, terminal, window, dumb, line or headless");
       }
       name = argv[++i];
     } else if (arg.substr(0, 5) == "--ui=") {
@@ -171,8 +210,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       } else if (i + 1 < argc) {
         value = argv[++i];
       } else {
-        if (error) *error = std::string(arg) + " needs a file name";
-        return nullptr;
+        return Startup::failed(std::move(options), std::string(arg) + " needs a file name");
       }
       (log ? options.log_file : options.pid_file) = value;
       continue;
@@ -180,8 +218,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (!is_ui && (arg == "--theme" || arg.substr(0, 8) == "--theme=")) {
       if (arg == "--theme") {
         if (i + 1 >= argc) {
-          if (error) *error = "--theme needs a name: dark or light";
-          return nullptr;
+          return Startup::failed(std::move(options), "--theme needs a name: dark or light");
         }
         options.theme = argv[++i];
       } else {
@@ -189,8 +226,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       }
       Theme probe;
       if (!Theme::byName(options.theme, probe)) {
-        if (error) *error = "unknown --theme '" + options.theme + "': use dark or light";
-        return nullptr;
+        return Startup::failed(std::move(options), "unknown --theme '" + options.theme + "': use dark or light");
       }
       continue;
     }
@@ -199,16 +235,15 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, dumb, line or headless";
-      return nullptr;
+      return Startup::failed(std::move(options), "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, dumb, line or headless");
     }
   }
-  auto app = open(std::move(options), error);
-  if (app) app->arguments_ = std::move(rest);
-  return app;
+  Startup startup = start(std::move(options));
+  startup.arguments = std::move(rest);
+  return startup;
 }
 
-std::unique_ptr<Application> Application::open(ApplicationOptions options, std::string * error) {
+Application::Startup Application::start(ApplicationOptions options) {
   // An explicit request always wins: the program's, then CELLUI_PLATFORM; --daemon is a request for headless.
   BackendKind requested = options.ui;
   std::string source = "requested by --ui";
@@ -216,27 +251,25 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool understood = true;
     requested = platformFromEnvironment(&understood);
     if (!understood) {
-      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, dumb, line or headless";
-      return nullptr;
+      return Startup::failed(std::move(options), "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, dumb, line or headless");
     }
     source = "requested by CELLUI_PLATFORM";
   }
   if (options.daemon) {
     if (requested != BackendKind::AUTO && requested != BackendKind::HEADLESS) {
-      if (error) *error = "--daemon runs headless; it cannot be combined with --ui " + std::string(backendName(requested));
-      return nullptr;
+      return Startup::failed(std::move(options), "--daemon runs headless; it cannot be combined with --ui " + std::string(backendName(requested)));
     }
     requested = BackendKind::HEADLESS;
     source = "requested by --daemon";
   }
   if ((!options.log_file.empty() || !options.pid_file.empty()) && !options.daemon) {
-    if (error) *error = "--log-file and --pid-file need --daemon";
-    return nullptr;
+    return Startup::failed(std::move(options), "--log-file and --pid-file need --daemon");
   }
   BackendEnvironment environment = probeBackendEnvironment(requested);
   std::vector<BackendKind> candidates = backendCandidates(requested, environment);
   // Detached before any thread or descriptor of the program exists; the launching process waits for run() to say it is up.
-  if (options.daemon && !daemonize(options.log_file, options.pid_file, error)) return nullptr;
+  std::string detach;
+  if (options.daemon && !daemonize(options.log_file, options.pid_file, &detach)) return Startup::failed(std::move(options), detach);
   std::string failure;
   for (BackendKind kind : candidates) {
     std::string why;
@@ -246,12 +279,11 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
       if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
       if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
       if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
-      return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {kind, rule}, light));
+      return {std::move(backend), {}, std::move(options), {kind, rule}, light, {}};
     }
     failure += (failure.empty() ? "" : "; ") + std::string(backendName(kind)) + ": " + why;
   }
-  if (error) *error = failure;
-  return nullptr;
+  return Startup::failed(std::move(options), failure);
 }
 
 std::unique_ptr<Application> Application::adopt(std::unique_ptr<Backend> backend, ApplicationOptions options) {
@@ -317,16 +349,21 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeStood();
     escape_given_to_widget_ = false;
   };
-  commands_.define(Command{"command-palette"}, "Search the commands and run one", [this] { openCommandPalette(); });
+  commands_.defineBuiltin("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
   keymap_.bind(KeymapProfile::TERMINAL, "M-x", Command{"command-palette"});
   keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", Command{"command-palette"});
   // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
   // resize that left debris), so the next frame is drawn whole, pictures included.
-  commands_.define(Command{"redraw-screen"}, "Draw the whole screen again", [this] {
+  commands_.defineBuiltin("redraw-screen", "Draw the whole screen again", [this] {
     backend_->redraw();
     backend_->requestFrame();
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
+  // The default way to leave. A program's "quit" replaces it (to ask about unsaved work, say), and its own
+  // bindings take these keys over.
+  commands_.defineBuiltin("quit", "Leave the program", [this] { quit(); });
+  keymap_.bindDefault(KeymapProfile::TERMINAL, "C-x C-c", Command{"quit"});
+  keymap_.bindDefault(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"});
   // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
   uiContext()->setCommandInvoker([this](const Command & command) {
     executeOrReport(command);
@@ -334,7 +371,10 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   });
   uiContext()->setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
   uiContext()->setCommandTextProvider([this](const Command & command) {
-    CommandText text{commands_.label(command), commands_.description(command)};
+    // A built-in's words give way to the source's, where it has a command of the name.
+    const bool replaced = builtinQuit(command.name) && sourceLists(command.name);
+    CommandText text;
+    if (!replaced) text = {commands_.label(command), commands_.description(command)};
     if (text.label.empty() && command_source_.label) text.label = command_source_.label(command.name);
     if (text.description.empty() && command_source_.description) text.description = command_source_.description(command.name);
     return text;
@@ -388,29 +428,28 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
 LineShell::Host Application::shellHost() {
   LineShell::Host host;
   host.names = [this] {
-    std::vector<std::string> names = commands_.names();
-    if (command_source_.names) {
-      for (std::string & name : command_source_.names()) {
-        if (!commands_.has(name)) names.push_back(std::move(name));
-      }
-    }
-    // The palette has no screen to open on.
-    names.erase(std::remove(names.begin(), names.end(), "command-palette"), names.end());
+    std::vector<std::string> names = commandNamesShown();
+    // The palette has no screen to open on, and the prompt has a quit of its own where the program has none.
+    names.erase(std::remove_if(names.begin(), names.end(),
+                               [this](const std::string & name) { return name == "command-palette" || (builtinQuit(name) && !sourceLists(name)); }),
+                names.end());
     return names;
   };
   host.description = [this](const std::string & name) {
     return uiContext()->commandText(Command{name}).description;
   };
   host.detail = [this](const std::string & name) { return commands_.detail(name); };
-  host.accepts_args = [this](const std::string & name) {
-    if (commands_.has(name)) return commands_.acceptsArgs(name);
+  // commands()'s own, rather than the built-in quit where the source has one.
+  auto own = [this](const std::string & name) { return commands_.has(name) && !(builtinQuit(name) && sourceLists(name)); };
+  host.accepts_args = [this, own](const std::string & name) {
+    if (own(name)) return commands_.acceptsArgs(name);
     return command_source_.accepts_args && command_source_.accepts_args(name);
   };
-  host.execute = [this](const std::string & name, const std::string & args, const LineShell::Say & say) {
+  host.execute = [this, own](const std::string & name, const std::string & args, const LineShell::Say & say) {
     const LineShell::Say * outer = say_;
     say_ = &say;
     bool ran;
-    if (commands_.has(name)) ran = commands_.execute(name, args);
+    if (own(name)) ran = commands_.execute(name, args);
     else if (command_source_.execute_with_args) ran = command_source_.execute_with_args(name, args);
     else ran = command_source_.execute && command_source_.execute(name);
     say_ = outer;
@@ -617,9 +656,20 @@ bool Application::keyBinding(const KeyDown & e) {
 }
 
 bool Application::execute(const Command & command) {
-  if (command.empty()) return false;
-  if (commands_.execute(command)) return true;
-  return command_source_.execute && command_source_.execute(command.name);
+  return !command.empty() && dispatch(command, command_source_.execute);
+}
+
+bool Application::dispatch(const Command & command, const std::function<bool(const std::string &)> & source) {
+  const bool builtin = builtinQuit(command.name);
+  if (!builtin && commands_.execute(command)) return true;
+  if (source && source(command.name)) return true;
+  return builtin && commands_.execute(command);
+}
+
+bool Application::sourceLists(const std::string & name) const {
+  if (!command_source_.names) return false;
+  const std::vector<std::string> names = command_source_.names();
+  return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 void Application::executeOrReport(const Command & command) {
@@ -627,10 +677,7 @@ void Application::executeOrReport(const Command & command) {
 }
 
 bool Application::runBinding(Command command) {
-  if (command.empty()) return false;
-  if (commands_.execute(command)) return true;
-  if (command_source_.run_binding) return command_source_.run_binding(command.name);
-  return command_source_.execute && command_source_.execute(command.name);
+  return !command.empty() && dispatch(command, command_source_.run_binding ? command_source_.run_binding : command_source_.execute);
 }
 
 std::string Application::bindingFor(const std::string & command) const {
@@ -639,14 +686,20 @@ std::string Application::bindingFor(const std::string & command) const {
   return binding;
 }
 
-void Application::openCommandPalette() {
-  pending_prefix_.reset();
+// commands()'s names, then the command source's that are not among them.
+std::vector<std::string> Application::commandNamesShown() const {
   std::vector<std::string> names = commands_.names();
   if (command_source_.names) {
     for (std::string & name : command_source_.names()) {
       if (!commands_.has(name)) names.push_back(std::move(name));
     }
   }
+  return names;
+}
+
+void Application::openCommandPalette() {
+  pending_prefix_.reset();
+  std::vector<std::string> names = commandNamesShown();
   std::vector<PaletteEntry> entries;
   for (const std::string & name : names) {
     std::string description = uiContext()->commandText(Command{name}).description;
@@ -1036,6 +1089,10 @@ int Application::settle(int max_turns) {
 }
 
 int Application::run() {
+  if (!error_.empty()) {
+    std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
+    return 1;
+  }
   EventLoop & loop = backend_->eventLoop();
   wireLoop();
   backend_->requestFrame();
