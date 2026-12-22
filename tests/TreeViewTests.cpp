@@ -197,3 +197,14 @@ TEST(tree_view_ensure_cursor_puts_it_on_the_first_row_in_view_only_once) {
   f.tree.ensureCursor();
   CHECK(f.tree.cursor() == 3);
 }
+
+TEST(tree_view_draws_its_rows_on_the_background_it_was_given) {
+  Fixture f;
+  const Color surface(0.25f, 0.5f, 0.75f);
+  f.tree.setBackground(surface);
+  f.lines();
+  CHECK(f.buffer.at(2, 20).bg == surface);
+  f.tree.setBackground(std::nullopt);
+  f.lines();  // a change of colour draws again
+  CHECK(f.buffer.at(2, 20).bg == f.styles.window_bg_color);
+}
