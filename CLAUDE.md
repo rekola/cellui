@@ -368,9 +368,16 @@ end of stdin too.
   with a GSK border over what is composed, except where a plane painted after it
   shows content (`ElevatedArea::covers`: the cells that are not blank, or all of
   a raised plane's overlap), where the composed cells are drawn again over it. A
-  terminal, kitty included, shows no border for a plane: it would lie over planes
-  stacked above it, which only a `Band`'s border is meant to do (the cell edges
-  of `FrameInfo::borders` are the band's alone).
+  display that draws by whole cells and has pictures has no such overlay: there `SceneCompositor` puts the
+  plane's rim cells into `FrameInfo::borders` (with the line's width and corner radius), which a plane painted
+  later takes away cell by cell, and kitty draws them as pictures over the cells (alpha is not used). Sixel
+  and iTerm2 show no border.
+- `Plane::setHatch()` (`Hatch.h`: line and background colour, spacing, width) puts diagonal lines in the
+  cells nothing was written to; a written cell, a text's spaces included, is left alone. `SceneCompositor`
+  makes them as ordinary pictures, one for each run of unwritten cells in a row, placed from the plane's own
+  corner so the lines meet, with no lines past a rounded corner (the pictures stay opaque), and cached by what they look like (a picture keeps its
+  version, so it is not sent again). So every display with pictures shows it, Sixel included, and one
+  without shows the background.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed
   below each one aside as a `BackdropLayer` (cells, blur, dim, tint,
   rectangle; `FrameInfo::backdrops`, bottom first) and leaves the frame with
