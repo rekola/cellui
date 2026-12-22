@@ -4,7 +4,7 @@ cellui separates **the application's widgets and commands**, **the scene they dr
 
 ## Choose a backend
 
-`Application::open(argc, argv)` selects and opens the available presentation backend. The backend supplies display capabilities: cell size, colour, text and image support, input precision, and graphical effects. The application should query what the display provides rather than infer it from the operating system.
+`cellui::Application app(argc, argv);` selects and opens the available presentation backend (`run()` returns 1 and says why if none could be started). The backend supplies display capabilities: cell size, colour, text and image support, input precision, and graphical effects. The application should query what the display provides rather than infer it from the operating system.
 
 A terminal can be fully interactive without pixels. A graphical window uses the *same* widgets and commands, drawing the same cell layout with richer effects when available.
 
@@ -22,25 +22,29 @@ See the [small button application in the README](../README.md#a-small-applicatio
 
 Define application actions as named commands. Bind keyboard shortcuts and menu items to those commands rather than implementing separate action handlers for each presentation. This also makes actions accessible through the command prompt on dumb terminals. Every application should expose its essential operations as commands.
 
-Register a command once, then refer to it by name:
+Register a command once; what comes back is the command, for widgets to invoke:
 
 ```cpp
-app->command(cellui::Command{"increment"}, "Increase the counter",
-             cellui::Shortcut{.terminal = "C-x i", .desktop = "Ctrl+I"}, [&] {
-  app->print("Count: " + std::to_string(++count));
+auto increment = app.command("increment", "Increase the counter",
+                             {.terminal = "C-x i", .desktop = "Ctrl+I"}, [&] {
+  app.print("Count: " + std::to_string(++count));
 });
 ```
 
-The description belongs to the command registry and appears in command help and the palette; the command itself is just its stable identifier. `Shortcut` accepts separate terminal (Emacs) and desktop shortcuts, or a single shared shortcut such as `cellui::Shortcut{"i"}`. Pass `{}` for no shortcut.
+The description belongs to the command registry and appears in command help and the palette; the command itself is just its stable identifier. The shortcut takes separate terminal (Emacs) and desktop keys, or a single shared one (`{"i"}`). Pass `{}` for no shortcut. A name the program already defined, or keys that cannot be bound, give an empty command, which is false in a condition.
 
-On a screen backend (`app->hasScreen()`), create a control bound to that command:
+`quit` is built in (`C-x C-c`, `Ctrl+Q`). Register a command of that name to replace it, to ask about unsaved work for instance.
+
+Create a control bound to the command:
 
 ```cpp
-cellui::Button button(app->screen(), "Increment", cellui::Command{"increment"});
-button.resize(1, 12);
+cellui::Button button(app.screen(), "Increment", increment);
+button.place(2, 2);  // row, column
 ```
 
-`Command` distinguishes the application action from the button face at construction. Use `button.bind(cellui::Command{"increment"})` to change the binding, or `button.unbind()` to clear it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
+There is no need to ask whether there is a screen: with none (`app.hasScreen()` is false) the widget works as an object and never appears. A button is as large as its face, and follows it when `setFace()` changes it, until `resize()` gives it a size.
+
+`Command` distinguishes the application action from the button face. Where a button is made before its command (whose handler refers to it), attach it afterwards with `button.bind(command)`; `button.unbind()` clears it. A button can still emit `clicked` for local observers; an application action does not need a signal connection.
 
 Bind an additional keyboard shortcut to an existing command with the same `Command` type:
 

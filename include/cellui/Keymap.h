@@ -49,6 +49,12 @@ class Keymap {
     return bindKeys(table(profile), keys, std::move(command));
   }
 
+  // The toolkit's own binding for a built-in command. It gives way to any bind() of the same key, to any command:
+  // canBind() does not see it, and a program's binding wins wherever the two meet.
+  void bindDefault(KeymapProfile profile, std::string_view keys, Command command) {
+    bindKeys(defaults(profile), keys, std::move(command));
+  }
+
   // Whether bind(keys, command) would be a new, unambiguous binding: `keys` parses as one key or a prefix and a key,
   // is not bound to another command, and does not make a key both a prefix and a complete shortcut.
   bool canBind(std::string_view keys, const Command & command) const { return canBindIn(shared_, keys, command); }
@@ -78,7 +84,8 @@ class Keymap {
 
   const Command * lookup(uint64_t stroke, KeymapProfile profile) const {
     if (auto command = find(table(profile).bindings, stroke)) return command;
-    return find(shared_.bindings, stroke);
+    if (auto command = find(shared_.bindings, stroke)) return command;
+    return boundPrefix(stroke, profile) ? nullptr : find(defaults(profile).bindings, stroke);
   }
 
   void bindPrefixed(uint64_t prefix, uint64_t stroke, Command command) {
@@ -89,20 +96,23 @@ class Keymap {
   }
 
   bool isPrefix(uint64_t stroke, KeymapProfile profile) const {
-    return table(profile).prefixed.count(stroke) > 0 || shared_.prefixed.count(stroke) > 0;
+    if (boundPrefix(stroke, profile)) return true;
+    if (table(profile).bindings.count(stroke) || shared_.bindings.count(stroke)) return false;
+    return defaults(profile).prefixed.count(stroke) > 0;
   }
 
   // `prefix` (e.g. C-x) then `shortcut` (e.g. C-s), as dispatchCommand() tracks them.
   const Command * lookupPrefixed(uint64_t prefix, uint64_t stroke, KeymapProfile profile) const {
     if (auto command = findPrefixed(table(profile), prefix, stroke)) return command;
-    return findPrefixed(shared_, prefix, stroke);
+    if (auto command = findPrefixed(shared_, prefix, stroke)) return command;
+    return isPrefix(prefix, profile) ? findPrefixed(defaults(profile), prefix, stroke) : nullptr;
   }
 
   // Every key sequence (one shortcut, or a prefix and a shortcut) that runs
   // `command_name` in `profile`, in no particular order.
   std::vector<std::vector<uint64_t>> sequencesFor(const std::string & command_name, KeymapProfile profile) const {
     std::vector<std::vector<uint64_t>> result;
-    for (const Table * t : {&shared_, &table(profile)}) {
+    for (const Table * t : {&shared_, &table(profile), &defaults(profile)}) {
       for (auto & [stroke, command] : t->bindings) {
 	if (command.name == command_name && !isPrefix(stroke, profile) && lookup(stroke, profile) == &command) result.push_back({stroke});
       }
@@ -169,6 +179,13 @@ class Keymap {
   Table & table(KeymapProfile profile) { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
   const Table & table(KeymapProfile profile) const { return profile == KeymapProfile::TERMINAL ? emacs_ : desktop_; }
 
+  Table & defaults(KeymapProfile profile) { return profile == KeymapProfile::TERMINAL ? default_emacs_ : default_desktop_; }
+  const Table & defaults(KeymapProfile profile) const { return profile == KeymapProfile::TERMINAL ? default_emacs_ : default_desktop_; }
+  // Whether the program's own bindings (not the defaults) start a sequence with `stroke`.
+  bool boundPrefix(uint64_t stroke, KeymapProfile profile) const {
+    return table(profile).prefixed.count(stroke) > 0 || shared_.prefixed.count(stroke) > 0;
+  }
+
   static bool canBindIn(const Table & t, std::string_view keys, const Command & command) {
     const std::vector<uint64_t> sequence = KeyStroke::parse(keys);
     if (sequence.size() == 1) {
@@ -215,6 +232,7 @@ class Keymap {
   }
 
   Table shared_, emacs_, desktop_;
+  Table default_emacs_, default_desktop_;
 };
 
 }  // namespace cellui

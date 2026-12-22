@@ -58,6 +58,14 @@ void Button::init() {
     render();
     return Handled::no;
   });
+  fit();
+}
+
+void Button::fit() {
+  if (sized_) return;
+  fitting_ = true;
+  resize(1, preferredWidth());
+  fitting_ = false;
 }
 
 std::string Button::tooltip() const {
@@ -95,6 +103,7 @@ void Button::activate() {
 void Button::setFace(ButtonFace face) {
   face_ = std::move(face);
   semanticsChanged(SemanticChange::Properties);
+  fit();
   render();
 }
 

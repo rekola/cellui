@@ -23,12 +23,13 @@ namespace cellui {
 // erase and kill handling. Without one (headless) nothing reads stdin, and the
 // end of input is nothing.
 //
-// At most one is alive at a time: it owns the shutdown signals.
+// At most one that takes the shutdown signals is alive at a time.
 class NoScreenBackend : public Backend {
  public:
   // `input_fd` is the descriptor the lines are read from (POSIX; Windows reads
   // standard input).
-  explicit NoScreenBackend(bool command_channel, int input_fd = 0);
+  // With `signals` false the program's signal handling is left alone (an Application whose start failed).
+  explicit NoScreenBackend(bool command_channel, int input_fd = 0, bool signals = true);
   ~NoScreenBackend() override;
 
   const DisplayInfo & display() const override { return display_; }
@@ -71,6 +72,7 @@ class NoScreenBackend : public Backend {
 #endif
 
  private:
+  bool signals_ = true;
   struct Channel;
 
   DisplayInfo display_;

@@ -21,7 +21,7 @@ concept RegistersCommand = requires(Application & app, Args... args) { app.comma
 
 using CommandHandler = std::function<void()>;
 static_assert(RegistersCommand<Command, const char *, Shortcut, CommandHandler>);
-static_assert(!RegistersCommand<const char *, const char *, Shortcut, CommandHandler>);
+static_assert(RegistersCommand<const char *, const char *, Shortcut, CommandHandler>);
 static_assert(!RegistersCommand<Command, const char *, const char *, CommandHandler>);
 static_assert(!RegistersCommand<Command, Shortcut, const char *, CommandHandler>);
 static_assert(!RegistersCommand<Shortcut, const char *, Command, CommandHandler>);
@@ -1180,4 +1180,144 @@ TEST(application_says_whether_the_display_delivers_caps_lock) {
   CHECK(with->root().displayReportsCapsLock());
   auto without = Application::adopt(std::make_unique<test::TestBackend>(5, 20));
   CHECK(!without->root().displayReportsCapsLock());
+}
+
+TEST(application_quit_is_built_in_and_bound_in_both_profiles) {
+  for (KeymapProfile profile : {KeymapProfile::TERMINAL, KeymapProfile::DESKTOP}) {
+    Fixture f;
+    f.app->setKeymapProfile(profile);
+    CHECK(f.app->commands().has("quit"));
+    CHECK(f.app->bindingFor("quit") == (profile == KeymapProfile::TERMINAL ? "C-x C-c" : "Ctrl+Q"));
+    if (profile == KeymapProfile::TERMINAL) {
+      f.backend->pushKey('x', kModCtrl, Input::Kind::PRESS);
+      f.backend->pushKey('c', kModCtrl, Input::Kind::PRESS);
+    } else {
+      f.backend->pushKey('q', kModCtrl, Input::Kind::PRESS);
+    }
+    CHECK(runWhile(f, [] { return true; }) == 0);  // 7 had nothing quit
+  }
+}
+
+TEST(application_a_programs_quit_replaces_the_built_in_one_on_its_keys_too) {
+  // By command(), with no keys of its own and with some, and by commands().define().
+  for (int way = 0; way < 3; way++) {
+    Fixture f;
+    int asked = 0;
+    if (way == 0) CHECK(f.app->command("quit", "Ask first", {}, [&] { asked++; }));
+    if (way == 1) CHECK(f.app->command("quit", "Ask first", {.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, [&] { asked++; }));
+    if (way == 2) f.app->commands().define("quit", "Ask first", [&] { asked++; });
+    press(*f.app, 'x', kModCtrl);
+    press(*f.app, 'c', kModCtrl);
+    CHECK(asked == 1);
+    CHECK(f.app->execute("quit") && asked == 2);
+    // It is the program's own now: a second definition is refused.
+    CHECK(!f.app->command("quit", "Again", {}, [] {}));
+  }
+}
+
+TEST(application_a_program_can_take_the_quit_keys_for_a_command_of_another_name) {
+  Fixture f(20, 60);
+  int asked = 0;
+  CHECK(f.app->keymap().bind(Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, Command{"ask-and-leave"}));
+  f.app->commands().define("ask-and-leave", "Ask first", [&] { asked++; });
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(asked == 1);
+  CHECK(f.app->bindingFor("quit").empty());
+}
+
+TEST(application_a_key_of_the_programs_own_wins_over_the_built_in_quit) {
+  Fixture f;
+  int plain = 0;
+  // C-x as a complete key: C-x C-c is then no sequence at all.
+  CHECK(f.app->keymap().bind(Shortcut{.terminal = "C-x"}, Command{"plain"}));
+  f.app->commands().define("plain", [&] { plain++; });
+  press(*f.app, 'x', kModCtrl);
+  CHECK(plain == 1);
+  CHECK(f.app->bindingFor("quit").empty());
+}
+
+TEST(application_command_returns_what_a_button_binds) {
+  Fixture f;
+  Button button(f.app->screen(), "Roll");
+  int rolls = 0;
+  auto roll = f.app->command("roll", "Roll", {.terminal = "C-x r", .desktop = "Ctrl+R"}, [&] { rolls++; });
+  CHECK(roll == Command{"roll"});
+  button.bind(roll);
+  KeyDown e;
+  e.key = Key::Enter;
+  button.post(e);
+  CHECK(rolls == 1);
+  CHECK(!f.app->command("roll", "Again", {}, [] {}));
+}
+
+TEST(application_a_button_is_the_size_of_its_face_until_resized) {
+  Fixture f(5, 30);
+  Button button(f.app->screen(), "Roll");
+  CHECK(button.getDim() == std::pair(1, 4));
+  button.place(2, 3);
+  CHECK(button.getPosition() == std::pair(2, 3));
+  button.setFace("Rolled 6");
+  CHECK(button.getDim() == std::pair(1, 8));
+  f.app->settle();
+  CHECK(f.backend->text() == "\n\n   Rolled 6\n");
+  button.setFace("ok");
+  CHECK(button.getDim() == std::pair(1, 2));
+  f.app->settle();
+  CHECK(f.backend->text() == "\n\n   ok\n");
+  button.resize(1, 6);
+  button.setFace("a longer face");
+  CHECK(button.getDim() == std::pair(1, 6));
+  button.setFace("x");
+  CHECK(button.getDim() == std::pair(1, 6));
+}
+
+TEST(application_with_no_screen_widgets_are_objects_that_never_appear) {
+  ApplicationOptions options;
+  options.ui = BackendKind::DUMB;
+  auto app = Application::open(std::move(options));
+  CHECK(app != nullptr);
+  if (!app) return;
+  CHECK(!app->hasScreen());
+  CHECK(app->screen().getDim() == std::pair(0, 0));
+  Button button(app->screen(), "Roll");
+  button.place(2, 2);
+  button.setFace("Rolled 4");
+  button.bind(Command{"quit"});
+  button.resize(1, 12);
+  button.render();
+  app->settle();
+  CHECK(button.face().glyph == "Rolled 4");
+  CHECK(app->rows() == 0 && app->cols() == 0);
+}
+
+TEST(application_that_could_not_start_returns_the_failure_from_run) {
+  std::string program = "test", flag = "--ui", name = "nonsense";
+  char * argv[] = {program.data(), flag.data(), name.data(), nullptr};
+  Application app(3, argv);
+  CHECK(app.error().find("nonsense") != std::string::npos);
+  CHECK(!app.hasScreen());
+  // What a program does before run() still works on it.
+  Button button(app.screen(), "Roll");
+  button.place(2, 2);
+  CHECK(app.command("roll", "Roll", {.terminal = "C-x r"}, [] {}));
+  CHECK(app.run() == 1);
+  std::string error;
+  CHECK(Application::open(3, argv, &error) == nullptr);
+  CHECK(error == app.error());
+}
+
+TEST(application_a_quit_the_command_source_has_replaces_the_built_in_one) {
+  Fixture f;
+  int asked = 0;
+  Application::CommandSource source;
+  source.names = [] { return std::vector<std::string>{"quit"}; };
+  source.description = [](const std::string &) { return std::string("Ask first"); };
+  source.execute = [&](const std::string & name) { return name == "quit" && ++asked; };
+  f.app->setCommandSource(std::move(source));
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(asked == 1);
+  CHECK(f.app->execute("quit") && asked == 2);
+  CHECK(f.app->uiContext()->commandText(Command{"quit"}).description == "Ask first");
 }

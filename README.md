@@ -39,44 +39,42 @@ The standalone build needs utf8proc (installed, else fetched by CMake); the draw
 ```cpp
 #include <cellui/Application.h>
 #include <cellui/Button.h>
-#include <memory>
+#include <random>
 #include <string>
 
 int main(int argc, char **argv) {
-  auto app = cellui::Application::open(argc, argv);
-  if (!app) return 1;
+  cellui::Application app(argc, argv);
 
-  int count = 0;
-  std::unique_ptr<cellui::Button> button;
+  std::random_device random;
+  cellui::Button button(app.screen(), "Roll");
+  button.place(2, 2);
 
-  app->command(cellui::Command{"increment"}, "Increase the counter",
-               cellui::Shortcut{.terminal = "C-x i", .desktop = "Ctrl+I"}, [&] {
-    std::string text = "Count: " + std::to_string(++count);
-    if (button) button->setFace(text);
-    app->print(text);
+  auto roll = app.command("roll", "Roll a die",
+                          {.terminal = "C-x r", .desktop = "Ctrl+R"}, [&] {
+    std::string text = "Rolled " + std::to_string(1 + random() % 6);
+    button.setFace(text);
+    app.print(text);
   });
-  app->command(cellui::Command{"quit"}, "Quit",
-               cellui::Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, [&] { app->quit(); });
+  button.bind(roll);
 
-  if (app->hasScreen()) {
-    button = std::make_unique<cellui::Button>(app->screen(), "Count: 0", cellui::Command{"increment"});
-    button->resize(1, 24);
-    button->move(2, 2);
-  }
-
-  return app->run();
+  return app.run();
 }
 ```
 
-Run `./build/cellui_counter`. Click the button, press `C-x i`, or run `increment` from the command palette (`M-x` or `Ctrl+Shift+P`). All three invoke the same command.
+Run `./build/cellui_die`. Click the button, press `C-x r` (`Ctrl+R` in a window), or run `roll` from the command palette (`M-x` or `Ctrl+Shift+P`). All three invoke the same command. `quit` is built in (`C-x C-c`, `Ctrl+Q`).
 
-To run it on a line-oriented terminal:
+The same binary in line mode, on a line-oriented terminal (`TERM=dumb ./build/cellui_die`):
 
-```sh
-TERM=dumb ./build/cellui_counter --ui terminal
+```text
+cellui: help lists the commands
+> roll
+Rolled 3
+> help roll
+roll - Roll a die
+> quit
 ```
 
-Type `increment` and press Enter to increase the counter and print its new value. Type `help` to list commands or `quit` to exit. No widgets are needed in this mode.
+There is no screen there: the button exists and is never seen.
 
 ## Documentation
 
