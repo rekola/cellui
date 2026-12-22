@@ -268,6 +268,14 @@ end of stdin too.
   deadlines, frame preparation measurements, audio time, wall-clock timestamps (`print()`'s) and an `Input`'s own timestamp (when
   the display saw it). A program on a `ManualClock` is stepped (`step()`/`settle()`): `run()` sleeps by real time for what the
   clock says is due.
+- The test driver (`cellui/testing/Driver.h`, target `cellui::testing`, opt-in: built for `cellui_tests` and linked by a program's tests, never by
+  the program): the real application on a synthetic display with a `ManualClock`, operated by what controls mean. `find(Role, name, within)`
+  gives a `Target`, a value (sibling indices, role, name) that every use resolves afresh, so a control that went or was renamed reads as
+  `Role::None` and acts as `Unavailable`; zero or several matches give an invalid Target and `error()` says why. `read()` is `semantics()`,
+  `act()`/`press()` are `perform()` (the accessibility route), `type()`, `key()` and `sendKeys()` go through the display as a person's input
+  does (the focused widget and the keymap), `command()` runs a command by name, `advance()` moves the clock, `settle()` is bounded, `nextTurn()`
+  runs a script in the next turn of whichever loop is running (a modal's nested loop included), and `frameText()`/`resize()` are the visual
+  extension. No widget pointer, plane or cell is part of it; `app()` is for building the program's UI as production does.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that
