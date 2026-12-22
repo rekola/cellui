@@ -130,6 +130,8 @@ class SurfacePlane : public Plane {
   bool frostedPopups() const override { return root().frosted_popups_; }
   // Whether the display draws menus and popups as glass (root only).
   void setFrostedPopups(bool on) { frosted_popups_ = on; }
+  bool displayReportsCapsLock() const override { return root().caps_lock_reported_; }
+  void setDisplayReportsCapsLock(bool on) { caps_lock_reported_ = on; }
   void setLift(float lift, bool joins_above, bool casts_shadow) override {
     style_.lift = lift;
     style_.lift_joined = joins_above;
@@ -359,6 +361,7 @@ class SurfacePlane : public Plane {
   bool cell_borders_ = false;
   bool proportional_text_ = false;
   bool frosted_popups_ = false;
+  bool caps_lock_reported_ = false;
   bool covers_borders_ = true;
   bool see_through_ = false;  // see_through cells were written since the last erase()
   // The runs this plane's cells are marked with, by local index.

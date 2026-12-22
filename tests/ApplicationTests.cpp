@@ -1172,3 +1172,12 @@ TEST(application_plane_command_binding_uses_the_command_source) {
   CHECK(f.app->execute(Command{"play"}));
   CHECK(!f.app->execute(Command{"unknown"}));
 }
+
+TEST(application_says_whether_the_display_delivers_caps_lock) {
+  DisplayInfo display;
+  display.caps_lock_key = true;
+  auto with = Application::adopt(std::make_unique<test::TestBackend>(5, 20, display));
+  CHECK(with->root().displayReportsCapsLock());
+  auto without = Application::adopt(std::make_unique<test::TestBackend>(5, 20));
+  CHECK(!without->root().displayReportsCapsLock());
+}

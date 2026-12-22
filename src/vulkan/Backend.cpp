@@ -59,6 +59,7 @@ void Backend::refresh() {
   display_.cell_borders = true;
   display_.proportional_text = true;
   display_.frosted_popups = true;
+  display_.caps_lock_key = true;
   display_.keymap_profile = KeymapProfile::DESKTOP;
   display_.escape_as_meta = false;
   display_.key_release = true;
