@@ -37,6 +37,31 @@ void collect(Widget & widget, std::vector<int> & path, const Target * within_roo
   }
 }
 
+const SemanticPart * findById(const std::vector<SemanticPart> & parts, const std::string & id) {
+  for (const SemanticPart & part : parts) {
+    if (part.id == id) return &part;
+    if (const SemanticPart * inner = findById(part.children, id)) return inner;
+  }
+  return nullptr;
+}
+
+void collectParts(const std::vector<SemanticPart> & parts, Role role, std::string_view name, std::vector<const SemanticPart *> & out) {
+  for (const SemanticPart & part : parts) {
+    if (part.role == role && part.name == name) out.push_back(&part);
+    collectParts(part.children, role, name, out);
+  }
+}
+
+SemanticInfo infoOf(const SemanticPart & part) {
+  SemanticInfo info;
+  info.role = part.role;
+  info.name = part.name;
+  info.value = part.value;
+  info.state = part.state;
+  info.actions = part.actions;
+  return info;
+}
+
 }  // namespace
 
 Driver::Driver(Options options, ApplicationOptions application) : impl_(std::make_unique<Impl>()) {
@@ -80,9 +105,48 @@ Target Driver::find(Role role, std::string_view name, const Target * within) {
   return {};
 }
 
+std::vector<SemanticPart> Driver::parts(const Target & control) const {
+  Widget * widget = resolvePath(app_->widgets(), control.path);
+  if (!widget) return {};
+  if (!control.part.empty()) {
+    // A part scopes its own children (a row's cells).
+    std::vector<SemanticPart> all = widget->semanticParts();
+    const SemanticPart * part = findById(all, control.part);
+    if (!part || part->role != control.role || part->name != control.name) return {};
+    return part->children;
+  }
+  SemanticInfo info = widget->semantics();
+  if (info.role != control.role || info.name != control.name) return {};
+  return widget->semanticParts();
+}
+
+Target Driver::findPart(const Target & control, Role role, std::string_view name) {
+  error_.clear();
+  std::vector<SemanticPart> all = parts(control);
+  std::vector<const SemanticPart *> hits;
+  collectParts(all, role, name, hits);
+  if (hits.size() == 1) {
+    Target t = control;
+    t.part = hits.front()->id;
+    t.role = role;
+    t.name = std::string(name);
+    return t;
+  }
+  error_ = hits.empty() ? "no part of that role is named \"" + std::string(name) + "\""
+                        : std::to_string(hits.size()) + " parts of that role are named \"" + std::string(name) + "\"";
+  return {};
+}
+
 SemanticInfo Driver::read(const Target & target) const {
   Widget * widget = resolvePath(app_->widgets(), target.path);
   if (!widget) return {};
+  if (!target.part.empty()) {
+    // The control is still where it was; the part is looked up afresh by its id and must still be what it was.
+    std::vector<SemanticPart> all = widget->semanticParts();
+    const SemanticPart * part = findById(all, target.part);
+    if (!part || part->role != target.role || part->name != target.name) return {};
+    return infoOf(*part);
+  }
   SemanticInfo info = widget->semantics();
   if (info.role != target.role || info.name != target.name) return {};
   return info;
@@ -91,9 +155,9 @@ SemanticInfo Driver::read(const Target & target) const {
 ActionResult Driver::act(const Target & target, Action action, Value argument) {
   Widget * widget = resolvePath(app_->widgets(), target.path);
   if (!widget) return ActionResult::Unavailable;
-  SemanticInfo info = widget->semantics();
-  if (info.role != target.role || info.name != target.name) return ActionResult::Unavailable;
-  ActionResult result = widget->perform(ActionRequest{action, std::move(argument)});
+  if (read(target).role == Role::None) return ActionResult::Unavailable;
+  ActionResult result = target.part.empty() ? widget->perform(ActionRequest{action, std::move(argument)})
+                                            : widget->performPart(target.part, ActionRequest{action, std::move(argument)});
   settle();
   return result;
 }

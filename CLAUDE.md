@@ -280,6 +280,14 @@ end of stdin too.
   does (the focused widget and the keymap), `command()` runs a command by name, `advance()` moves the clock, `settle()` is bounded, `nextTurn()`
   runs a script in the next turn of whichever loop is running (a modal's nested loop included), and `frameText()`/`resize()` are the visual
   extension. No widget pointer, plane or cell is part of it; `app()` is for building the program's UI as production does.
+- Semantic parts: a composite control describes its model's items as `SemanticPart`s (`Widget::semanticParts()`, read from the model when
+  asked, never kept; nested, so a row's cells are its children; `performPart(id, request)` acts on one by its id, which stays the same while
+  the item is in the model: a `TableModel::rowKey()` where it has one, else the place, a tree item's path of labels). `Table` is a `Role::Table`
+  with a `ColumnHeader` for each column (Press sorts; its value says ascending or descending), a `Row` for each row in the order shown (named by
+  the first text column; Select, Press = select and `activated`) and a `Cell` for each column of a row (the model's `number()` or its text).
+  `Tree` is a `Role::Tree` of `TreeItem`s nested as the rows are (selected at the cursor, expanded for a heading; Select, Press, Expand, Collapse;
+  an item under a closed heading is not there). The driver reaches them with `parts()`/`findPart()`, and a part's `Target` carries the id, so a
+  row that has gone reads as `Role::None`. A Table or Tree is a user-operated control and needs `setAccessibleName()`.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

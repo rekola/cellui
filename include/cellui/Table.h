@@ -220,6 +220,13 @@ class Table : public Widget {
   // the table's own plane alone would leave them (and the pointer's hits) where they are.
   Table & setVisible(bool visible);
 
+ // Semantics: the table, and its headers, rows and cells read from the model in the order shown. A row is named by the
+  // first text column, identified by the model's rowKey() where it has one, and can be selected or activated; a heading
+  // can be pressed to sort.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   void onResize() override;
 

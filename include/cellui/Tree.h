@@ -50,6 +50,65 @@ class Tree : public Widget {
   // Enter on a row with no children: its shown index.
   Signal<int> activated;
 
+  // Semantics: the tree and its items, nested as the rows are, each named by its label and identified by its path of
+  // labels; the cursor row is selected, a heading is expanded or collapsed, and an item can be selected, opened, closed
+  // or activated.
+  SemanticInfo semantics() const override { return semanticInfo(Role::Tree); }
+  std::vector<SemanticPart> semanticParts() const override {
+    std::vector<SemanticPart> roots;
+    std::vector<SemanticPart *> stack;  // the open item at each level
+    for (int i = 0; i < view_.count(); i++) {
+      const TreeRow & r = view_.row(i);
+      SemanticPart item;
+      item.id = view_.path(i);
+      item.role = Role::TreeItem;
+      item.name = r.label;
+      item.value = static_cast<int64_t>(r.level);
+      item.state.selected = i == view_.cursor();
+      item.actions = {Action::Select, Action::Press};
+      if (view_.hasChildren(i)) {
+        item.state.expanded = !view_.collapsed(i);
+        item.actions.push_back(view_.collapsed(i) ? Action::Expand : Action::Collapse);
+      }
+      const size_t level = static_cast<size_t>(std::max(0, r.level));
+      stack.resize(std::min(stack.size(), level));
+      auto & into = stack.empty() ? roots : stack.back()->children;
+      into.push_back(std::move(item));
+      stack.push_back(&into.back());
+    }
+    return roots;
+  }
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override {
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    for (int i = 0; i < view_.count(); i++) {
+      if (view_.path(i) != id) continue;
+      const bool heading = view_.hasChildren(i);
+      switch (request.action) {
+        case Action::Select: setCursor(i); return ActionResult::Applied;
+        case Action::Press:
+          setCursor(i);
+          if (heading) view_.toggle(i);
+          else activated.emit(i);
+          render();
+          return ActionResult::Applied;
+        case Action::Expand:
+          if (!heading) return ActionResult::Unsupported;
+          setCursor(i);
+          if (view_.collapsed(i)) view_.toggle(i);
+          render();
+          return ActionResult::Applied;
+        case Action::Collapse:
+          if (!heading) return ActionResult::Unsupported;
+          setCursor(i);
+          if (!view_.collapsed(i)) view_.toggle(i);
+          render();
+          return ActionResult::Applied;
+        default: return ActionResult::Unsupported;
+      }
+    }
+    return ActionResult::Unavailable;
+  }
+
   // For an owner that holds the focus itself (setFocusable(false)): the keys and the wheel it passes on, and whether
   // the tree is drawn as focused. The pointer stays the tree's. They are what the widget's own handlers call.
   bool keyDown(const KeyDown & e) {

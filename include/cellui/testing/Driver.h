@@ -33,6 +33,8 @@ struct Target {
   std::vector<int> path;
   Role role = Role::None;
   std::string name;
+  // For a part of a composite control (a table row, a tree item): its id within the control; empty for the control.
+  std::string part;
   bool valid() const { return !name.empty() || role != Role::None; }
 };
 
@@ -51,6 +53,11 @@ class Driver {
   Target find(Role role, std::string_view name, const Target * within = nullptr);
   // Every control of `role` (inside `within`), in tree order.
   std::vector<Target> findAll(Role role, const Target * within = nullptr);
+  // The parts of a composite control, read from its model now (nested: a row's cells are its children); the parts of a
+  // part are its children, so a row scopes its cells.
+  std::vector<SemanticPart> parts(const Target & control) const;
+  // The one part of `role` named `name` (at any depth) of a composite control; reported through `error()` like find().
+  Target findPart(const Target & control, Role role, std::string_view name);
   // What the control says now; a control that is gone reads as Role::None.
   SemanticInfo read(const Target & target) const;
   // The same route an accessibility client takes.

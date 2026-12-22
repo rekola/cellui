@@ -724,3 +724,85 @@ void Table::drawScrollbar(const Layout & l, const StyleProvider & styles) {
 }
 
 }  // namespace cellui
+
+namespace cellui {
+
+namespace {
+
+std::string rowId(const TableModel & model, int row) {
+  if (auto key = model.rowKey(row)) return "k" + std::to_string(*key);
+  return "r" + std::to_string(row);
+}
+
+}  // namespace
+
+SemanticInfo Table::semantics() const { return semanticInfo(Role::Table); }
+
+std::vector<SemanticPart> Table::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  for (size_t c = 0; c < columns_.size(); c++) {
+    SemanticPart header;
+    header.id = "h" + std::to_string(c);
+    header.role = Role::ColumnHeader;
+    header.name = columns_[c].title;
+    const bool sorted = sort_column_ == static_cast<int>(c) && sort_order_ != SortOrder::NONE;
+    header.state.selected = sorted;
+    header.value = sorted ? std::string(sort_order_ == SortOrder::ASCENDING ? "ascending" : "descending") : std::string();
+    if (columns_[c].sortable && columns_[c].buttons.empty()) header.actions.push_back(Action::Press);
+    parts.push_back(std::move(header));
+  }
+  if (!model_) return parts;
+  size_t name_column = 0;
+  while (name_column < columns_.size() && (columns_[name_column].trace || columns_[name_column].icon || !columns_[name_column].buttons.empty())) name_column++;
+  for (int row : order_) {
+    SemanticPart part;
+    part.id = rowId(*model_, row);
+    part.role = Role::Row;
+    if (name_column < columns_.size()) part.name = model_->text(row, static_cast<int>(name_column));
+    part.state.selected = row == selected_;
+    part.actions = {Action::Select, Action::Press};
+    for (size_t c = 0; c < columns_.size(); c++) {
+      SemanticPart cell;
+      cell.id = part.id + "/c" + std::to_string(c);
+      cell.role = Role::Cell;
+      cell.name = columns_[c].title;
+      const bool data = !columns_[c].trace && !columns_[c].icon && columns_[c].buttons.empty();
+      if (data) {
+        if (auto number = model_->number(row, static_cast<int>(c))) cell.value = *number;
+        else cell.value = model_->text(row, static_cast<int>(c));
+      }
+      cell.state.selected = part.state.selected && cursorColumn() == static_cast<int>(c);
+      part.children.push_back(std::move(cell));
+    }
+    parts.push_back(std::move(part));
+  }
+  return parts;
+}
+
+ActionResult Table::performPart(const std::string & id, const ActionRequest & request) {
+  if (!semanticActionAvailable()) return ActionResult::Unavailable;
+  if (!id.empty() && id[0] == 'h') {
+    const int column = std::atoi(id.c_str() + 1);
+    if (request.action != Action::Press) return ActionResult::Unsupported;
+    if (column < 0 || column >= static_cast<int>(columns_.size()) || !columns_[static_cast<size_t>(column)].sortable) return ActionResult::Unavailable;
+    toggleSort(column);
+    return ActionResult::Applied;
+  }
+  if (!model_) return ActionResult::Unavailable;
+  for (int row : order_) {
+    if (rowId(*model_, row) != id) continue;
+    if (request.action == Action::Select) {
+      select(row);
+      return ActionResult::Applied;
+    }
+    if (request.action == Action::Press) {
+      select(row);
+      activated.emit(row);
+      return ActionResult::Applied;
+    }
+    return ActionResult::Unsupported;
+  }
+  return ActionResult::Unavailable;
+}
+
+}  // namespace cellui
