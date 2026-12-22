@@ -155,6 +155,12 @@ target_include_directories(cellui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc
 target_include_directories(cellui_widgets SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
 target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
 
+# The opt-in test driver (cellui/testing/Driver.h): the real application on a synthetic display, found and operated by
+# role and name. Not part of the library an application ships.
+add_library(cellui_testing STATIC EXCLUDE_FROM_ALL src/testing/Driver.cpp)
+add_library(cellui::testing ALIAS cellui_testing)
+target_link_libraries(cellui_testing PUBLIC cellui)
+
 add_library(cellui STATIC
   src/Application.cpp
   src/BackendChoice.cpp
@@ -523,6 +529,7 @@ add_executable(cellui_tests
   tests/SurfacePlaneTests.cpp
   tests/SceneMirrorTests.cpp
   tests/UiClockTests.cpp
+  tests/DriverTests.cpp
   tests/SceneReplayTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
@@ -595,7 +602,7 @@ endif()
 if(WIN32)
   target_sources(cellui_tests PRIVATE tests/Win32LoopTests.cpp)
 endif()
-target_link_libraries(cellui_tests PRIVATE cellui)
+target_link_libraries(cellui_tests PRIVATE cellui cellui_testing)
 target_include_directories(cellui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(NOT WIN32 AND NOT APPLE)
   target_link_libraries(cellui_tests PRIVATE PkgConfig::CELLUI_FONTCONFIG)
