@@ -197,18 +197,11 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   return true;
 }
 
-void TreeView::setBackground(std::optional<Color> color) {
-  if (color == background_) return;
-  background_ = std::move(color);
-  dirty_ = true;
-}
-
 void TreeView::drawRow(const StyleProvider & styles, int display_row, int index) {
   auto width = area_cols_ + (viewport_.cols.smooth() ? 1 : 0);
   bool pressed = pressed_ >= 0 && pressed_ == index;
   auto fg = pressed ? styles.highlight_fg_color : styles.window_fg_color;
-  auto base = background_.value_or(styles.window_bg_color);
-  auto bg = pressed ? styles.row_pressed_bg_color : base;
+  auto bg = pressed ? styles.row_pressed_bg_color : styles.window_bg_color;
   plane_->setFgColor(fg);
   plane_->setBgColor(bg);
   // The row's colour spans the tree, as the cursor's band does; the extra column kept for the smooth scroll has the
@@ -216,7 +209,7 @@ void TreeView::drawRow(const StyleProvider & styles, int display_row, int index)
   auto panel_width = std::min(width, area_cols_);
   plane_->putstr(display_row, 0, std::string(static_cast<size_t>(std::max(0, panel_width)), ' '));
   if (width > panel_width) {
-    plane_->setBgColor(base);
+    plane_->setBgColor(styles.window_bg_color);
     plane_->putstr(display_row, panel_width, std::string(static_cast<size_t>(width - panel_width), ' '));
     plane_->setBgColor(bg);
   }

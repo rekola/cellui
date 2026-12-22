@@ -9,7 +9,6 @@
 
 #include <chrono>
 #include <memory>
-#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -82,8 +81,6 @@ class TreeView {
   // is kept above it, and a page is what is left.
   void setBottomInset(int rows);
   void setVisible(bool visible);
-  // The colour behind the rows, for a tree on a surface of its owner's own; the style's window background if none.
-  void setBackground(std::optional<Color> color);
   // Draws what changed since the last call; returns whether it did. `focused` shows the cursor.
   bool render(const StyleProvider & styles, bool focused);
   // Draws again at the next render().
@@ -150,7 +147,6 @@ class TreeView {
 
   int area_y_ = 0, area_x_ = 0, area_rows_ = 0, area_cols_ = 0;
   int bottom_inset_ = 0;
-  std::optional<Color> background_;
   Viewport viewport_;
   WheelAcceleration wheel_acceleration_;
   int cursor_ = -1;
