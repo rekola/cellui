@@ -106,7 +106,10 @@ TEST(a_targeted_post_reaches_only_the_path_and_only_its_type) {
 
 TEST(the_context_names_the_source_the_phase_and_the_loop_clock) {
   Chain t;
-  t.root.setEventClock([] { return 42.5; });
+  auto clock = std::make_shared<ManualClock>();
+  clock->set(std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(42500));
+  t.root.setUiContext(std::make_shared<UiContext>());
+  t.root.uiContext()->setClock(clock);
   EventContext seen_capture, seen_bubble;
   auto c = t.root.on<Ping>(
       [&](const Ping &, EventContext & ctx) {

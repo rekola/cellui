@@ -385,6 +385,8 @@ class Plane {
   // UI-side construction bridge: a drawing parent shares its display context
   // with newly created widgets. The context is never passed to the scene.
   const std::shared_ptr<UiContext> & uiContext() const { return context_; }
+  // The display's UI time (UiClock.h): what a widget that eases or waits reads, never the system clock.
+  std::chrono::steady_clock::time_point uiNow() const { return context_ ? context_->now() : std::chrono::steady_clock::now(); }
   [[deprecated("Use UiContext::appContext()")]]
   const std::shared_ptr<void> & getAppContext() const { return context_->appContext(); }
   [[deprecated("Use UiContext::setAppContext()")]]

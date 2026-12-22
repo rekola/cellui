@@ -23,7 +23,7 @@ class Fades {
   static constexpr std::chrono::milliseconds kDuration{160};
 
   // `animate` false (reduced motion) shows the target and keeps no fade.
-  Color color(uint64_t key, const Color & target, bool animate = true, Clock::time_point now = Clock::now()) {
+  Color color(uint64_t key, const Color & target, bool animate, Clock::time_point now) {
     auto it = entries_.find(key);
     if (it == entries_.end() || !animate) {
       // Started a full duration ago: arrived, so nothing is running.
@@ -41,7 +41,7 @@ class Fades {
   }
 
   // The same for a plain number, such as how much of a tint a thing wears.
-  float value(uint64_t key, float target, bool animate = true, Clock::time_point now = Clock::now()) {
+  float value(uint64_t key, float target, bool animate, Clock::time_point now) {
     auto it = values_.find(key);
     if (it == values_.end() || !animate) {
       values_[key] = ValueEntry{target, target, now - kDuration, true};
@@ -63,7 +63,7 @@ class Fades {
     sweepMap(values_);
   }
 
-  bool active(Clock::time_point now = Clock::now()) const {
+  bool active(Clock::time_point now) const {
     for (auto & [key, e] : entries_) {
       if (now - e.start < kDuration) return true;
     }

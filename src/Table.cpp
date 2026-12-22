@@ -121,7 +121,7 @@ void Table::init() {
   handle<Wheel>([this](const Wheel & e, EventContext &) {
     if (e.dy == 0) return Handled::no;
     rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
-    rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep));
+    rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep, uiNow()));
     render();
     return Handled::yes;
   });

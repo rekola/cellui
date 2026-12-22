@@ -152,7 +152,7 @@ void Spinner::turnFrom(int from, int to) {
   int d = numeric_ ? to - from : ((to - from) % n + n) % n;
   if (!numeric_ && d > n / 2) d -= n;
   from_ = static_cast<float>(std::clamp(d, -2, 2));
-  start_ = std::chrono::steady_clock::now();
+  start_ = uiNow();
   active_ = true;
 }
 
@@ -299,7 +299,7 @@ void Spinner::draw(const StyleProvider & styles) {
   // fraction of a cell; elsewhere the slots move by whole cells.
   float shift = 0;
   if (active_) {
-    const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start_).count() / kSlideSeconds;
+    const float t = std::chrono::duration<float>(uiNow() - start_).count() / kSlideSeconds;
     if (t >= 1) active_ = false;
     else shift = from_ * (1 - t) * (1 - t);
   }

@@ -165,7 +165,7 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   if (viewport_.rows.smooth() != smooth || viewport_.cols.smooth() != smooth) dirty_ = true;
   viewport_.setSmooth(smooth);
   syncViewport();
-  auto now = std::chrono::steady_clock::now();
+  auto now = plane_->uiNow();
   auto seconds = was_idle_ ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   viewport_.tick(seconds);
   tickCursor(seconds);
@@ -303,7 +303,7 @@ bool TreeView::wheel(const Wheel & e) {
   else if (e.mods.shift)
     viewport_.cols.scrollBy(direction * kColumnScrollStep);
   else
-    viewport_.rows.scrollBy(direction * wheel_acceleration_.step(kWheelRows));
+    viewport_.rows.scrollBy(direction * wheel_acceleration_.step(kWheelRows, plane_->uiNow()));
   return true;
 }
 
