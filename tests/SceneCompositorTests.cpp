@@ -212,12 +212,11 @@ TEST(compositor_hatches_only_unwritten_cells_and_borders_the_rim_where_cells_are
   for (int c = 1; c < 4; c++) CHECK(frame.cells.at(1, c).image == 0);
   CHECK(frame.cells.at(1, 0).image > 0 && frame.cells.at(1, 4).image > 0 && frame.cells.at(2, 2).image > 0);
   CHECK(frame.cells.at(0, 3).text == "x" && frame.cells.at(0, 3).image == 0);
-  // The corner of the first picture is cut away, its middle is not, and it has lines on a background.
+  // No line reaches past the rounded corner of the first picture, and it has lines on a background.
   CHECK(!frame.placements.empty());
   if (!frame.placements.empty()) {
     const Image & image = *frame.placements[0].image;
-    CHECK(Image::alpha(image.pixels[0]) == 0);
-    CHECK(Image::alpha(image.pixels[8 * 16 + 8]) == 255);
+    CHECK(image.pixels[0] == Image::pack(0, 0, 0));
     CHECK(std::adjacent_find(image.pixels.begin() + 8 * 16, image.pixels.begin() + 9 * 16, std::not_equal_to<>()) != image.pixels.begin() + 9 * 16);
   }
   int rim = 0;

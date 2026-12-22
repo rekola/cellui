@@ -375,7 +375,7 @@ end of stdin too.
 - `Plane::setHatch()` (`Hatch.h`: line and background colour, spacing, width) puts diagonal lines in the
   cells nothing was written to; a written cell, a text's spaces included, is left alone. `SceneCompositor`
   makes them as ordinary pictures, one for each run of unwritten cells in a row, placed from the plane's own
-  corner so the lines meet, cut to the corner radius and cached by what they look like (a picture keeps its
+  corner so the lines meet, with no lines past a rounded corner (the pictures stay opaque), and cached by what they look like (a picture keeps its
   version, so it is not sent again). So every display with pictures shows it, Sixel included, and one
   without shows the background.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed

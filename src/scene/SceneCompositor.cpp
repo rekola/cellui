@@ -609,17 +609,17 @@ std::shared_ptr<const Image> SceneCompositor::hatchImage(const Hatch & hatch, in
       // Lines of constant x + y rise to the right.
       const int m = (x + y + 1 + phase) % period;
       const double distance = std::min(m, period - m) / std::numbers::sqrt2;
-      const double cover = std::clamp(width / 2 + 0.5 - distance, 0.0, 1.0);
-      std::array<uint8_t, 3> c;
-      for (size_t i = 0; i < 3; i++) c[i] = static_cast<uint8_t>(std::lround(back[i] + (line[i] - back[i]) * cover));
-      double alpha = 1.0;
+      double cover = std::clamp(width / 2 + 0.5 - distance, 0.0, 1.0);
+      // No lines past a rounded corner: the background alone, opaque, since not every terminal shows the cell
+      // under a transparent pixel.
       if (corner) {
         const double outside = roundedBoxDistance(x + 0.5, y + 0.5, left ? 0 : -far, top ? 0 : -far, right ? image->width : far,
                                                   bottom ? image->height : far, radius);
-        alpha = std::clamp(0.5 - outside, 0.0, 1.0);
+        cover *= std::clamp(0.5 - outside, 0.0, 1.0);
       }
-      image->pixels[static_cast<size_t>(y) * static_cast<size_t>(image->width) + static_cast<size_t>(x)] =
-          Image::pack(c[0], c[1], c[2], static_cast<uint8_t>(std::lround(alpha * 255)));
+      std::array<uint8_t, 3> c;
+      for (size_t i = 0; i < 3; i++) c[i] = static_cast<uint8_t>(std::lround(back[i] + (line[i] - back[i]) * cover));
+      image->pixels[static_cast<size_t>(y) * static_cast<size_t>(image->width) + static_cast<size_t>(x)] = Image::pack(c[0], c[1], c[2]);
     }
   }
   image->version = nextImageVersion();
