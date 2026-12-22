@@ -95,9 +95,9 @@ void ChoiceDialog::show(Plane & parent, int screen_rows, int screen_cols) {
     list_.snap();
     cursor_y_ = target;
     fresh_ = false;
-    last_tick_ = std::chrono::steady_clock::now();
+    last_tick_ = parent.uiNow();
   }
-  auto now = std::chrono::steady_clock::now();
+  auto now = parent.uiNow();
   double seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   last_tick_ = now;
   list_.tick(seconds);

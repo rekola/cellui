@@ -429,12 +429,12 @@ void Application::print(const std::string & text) {
       // A terminal that can be addressed and speaks UTF-8 shows it: only what could act as a control sequence goes.
       if (ascii_output_) for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       else for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
     case BackendKind::DUMB:
       for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       // More may follow: the prompt waits until it has been quiet for a moment.
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
     case BackendKind::HEADLESS: {
       auto now = std::chrono::system_clock::now();
@@ -476,7 +476,7 @@ void Application::printLines(const std::vector<StyledLine> & lines) {
       // Inside a command: it has said something, so the shell says no "ok".
       if (say_ && shell_) shell_->noteSaid();
       for (const StyledLine & line : lines) console_->writeStyled(printable(line));
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
     default: {
       std::string text;
@@ -502,7 +502,7 @@ void Application::runLine(const std::string & line) {
     return;
   }
   // Not at once: the command may have set something going whose output should come before the prompt.
-  prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+  prompt_due_ = now() + kPromptQuiet;
 }
 
 // On the root of the widget tree: the palette ahead of everything while it is
@@ -853,7 +853,7 @@ void Application::makeTooltipService() {
 
 // What the tooltips make of an input: the pointer at rest shows one, a key, a click or the wheel hides it.
 void Application::offerInput(const Input & in) {
-  const auto now = std::chrono::steady_clock::now();
+  const auto now = this->now();
   tooltips_->setEnabled(!palette_.isOpen());
   const int id = in.getId();
   if (id == Key::Motion) {
@@ -904,14 +904,15 @@ struct RenderingFrame {
 
 void Application::present() {
   syncQualityMotion();
-  const auto now = std::chrono::steady_clock::now();
-  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), now);
+  const auto now = this->now();
+  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now());
 }
 
 void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start) {
   motion_change_pending_ = false;
   RenderingFrame rendering(rendering_frame_);
-  const auto now = std::chrono::steady_clock::now();
+  const auto now = this->now();
+  if (clock_driven_) frame_time_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
   // Retain the idle-jump guard but allow the elapsed time of a deliberately
   // slow cadence, so an animation does not slow down merely because of a pin.
   const auto interval = backend_->linkStatus().cadence.autonomousInterval();
@@ -980,19 +981,21 @@ void Application::wireLoop() {
   // settled when its grace runs out, and a frame the pacer held back starts when it may; and the "ESC-" echo is
   // due a moment into a bare Escape's wait.
   using Clock = std::chrono::steady_clock;
-  auto msUntil = [](Clock::time_point t) {
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t - Clock::now()).count() + 1;
+  // The backend's deadlines are on its own (real) clock, the UI's on the UI clock.
+  auto msUntil = [](Clock::time_point t, Clock::time_point from) {
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t - from).count() + 1;
     return static_cast<int>(std::clamp<long long>(ms, 0, 60000));
   };
   loop.setBefore([this, msUntil] {
+    const auto ui_now = now();
     syncQualityMotion();
     int wait = -1;
     auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
-    if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline));
-    if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due));
-    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due));
-    if (prompt_due_) sooner(msUntil(*prompt_due_));
-    if (auto due = tooltips_->due()) sooner(msUntil(*due));
+    if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline, Clock::now()));
+    if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due, ui_now));
+    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due, ui_now));
+    if (prompt_due_) sooner(msUntil(*prompt_due_, ui_now));
+    if (auto due = tooltips_->due()) sooner(msUntil(*due, ui_now));
     if (before_turn_) {
       if (int own = before_turn_(); own >= 0) sooner(own);
     }
@@ -1004,8 +1007,8 @@ void Application::wireLoop() {
     }
     expireEscape();
     echoEscape();
-    tooltips_->tick(Clock::now());
-    if (prompt_due_ && !quitting_ && Clock::now() >= *prompt_due_) {
+    tooltips_->tick(now());
+    if (prompt_due_ && !quitting_ && now() >= *prompt_due_) {
       prompt_due_.reset();
       console_->showPrompt();
     }
@@ -1057,9 +1060,15 @@ void Application::clearEscapeEcho() {
 }
 
 // A bare Escape no key followed in time is a lone Escape (KeyReader::setEscapeDeadline()).
+void Application::setClock(std::shared_ptr<UiClock> clock) {
+  ui_context_->setClock(std::move(clock));
+  clock_driven_ = dynamic_cast<ManualClock *>(ui_context_->clock().get()) != nullptr;
+  key_reader_.now = [this] { return now(); };
+}
+
 void Application::expireEscape() {
   auto due = key_reader_.escapeDue();
-  if (!due || std::chrono::steady_clock::now() < *due) return;
+  if (!due || now() < *due) return;
   // The "ESC-" echo goes first: what the expiry lets a widget say must not be wiped by it.
   clearEscapeEcho();
   Input in(0, -1, -1, false, false, false, false);
@@ -1070,7 +1079,7 @@ void Application::expireEscape() {
 // Emacs's "ESC-" in the echo area while a bare Escape waits for the key it may be the Meta of.
 void Application::echoEscape() {
   auto due = key_reader_.indicatorDue();
-  if (due && !escape_echoed_ && std::chrono::steady_clock::now() >= *due) {
+  if (due && !escape_echoed_ && now() >= *due) {
     escape_echoed_ = true;
     message.emit("ESC-");
     backend_->requestFrame();

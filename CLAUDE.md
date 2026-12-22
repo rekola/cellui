@@ -259,6 +259,15 @@ end of stdin too.
 - A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
   waits for nothing) and `settle()` (turns until one has nothing to do and presents no frame): push a click on `TestBackend`, `settle()`,
   read the whole frame. Direct `Widget::post()` tests stay for capture and bubble order.
+- The UI clock (`UiClock.h`): the one time UI-thread code reads, `UiContext::clock()` (`now()`; `Application::now()`/`setClock()`,
+  `Plane::uiNow()`, `Widget::uiNow()`, which a widget with no context of its own takes from its root's). It is the system clock
+  until another is set; `ManualClock` moves only on `advance()`/`set()`. Animations and their ticks (`Spinner`, `Tree`, `CardView`,
+  `ChoiceDialog`, `ScrollBody`, `Table`'s wheel pace, `Fades`, `WheelAcceleration`: no default `now`), tooltip delays, the escape
+  deadline, the prompt's quiet time and the loop clock an event's context carries all read it, and with a `ManualClock` a frame
+  eases by the time the clock moved (`FrameStarted`), not by the backend's frame times. Not UI time: the backend's pacing and
+  deadlines, frame preparation measurements, audio time, wall-clock timestamps (`print()`'s) and an `Input`'s own timestamp (when
+  the display saw it). A program on a `ManualClock` is stepped (`step()`/`settle()`): `run()` sleeps by real time for what the
+  clock says is due.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

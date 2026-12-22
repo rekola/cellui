@@ -135,6 +135,8 @@ TEST(choicedialog_smooth_list_scrolls_under_a_cursor_band_that_stays_at_the_edge
   StyleProvider styles;
   CellBuffer buffer(10, 40);
   SurfacePlane root(buffer, styles);
+  auto clock = std::make_shared<ManualClock>();
+  root.uiContext()->setClock(clock);
   root.setSmoothScroll(true);
   ChoiceDialog dialog;
   std::vector<std::string> labels;
@@ -157,7 +159,7 @@ TEST(choicedialog_smooth_list_scrolls_under_a_cursor_band_that_stays_at_the_edge
   bool shifted = false;
   double edge = -1;
   for (int i = 0; i < 100; i++) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    clock->advance(std::chrono::milliseconds(8));
     auto layers = show();
     for (auto & layer : layers) {
       if (layer.scroll && layer.scroll->shift_rows > 0 && layer.scroll->shift_rows < 1) shifted = true;

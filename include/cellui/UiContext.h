@@ -2,6 +2,7 @@
 
 #include <cellui/Command.h>
 #include <cellui/KeymapProfile.h>
+#include <cellui/UiClock.h>
 
 #include <functional>
 #include <memory>
@@ -44,6 +45,11 @@ class UiContext {
     return !command.empty() && provider ? provider(command) : CommandText{};
   }
 
+  // The display's UI time (see UiClock.h); the real clock unless a test or a host sets another.
+  UiClock::Clock::time_point now() const { return clock_->now(); }
+  const std::shared_ptr<UiClock> & clock() const { return clock_; }
+  void setClock(std::shared_ptr<UiClock> clock) { clock_ = clock ? std::move(clock) : std::make_shared<UiClock>(); }
+
   bool insertIntoReader(const std::string & text);
 
  private:
@@ -52,6 +58,7 @@ class UiContext {
   std::unordered_set<const Plane *> reader_hosts_;
   KeymapProfile keymap_profile_ = KeymapProfile::TERMINAL;
   std::shared_ptr<void> app_context_;
+  std::shared_ptr<UiClock> clock_ = std::make_shared<UiClock>();
   std::function<bool(const Command &)> invoke_;
   std::function<CommandText(const Command &)> command_text_;
   std::function<std::string(const Command &)> binding_;

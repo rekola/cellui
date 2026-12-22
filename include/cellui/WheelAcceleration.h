@@ -13,7 +13,7 @@ class WheelAcceleration {
   using Clock = std::chrono::steady_clock;
 
   // The step for a notch now; `base` is the cells of a single, isolated notch.
-  int step(int base, Clock::time_point now = Clock::now()) {
+  int step(int base, Clock::time_point now) {
     streak_ = (started_ && now - last_ < kBurstGap) ? streak_ + 1 : 0;
     started_ = true;
     last_ = now;

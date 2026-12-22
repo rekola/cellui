@@ -10,7 +10,7 @@ void ScrollBody::layout(Plane & screen, Plane & box, int box_row, int box_col, i
   const bool smooth = screen.smoothScroll() && !screen.getStyles().reducedMotion();
   axis_.setSmooth(smooth);
   axis_.setExtent(count_, rows);
-  const auto now = std::chrono::steady_clock::now();
+  const auto now = screen.uiNow();
   if (fresh_) {
     axis_.setSmooth(false);
     axis_.setSmooth(smooth);
