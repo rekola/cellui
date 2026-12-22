@@ -58,9 +58,11 @@ struct NoScreenBackend::Channel {
   Wakeup * wake = nullptr;
 };
 
-NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_channel_(command_channel), fd_(input_fd) {
+NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd, bool signals) : command_channel_(command_channel), fd_(input_fd) {
   display_.palette_colours = 1;  // no colour, no pictures, nothing smooth
   input_is_tty_ = command_channel_ && _isatty(0) != 0;
+  signals_ = signals;
+  if (!signals_) return;
   g_shutdown = 0;
   g_wakeup = &wake_;
   SetConsoleCtrlHandler(onConsoleControl, TRUE);
@@ -84,8 +86,10 @@ NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_c
 }
 
 NoScreenBackend::~NoScreenBackend() {
-  SetConsoleCtrlHandler(onConsoleControl, FALSE);
-  g_wakeup = nullptr;
+  if (signals_) {
+    SetConsoleCtrlHandler(onConsoleControl, FALSE);
+    g_wakeup = nullptr;
+  }
   if (channel_) {
     std::lock_guard<std::mutex> lock(channel_->mutex);
     channel_->wake = nullptr;
@@ -118,9 +122,11 @@ std::vector<BackendEvent> NoScreenBackend::poll() {
 
 #else
 
-NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_channel_(command_channel), fd_(input_fd) {
+NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd, bool signals) : command_channel_(command_channel), fd_(input_fd) {
   display_.palette_colours = 1;  // no colour, no pictures, nothing smooth
   input_is_tty_ = command_channel_ && isatty(fd_);
+  signals_ = signals;
+  if (!signals_) return;
   g_shutdown = 0;
   g_wakeup = &wake_;
   struct sigaction action {};
@@ -130,8 +136,10 @@ NoScreenBackend::NoScreenBackend(bool command_channel, int input_fd) : command_c
 }
 
 NoScreenBackend::~NoScreenBackend() {
-  for (int i = 0; i < 3; i++) sigaction(kSignals[i], &g_previous[i], nullptr);
-  g_wakeup = nullptr;
+  if (signals_) {
+    for (int i = 0; i < 3; i++) sigaction(kSignals[i], &g_previous[i], nullptr);
+    g_wakeup = nullptr;
+  }
   if (idle_write_fd_ >= 0) close(idle_write_fd_);
 }
 

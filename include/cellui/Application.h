@@ -70,13 +70,11 @@ struct ApplicationOptions {
 // builds its widgets on root(), lays them out from rows() and cols() (and
 // again on `resized`), and calls run().
 //
-//   auto app = cellui::Application::open(argc, argv, &error);
-//   if (!app) { /* report error */ return 1; }
-//   Table table(app->root(), app->charts());
-//   table.attach(app->widgets());
-//   auto resized = app->resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
-//   app->command(cellui::Command{"quit"}, "Leave the program", cellui::Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, [&] { app->quit(); });
-//   return app->run();
+//   cellui::Application app(argc, argv);
+//   Table table(app.screen(), app.charts());
+//   auto resized = app.resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
+//   auto save = app.command("save", "Save the file", {.terminal = "C-x C-s", .desktop = "Ctrl+S"}, [&] { ... });
+//   return app.run();  // a failed start is said on stderr here, and returned as 1
 //
 // It also does what every program on cellui does with the display it got: the
 // plane's attributes from DisplayInfo (colours, scale, pictures, keymap
@@ -88,9 +86,11 @@ struct ApplicationOptions {
 // bound to them (keymap()) and the command palette run. A key goes to the
 // focused widget first; one it does not take is looked up in the keymap, and
 // one nothing takes moves the focus if it is Tab or Shift+Tab. A prefix (C-x)
-// takes the key after it whatever has the focus. "command-palette" is defined
-// and bound already (M-x on the terminal keymap, Ctrl+Shift+P on the desktop
-// one); while the palette is open it has every key and pointer event, Escape
+// takes the key after it whatever has the focus. "command-palette",
+// "redraw-screen" and "quit" (C-x C-c, Ctrl+Q) are built in; a program's command
+// of the same name replaces one (quit also by one the command source runs), and its bindings take a built-in quit's keys
+// over (with both of them taken, quit is not offered at all: the program has a
+// way of its own to leave). While the palette is open it has every key and pointer event, Escape
 // included at once.
 //
 // The command line: `--ui auto|terminal|window|vulkan|dumb|line|headless` (or `--ui=...`) picks the
@@ -113,6 +113,11 @@ struct ApplicationOptions {
 // through ApplicationOptions and setInputHook().
 class Application {
  public:
+  // Opens the display `argv` asks for, with `base` as the options `argv` adds to. It always constructs: where
+  // the display cannot be started, error() says why, there is no screen, and run() returns 1 without running.
+  Application(int argc, char ** argv, ApplicationOptions base = {});
+  // Why the start failed; empty when it did not.
+  const std::string & error() const { return error_; }
   // Opens the display `argv` asks for. nullptr, with *error set, when a named
   // backend cannot start, when none of the automatic candidates can, or when
   // `--ui` is not understood.
@@ -207,12 +212,16 @@ class Application {
 
   // --- Commands
   // The program's named commands and the keys bound to them (see above).
-  // Defines a named command and optionally binds a shortcut in one checked step. Returns false without changing
-  // anything if the command has no name, is already defined, or any of the shortcut's bindings cannot be made.
-  bool command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
-    if (action.empty() || commands_.has(action) || !keymap_.bind(shortcut, action)) return false;
-    commands_.define(std::move(action), std::move(label), std::move(description), std::move(fn));
-    return true;
+  // Defines a named command and optionally binds a shortcut in one checked step, and returns it, for a widget to
+  // invoke. Returns an empty command (false in a condition) without changing anything if it has no name, is already
+  // defined by the program, or any of the shortcut's bindings cannot be made. A built-in's name replaces it.
+  Command command(std::string name, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
+    return command(Command{std::move(name)}, std::move(description), shortcut, std::move(fn), std::move(label));
+  }
+  Command command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
+    if (action.empty() || (commands_.has(action) && !commands_.isBuiltin(action.name)) || !keymap_.bind(shortcut, action)) return {};
+    commands_.define(action, std::move(label), std::move(description), std::move(fn));
+    return action;
   }
   CommandRegistry & commands() { return commands_; }
   Keymap & keymap() { return keymap_; }
@@ -323,7 +332,8 @@ class Application {
   // end in one coalesced frame.
   // A widget as large as the display, kept so, to put children in: `Button b(app->screen(), "OK");` is drawn, hit,
   // focused and asked for frames with no attach() call (Widget(ChildOf)). Made on first use; it only
-  // encloses, so its own plane draws nothing.
+  // encloses, so its own plane draws nothing. There is one on every platform: with no screen (hasScreen()) it is
+  // 0 by 0, and widgets made on it work as objects and never appear.
   Widget & screen();
   UiPoster uiPoster() const { return UiPoster(poster_state_); }
 
@@ -370,6 +380,24 @@ class Application {
   KeymapProfile profile() const { return uiContext()->keymapProfile(); }
 
   class DisplayCharts;
+  // What opening the display came to: what the constructor takes.
+  struct Startup;
+  explicit Application(Startup && startup);
+  static Startup start(int argc, char ** argv, ApplicationOptions options);
+  static Startup start(ApplicationOptions options);
+  static std::unique_ptr<Application> opened(Startup && startup, std::string * error);
+  // Whether the built-in quit has lost its keys to the program's own commands, and is then not offered.
+  bool quitWithdrawn() const {
+    return builtinQuit("quit") && keymap_.bindingFor("quit", KeymapProfile::TERMINAL).empty() &&
+           keymap_.bindingFor("quit", KeymapProfile::DESKTOP).empty();
+  }
+  std::vector<std::string> commandNamesShown() const;
+  // Whether `name` is the toolkit's own quit, which the program's command of that name, wherever it is kept, replaces.
+  bool builtinQuit(const std::string & name) const { return name == "quit" && commands_.isBuiltin(name); }
+  // Runs commands()'s command, else what `source` makes of the name; the built-in quit only where `source` does not take it.
+  bool dispatch(const Command & command, const std::function<bool(const std::string &)> & source);
+  bool sourceLists(const std::string & name) const;
+  std::string error_;
 
   std::unique_ptr<Backend> backend_;
   std::vector<std::string> arguments_;

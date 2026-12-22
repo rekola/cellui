@@ -232,6 +232,8 @@ class Widget {
     if (plane_) plane_->move(y, x);
     return *this;
   }
+  // Puts the widget at (row, col), row first, in the cells of the plane it was made on. The same as move().
+  Widget & place(int row, int col) { return move(row, col); }
   // See Plane::moveToTop()'s own comment - raises this widget's plane
   // above every sibling under the same parent.
   Widget & moveToTop() {

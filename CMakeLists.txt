@@ -445,13 +445,34 @@ if(CELLUI_BUILD_TESTS)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" cellui_readme)
 string(REPLACE "\r\n" "\n" cellui_readme "${cellui_readme}")
-string(REGEX MATCH "### A small application\n\n```cpp\n([^`]*)```" cellui_counter_example "${cellui_readme}")
-if(NOT cellui_counter_example)
+string(REGEX MATCH "### A small application\n\n```cpp\n([^`]*)```" cellui_die_example "${cellui_readme}")
+if(NOT cellui_die_example)
   message(FATAL_ERROR "README.md is missing the small application example")
 endif()
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp" CONTENT "${CMAKE_MATCH_1}")
-add_executable(cellui_counter "${CMAKE_CURRENT_BINARY_DIR}/readme_counter.cpp")
-target_link_libraries(cellui_counter PRIVATE cellui)
+set(cellui_die_source "${CMAKE_MATCH_1}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp" CONTENT "${cellui_die_source}")
+add_executable(cellui_die "${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp")
+target_link_libraries(cellui_die PRIVATE cellui)
+# The same program on a TestBackend (tests/ReadmeDie.h).
+set(cellui_die_tested "${cellui_die_source}")
+foreach(line IN ITEMS "cellui::Application app(argc, argv)" "return app.run()")
+  string(FIND "${cellui_die_source}" "${line}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "the README example no longer has: ${line}")
+  endif()
+endforeach()
+string(REPLACE "cellui::Application app(argc, argv);" "auto owned = testedApplication();\n  cellui::Application &app = *owned;"
+       cellui_die_tested "${cellui_die_tested}")
+string(REPLACE "return app.run();" "return driveDie(app, button);" cellui_die_tested "${cellui_die_tested}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_die_tested.cpp" CONTENT "#include \"ReadmeDie.h\"\n${cellui_die_tested}")
+add_executable(cellui_die_tested "${CMAKE_CURRENT_BINARY_DIR}/readme_die_tested.cpp")
+if(NOT MSVC)
+  target_compile_options(cellui_die_tested PRIVATE -Wno-unused-parameter)
+endif()
+target_include_directories(cellui_die_tested PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(cellui_die_tested PRIVATE cellui)
+add_test(NAME cellui_readme_die_screen COMMAND cellui_die_tested)
+set_tests_properties(cellui_readme_die_screen PROPERTIES TIMEOUT 30)
 
 # Prints the gallery page (every style and widget the library has).
 add_executable(cellui_gallery gallery/main.cpp)
@@ -477,9 +498,10 @@ if(NOT WIN32)
     add_test(NAME cellui_dumb_platform
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
     set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
-    add_test(NAME cellui_readme_counter
-      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/check_counter.py $<TARGET_FILE:cellui_counter>)
-    set_tests_properties(cellui_readme_counter PROPERTIES TIMEOUT 30)
+    add_test(NAME cellui_readme_die
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/check_die.py $<TARGET_FILE:cellui_die>
+              ${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp)
+    set_tests_properties(cellui_readme_die PROPERTIES TIMEOUT 30)
     # Timing-based: parallel load on a busy machine would fail its checks.
     set_tests_properties(cellui_pacing_harness PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE)
     # tools/e2e/ptyscreen.py, the pty screen reader applications' end-to-end
