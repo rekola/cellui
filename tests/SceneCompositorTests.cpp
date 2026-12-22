@@ -2,6 +2,9 @@
 
 #include <SceneCompositor.h>
 
+#include <algorithm>
+#include <functional>
+
 using namespace cellui;
 using namespace cellui::scene;
 
@@ -169,4 +172,67 @@ TEST(compositor_preserves_offscreen_elevation_outline_without_extending_hits) {
     CHECK(frame.hits[0].row == 1 && frame.hits[0].col == 0);
     CHECK(frame.hits[0].rows == 2 && frame.hits[0].cols == 3);
   }
+}
+
+TEST(compositor_hatches_only_unwritten_cells_and_borders_the_rim_where_cells_are_whole) {
+  Owner owner = makeScene();
+  Display display;
+  display.size = { 3, 8 };
+  display.cell_width = 8;
+  display.cell_height = 16;
+  auto root = owner.root();
+  auto tx = owner.begin();
+  tx.display(display);
+  tx.content(root, CellGrid::make(CellBuffer(3, 8)));
+  auto panel = tx.create(root);
+  tx.resize(panel, { 3, 8 });
+  Effects effects;
+  effects.hatch = Hatch{ Color(255, 255, 255), Color(0, 0, 0) };
+  effects.border = Border{ Color(255, 255, 255), 1.0, 1.0f };
+  effects.corner_radius_px = 4;
+  tx.effects(panel, effects);
+  CellBuffer cells(3, 8);
+  CellBuffer::Style style;
+  style.fg = Color(255, 0, 0);
+  cells.write(1, 1, "a b", style);
+  tx.content(panel, CellGrid::make(cells));
+  // A plane laid over one rim cell.
+  auto over = tx.create(root);
+  tx.place(over, { 0, 3 });
+  tx.resize(over, { 1, 1 });
+  CellBuffer mark(1, 1);
+  mark.write(0, 0, "x", {});
+  tx.content(over, CellGrid::make(mark));
+  tx.commit();
+  owner.drain();
+
+  SceneCompositor compositor;
+  const auto frame = compositor.compose(owner.describe(), display);
+  // The text and its space stay as written; what is around them is pictures.
+  for (int c = 1; c < 4; c++) CHECK(frame.cells.at(1, c).image == 0);
+  CHECK(frame.cells.at(1, 0).image > 0 && frame.cells.at(1, 4).image > 0 && frame.cells.at(2, 2).image > 0);
+  CHECK(frame.cells.at(0, 3).text == "x" && frame.cells.at(0, 3).image == 0);
+  // The corner of the first picture is cut away, its middle is not, and it has lines on a background.
+  CHECK(!frame.placements.empty());
+  if (!frame.placements.empty()) {
+    const Image & image = *frame.placements[0].image;
+    CHECK(Image::alpha(image.pixels[0]) == 0);
+    CHECK(Image::alpha(image.pixels[8 * 16 + 8]) == 255);
+    CHECK(std::adjacent_find(image.pixels.begin() + 8 * 16, image.pixels.begin() + 9 * 16, std::not_equal_to<>()) != image.pixels.begin() + 9 * 16);
+  }
+  int rim = 0;
+  bool covered = false;
+  for (const CellBorder & b : frame.borders) {
+    rim++;
+    covered |= b.row == 0 && b.col == 3;
+  }
+  CHECK(rim == 8 + 8 + 1 + 1 - 1);
+  CHECK(!covered);
+  // The pictures of a frame like the last keep their versions.
+  const auto again = compositor.compose(owner.describe(), display);
+  CHECK(again.placements.size() == frame.placements.size());
+  if (!frame.placements.empty() && !again.placements.empty()) CHECK(again.placements[0].image == frame.placements[0].image);
+  // A display that draws by pixels draws the border itself.
+  display.smooth_scroll = true;
+  CHECK(compositor.compose(owner.describe(), display).borders.empty());
 }

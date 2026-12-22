@@ -16,6 +16,9 @@ struct CellBorder {
   int row = 0, col = 0;
   uint8_t edges = 0;  // CellEdge bits
   Color color;
+  // In pixels of the display, both 0 for a band's: the line's width (0 is 1) and, where two edges of the
+  // cell meet, the radius of the corner.
+  uint8_t width = 0, radius = 0;
 };
 
 }  // namespace cellui

@@ -5,6 +5,9 @@
 #include <climits>
 #include <cmath>
 #include <map>
+#include <numbers>
+
+#include "RoundedBox.h"
 
 namespace cellui::scene {
 
@@ -41,6 +44,8 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
 SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
   display_ = display;
   outside_lifts_.clear();
+  hatch_images_ = std::move(hatch_used_);
+  hatch_used_.clear();
   frame_ = SceneFrame{};
   frame_.cells = CellBuffer(display.size.rows, display.size.cols);
   CellBuffer & target = frame_.cells;
@@ -286,6 +291,10 @@ static CellBuffer setAside(CellBuffer & out) {
 void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) {
   if (!view.info->shown) return;
   std::vector<Shown> shown_images;
+  // First, so that the view's own pictures lie over them.
+  hatchPictures(view, shown_images);
+  // What the cells nothing was written to show.
+  const std::optional<Color> base_bg = view.info->effects.hatch ? std::optional(view.info->effects.hatch->background) : view.info->effects.base_bg;
   for (const View * pic : view.pictures) {
     if (!pic->info->effects.picture || !pic->info->shown) continue;
     const PicturePlacement & place = *pic->info->effects.picture;
@@ -319,12 +328,12 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         }
       }
     }
-    if (view.info->effects.base_bg) {
+    if (base_bg) {
       for (int r = 0; r < content.cells.rows(); r++) {
         for (int c = 0; c < content.cells.cols(); c++) {
           if (!CellBuffer::isBlank(content.cells.at(r, c))) continue;
           CellBuffer::Cell filled;
-          filled.bg = view.info->effects.base_bg;
+          filled.bg = base_bg;
           content.cells.put(r, c, filled);
         }
       }
@@ -413,7 +422,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       auto span = [&](int from, int to) {
         for (int c = from; c < to; ++c) {
           const auto & cell = view.at(r - row, c - col);
-          if (CellBuffer::isBlank(cell) && (!view.info->effects.base_bg || cell.backdrop.active())) continue;
+          if (CellBuffer::isBlank(cell) && (!base_bg || cell.backdrop.active())) continue;
           if (cell.lift > 0.0f && !CellBuffer::isBlank(cell))
             outside_lifts_[{r, c}] = Lift{height + cell.lift, cell.lift_joined, cell.lift_shadow};
           else outside_lifts_.erase({r, c});
@@ -441,9 +450,9 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       if (CellBuffer::isBlank(cell)) {
         // A backdrop's own cells show nothing here: the display draws it.
         if (backdrop_cell) continue;
-        if (view.info->effects.base_bg) {
+        if (base_bg) {
           CellBuffer::Cell below = out.at(r, c);
-          below.bg = view.info->effects.base_bg;
+          below.bg = base_bg;
           below.lift = 0.0f;
           out.put(r, c, below);
           coverBorders(r, c);
@@ -538,6 +547,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       }
     }
   }
+  addPlaneBorder(view, row, col, row_lo, row_hi, col_lo, col_hi);
 }
 
 
@@ -545,6 +555,93 @@ void SceneCompositor::coverBorders(int row, int col) {
   if (frame_.borders.empty()) return;
   for (size_t i = frame_.borders.size(); i-- > 0;) {
     if (frame_.borders[i].row == row && frame_.borders[i].col == col) frame_.borders.erase(frame_.borders.begin() + static_cast<std::ptrdiff_t>(i));
+  }
+}
+
+void SceneCompositor::hatchPictures(const View & view, std::vector<Shown> & out) {
+  const auto & effects = view.info->effects;
+  const int cw = display_.cell_width, ch = display_.cell_height;
+  if (!effects.hatch || cw <= 0 || ch <= 0) return;
+  const Hatch & hatch = *effects.hatch;
+  const int rows = std::min(view.rows(), view.info->size.rows), cols = std::min(view.cols(), view.info->size.cols);
+  const int period = std::max(3, static_cast<int>(std::lround(hatch.spacing_px * display_.scale)));
+  const double radius = std::min<double>(effects.corner_radius_px * display_.scale, std::min(cw, ch));
+  for (int r = 0; r < rows; r++) {
+    for (int c = 0; c < cols;) {
+      if (!CellBuffer::isBlank(view.at(r, c))) {
+        c++;
+        continue;
+      }
+      int end = c + 1;
+      while (end < cols && CellBuffer::isBlank(view.at(r, end))) end++;
+      // The lines are placed from the plane's own corner, so those of neighbouring pictures meet.
+      const int phase = static_cast<int>((static_cast<int64_t>(c) * cw + static_cast<int64_t>(r) * ch) % period);
+      auto image = hatchImage(hatch, end - c, phase, c == 0, end == cols, r == 0, r == rows - 1, radius);
+      // Placements of the plane's hatch are told apart from those of drawn pictures by the top bit.
+      const uint64_t key = (uint64_t{1} << 63) | (view.info->id << 28) | (static_cast<uint64_t>(r) << 14) | static_cast<uint64_t>(c);
+      out.push_back(Shown{r, c, image, key, ImageKey{"hatch", image->version}, INT_MIN, INT_MAX, INT_MAX, INT_MAX});
+      c = end;
+    }
+  }
+}
+
+std::shared_ptr<const Image> SceneCompositor::hatchImage(const Hatch & hatch, int cells, int phase, bool left, bool right, bool top,
+                                                         bool bottom, double radius) {
+  const int cw = display_.cell_width, ch = display_.cell_height;
+  const int period = std::max(3, static_cast<int>(std::lround(hatch.spacing_px * display_.scale)));
+  const double width = std::max(1.0, hatch.width_px * display_.scale);
+  const auto line = hatch.color.toSrgb8(), back = hatch.background.toSrgb8();
+  const auto rgb = [](const std::array<uint8_t, 3> & c) { return (int64_t{c[0]} << 16) | (int64_t{c[1]} << 8) | c[2]; };
+  // A radius only matters to a picture at a corner.
+  const bool corner = radius > 0 && (left || right) && (top || bottom);
+  const HatchKey key{cells,     phase, cw, ch, period, std::llround(width * 64), rgb(line), rgb(back), corner ? std::llround(radius * 64) : 0,
+                     corner && left, corner && right, corner ? (top ? 1 : 0) + (bottom ? 2 : 0) : 0};
+  if (auto it = hatch_used_.find(key); it != hatch_used_.end()) return it->second;
+  if (auto it = hatch_images_.find(key); it != hatch_images_.end()) return hatch_used_[key] = it->second;
+  auto image = std::make_shared<Image>();
+  image->width = cells * cw;
+  image->height = ch;
+  image->pixels.resize(static_cast<size_t>(image->width) * static_cast<size_t>(image->height));
+  // Far enough that a side the picture is not at is no corner.
+  const double far = 1e6;
+  for (int y = 0; y < image->height; y++) {
+    for (int x = 0; x < image->width; x++) {
+      // Lines of constant x + y rise to the right.
+      const int m = (x + y + 1 + phase) % period;
+      const double distance = std::min(m, period - m) / std::numbers::sqrt2;
+      const double cover = std::clamp(width / 2 + 0.5 - distance, 0.0, 1.0);
+      std::array<uint8_t, 3> c;
+      for (size_t i = 0; i < 3; i++) c[i] = static_cast<uint8_t>(std::lround(back[i] + (line[i] - back[i]) * cover));
+      double alpha = 1.0;
+      if (corner) {
+        const double outside = roundedBoxDistance(x + 0.5, y + 0.5, left ? 0 : -far, top ? 0 : -far, right ? image->width : far,
+                                                  bottom ? image->height : far, radius);
+        alpha = std::clamp(0.5 - outside, 0.0, 1.0);
+      }
+      image->pixels[static_cast<size_t>(y) * static_cast<size_t>(image->width) + static_cast<size_t>(x)] =
+          Image::pack(c[0], c[1], c[2], static_cast<uint8_t>(std::lround(alpha * 255)));
+    }
+  }
+  image->version = nextImageVersion();
+  return hatch_used_[key] = image;
+}
+
+// A plane's border where the display draws by whole cells: the edges of the rim cells, for pictures over
+// them. A later plane's writing takes a cell's border away (coverBorders()).
+void SceneCompositor::addPlaneBorder(const View & view, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi) {
+  const auto & effects = view.info->effects;
+  if (!effects.border || effects.border->px <= 0 || effects.border->alpha <= 0.0f) return;
+  if (display_.smooth_scroll || display_.cell_width <= 0 || display_.cell_height <= 0) return;
+  const int rows = std::min(view.rows(), view.info->size.rows), cols = std::min(view.cols(), view.info->size.cols);
+  const int limit = std::min({display_.cell_width, display_.cell_height, 255});
+  const auto width = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(effects.border->px * display_.scale)), 1, limit));
+  const auto radius = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(effects.corner_radius_px * display_.scale)), 0, limit));
+  for (int r = std::max(row_lo, row); r < std::min(row_hi, row + rows); r++) {
+    const bool top = r == row, bottom = r == row + rows - 1;
+    for (int c = std::max(col_lo, col); c < std::min(col_hi, col + cols); c++) {
+      uint8_t edges = (top ? EDGE_TOP : 0) | (bottom ? EDGE_BOTTOM : 0) | (c == col ? EDGE_LEFT : 0) | (c == col + cols - 1 ? EDGE_RIGHT : 0);
+      if (edges) frame_.borders.push_back(CellBorder{r, c, edges, effects.border->color, width, radius});
+    }
   }
 }
 

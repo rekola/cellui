@@ -34,7 +34,7 @@ static bool sameBorder(const std::optional<scene::Border> & a, const std::option
 }
 
 bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
-  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.casts_shadow == b.casts_shadow &&
+  return a.elevation == b.elevation && a.corner_radius_px == b.corner_radius_px && sameBorder(a.border, b.border) && a.hatch == b.hatch && a.casts_shadow == b.casts_shadow &&
          a.covers_borders == b.covers_borders && a.elevation_area == b.elevation_area && a.scrim == b.scrim && a.bands == b.bands && a.blend == b.blend &&
          a.blend_alpha == b.blend_alpha && a.mouse_cursor == b.mouse_cursor && a.hit == b.hit && a.base_bg == b.base_bg && a.see_through == b.see_through && a.label == b.label && a.picture == b.picture && a.writer == b.writer && a.writer_key == b.writer_key;
 }
@@ -173,7 +173,7 @@ std::vector<std::string> SceneMirror::verify() {
         info.effects.blend != plane.blend_ || info.effects.blend_alpha != plane.blend_alpha_ || info.effects.mouse_cursor != plane.mouse_cursor_ ||
         info.effects.bands.size() != (plane.band_ ? 1u : 0u) || (plane.band_ && !(info.effects.bands[0] == *plane.band_)) ||
         info.effects.border.has_value() != (plane.border_px_ > 0) || info.effects.hit != (plane.ownerTag() != 0) || info.effects.base_bg != plane.base_bg_ ||
-        info.effects.see_through != plane.see_through_ || info.effects.label != plane.debug_label_)
+        info.effects.see_through != plane.see_through_ || info.effects.hatch != plane.hatch_ || info.effects.label != plane.debug_label_)
       differ(plane, "effects");
     const auto * grid = std::get_if<std::shared_ptr<const scene::CellGrid>>(&info.content);
     if (!grid || !*grid) {
