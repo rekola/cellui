@@ -6,7 +6,12 @@ on:
   pull_request:
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
