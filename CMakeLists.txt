@@ -179,6 +179,7 @@ add_library(cellui STATIC
   src/ChoiceModal.cpp
   src/ScrollBody.cpp
   src/TreeView.cpp
+  src/Cards.cpp
   src/Card.cpp
   src/CardView.cpp
   src/PopupMenu.cpp
