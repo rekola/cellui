@@ -3,6 +3,7 @@
 #include <cellui/Color.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/TextStyle.h>
+#include <cellui/Utf8.h>
 #include <cellui/Widget.h>
 
 #include <string>
@@ -14,7 +15,9 @@ namespace cellui {
 // drawn again whenever its text, colours or size change: an info line, a
 // caption, a heading. The text is set on the first row, in the display's
 // proportional face where it has one, cut with an ellipsis where it does not
-// fit (setStyle() changes either). Takes no input.
+// fit (setStyle() changes either). Takes no input. One made with its text is as
+// large as that text (one row) and follows it until resize(); one made without
+// is the size its plane was made with.
 class Label : public Widget {
  public:
   // A colour: a fixed one, or a role of the theme read at each redraw
@@ -22,10 +25,13 @@ class Label : public Widget {
   using Paint = std::variant<Color, Color StyleProvider::*>;
 
   explicit Label(Plane & parent) : Widget(parent) { init(); }
+  Label(Plane & parent, std::string text) : Widget(parent), text_(std::move(text)), sized_(false) { init(); }
   // In a container widget: drawn through it and attached to it (Widget(ChildOf)).
   Label(ChildOf parent) : Widget(parent) { init(); }
+  Label(ChildOf parent, std::string text) : Widget(parent), text_(std::move(text)), sized_(false) { init(); }
   void init() {
-    render();
+    if (sized_) render();
+    else fit();
     styles_changed_ = on<StylesChanged>([this](const StylesChanged &, EventContext &) {
       render();
       return Handled::no;
@@ -35,6 +41,7 @@ class Label : public Widget {
   void setText(std::string text) {
     text_ = std::move(text);
     semanticsChanged(SemanticChange::Value);
+    fit();
     render();
   }
   const std::string & text() const { return text_; }
@@ -70,7 +77,10 @@ class Label : public Widget {
   }
 
  protected:
-  void onResize() override { render(); }
+  void onResize() override {
+    if (!fitting_) sized_ = true;
+    render();
+  }
 
  private:
   static Color resolve(const Paint & paint, const StyleProvider & styles) {
@@ -78,11 +88,19 @@ class Label : public Widget {
     return std::get<Color>(paint);
   }
 
+  void fit() {
+    if (sized_) return;
+    fitting_ = true;
+    resize(1, utf8::displayWidth(text_));
+    fitting_ = false;
+  }
+
   Connection styles_changed_;
   std::string text_;
   Paint fg_ = &StyleProvider::window_fg_color;
   Paint bg_ = &StyleProvider::window_bg_color;
   TextStyle style_{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT};
+  bool sized_ = true, fitting_ = false;  // the size is someone else's; resizing to the text
 };
 
 }  // namespace cellui

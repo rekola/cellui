@@ -481,6 +481,7 @@ add_test(NAME cellui_readme_die_screen COMMAND cellui_die_tested)
 set_tests_properties(cellui_readme_die_screen PROPERTIES TIMEOUT 30)
 
 # Prints the gallery page (every style and widget the library has).
+add_subdirectory(examples)
 add_executable(cellui_gallery gallery/main.cpp)
 target_link_libraries(cellui_gallery PRIVATE cellui)
 if(NOT WIN32)
@@ -588,7 +589,7 @@ add_executable(cellui_tests
   tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
-  tests/TextInputTests.cpp
+  tests/TextInputTests.cpp tests/NumberInputTests.cpp
   tests/TreeTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp

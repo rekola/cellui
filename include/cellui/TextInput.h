@@ -14,7 +14,7 @@ namespace cellui {
 
 // A one-line text input as a widget: focusable, on one row, editing through a TextField (typing, a paste made one
 // line, the keys of the application's keymap profile). Enter emits `submitted`; every change of the text emits
-// `changed`; Escape, Tab and the other keys the field does not use go on to the keymap and the focus order.
+// `changed`, and one the user made (not setText()) `edited` after it, for a program that writes the field itself; Escape, Tab and the other keys the field does not use go on to the keymap and the focus order.
 // Under the desktop profile Ctrl+A selects all, Shift with the arrows selects, Ctrl+C and Ctrl+X copy and cut (a
 // paste arrives as a Paste), and a press or drag of the left button places the cursor or selects; a second press
 // close to the first selects the word, and a drag held past either end scrolls the text on, one cluster for each
@@ -28,6 +28,9 @@ class TextInput : public Widget {
   explicit TextInput(Plane & parent) : Widget(parent) { init(); }
   // In a container widget: drawn and heard through it (Widget(ChildOf)).
   explicit TextInput(ChildOf parent) : Widget(parent) { init(); }
+  // One row of `width` cells.
+  TextInput(Plane & parent, int width) : TextInput(parent) { resize(1, width); }
+  TextInput(ChildOf parent, int width) : TextInput(parent) { resize(1, width); }
 
   void setText(const std::string & text) {
     if (text == field_.text()) return;
@@ -65,6 +68,7 @@ class TextInput : public Widget {
   }
 
   Signal<> changed;
+  Signal<> edited;
   Signal<> submitted;
 
   // Draws it again, in the styles of the plane it is on.
@@ -169,10 +173,15 @@ class TextInput : public Widget {
     const std::string before = field_.text();
     field_.paste(text);
     render();
-    if (field_.text() != before) {
-      semanticsChanged(SemanticChange::Value);
-      changed.emit();
-    }
+    if (field_.text() != before) userChanged();
+  }
+
+  // Last in whatever calls it: a handler may destroy the field.
+  void userChanged() {
+    semanticsChanged(SemanticChange::Value);
+    auto alive = life();
+    changed.emit();
+    if (!alive.expired()) edited.emit();
   }
 
   Handled setFocused(bool on) {
@@ -193,18 +202,14 @@ class TextInput : public Widget {
       if (e.key == 'x') {
         field_.editor().deleteSelection();
         render();
-        semanticsChanged(SemanticChange::Value);
-        changed.emit();
+        userChanged();
       }
       return true;
     }
     const std::string before = field_.text();
     if (!field_.key(e, profile)) return false;
     render();
-    if (field_.text() != before) {
-      semanticsChanged(SemanticChange::Value);
-      changed.emit();
-    }
+    if (field_.text() != before) userChanged();
     return true;
   }
 
