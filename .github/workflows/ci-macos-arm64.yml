@@ -7,6 +7,8 @@ on:
 
 jobs:
   changes:
+    permissions:
+      pull-requests: read
     uses: ./.github/workflows/changes.yml
 
   # Apple clang with Homebrew's utf8proc; canvas draws with Quartz 2D

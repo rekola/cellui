@@ -7,6 +7,8 @@ on:
 
 jobs:
   changes:
+    permissions:
+      pull-requests: read
     uses: ./.github/workflows/changes.yml
 
   # MSYS2 UCRT64 (MinGW-w64 GCC), as synth builds it; canvas draws with
