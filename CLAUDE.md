@@ -124,10 +124,10 @@ adds its sources to `backend().eventLoop()` before `run()` and sets
 says whether the frame is shown); synth's `InteractiveUI` runs this way, with
 its stderr, MIDI and Launchpad sources and a frame rate of its own.
 
-## Platforms with no screen: dumb, headless, daemon
+## Platforms with no screen: line, headless, daemon
 
-One `Application::open()` for every platform. `dumb` and `headless` run on
-`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the dumb platform, which is compiled there and never run: no Windows test starts it): a `Backend`
+One `Application::open()` for every platform. `headless` and the plain `line` prompt run on
+`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the plain prompt, which is compiled there and never run: no Windows test starts it): a `Backend`
 with a 0 by 0 display that shows nothing and is never asked for a frame, so the
 root plane is 0 by 0 and a program's widgets have nothing to lay out on (they
 work as objects; its commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
@@ -137,35 +137,35 @@ end of stdin too.
 - **Selection** (`selectPlatform()`, `dumbRule()`): an explicit request always
   wins: `--ui` (or `ApplicationOptions::ui`), then `CELLUI_PLATFORM`, same names; `--daemon`
   is a request for headless. `terminal` means the terminal there is, so where `dumbRule()` says
-  it cannot be addressed it is the line prompt (`dumb` stays the way to ask for the line prompt
-  on a terminal that could be addressed). Otherwise a window where built with a display
+  it cannot be addressed it is the line prompt. There is no name for the plain prompt: `line` is
+  plain where the terminal cannot be addressed (`TERM=dumb` to force it). Otherwise a window where built with a display
   (a program started from a desktop launcher has no tty and stays a window),
-  else dumb when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
+  else line when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
   curses; an entry that is not found says nothing against the terminal) lacks `cup` or says
   `hc`, or stdin or stdout is not a tty; else the terminal. `Application::platform()` says
   which and why (`info` prints it).
-- **line** (`--ui line`, `LineBackend.h`, POSIX only): the dumb platform's program with the line edited where
-  it stands, for a terminal that can be addressed: raw mode (Ctrl-C a key, output left alone), no alternate
+- **line, edited** (`--ui line` on a terminal that can be addressed, `LineBackend.h`, POSIX only): the line edited where
+  it stands: raw mode (Ctrl-C a key, output left alone), no alternate
   screen and no frames, bracketed paste on. Keys go through `term::InputParser` and `KeyReader`, so Meta, arrows
   and paste read as in the full-screen UI, into a `LinePrompt` (`LinePrompt.h`: pure, keys in and a `Screen` out;
   `LineEditor`'s keys, a history, Enter, C-g/C-c clear (a second C-c on an empty line ends), C-d on an empty
   line ends, Up/Down/C-p/C-n the history, Tab completes the command name through `Completion.h` and a second
-  one lists the choices on a row below). It is only ever asked for (`auto` never picks it), and where
-  `dumbRule()` says the terminal cannot be addressed it is the dumb platform. A submitted line is a `LINE` event
-  as on the dumb platform, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set). Any other set the locale names (`localeCharset()`: what follows the dot, `fi_FI.ISO-8859-1`) is read and written through the C library's iconv (`Charset.h`, no library of ours): the bytes from the terminal become UTF-8 before the parser and the keys see them, and every write (the edit line, `PlainConsole`'s encoder) goes back out in the set, what it lacks as its nearest or `?`; a locale that names none is ASCII both ways (typed bytes that are no character are dropped), as the dumb platform's output always is, whatever the locale; `PlainConsole` has a
+  one lists the choices on a row below). It is only ever asked for (`auto` picks `line` only where
+  `dumbRule()` says the terminal cannot be addressed, so never this face of it). A submitted line is a `LINE` event
+  as at the plain prompt, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set). Any other set the locale names (`localeCharset()`: what follows the dot, `fi_FI.ISO-8859-1`) is read and written through the C library's iconv (`Charset.h`, no library of ours): the bytes from the terminal become UTF-8 before the parser and the keys see them, and every write (the edit line, `PlainConsole`'s encoder) goes back out in the set, what it lacks as its nearest or `?`; a locale that names none is ASCII both ways (typed bytes that are no character are dropped), as the plain prompt's output always is, whatever the locale; `PlainConsole` has a
   `LiveLine` (the backend) that takes the edit line off the screen around whatever is written and draws it
-  again, so a message from another thread never lands in the middle of what is being typed. The dumb platform
-  needs none of this and stays the one for teleprinters and pipes.
+  again, so a message from another thread never lands in the middle of what is being typed. The plain prompt
+  needs none of this and is the one for teleprinters and pipes.
 - **Shared by the screens and the line**: `Completion.h` (`completeName()`/`completeAmong()`: the Tab rule, used by
   the palette, the status line and `LinePrompt`) and `LineSyntax.h` (`analyzeLine()`: a command line read into
   roles, `lineLook()`: how a role is drawn from the theme). The grammar is the programs' common one and grows
   in `analyzeLine()`; `TextField::setHighlighter()` draws a field through it, which nothing sets yet. None of it
-  is needed by the dumb platform.
+  is needed by the plain prompt.
 - **Styled output** (`StyledText.h`, `term/Sgr.h`): a line is a `StyledLine` of `StyledSpan`s, each a text with a `TextRole` (plain,
   strong, quiet, emphasis) and an optional colour of its own. `flowColumns(cells, width, columns, gap, ellipsis)` sets cells in
   columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
   `wrapStyled()` sets a line in rows of a width (at its newlines and where a row is full, each span keeping its look) and `putStyledLine()` writes one in cells on a widget, each span in its colour or its role's. `StatusLine::setMessage(StyledLine)` shows a message with styling as one text with a colour for each styled span (`TextEmphasis::colors`, in the proportional face where the display lays text out, else in cells); one with none is the plain message. `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
-  `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
+  `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the plain prompt, pipes and
   headless get the plain text, so a program never asks which. `alignColumns(rows, width, gap, ellipsis, right)` sets rows of cells as a
   table (each column as wide as its widest cell, a column may be set against its right edge, the last takes the rest of the line and is cut): `help` is one, the
   names strong in one column and what they do quiet in the other (`help NAME` is the full text).
@@ -174,7 +174,7 @@ end of stdin too.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached
   (fork and setsid before anything else exists, so call `open()` first thing); the launcher
   exits 0 once `run()` is about to wait, 1 if startup failed. Not on Windows (no daemons there).
-- **dumb**: stdin stays in the terminal's cooked mode (no line editing of ours, so
+- **line, plain** (a terminal that cannot be addressed, a pipe, Windows): stdin stays in the terminal's cooked mode (no line editing of ours, so
   erase and kill work on any teleprinter and `stty olcuc` makes upper-case-only ones
   work); each line is a `BackendEvent::LINE` and goes to `LineShell`
   (`cellui/LineShell.h`: pure, a line in and plain text out, so a socket could feed it
@@ -195,7 +195,7 @@ end of stdin too.
   a bare newline, a notification never in the middle of the prompt's line. A command that said nothing says
   `ok`.
 - Tests: `tools/dumb_probe.cpp` and `tools/dumb/run_assertions.py` (ctest
-  `cellui_dumb_platform`: pipes, a pty, signals, a daemon); unit tests in
+  `cellui_dumb_platform`: the plain prompt through pipes, a pty, signals, a daemon); unit tests in
   `LineShellTests`, `PlainTextTests`, `TerminfoTests`, `BackendChoiceTests`.
 
 ## Events and input dispatch
@@ -604,9 +604,9 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 
 A backend that can fail while it runs (the Vulkan window whose frames stop reaching the screen) says so through `Backend::setFailureHandler()`: each distinct message once, `fatal` when it cannot go on; `Application` prints it on stderr and ends with status 1 when fatal (a failure of a named `--ui vulkan` start is `Application::open()`'s error).
 
-`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
-GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
-platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
+`--ui auto|terminal|window|vulkan|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
+GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the line
+prompt where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).
 `CELLUI_WINDOW_STATS=<file>` appends a line at
 exit (`Window` closing): frames, late ticks, the snapshot's time, the whole paint's (`FrameStats::paint_ms_*`, from the frame clock's

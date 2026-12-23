@@ -26,7 +26,7 @@ def check_output(output):
 
 
 commands = b"help\nroll\nhelp roll\nroll\nquit\nroll\n"
-for args in (["--ui", "dumb"], ["--ui", "terminal"], []):
+for args in (["--ui", "line"], ["--ui", "terminal"], []):
     result = subprocess.run([die, *args], input=commands, capture_output=True, env=env, timeout=5)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert b"> " not in result.stdout, result.stdout

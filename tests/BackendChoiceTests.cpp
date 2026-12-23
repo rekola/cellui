@@ -17,7 +17,7 @@ TEST(backend_names_parse_and_nothing_else_does) {
   CHECK(parseBackendKind("auto", kind) && kind == BackendKind::AUTO);
   CHECK(parseBackendKind("terminal", kind) && kind == BackendKind::TERMINAL);
   CHECK(parseBackendKind("window", kind) && kind == BackendKind::WINDOW);
-  CHECK(parseBackendKind("dumb", kind) && kind == BackendKind::DUMB);
+  CHECK(!parseBackendKind("dumb", kind));
   CHECK(parseBackendKind("headless", kind) && kind == BackendKind::HEADLESS);
   CHECK(parseBackendKind("line", kind) && kind == BackendKind::LINE);
   kind = BackendKind::WINDOW;
@@ -105,19 +105,19 @@ TEST(dumb_is_chosen_where_the_terminal_cannot_be_addressed_and_never_over_an_exp
   BackendEnvironment piped;
   piped.stdin_tty = false;
   piped.window_built = false;
-  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::DUMB}));
+  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::LINE}));
   PlatformSelection chosen = selectPlatform(BackendKind::AUTO, piped);
-  CHECK(chosen.kind == BackendKind::DUMB && chosen.rule == "stdin is not a tty");
+  CHECK(chosen.kind == BackendKind::LINE && chosen.rule == "stdin is not a tty");
   // Explicit requests stand, whatever the machine looks like.
   CHECK(selectPlatform(BackendKind::WINDOW, piped).kind == BackendKind::WINDOW);
   CHECK(selectPlatform(BackendKind::HEADLESS, terminalEnvironment()).kind == BackendKind::HEADLESS);
-  CHECK(selectPlatform(BackendKind::DUMB, terminalEnvironment()).kind == BackendKind::DUMB);
+  CHECK(selectPlatform(BackendKind::LINE, terminalEnvironment()).kind == BackendKind::LINE);
   CHECK((backendCandidates(BackendKind::HEADLESS, piped) == std::vector{BackendKind::HEADLESS}));
   // A window with a display stays a window although the program has no tty (a desktop launcher).
   piped.window_built = true;
   piped.display = true;
   CHECK(selectPlatform(BackendKind::AUTO, piped).kind == BackendKind::WINDOW);
-  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::WINDOW, BackendKind::DUMB}));
+  CHECK((backendCandidates(BackendKind::AUTO, piped) == std::vector{BackendKind::WINDOW, BackendKind::LINE}));
   // An ordinary terminal is a terminal.
   CHECK(selectPlatform(BackendKind::AUTO, terminalEnvironment()).kind == BackendKind::TERMINAL);
 }
@@ -129,8 +129,8 @@ TEST(dumb_platform_comes_from_the_environment_variable) {
   bool understood = false;
   unsetenv("CELLUI_PLATFORM");
   CHECK(platformFromEnvironment(&understood) == BackendKind::AUTO && understood);
-  setenv("CELLUI_PLATFORM", "dumb", 1);
-  CHECK(platformFromEnvironment(&understood) == BackendKind::DUMB && understood);
+  setenv("CELLUI_PLATFORM", "line", 1);
+  CHECK(platformFromEnvironment(&understood) == BackendKind::LINE && understood);
   setenv("CELLUI_PLATFORM", "headless", 1);
   CHECK(platformFromEnvironment(&understood) == BackendKind::HEADLESS && understood);
   setenv("CELLUI_PLATFORM", "teletype", 1);
@@ -143,18 +143,18 @@ TEST(dumb_platform_comes_from_the_environment_variable) {
 TEST(the_terminal_request_means_the_terminal_there_is_and_that_may_be_a_dumb_one) {
   BackendEnvironment dumb_term;
   dumb_term.term = "dumb";
-  CHECK((backendCandidates(BackendKind::TERMINAL, dumb_term) == std::vector{BackendKind::DUMB}));
+  CHECK((backendCandidates(BackendKind::TERMINAL, dumb_term) == std::vector{BackendKind::LINE}));
   PlatformSelection chosen = selectPlatform(BackendKind::TERMINAL, dumb_term);
-  CHECK(chosen.kind == BackendKind::DUMB);
+  CHECK(chosen.kind == BackendKind::LINE);
   CHECK(chosen.rule == "the terminal cannot be addressed (TERM is dumb), so a line prompt");
   BackendEnvironment hardcopy;
   hardcopy.term_known = true;
   hardcopy.term_hardcopy = true;
-  CHECK(selectPlatform(BackendKind::TERMINAL, hardcopy).kind == BackendKind::DUMB);
+  CHECK(selectPlatform(BackendKind::TERMINAL, hardcopy).kind == BackendKind::LINE);
   // A terminal that can be addressed stays the terminal, and `dumb` still asks for the line prompt on it.
   CHECK(selectPlatform(BackendKind::TERMINAL, BackendEnvironment{}).kind == BackendKind::TERMINAL);
   CHECK((backendCandidates(BackendKind::TERMINAL, BackendEnvironment{}) == std::vector{BackendKind::TERMINAL}));
-  CHECK(selectPlatform(BackendKind::DUMB, BackendEnvironment{}).kind == BackendKind::DUMB);
+  CHECK(selectPlatform(BackendKind::LINE, BackendEnvironment{}).kind == BackendKind::LINE);
 }
 
 TEST(line_is_only_ever_asked_for_and_is_dumb_where_the_terminal_cannot_be_addressed) {
@@ -164,8 +164,8 @@ TEST(line_is_only_ever_asked_for_and_is_dumb_where_the_terminal_cannot_be_addres
   CHECK((backendCandidates(BackendKind::LINE, tty) == std::vector{BackendKind::LINE}));
   BackendEnvironment pipe;
   pipe.stdin_tty = false;
-  CHECK(selectPlatform(BackendKind::LINE, pipe).kind == BackendKind::DUMB);
-  CHECK((backendCandidates(BackendKind::LINE, pipe) == std::vector{BackendKind::DUMB}));
+  CHECK(selectPlatform(BackendKind::LINE, pipe).kind == BackendKind::LINE);
+  CHECK((backendCandidates(BackendKind::LINE, pipe) == std::vector{BackendKind::LINE}));
 }
 
 TEST(backend_vulkan_is_named_and_parsed) {

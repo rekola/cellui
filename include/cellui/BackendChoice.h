@@ -14,14 +14,14 @@ enum class BackendKind {
   TERMINAL,
   WINDOW,
   VULKAN,    // the GPU renderer (float framebuffer, HDR output where the display has it); only where built, and `auto` does not pick it yet
-  DUMB,      // no screen: a line prompt on stdin and stdout, plain text (a teleprinter, TERM=dumb, a pipe)
-  LINE,      // no screen, but a terminal that can be addressed: the line prompt edited in place (readline-style), on the scrollback
+  LINE,      // no screen: a line prompt on stdin and stdout, edited in place (readline-style) where the terminal can be
+             // addressed, else plain text (a teleprinter, TERM=dumb, a pipe)
   HEADLESS,  // no screen and no input from the terminal: runs until SIGTERM or SIGINT; messages go to stderr
 };
 
 const char * backendName(BackendKind kind);
 
-// "auto", "terminal", "window", "vulkan", "dumb", "line" or "headless"; false for anything else.
+// "auto", "terminal", "window", "vulkan", "line" or "headless"; false for anything else.
 bool parseBackendKind(std::string_view name, BackendKind & kind);
 
 // What the machine offers, known before anything is shown.
@@ -57,12 +57,11 @@ std::string dumbRule(const BackendEnvironment & environment);
 // The platform a request names, as the program is to run on it. An explicit
 // request stands, except that `terminal` means the terminal there is: where
 // dumbRule() says it cannot be addressed (TERM=dumb, a teleprinter, an Emacs
-// shell) it is the dumb platform's line prompt. `line` is the same prompt with editing, history and completion,
-// for a terminal that can be addressed; asked for on one that cannot, it is the dumb platform. It is only ever
-// asked for: `auto` never picks it. `dumb` itself is the way to ask
-// for the line prompt on a terminal that could be addressed. `auto` is the window where the build has one and a
+// shell) it is the line prompt. `line` is one prompt with two faces, by the same rule: on a terminal that can be
+// addressed (and not on Windows) it has editing, history and completion, elsewhere it is plain text in the
+// terminal's cooked mode. `auto` is the window where the build has one and a
 // display is there (a program started from a desktop launcher has no tty and
-// is still a window; the GPU renderer first where `auto_vulkan` allows it, a hardware device is there and so is a display), else the dumb platform when dumbRule() says so, else the
+// is still a window; the GPU renderer first where `auto_vulkan` allows it, a hardware device is there and so is a display), else the line prompt when dumbRule() says so, else the
 // terminal. `rule` says why: "requested", "window and display", the dumbRule()
 // or "terminal".
 struct PlatformSelection {
@@ -78,7 +77,7 @@ BackendKind platformFromEnvironment(bool * understood = nullptr);
 // The backends to try, best first. A named backend is the only candidate, so
 // one that cannot start is an error and not a quiet change of look; `auto`
 // lists the GPU renderer where allowed (see BackendEnvironment), the window when the build has it and a display
-// is there, then the terminal; the terminal is the dumb platform where dumbRule() says it cannot be
+// is there, then the terminal; the terminal is the line prompt where dumbRule() says it cannot be
 // addressed, whether it was asked for or not. The choice is made once, at start: nothing switches while the
 // program runs.
 std::vector<BackendKind> backendCandidates(BackendKind requested, const BackendEnvironment & environment);

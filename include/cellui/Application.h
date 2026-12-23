@@ -93,16 +93,16 @@ struct ApplicationOptions {
 // replace "quit", which the palette otherwise offers. While the palette is open it has every key and pointer event, Escape
 // included at once.
 //
-// The command line: `--ui auto|terminal|window|vulkan|dumb|line|headless` (or `--ui=...`) picks the
+// The command line: `--ui auto|terminal|window|vulkan|line|headless` (or `--ui=...`) picks the
 // platform, `auto` (the default) being a window where the build has one and a
-// display is there, the terminal otherwise, and the dumb platform where the terminal cannot be
+// display is there, the terminal otherwise, and the line prompt where the terminal cannot be
 // addressed (BackendChoice.h). CELLUI_PLATFORM names one the same way where the command line and
 // the program do not. `--daemon` (`--log-file F`, `--pid-file F`) is headless, detached.
 // `--theme dark|light` overrides the theme. Everything else is left in arguments() for
 // the program.
 //
-// The dumb and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.
-// The program is its commands. Headless reads nothing and runs until SIGTERM or SIGINT; dumb
+// The line and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.
+// The program is its commands. Headless reads nothing and runs until SIGTERM or SIGINT; line
 // reads lines from stdin in the terminal's own cooked mode and runs each as a command
 // (LineShell.h), printing plain ASCII (print()).
 //
@@ -176,19 +176,19 @@ class Application {
   BackendKind kind() const { return kind_; }
   // The platform and why it was chosen.
   PlatformSelection platform() const { return {kind_, rule_}; }
-  // Whether there is a screen to draw on (not the dumb and headless platforms).
-  // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
+  // Whether there is a screen to draw on (not the line and headless platforms).
+  // Whether a line prompt is shown (the line platform with a terminal on stdin); anywhere else a program's own
   // status lines are better kept off stdout.
   bool hasPrompt() const { return prompting_; }
   // Lines of styled text, for a program with no screen (or any: a display with a screen writes them as one message).
-  // Colour only where the display has it (the line platform); the dumb platform and a log get the plain text. Each
+  // Colour only where the display has it (the edited line prompt); the plain prompt and a log get the plain text. Each
   // line is as wide as outputColumns() at most (flowColumns() fits a list to it), and the text is made printable here.
   void printLines(const std::vector<StyledLine> & lines);
   // The width the output is wrapped to on a platform with no screen, in columns.
   int outputColumns() const { return output_width_; }
-  // Whether the output is ASCII only (the dumb platform, or a locale that names no character set): what a program cuts a list with.
+  // Whether the output is ASCII only (the plain line prompt, or a locale that names no character set): what a program cuts a list with.
   bool asciiOutput() const { return ascii_output_; }
-  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
+  bool hasScreen() const { return kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
   int cols() const { return buffer_.cols(); }
@@ -454,13 +454,13 @@ class Application {
   // Runs what a key is bound to: commands(), then the source's.
   bool runBinding(Command command);
   void executeOrReport(const Command & command);
-  // The line prompt of the dumb platform.
+  // The line prompt of the line platform.
   std::unique_ptr<LineShell> shell_;
   std::unique_ptr<PlainConsole> console_;
   std::string app_name_;
   std::string app_version_;
   bool prompting_ = false;
-  // The line platform writes ASCII too where the locale is not UTF-8 (the dumb platform always does).
+  // The edited prompt writes ASCII too where the locale is not UTF-8 (the plain one always does).
   bool ascii_output_ = true;
   // After a command the prompt waits for a quiet moment, so what the command sets going (a status line that
   // arrives a few milliseconds later) is printed before it and not after: when it may show.
