@@ -290,8 +290,10 @@ end of stdin too.
   row that has gone reads as `Role::None`. A Table or Tree is a user-operated control and needs `setAccessibleName()`.
 - Dialogs are not widgets (a modal is made on the stack for a nested loop, the command palette is the application's), so they are
   `SemanticDialog`s: `semantics()`, `semanticParts()`, `performPart()` as a Widget has them. `ModalDialog` and `CommandPalette` are one, and
-  `Application::activeDialog()` gives the one that has the input (the modal, else the open palette), which the driver reaches with
-  `modal()` (a `Target` with `modal` set; its parts are found as a control's). `ChoiceModal` is a `Role::Dialog` named by its title with a
+  while one is up a `DialogNode` (`DialogNode.h`: a widget with no plane, a child of the root, made and dropped by the dialog; the palette's is
+  made when it first opens and says nothing while it is closed) puts it in the widget tree, so the driver finds it like any control
+  (`find(Role::Dialog, title)`; `modal()` is the innermost one). Only the dialog that has the input acts: an outer one (a form under its
+  choice's menu) reads as disabled and its actions are `Unavailable` until the inner one ends. `ChoiceModal` is a `Role::Dialog` named by its title with a
   `ListItem` for each entry (selected at the highlight, checked where in use; Select moves, Press chooses); `PopupMenu` a `Role::Menu` of
   `MenuItem`s (a disabled one has no actions); the palette a Dialog with a `TextInput` part (SetValue edits the query) and a `ListItem` for
   each command shown (Press chooses and the application runs it). `MenuBar` is not a widget either: its owner hands on
@@ -299,8 +301,7 @@ end of stdin too.
   `FormModal` is a Dialog named by its title (its description the error line, else the summary) with a part for each field (`f<n>`: a
   `TextInput` for text, number and date, its value the number where it is one and `invalid` while wrong; a `SpinButton` for choice and
   spinner, SetValue naming an option; a `CheckBox`, Toggle) and `ok`/`cancel` buttons; Press on OK is Enter, so it is `Unavailable` and shows the
-  error while something is wrong. While a dialog opens another (a choice's list over the form) `activeDialog()` is the innermost; the outer
-  one is unreachable until it ends.
+  error while something is wrong.
   `InfoModal` is a Dialog whose value is its Markdown source, with a `close` button; `ChartModal` a Dialog named by its title (its description
   the status line) with a `Cursor` spin button (a `RangeValue` over the values; SetValue moves it), a `Reading` text (what the cursor is
   on) and `close`; the line itself is a picture and has no parts.

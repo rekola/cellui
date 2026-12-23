@@ -8,6 +8,7 @@
 #include <cellui/Signal.h>
 #include <cellui/Widget.h>
 
+#include <memory>
 #include <vector>
 
 namespace cellui {
@@ -75,6 +76,7 @@ class ModalDialog : public SemanticDialog {
   EventLoop & loop_;
   Scrim scrim_;
   int result_ = kClosed;
+  std::unique_ptr<Widget> node_;  // its place in the widget tree while it is up (DialogNode)
   std::vector<Connection> connections_;
 };
 

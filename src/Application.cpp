@@ -1,4 +1,5 @@
 #include <cellui/Application.h>
+#include <cellui/DialogNode.h>
 #include <cellui/ModalDialog.h>
 
 #include <cellui/BackendChoice.h>
@@ -707,6 +708,8 @@ void Application::openCommandPalette() {
     entries.push_back({name, std::move(description), bindingFor(name)});
   }
   palette_.open(std::move(entries));
+  if (!palette_node_)
+    palette_node_ = std::make_unique<DialogNode>(widgets(), palette_dialog_, [this] { return palette_.isOpen() && !widgets().activeModal(); });
   layoutPalette();
 }
 
@@ -1154,11 +1157,6 @@ void Application::quit(int status) {
 }  // namespace cellui
 
 namespace cellui {
-
-SemanticDialog * Application::activeDialog() {
-  if (ModalDialog * modal = widgets().activeModal()) return modal;
-  return palette_.isOpen() ? &palette_dialog_ : nullptr;
-}
 
 ActionResult Application::PaletteDialog::performPart(const std::string & id, const ActionRequest & request) {
   ActionResult result = app.palette_.performPart(id, request);

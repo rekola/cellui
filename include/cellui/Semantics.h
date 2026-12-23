@@ -55,9 +55,9 @@ struct ActionRequest {
   Value argument = {};
 };
 
-// What a dialog says about itself and its items, as a Widget does: a dialog is not a widget of the tree (a modal is made on
-// the stack for the length of a nested loop, the command palette is the application's own), so the application hands the
-// driver the one that has the input (Application::activeDialog()). Read and acted on the UI thread.
+// What a dialog says about itself and its items, as a Widget does. A dialog is not a widget (a modal is made on the stack for the
+// length of a nested loop, the command palette is the application's own), so a DialogNode, a widget with no plane that the dialog
+// attaches to the root while it is up, puts it in the tree. Read and acted on the UI thread.
 class SemanticDialog {
  public:
   virtual ~SemanticDialog() = default;
