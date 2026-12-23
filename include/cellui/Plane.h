@@ -80,6 +80,9 @@ class Plane {
   // by whole cells and has pictures (kitty) draws it opaque as pictures over the rim cells, left out where a
   // plane painted later has written. Others show none. Default no-op.
   virtual void setBorder(const Color &, double, float = 1.0f) { }
+  // A shadow just inside the plane's rectangle, deepest along the top, so it reads as sunk into what is around it (a
+  // field to type in). Cells lifted off the plane (setLift()) are not shaded. Follows the corner radius. The GTK window draws it; other displays show none. Default no-op.
+  virtual void setInsetShadow(bool) { }
   // Diagonal lines in the cells nothing was written to, over the hatch's background; a written cell, the
   // spaces of a text included, is left as written. The lines are pictures (cut to the corner radius), so a
   // display without pictures shows the background alone. Unset removes it. Default no-op.

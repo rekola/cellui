@@ -2,10 +2,11 @@
 
 #include <cellui/Input.h>
 
-#include <algorithm>
-#include <cctype>
-
 namespace cellui {
+
+namespace {
+constexpr double kCornerRadius = 4.0;
+}
 
 Button::Button(Plane & parent, ButtonFace face, Command command)
     : Widget(parent), face_(std::move(face)), command_(std::move(command)) { init(); }
@@ -83,8 +84,7 @@ SemanticInfo Button::semantics() const {
   std::string label = face_.label;
   if (label.empty() && uiContext()) label = uiContext()->commandText(command_).label;
   // A face with a word on it names the button; a lone symbol does not.
-  if (label.empty() && std::any_of(face_.glyph.begin(), face_.glyph.end(), [](unsigned char c) { return std::isalnum(c) != 0; }))
-    label = face_.glyph;
+  if (label.empty() && face_.worded()) label = face_.glyph;
   auto info = semanticInfo(Role::Button, std::move(label));
   if (!command_.empty()) info.command = command_;
   info.state.pressed = pressed_;
@@ -125,10 +125,17 @@ void Button::render() {
   if (rows <= 0 || cols <= 0) return;
   const StyleProvider & styles = getPlane().getStyles();
   getPlane().erase();
-  setFgColor(pressed_ ? styles.window_accent_fg_color : focused_ ? styles.highlight_fg_color : styles.window_accent_fg_color);
-  setBgColor(pressed_ ? styles.button_pressed_bg_color : focused_ ? styles.highlight_bg_color : styles.window_bg_color);
+  const bool worded = face_.worded();
+  // The accent border says where the focus is; without borders the fill has to.
+  const bool filled = focused_ && !pressed_ && !(worded && getPlane().cellBorders());
+  setFgColor(filled ? styles.highlight_fg_color : worded ? styles.button_fg_color : styles.window_accent_fg_color);
+  setBgColor(pressed_ ? styles.button_pressed_bg_color : filled ? styles.highlight_bg_color : worded ? styles.button_bg_color : styles.window_bg_color);
   fill();
-  putstr(rows / 2, 0, face_.glyph);
+  putstr(rows / 2, worded ? 1 : 0, face_.glyph);
+  getPlane().setCornerRadius(worded ? kCornerRadius : 0);
+  if (!worded) getPlane().setBorder(styles.window_fg_color, 0);
+  else if (focused_) getPlane().setBorder(styles.highlight_bg_color, 2.0);
+  else getPlane().setBorder(styles.window_fg_color, 1.0, 0.5f);
   invalidate();
 }
 

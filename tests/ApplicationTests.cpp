@@ -1254,17 +1254,17 @@ TEST(application_command_returns_what_a_button_binds) {
 TEST(application_a_button_is_the_size_of_its_face_until_resized) {
   Fixture f(5, 30);
   Button button(f.app->screen(), "Roll");
-  CHECK(button.getDim() == std::pair(1, 4));
+  CHECK(button.getDim() == std::pair(1, 6));
   button.place(2, 3);
   CHECK(button.getPosition() == std::pair(2, 3));
   button.setFace("Rolled 6");
-  CHECK(button.getDim() == std::pair(1, 8));
+  CHECK(button.getDim() == std::pair(1, 10));
   f.app->settle();
-  CHECK(f.backend->text() == "\n\n   Rolled 6\n");
+  CHECK(f.backend->text() == "\n\n    Rolled 6\n");
   button.setFace("ok");
-  CHECK(button.getDim() == std::pair(1, 2));
+  CHECK(button.getDim() == std::pair(1, 4));
   f.app->settle();
-  CHECK(f.backend->text() == "\n\n   ok\n");
+  CHECK(f.backend->text() == "\n\n    ok\n");
   button.resize(1, 6);
   button.setFace("a longer face");
   CHECK(button.getDim() == std::pair(1, 6));

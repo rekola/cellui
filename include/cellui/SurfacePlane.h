@@ -67,6 +67,10 @@ class SurfacePlane : public Plane {
     border_alpha_ = alpha;
     effectsChanged();
   }
+  void setInsetShadow(bool inset) override {
+    inset_shadow_ = inset;
+    effectsChanged();
+  }
   void setHatch(const std::optional<Hatch> & hatch) override {
     hatch_ = hatch;
     effectsChanged();
@@ -344,6 +348,7 @@ class SurfacePlane : public Plane {
   double border_px_ = 0;
   Color border_color_ = Color(255, 255, 255);
   float border_alpha_ = 1.0f;
+  bool inset_shadow_ = false;
   std::optional<Hatch> hatch_;
   bool casts_shadow_ = true;
   bool scrim_ = false;

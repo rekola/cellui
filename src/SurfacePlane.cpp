@@ -95,6 +95,7 @@ scene::Effects SurfacePlane::effectsNow() const {
   if (border_px_ > 0) effects.border = scene::Border{border_color_, border_px_, border_alpha_};
   effects.hatch = hatch_;
   effects.casts_shadow = casts_shadow_;
+  effects.inset_shadow = inset_shadow_;
   effects.covers_borders = covers_borders_;
   effects.elevation_area = elevation_area_;
   effects.scrim = scrim_;
