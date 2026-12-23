@@ -301,6 +301,9 @@ end of stdin too.
   spinner, SetValue naming an option; a `CheckBox`, Toggle) and `ok`/`cancel` buttons; Press on OK is Enter, so it is `Unavailable` and shows the
   error while something is wrong. While a dialog opens another (a choice's list over the form) `activeDialog()` is the innermost; the outer
   one is unreachable until it ends.
+  `InfoModal` is a Dialog whose value is its Markdown source, with a `close` button; `ChartModal` a Dialog named by its title (its description
+  the status line) with a `Cursor` spin button (a `RangeValue` over the values; SetValue moves it), a `Reading` text (what the cursor is
+  on) and `close`; the line itself is a picture and has no parts.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

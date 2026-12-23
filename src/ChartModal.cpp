@@ -308,3 +308,60 @@ void ChartModal::showCursor() {
 }
 
 }  // namespace cellui
+
+namespace cellui {
+
+SemanticInfo ChartModal::semantics() const {
+  SemanticInfo info;
+  info.role = Role::Dialog;
+  info.name = title_;
+  info.description = status_;
+  return info;
+}
+
+std::vector<SemanticPart> ChartModal::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  if (!values_.empty()) {
+    SemanticPart cursor;
+    cursor.id = "cursor";
+    cursor.role = Role::SpinButton;
+    cursor.name = "Cursor";
+    cursor.value = RangeValue{static_cast<double>(cursor_), 0.0, static_cast<double>(values_.size() - 1), 1.0};
+    cursor.actions = {Action::SetValue};
+    parts.push_back(std::move(cursor));
+    SemanticPart reading;
+    reading.id = "reading";
+    reading.role = Role::Text;
+    reading.name = "Reading";
+    reading.value = this->reading();
+    parts.push_back(std::move(reading));
+  }
+  SemanticPart close;
+  close.id = "close";
+  close.role = Role::Button;
+  close.name = "Close";
+  close.actions = {Action::Press};
+  parts.push_back(std::move(close));
+  return parts;
+}
+
+ActionResult ChartModal::performPart(const std::string & id, const ActionRequest & request) {
+  if (id == "close") {
+    if (request.action != Action::Press) return ActionResult::Unsupported;
+    done(0);
+    return ActionResult::Applied;
+  }
+  if (id == "cursor" && !values_.empty()) {
+    if (request.action != Action::SetValue) return ActionResult::Unsupported;
+    double n;
+    if (const auto * i = std::get_if<int64_t>(&request.argument)) n = static_cast<double>(*i);
+    else if (const auto * d = std::get_if<double>(&request.argument)) n = *d;
+    else return ActionResult::InvalidArgument;
+    if (n < 0 || n >= static_cast<double>(values_.size())) return ActionResult::InvalidArgument;
+    setCursor(static_cast<size_t>(n));
+    return ActionResult::Applied;
+  }
+  return ActionResult::Unavailable;
+}
+
+}  // namespace cellui

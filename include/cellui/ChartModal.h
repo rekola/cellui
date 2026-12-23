@@ -75,6 +75,13 @@ class ChartModal : public ModalDialog {
   // The reading under the cursor as the chart shows it: "2026-11-20  4.52", and a note after the value ("2026-11-20  4.52  vol 1.2M").
   std::string reading() const;
 
+  // A Dialog named by the title (its description the status line), with a SpinButton "Cursor" (its value the range of values and
+  // where the cursor is; SetValue with a number moves it) where there are values, a Text "Reading" (the reading under the cursor)
+  // and a "close" button (Press is Escape). The line itself is a picture and has no parts.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   void layout(Plane & screen, int rows, int cols) override;
   void keyDown(const KeyDown & e) override;
