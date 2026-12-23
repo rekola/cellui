@@ -29,3 +29,4 @@ For modifying rendering scene contents without bouncing all commands through the
 ## Event loop
 
 `EventLoop` supports wakeups from other threads, frame/wake hooks and nested loops for modal interfaces. Use `deleteLater` for objects that may still be referenced by an active event-handler stack or nested loop. Tests can drive these mechanisms with `TestBackend`.
+
