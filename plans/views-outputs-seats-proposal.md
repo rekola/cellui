@@ -653,7 +653,7 @@ The order is free, so this was weighed: a second seat first, for instance as a r
   besides, which no other step uses.
 - **What is worth taking early** is the proof. That an `Application` can be a seat is read from the sources and not tried. Two of them on
   two threads over one stocks store, in a test with no display, tries it for the price of three small repairs in cellui. If it fails, it is
-  better known before steps 5 and 6 change what `Application` owns. So this is step 2 below, and remote clients are not.
+  better known before steps 6 and 7 change what `Application` owns. So this is step 2 below, and remote clients are not.
 
 ### The smallest useful version
 
