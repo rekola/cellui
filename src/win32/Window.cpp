@@ -621,6 +621,12 @@ void Window::Impl::drawShadows() {
     float left = static_cast<float>((a.col - a.shift_col) * cell_w), top = static_cast<float>((a.row - a.shift_row) * cell_h);
     return D2D1::RectF(left, top, left + static_cast<float>(a.cols * cell_w), top + static_cast<float>(a.rows * cell_h));
   };
+  // The part of it in view: what casts the shadow, and all that is drawn of the area itself.
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return D2D1::RectF(static_cast<float>(v[1] * cell_w), static_cast<float>(v[0] * cell_h), static_cast<float>((v[1] + v[3]) * cell_w),
+                       static_cast<float>((v[0] + v[2]) * cell_h));
+  };
   // An area's corner radius in pixels: its logical one by the display's scale,
   // at most half the shorter side.
   auto radiusOf = [&](const ElevatedArea & a) {
@@ -680,7 +686,7 @@ void Window::Impl::drawShadows() {
       rt_->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.get()), layer.get());
     } else {
       radius = 0.0f;
-      rt_->PushAxisAlignedClip(rectOf(a), D2D1_ANTIALIAS_MODE_ALIASED);
+      rt_->PushAxisAlignedClip(visibleOf(a), D2D1_ANTIALIAS_MODE_ALIASED);
     }
     if (a.layer < layers.size()) {
       rt_->Clear(colorOf(bg));
@@ -704,7 +710,7 @@ void Window::Impl::drawShadows() {
     for (size_t k = i; k < level_end; k++) {
       if (!edgeShown(elevations[k])) continue;              // a later backdrop covers its rim
       if (!elevations[k].shadow) continue;                  // stands above lower shadows, casts none
-      D2D1_RECT_F r = rectOf(elevations[k]);
+      D2D1_RECT_F r = visibleOf(elevations[k]);
       float radius = radiusOf(elevations[k]);
       if (radius > 0.0f) {
         // What shows in the corners the radius cuts away, under the shadow.
@@ -740,11 +746,14 @@ void Window::Impl::drawShadows() {
       for (size_t k = i; k < level_end; k++) {
         if (!edgeShown(elevations[k]) || !elevations[k].shadow) continue;
         D2D1_RECT_F r = rectOf(elevations[k]);
+        // The outline's own edges, not ones along the line where the view cuts it.
+        rt_->PushAxisAlignedClip(visibleOf(elevations[k]), D2D1_ANTIALIAS_MODE_ALIASED);
         brush->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.14f : 0.55f));
         float inset = radiusOf(elevations[k]);
         rt_->FillRectangle(D2D1::RectF(r.left + inset, r.top, r.right - inset, r.top + 1), brush.get());
         brush->SetColor(D2D1::ColorF(0, 0, 0, dark ? 0.3f : 0.1f));
         rt_->FillRectangle(D2D1::RectF(r.left + inset, r.bottom - 1, r.right - inset, r.bottom), brush.get());
+        rt_->PopAxisAlignedClip();
       }
     }
     i = level_end;

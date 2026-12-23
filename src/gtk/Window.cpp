@@ -1495,6 +1495,12 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     return GRAPHENE_RECT_INIT(static_cast<float>((a.col - a.shift_col) * cell_w), static_cast<float>((a.row - a.shift_row) * cell_h), static_cast<float>(a.cols * cell_w),
                               static_cast<float>(a.rows * cell_h));
   };
+  // The part of it in view: what casts the shadow, and all that is drawn of the area itself.
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return GRAPHENE_RECT_INIT(static_cast<float>(v[1] * cell_w), static_cast<float>(v[0] * cell_h), static_cast<float>(v[3] * cell_w),
+                              static_cast<float>(v[2] * cell_h));
+  };
   // An area's corner radius in pixels: its logical one by the display's scale,
   // at most half the shorter side.
   auto radiusOf = [&](const ElevatedArea & a) {
@@ -1573,7 +1579,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
       if (!elevations[k].shadow) continue;
-      graphene_rect_t rect = rectOf(elevations[k]);
+      graphene_rect_t rect = visibleOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
       // The shadow falls beyond the rectangle, so glass near it covers part of it even where it overlaps the area not at all.
@@ -1618,7 +1624,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       }
       for (size_t j = i; j < elevations.size(); j++) {
         if (!shown(elevations[j]) || elevations[j].scrim) continue;
-        graphene_rect_t above = rectOf(elevations[j]), meet;
+        graphene_rect_t above = visibleOf(elevations[j]), meet;
         if (!graphene_rect_intersection(&above, &reach, &meet)) continue;
         GskRoundedRect shape;
         gsk_rounded_rect_init_from_rect(&shape, &above, radiusOf(elevations[j]));
@@ -1648,7 +1654,11 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
         float widths[4] = { 1, 0, 1, 0 };
         GdkRGBA colors[4] = { highlight, highlight, edge, edge };
+        // The outline's own edges, not ones along the line where the view cuts it.
+        const graphene_rect_t seen = visibleOf(elevations[k]);
+        if (elevations[k].scroll_clip) gtk_snapshot_push_clip(snap, &seen);
         gtk_snapshot_append_border(snap, &outline, widths, colors);
+        if (elevations[k].scroll_clip) gtk_snapshot_pop(snap);
       }
     }
     // A rounded area that casts no shadow (a bordered chart box) still has its corners cut: what lay under them shows, the body is clipped.
@@ -1690,7 +1700,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       for (const ElevatedArea & lifted : elevations) {
         if (lifted.shadow || lifted.inset_shadow || lifted.border_px > 0 || lifted.elevation <= a.elevation) continue;
         if (lifted.row < a.row || lifted.col < a.col || lifted.row + lifted.rows > a.row + a.rows || lifted.col + lifted.cols > a.col + a.cols) continue;
-        again(rectOf(lifted));
+        again(visibleOf(lifted));
       }
       gtk_snapshot_pop(snap);
     }
@@ -1964,6 +1974,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             // below by the band's alpha: a blend node with a part-transparent
             // top darkens instead of mixing.
             tint.alpha = 1.0f;
+            gtk_snapshot_push_clip(s, &shown);
             gtk_snapshot_push_clip(s, &strip);
             gtk_snapshot_push_cross_fade(s, static_cast<double>(band.alpha));
             gtk_snapshot_append_node(s, under);
@@ -1975,6 +1986,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             gtk_snapshot_pop(s);
             gtk_snapshot_pop(s);
             appendBandBorder(s, band, content, cell_w, cell_h);
+            gtk_snapshot_pop(s);
             gtk_snapshot_pop(s);
             gsk_render_node_unref(under);
           }

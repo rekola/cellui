@@ -347,6 +347,9 @@ end of stdin too.
   window draws translated from a texture of its own. A plane shifted by part
   of a cell keeps its pictures, proportional text and raised-cell shadows
   (`ElevatedArea::shift_row`/`shift_col`) in the GTK and Win32 windows.
+  A raised area of such a plane keeps its whole outline with the plane's view beside it (`ElevatedArea::scroll_clip`,
+  unshifted, set at rest too): every window draws its cells and edges only in view and casts the shadow from the part
+  in view (`visibleOutline()`), which may fall outside it (a `DragGhost`'s does); one wholly out of view is not reported.
 - `Plane::setBand()` puts a translucent strip at a fractional row over a
   plane, unshifted (a playhead, a cursor row). A `Band` can have an inside
   border (`border_px`, rounded by `border_radius`; `bandBorder()` gives the

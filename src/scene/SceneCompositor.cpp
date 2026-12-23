@@ -199,11 +199,18 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
 // is the layer `out` is (or will be) set aside as: the cells of a layer stand
 // above the base just as the frame's do.
 void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row0, int col0, float base, double shift_row, double shift_col,
-                               int max_rows, int max_cols) {
-  int rows = max_rows >= 0 ? std::min(max_rows, out.rows()) : out.rows();
-  int cols = max_cols >= 0 ? std::min(max_cols, out.cols()) : out.cols();
+                               const std::optional<std::array<int, 4>> & scroll_clip) {
+  const int rows = out.rows(), cols = out.cols();
   const auto first_area = static_cast<std::vector<ElevatedArea>::difference_type>(frame_.elevations.size());
   std::vector<ElevatedArea> open;
+  // An area scrolled out of view (the row kept beyond a list's edge) is none.
+  auto close = [&](std::vector<ElevatedArea> & done) {
+    for (ElevatedArea & a : done) {
+      a.scroll_clip = scroll_clip;
+      const auto seen = visibleOutline(a);
+      if (seen[2] > 0.0 && seen[3] > 0.0) frame_.elevations.push_back(std::move(a));
+    }
+  };
   for (int r = 0; r < rows; r++) {
     std::vector<ElevatedArea> next;
     for (int c = 0; c < cols;) {
@@ -225,10 +232,10 @@ void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row
       }
       c = end;
     }
-    frame_.elevations.insert(frame_.elevations.end(), open.begin(), open.end());
+    close(open);
     open = std::move(next);
   }
-  frame_.elevations.insert(frame_.elevations.end(), open.begin(), open.end());
+  close(open);
   if (&out == &frame_.cells) {
     std::vector<ElevatedArea> added(frame_.elevations.begin() + first_area, frame_.elevations.end());
     extendLifts(added, out);
@@ -374,8 +381,9 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         }
       }
     }
-    // Its raised cells cast shadows, shifted with it.
-    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols, shown_rows, shown_cols);
+    // Its raised cells cast shadows, shifted with it: whole outlines, and the part of the screen that shows them.
+    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols,
+                 std::array<int, 4>{ row, col, shown_rows, shown_cols });
     content.row = row;
     content.col = col;
     content.rows = shown_rows;

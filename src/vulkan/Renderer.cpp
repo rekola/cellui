@@ -791,7 +791,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     size_t first, last;  // the areas of this height: [first, last) of `info.elevations`
   };
   struct AreaOps {
-    std::array<float, 4> rect{};
+    std::array<float, 4> rect{};  // the part in view: it casts the shadow and is drawn again
     float radius = 0.0f;
     int32_t shadow = -1;  // its two shadow instances (ambient, key), or none
     int32_t ears = -1;    // its four ear instances, or none
@@ -809,6 +809,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   auto rectOf = [&](const ElevatedArea & a) {
     return std::array<float, 4>{static_cast<float>((a.col - a.shift_col) * params.cell_w), static_cast<float>((a.row - a.shift_row) * params.cell_h),
                                 static_cast<float>(a.cols * params.cell_w), static_cast<float>(a.rows * params.cell_h)};
+  };
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return std::array<float, 4>{static_cast<float>(v[1] * params.cell_w), static_cast<float>(v[0] * params.cell_h), static_cast<float>(v[3] * params.cell_w),
+                                static_cast<float>(v[2] * params.cell_h)};
   };
   auto shape = [&](const std::array<float, 4> & region, const std::array<float, 4> & outline, float radius, float kind, float width, const Color & colour,
                    float alpha) {
@@ -835,7 +840,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     for (size_t k = i; k < end; k++) {
       const ElevatedArea & a = areas[k];
       AreaOps & op = ops[k];
-      op.rect = rectOf(a);
+      op.rect = visibleOf(a);
       const std::array<float, 4> & r = op.rect;
       op.radius = std::clamp(static_cast<float>(a.radius * params.display_scale), 0.0f, 0.5f * std::min(r[2], r[3]));
       if (a.scrim) continue;
@@ -871,8 +876,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       }
       if (a.shadow && a.border_px <= 0) {
         op.edges = static_cast<int32_t>(shape_quads.size());
-        shape(r, r, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
-        shape(r, r, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
+        // The outline's own edges, drawn where it is in view, not ones along the line where the view cuts it.
+        const std::array<float, 4> whole = rectOf(a);
+        shape(r, whole, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
+        shape(r, whole, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
       }
     }
     i = end;

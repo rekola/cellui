@@ -1,3 +1,4 @@
+#include <cellui/DragDrop.h>
 #include <cellui/Reader.h>
 #include "TestFramework.h"
 
@@ -1792,4 +1793,74 @@ TEST(lifted_cells_keep_horizontal_viewport_geometry) {
   CHECK(areas.size() == 2);
   CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 0 && a.col == -2 && a.cols == 5; }));
   CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) { return a.row == 1 && a.col == 5 && a.cols == 5; }));
+}
+
+TEST(scroll_layer_lift_outline_keeps_source_width) {
+  StyleProvider styles;
+  CellBuffer b(3, 5);
+  SurfacePlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto plane = root.createChild();
+  plane->resize(2, 8);
+  plane->setScrollOffset(0, 0.25);
+  plane->setLift(1);
+  plane->putstr(0, 0, "abcdefgh");
+  root.refresh();
+  auto areas = root.takeElevations();
+  CHECK(std::any_of(areas.begin(), areas.end(), [](const ElevatedArea & a) {
+    return a.row == 0 && a.col == 0 && a.cols == 8 && a.shift_col == 0.25 &&
+           a.scroll_clip == std::optional<std::array<int, 4>>({0, 0, 2, 5});
+  }));
+}
+
+// A band makes a plane a layer of its own also when it is not shifted: the row kept beyond the view is not in view.
+TEST(scroll_layer_at_rest_has_no_raised_area_for_the_row_beyond_its_view) {
+  StyleProvider styles;
+  CellBuffer b(8, 10);
+  SurfacePlane root(b, styles);
+  root.setSmoothScroll(true);
+  auto view = root.createChild();
+  view->resize(3, 10);
+  view->move(1, 0);
+  auto list = view->createChild();
+  list->resize(4, 10);
+  list->setLift(1);
+  list->putstr(3, 2, "below");
+  list->setLift(0);
+  Band band;
+  band.rows = 1;
+  band.cols = 10;
+  list->setBand(band);
+  root.refresh();
+  CHECK(root.takeBackdropLayers().size() == 1);
+  CHECK(root.takeElevations().empty());
+
+  // Scrolled by a quarter of a row, that much of it is in view, and its outline is still a whole row.
+  list->setScrollOffset(0.25, 0);
+  root.refresh();
+  auto areas = root.takeElevations();
+  CHECK(areas.size() == 1);
+  if (areas.size() != 1) return;
+  CHECK(areas[0].row == 4 && areas[0].rows == 1);
+  CHECK((visibleOutline(areas[0]) == std::array<double, 4>{ 3.75, 2, 0.25, 5 }));
+}
+
+// What is dragged casts its shadow from all of itself wherever it is between two cells.
+TEST(drag_ghost_is_wholly_in_view_between_cells) {
+  StyleProvider styles;
+  CellBuffer b(10, 20);
+  SurfacePlane root(b, styles);
+  root.setSmoothScroll(true);
+  DragGhost ghost(root, 1, 6, 0, 0, [](Plane & plane, int y, int x, bool) {
+    plane.setLift(1);
+    plane.putstr(y, x, "dragged");
+  });
+  for (float part : { 0.0f, 0.25f, 0.5f, 0.75f }) {
+    ghost.moveTo(4 + part, 6 + part);
+    root.refresh();
+    auto areas = root.takeElevations();
+    CHECK(areas.size() == 1);
+    if (areas.size() != 1) return;
+    CHECK((visibleOutline(areas[0]) == std::array<double, 4>{ 4.0 + part, 6.0 + part, 1, 6 }));
+  }
 }
