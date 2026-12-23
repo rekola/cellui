@@ -1,9 +1,9 @@
 # Views, outputs and seats
 
-**Design proposal, for discussion. Nothing here is built.**
+**Design proposal, for discussion. Nothing here is built.** Second version, after review.
 
-How a cellui application is presented on several displays, to several people, over a
-connection, and eventually in VR; and which of these to build first.
+How a cellui application fills one large display with several views, takes over several
+displays, and in the end surrounds a person in VR; and which of these to build first.
 
 Read against cellui `1912b88`, synth `9950cf2` and stocks `e2a6a54`. Based on reading the
 sources and the platforms' documentation; nothing was built or run for it except where it
@@ -15,343 +15,346 @@ says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md)
 
 | Question | Answer |
 |---|---|
-| Is the three-part model (tree, scenes, seats) right? | Yes, with these changes: a **display** and an **output** are two things; a **view instance** is a fourth place for state; a command may have **no seat**; and a widget must be **drawn when asked** instead of painting in its event handlers. |
-| A scene is per what? | Per output. A view shown on two outputs is drawn in two scenes. |
-| Where is a widget's per-scene state? | In a `Surface`, one for each (widget, scene), owned by the scene's presentation. |
-| Where is a widget's per-seat state? | In the `Seat`, in typed slots keyed by the widget. |
-| What does *expand* rest on? | A smaller primitive, *move a view to an output*. Expand is a policy over it. |
-| Two local pointers as two seats? | The model allows it. Only X11 (and a multi-seat Wayland compositor) offers it. Not built. |
-| Build first | **Remote terminal sessions**: an application that runs with no output and to which one terminal attaches, detaches and attaches again. Then two terminals at once. Multiple displays second, VR last. |
+| The use cases, in order | stocks on one large display (43 inches), several views at once; synth the same; both over several monitors; VR, which is the goal. Remote sessions have no use now, and are kept possible and not built |
+| What is new in this version | An output is divided into **panes**, each showing one view. The same rule that spreads views over monitors spreads them over one large display |
+| *Expand* | One key, three steps: window, full screen, all displays. Views are placed by the program, never by hand unless the person wants to |
+| Where is state? | In three places and no more: the tree, the scene, the seat. Sort order, filter and period are the seat's |
+| How can people work both together and apart? | Each scene shows the state of one **leading seat**. Two people on one scene work together; each on their own scene, apart |
+| Dialogs | Seen by the seat that opened them, on its output only; they block nobody else |
+| Build first | **Panes in one window, in stocks.** One output, one scene, one seat: no change to how widgets draw. Then several monitors, then VR against a simulated runtime |
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
-| **View** | A named part of the application that can be shown alone: a widget subtree with its layout. synth's Arrangement and Live. |
-| **Display** | A place where the platform can show something and that exists without the application: a monitor. It has geometry. The application cannot make one. |
-| **Output** | Something the application presents frames to: a window, a terminal, a VR panel, a remote client's window. It has a size in cells, capabilities and a pacer. It may lie on a display. |
-| **Output provider** | What makes and removes outputs and reports displays: a window system, one terminal, a remote connection, a VR runtime. |
-| **Presentation** | An output's scene with its compositor, its layout and its surfaces. |
-| **Surface** | One widget's part in one presentation: place, size, scroll, nodes. |
-| **Seat** | One person's input: a keyboard and a pointer, with their focus, hover and so on. |
+| **View** | A named part of the application that can be shown alone: a widget subtree. stocks' Markets, Portfolio, News, Top; synth's Arrangement and Live |
+| **Output** | A place the application can present on: a monitor, a terminal, a panel in VR. It has geometry (a rectangle on the desktop, or a pose in space), a size in cells and capabilities. The application holds at most one window on each; that window is the output provider's affair and is not seen in this model |
+| **Pane** | A rectangle of an output that shows one view: where a view nests. An output has one or more |
+| **Output provider** | What finds outputs, takes them and gives them back: a window system, one terminal, a VR runtime, later a remote connection |
+| **Presentation** | The scene of one output in use, with its compositor, its panes and its layout |
+| **Surface** | One widget's part in one presentation: place, size, scroll offset, nodes |
+| **Seat** | One person's state: what they have focused, selected, sorted and filtered. It may have a keyboard and a pointer, and may have neither |
+| **Pointer** | What a mouse or a hand moves |
+| **Cursor** | The current row or cell of a table, a grid or a list. Not the pointer |
+| **Caret** | The insertion point in text |
 
 ## 1. The model
 
-### Where this differs from the starting position
+### Panes: one large display and several monitors are one problem
 
-The starting position, as given: the widget tree is semantic and exists with no scene and no user; a
-scene is one presentation of it; a seat holds one person's focus, hover and drag; the application
-declares views; outputs have geometry, and their providers are fixed (monitors) or elastic (VR);
-one operation expands the views over all displays; a remote client is a provider with a seat.
+A 43-inch display and four small monitors ask for the same thing: show more views, in places
+that make sense, with nobody arranging windows. So there is one mechanism. An output has a
+**nest** of panes. Each pane shows one view. The program chooses how many panes an output gets
+from its size, and which view each gets from the order of the views.
 
-1. **A display is not an output.** The starting position says an output is a place with
-   geometry, and that providers are fixed or elastic. A window system is both: it opens any
-   number of windows (elastic) on a given set of monitors (fixed). Views compete for monitors
-   only while fullscreen. With the two separated, "fixed" and "elastic" stop being kinds of
-   provider: a provider lists displays (perhaps none) and says whether it can open outputs.
+As an illustration, if a 43-inch display has 3840 x 2160 pixels and a cell is 10 x 20 pixels, it is
+384 x 108 cells. stocks' market table has its roomiest form at 140 columns (`kWideCols`), so one table
+over the whole width is mostly empty space between columns. Four panes of about 191 x 53 each
+hold the roomiest table, and stocks has exactly four contexts.
 
-2. **Three places for state are not enough.** The places given are the tree (shared), the
-   scene and the seat. Which tag stocks filters by, how a table is sorted, which headings of a
-   tree are open and which portfolio is shown fit none of them: they are not input, they do not
-   depend on the size of the output, and two people working independently do not want to share
-   them. They belong to an *instance of a view*. Views are therefore declared by a factory.
-   The first version makes one instance of each, shared by everyone; a later one can make an
-   instance per person without a change of the model. See [Shared or separate](#shared-or-separate-view-instances).
+**The size of a view.** A view declares the smallest size at which it is useful *beside another*. This
+is not a limit: a view alone in an 80 x 24 terminal is drawn at 80 x 24 as now.
 
-3. **A cursor is not always the seat's.** In synth's arrangement the cursor row *is* the
-   transport's edit position (`ArrangementPatternSource`, `cursorFollowsTransport()`), and the
-   current track is the song's (`Song::getCurrentTrackId()`), which connected Launchpads also
-   move. That is domain state, and a second person moving "their" cursor moves everyone's. This
-   is right for a transport and is synth's to decide; cellui must not force a cursor into the seat.
+**How an output is divided.** For n panes, try the grids of n (one row, one column, two by two, one
+large and two small) and keep those in which each view has its useful size. Take the largest n for
+which one is left, up to the number of views; among its grids, the one with the most room to spare for
+the tightest view. Panes are in reading order and the active view keeps the first one. In a pane that
+is not the first, a view keeps its place when others come and go.
 
-4. **A command may have no seat.** The line prompt, a daemon's timer, a script on a pipe and a
-   MIDI controller run commands and have neither focus nor pointer. "Commands run in a seat's
-   context" becomes: a command runs in a `CommandContext` whose seat may be null.
+**Changing what a pane shows.** `show-view NEWS` with News on screen moves the focus to its pane.
+Otherwise the focused pane shows News instead, and the view it had is hidden. So `Tab` in stocks,
+which steps through the contexts, does the same with one pane as today, and with four it moves
+between them. A view asked for in a pane while it is in another changes places with that one.
 
-5. **Drawing has to be turned round.** "Drawing a widget takes the widget, its surface, and the
-   seats" describes no widget today: each calls its own `render()` from its event handlers, on
-   the one plane it holds. This inversion is the largest single cost of the model.
+**A view is in one pane at a time** for one person. Two lists of markets side by side are two views,
+declared as two, each with a sort and a filter of its own.
 
-6. **"One surface per scene" holds for the widget, not for its nodes.** `PatternEditor` alone
-   keeps planes for its rows, its heading, each column and several for the cursor. A surface is a
-   subtree of nodes.
+### Expand and fold
 
-The rest is confirmed: the tree without scene or user, geometry instead of order, `app.screen()`
-as the default view, the client as a provider with a seat, and an application that keeps running
-with no client.
+| Step | What is shown |
+|---|---|
+| **Window** | One pane. The other views are tabs |
+| **Full screen** | The current output full screen, divided into as many panes as fit |
+| **All displays** | Every output of the provider full screen; all views placed |
+
+`expand` goes one step down this list and `fold` one step up; F11 is `expand` and, at the end, `fold` to
+the window. Folding returns the placement that was there before. With one output, full
+screen already is all displays: there is no third step, and the hot-plug rule below holds from there. With one view, there is nothing to do on the other displays, and they are left alone.
+
+Whether a large *window* that is not full screen should also be divided is a matter of taste. The
+proposal is no, so that resizing a window never rearranges it, with `split-pane` to do it by hand.
+
+**Which view goes where**, over several outputs:
+
+1. Order the outputs from the current one: next is always the nearest free one to the *last placed*.
+   Ties go right, down, left, up (in a ring, clockwise), so the order in which the platform lists
+   monitors never matters.
+2. Work out how many views each can hold. Give each output one view, then a second to those with room,
+   and so on until the views run out. Four views on two large monitors are two and two.
+3. Deal the views out in tab order, so that each output has a run of neighbours and neighbouring runs
+   are on neighbouring outputs. The active view stays where it is.
+
+**Hot-plug.** Expansion is automatic. While all displays are in use the set is kept filled (a window, or full screen
+chosen on one of several displays, stays as it is):
+
+- a display is plugged in: it is taken, and gets the next hidden view; with none hidden, it is left alone;
+- a display goes: its views return, to an output with room in a new pane, else to the tabs;
+- a view that is in a pane never changes output because another came or went.
+
+This last rule has a price once outputs have panes. With all four views on one large display, a second
+display gets nothing, as no view is hidden. The alternative is that it takes the last view of the most
+divided output. That fills it, and moves something the person was looking at. See question 1.
+
+**By hand.** Any change made by hand (a view put in another pane, a divider moved) is kept under the set
+of outputs it was made with, and wins over the rule when that set returns.
+
+**Alternatives considered:**
+
+| Alternative | Verdict |
+|---|---|
+| Panes and outputs as two mechanisms | Rejected. Two sets of rules and commands for "show me more" |
+| One window over all monitors | Rejected. Win32 and X11 can, Wayland cannot. One scale and one frame rate for unequal monitors |
+| Several ordinary windows, placed by the person | Not a goal. Placing four windows takes too long |
+| A layout file or editor | Not needed for the rule to work, and could come later as a way to write down what is kept by hand |
+
+### Three places for state
+
+| Place | What is there | Examples |
+|---|---|---|
+| **The tree and the model** | What is true for everyone | names, values, the song, the portfolios, the store |
+| **The scene** (a widget's surface) | What follows from this output's size and capabilities | place, size, column widths, scroll offset, pictures, animations |
+| **The seat** | What one person has chosen or is doing | focus, cursor, selection, **sort order, filter, period, open headings**, drafts, hover, press, drag, open dialogs |
+
+The first version of this document argued for a fourth place, for sort order and filter, because two
+people working apart must not share them. They belong to a person, so they are the seat's, and three
+places are enough.
+
+One thing has to be settled for that to work. Most seat state can be drawn for several seats at once:
+two cursors in a table are two tinted rows. **A sort order cannot.** A table on a screen has one order,
+whoever looks at it. So seat state is of two kinds:
+
+| Kind | Drawn for | Examples |
+|---|---|---|
+| **Marks** | every seat attached to the presentation | focus, cursor, selection, hover, press, caret |
+| **Choices** | the presentation's **leading seat** | sort order, filter, period, which portfolio, open headings, the text in a filter field |
+
+Each presentation has one leading seat. This gives both ways of working with no further rule:
+
+- **Apart**: each person's outputs are led by their own seat. Each has their own sort, filter and period.
+- **Together**: two seats are attached to one presentation. If either sorts the table, the *leading*
+  seat's sort order changes, since that is the one on the screen. Each keeps their own cursor.
+- **Spectators**: a display with no seat attached is led by the operator's seat. It follows their
+  choices, and shows none of their marks, tooltips, dialogs or messages.
+
+### Seats without devices, and commands without a seat
+
+A seat is state first and devices second. A line-prompt session that remembers a period of interest or a
+sort order for the instruments table has a seat with no keyboard focus, no pointer and no presentation. It
+is made when the first command stores something. A MIDI controller has no seat, and nor do a timer and a
+script: their commands act on the model and take what they need as arguments. A command therefore runs in a
+`CommandContext` whose seat may be null.
+
+### Two pointers
+
+One mouse to a seat is the ordinary case, and two mice on one computer move one pointer unless the person
+has set up otherwise. If there are two pointers (section 6: X11 can, Wayland with a compositor that offers
+several seats, and VR with two people in one room), this is how they are drawn:
+
+- **Hover needs no owner.** Each pointer is on the screen with a shape of its own, so it is plain who is
+  hovering. A row is drawn hovered if *any* pointer is on it, and stops when the *last* leaves. In code the
+  hover is a set and not a flag; the drawing does not change.
+- **Focus and cursor need an owner**, as nothing else on the screen says whose they are. With one seat they
+  have the theme's accent as now. From the second seat on, each has an accent of its own, given by the
+  theme. Two cursors on one row are drawn as a band split in two; two focuses on one control as two borders,
+  one inside the other.
+- **Press** is the presser's: two people may hold two buttons at once. One button pressed by both is
+  released, and activated, once for each.
+- **A tooltip** is one for each seat, at its own pointer.
+- **The pointer's shape** is set for each device (`gdk_surface_set_device_cursor()` in GTK).
+
+### Dialogs
+
+A dialog belongs to the seat that opened it. It appears on the output where that seat works, is drawn only
+where that seat is attached, takes that seat's input, and stops nobody else. Its scrim covers that output
+only. On the person's other monitors the views stay bright and go on updating; a click there is refused like
+a click on the scrim.
+
+On one physical monitor with two seats, both people see what is on the glass, but only the owner can operate
+it. In VR the dialog is a panel of its own, which only the owner's headset is given.
 
 ### Declarations
 
-Names are proposals; bodies and trivial members are left out.
+Names are proposals; bodies and trivial members are left out. What each step needs is in section 9: the
+first uses only `ViewDeclaration`, `View`, `Pane` and `PaneLayout`.
 
 ```cpp
 namespace cellui {
 
-using ViewId = std::string;      // chosen by the application, stable: "arrangement"
-using OutputId = uint64_t;       // never reused in a process
-using DisplayId = std::string;   // from the provider, stable across a replug where the platform has such a name
+struct CellSize { int rows, cols; };
 
-// A part of the application that can be shown alone.
 struct ViewDeclaration {
-  ViewId id;
-  std::string title;                             // the tab's text, the window's title
-  std::function<void(Widget & root)> build;      // makes the widgets; called with no output needed
-  std::function<void(Surface & root)> layout;    // places them in one presentation
+  std::string id;                                // stable: "markets"
+  std::string title;                             // the pane's heading, the tab
+  CellSize useful;                               // the smallest size worth a pane beside others
+  std::function<void(Widget & root)> build;
 };
 
 class View {
  public:
-  const ViewId & id() const;
-  Widget & root();                               // a widget root with its own remembered focus
-  std::vector<Output *> outputs() const;         // where it is shown now; may be empty
+  const std::string & id() const;
+  Widget & root();                               // a widget root with a remembered focus
+  Pane * pane() const;                           // null: hidden, a tab
 };
 
-// Geometry is what the provider knows. None is a legal answer.
-struct DesktopRect { int x, y, width, height; };             // the provider's desktop space
-struct PanelPose { float position[3]; float orientation[4]; float width_m, height_m; };
-using Geometry = std::variant<std::monostate, DesktopRect, PanelPose>;
-
-struct DisplayDescription {
-  DisplayId id;
-  std::string name;                              // for the person: "DELL U2720Q"
-  Geometry geometry;
-};
-
-// What an output presents to: today's Backend without its event loop and without its input.
-class Output {
+// A rectangle of an output that shows one view.
+class Pane {
  public:
-  OutputId id() const;
-  OutputProvider & provider() const;
-  const DisplayInfo & info() const;              // capabilities, cell size, palette
-  Geometry geometry() const;
-  std::optional<DisplayId> display() const;      // where it is, as last reported; not where it was asked to be
-  bool fullscreen() const;
-  Presentation & presentation();
-  // and, per output as they are per Backend today: size, present(), requestFrame(), linkStatus(),
-  // renderingBudget(), quality and cadence pins, textWidth(), createCharts()
+  View & view() const;
+  CellRect rect() const;
 };
 
-struct OutputRequest {
-  std::string title;
-  std::optional<DisplayId> display;              // a wish; Output::display() says what came of it
-  bool fullscreen = false;
+// How many panes, where. Pure functions of sizes: no scene, no widgets.
+namespace pane_layout {
+std::vector<CellRect> divide(CellSize output, std::span<const CellSize> useful);        // as many as fit
+struct OutputPlace { Geometry geometry; CellSize size; };
+std::vector<std::vector<size_t>> assign(std::span<const OutputPlace> outputs, size_t current,
+                                        std::span<const CellSize> views, size_t active); // views by output
+}
+
+enum class Extent { WINDOW, FULL_SCREEN, ALL_OUTPUTS };
+
+struct DesktopRect { int x, y, width, height; };
+struct PanelPose { float position[3], orientation[4]; float width_m, height_m; };
+using Geometry = std::variant<std::monostate, DesktopRect, PanelPose>;    // monostate: the provider does not say
+
+struct OutputDescription {
+  std::string id;                                // stable over a replug where the platform has such a name
+  std::string name;                              // for the person
+  Geometry geometry;
 };
 
 class OutputProvider {
  public:
-  virtual std::vector<DisplayDescription> displays() const = 0;   // empty: none, or it does not say
-  virtual bool canOpen() const = 0;                               // false for a lone terminal
-  virtual void open(const OutputRequest &) = 0;                   // answered by output_added or output_refused
-  virtual void close(Output &) = 0;
-  virtual void setFullscreen(Output &, bool on, std::optional<DisplayId> where) = 0;
-  // The default is the gap between the rectangles, then the distance of their centres; in space, the angle.
-  virtual double distance(const Geometry &, const Geometry &) const;
-
-  Signal<> displays_changed;                     // plugged in, removed, moved, scaled
-  Signal<Output &> output_added, output_changed, output_removed;
-  Signal<const OutputRequest &, std::string> output_refused;
-  Signal<Seat &> seat_added, seat_removed;
+  virtual std::vector<OutputDescription> outputs() const = 0;             // all there are, in use or not
+  virtual void take(const std::string & output_id, bool full_screen) = 0; // a wish; `taken` says where it came
+  virtual void release(Output &) = 0;
+  virtual std::optional<std::string> makeOutput(CellSize) { return {}; }  // VR: a new panel
+  Signal<> outputs_changed;                      // plugged in, removed, moved, scaled
+  Signal<Output &> taken, released;
 };
 ```
 
-A presentation and a widget's part in it:
+`makeOutput()` is all there is to the difference between a fixed and an elastic provider. In VR each view gets
+a panel of its size and no output is ever divided; on monitors the outputs are given and the views share them.
+
+An output in use is today's `Backend` without its event loop. A presentation is what `Application` keeps for its
+one display:
 
 ```cpp
-// One output's scene. UI thread, like the widgets.
+class Output {
+ public:
+  const OutputDescription & description() const; // where it is now, not where it was asked to be
+  const DisplayInfo & info() const;
+  // as Backend today: rows(), cols(), present(), requestFrame(), linkStatus(), renderingBudget(), textWidth(), ...
+};
+
 class Presentation {
  public:
   Output & output();
-  std::span<Seat * const> seats() const;         // those attached: their highlights are drawn here
-  std::span<View * const> views() const;         // folded into tabs when there is more than one
-  View * front() const;                          // the tab shown
-  void setFront(View &);
-  std::shared_ptr<const StyleProvider> styles() const;   // the theme for this display's palette
+  std::span<Pane> panes();
+  Seat * leader() const;                         // whose choices it shows
+  std::span<Seat * const> seats() const;         // whose marks it shows; none on a spectators' display
 };
 
-// One widget's part in one presentation. Owned by the presentation, made when the view is placed in it.
-class Surface {
+class Seat {
  public:
-  Widget & widget();
+  Widget * focus() const;
+  void setFocus(Widget *);                       // remembered for each view
+  std::span<const PointerState> pointers() const;    // empty for a line-prompt session
+  Presentation * home() const;                   // where its dialogs and status line are; null without one
+  // What a widget keeps for this person. Made on first use, gone with either.
+  template <class T> T & state(const Widget &);
+};
+
+struct CommandContext {
+  Seat * seat = nullptr;                         // null for MIDI, a timer, a script
+  std::string args;
+  std::function<void(std::string)> reply;        // the status line at home, or the prompt's console
+};
+```
+
+What a widget becomes when it can be in two scenes or serve two seats. Neither is needed before step 9:
+
+```cpp
+class Surface {                                  // one widget's part in one presentation
+ public:
   Presentation & presentation();
-  Surface * child(Widget &);                     // the child's part in the same presentation
+  Plane & plane();
   void place(int row, int col, int rows, int cols);
-  void setShown(bool);
-  Plane & plane();                               // what the drawing code draws on, as today
-  template <class T> T & state();                // the widget's own per-scene state; made on first use
-  void invalidate();                             // this presentation only
+  template <class T> T & state();                // the widget's own per-scene state
 };
 
 class Widget {
  public:
-  // Draws the widget as it is, for one presentation. Reads the model, `surface` and `seats`; changes no other state.
-  virtual void draw(Surface & surface, std::span<Seat * const> seats);
-  virtual void layout(Surface & surface);        // places the children in `surface`; called when its size changed
+  virtual void draw(Surface &);                  // reads the model, the leader's choices and the seats' marks
+  virtual void layout(Surface &);
   void invalidate();                             // every surface it has
-  // name(), description(), semantics(), perform(), commands, keymap: as today, with no surface needed
 };
 ```
 
-A seat, and what a command sees:
+### The application's view of it
+
+The smallest application is unchanged, and never says "view":
 
 ```cpp
-class Seat {
- public:
-  std::string_view name() const;
-  KeymapProfile keymapProfile() const;           // of the keyboard in use: a terminal's or a desktop's
-  // Keyboard
-  Widget * focus() const;
-  void setFocus(Widget *);                       // remembered per view root
-  View * activeView() const;
-  // Pointer; empty while it is over none of our outputs
-  struct PointerPlace { Output * output; double row, col; };
-  std::optional<PointerPlace> pointer() const;
-  Widget * hovered() const;
-  Widget * pressed() const;
-  // What one widget keeps for this seat: its cursor, its draft. Made on first use, gone with either of them.
-  template <class T> T & state(const Widget &);
-  template <class T> const T * findState(const Widget &) const;
-};
-
-struct CommandContext {
-  Seat * seat = nullptr;                         // null for the line prompt, a script, a timer
-  View * view = nullptr;                         // the seat's active view
-  std::string args;
-  std::function<void(std::string)> reply;        // the seat's status line, or the prompt's console
-};
-
-class CommandRegistry {
- public:
-  void define(std::string name, std::string description, std::function<void()>);                   // stays
-  void define(std::string name, std::string description, std::function<void(CommandContext &)>);   // new
-};
-```
-
-And the application:
-
-```cpp
-class Application {
- public:
-  Widget & screen();                             // as today: the root of the default view
-  void declareViews(std::vector<ViewDeclaration>);
-  View * view(const ViewId &);
-  void addProvider(std::unique_ptr<OutputProvider>);
-  EventLoop & eventLoop();                       // the process's one loop, no longer a backend's
-  std::span<Output * const> outputs() const;     // for a program that wants to know; none has to
-  std::span<Seat * const> seats() const;
-};
-```
-
-Built-in commands: `next-view`, `show-view NAME`, `move-view NAME DISPLAY`, `expand-views`,
-`fold-views`, `list-views`, `list-outputs`. The last two answer on the line prompt too.
-
-### The smallest application
-
-One button and one command, unchanged from today:
-
-```cpp
-auto app = Application::open({.title = "Counter"});
+cellui::Application app(argc, argv);
 int count = 0;
-app->commands().define("increment", "Adds one", [&] { count++; });
-Button button(app->screen(), "Count", Command("increment"));
+app.commands().define("increment", "Adds one", [&] { count++; });
+cellui::Button button(app.screen(), "Count", Command("increment"));
 button.place(1, 2);
-return app->run();
+return app.run();
 ```
 
-It has one view, the default, whose root is `screen()`. On one terminal it is shown there. If a
-second terminal attaches, the button has a second surface and the second person a focus of their
-own, and the program did nothing. With no output `increment` still works, because the button is a
-widget and not a picture of one.
+`screen()` is the root of the default view. `expand` makes it full screen and stops there.
 
-`Widget::place(row, col)`, which the examples use, names a position without a surface. It stays, as the
-layout of a program that has none: the position is kept in the tree and applied in every presentation.
-
-### synth's two views
+stocks:
 
 ```cpp
-app->declareViews({
-  {.id = "arrangement", .title = "Arrangement", .build = buildArrangement, .layout = layoutArrangement},
-  {.id = "live",        .title = "Live",        .build = buildLive,        .layout = layoutLive},
+app.declareViews({
+  {.id = "markets",   .title = "Markets",   .useful = {20, 110}, .build = buildMarkets},
+  {.id = "portfolio", .title = "Portfolio", .useful = {12, 100}, .build = buildPortfolio},
+  {.id = "news",      .title = "News",      .useful = {12, 90},  .build = buildNews},
+  {.id = "top",       .title = "Top",       .useful = {20, 80},  .build = buildTop},
 });
 ```
 
-This does not fit synth as it stands. `InteractiveUI` owns one `PatternEditor`, one status line,
-one info line and one spectrum and heatmap panel, and switching the view calls
-`pattern_editor_->setLiveMode(...)`, which swaps its `PatternSource`. Two views shown at once need
-two pattern editors, one for each source, and the scopes in both or in one. The two sources already
-exist as separate classes, so the split is along an existing seam; the shared state between them
-(`buffer_states_`, the clipboard, the held notes) has to be divided by hand.
+synth:
 
-stocks is further away. Its tabs (Markets, Portfolio, News, Top) are not subtrees: the four
-contexts use **one** `Table`, and `Browser` saves and restores a `View` record (tag, portfolio,
-sort, scroll, selection) as it switches. As views, each context gets a table of its own, and that
-save-and-restore code goes. This is worth doing for its own sake.
+```cpp
+app.declareViews({
+  {.id = "arrangement", .title = "Arrangement", .useful = {40, 120}, .build = buildArrangement},
+  {.id = "live",        .title = "Live",        .useful = {40, 120}, .build = buildLive},
+});
+```
 
-### One scene per output
+The sizes are guesses to be tuned. Neither program creates a window, asks how many displays there are or
+handles a display being plugged in. The status line, the prompt and the menu are not part of a view: they
+belong to the output that is the seat's home.
 
-| Option | For | Against |
-|---|---|---|
-| **One scene per output** (recommended) | Size, scale, palette, pictures and frame rate all differ by output; pacing and quality are already per backend; a slow output holds back only its own scene | A view on two outputs is laid out and drawn twice |
-| One scene per view | A view moves without being drawn again | Two outputs of different sizes cannot show one view; tabs, the status line and dialogs belong to an output and would need a scene of their own |
-| One scene, several cameras | Least memory | Works only with equal cells and capabilities |
+### What the two programs have to change
 
-Two identical outputs that mirror each other could share a scene. That is an optimisation for later.
+**stocks.** The contexts are not subtrees now. One `Table`, one `TagBar` and one list of periods serve all four,
+and `Browser` saves and restores a `View` record (tag, portfolio, sort, scroll, selection) as the context
+changes. As views each has a table and tags of its own, and that code goes. What must be decided once and not
+four times is what to load: `history_edges_` and `top_wanted_` follow what is on the screen, and with several
+views on it they are the **union** of what the visible ones show. If each view set them in turn, two of them
+would cancel each other's subscriptions for ever.
 
-In VR each panel is an output with its own scene, and the runtime composes the panels in space. Two
-people in one space are two seats attached to the same presentations.
-
-### Expand and fold
-
-The primitive is **`move-view`**: show this view on that display, opening an output there if needed,
-or fold it into the tabs of an output that exists. It is useful alone (drag a tab out into a
-window) and everything else is policy:
-
-- **Expand**: record the current placement; make the current output fullscreen on its display; for
-  each following view in tab order, open a fullscreen output on the nearest free display.
-- **Fold**: close the outputs that expand opened, return the views to tabs, restore the first
-  output's fullscreen state. On Wayland the compositor decides where the window lands.
-- **While expanded**: a new display gets the next view that is not showing. A removed display's
-  view folds into the output that has the active view. Views already placed stay. A display with no
-  view left is not touched.
-
-**Nearest** needs an anchor. It is the display of the *previous* view in tab order, so neighbours
-stay neighbours; the views before the active one follow after the last. Ties go right, down, left,
-up (in a ring, clockwise), so the result does not depend on the order the platform lists monitors
-in. Greedy choice is not always the shortest total path (in a row of four starting at the second,
-one following view must jump). It is still the right rule: a view that is placed never moves, which
-a global optimum cannot promise.
-
-**A manual arrangement** is kept under the *set* of display ids and wins over the rule. Where no
-stable id exists (section 6) the key is the set of names and sizes, and two identical monitors
-cannot be told apart.
-
-Alternatives considered:
-
-| Alternative | Verdict |
-|---|---|
-| One window over all displays | Rejected. Win32 and X11 can; Wayland cannot. One scale and one frame rate for unequal displays. |
-| Only `move-view`, no expand | Honest and small, and the first thing to build. Expand is then a small policy over it. |
-| Ask the person which display gets which view | Good as the *manual* path. Bad as the only one: it is slow at a gig, which is when synth needs it. |
-
-### Shared or separate view instances
-
-With one instance of each view, two people see one sort order, one filter and one open portfolio.
-If one person switches stocks from "Finland" to "ETFs", the other's table changes. The active tab is
-the presentation's, so that at least is separate.
-
-| | One shared instance | An instance per person |
-|---|---|---|
-| Suits | Two people working on one thing; a performer and an audience screen; VR | Two people who happen to use one process |
-| Per-seat widget state | Needed | Still needed if two people share a scene |
-| Cost | One tree | A tree per person, all updated on each change of the model |
-| Needs from the application | Nothing | The `build` factory must be callable twice, and no view state outside the view |
-
-There is also a third way: **one whole `Application` per client over a shared model**, with no
-shared tree at all. It needs no per-seat state in any widget and would be the cheapest route to
-independent sessions in stocks. It cannot express two people in one scene, or one person with a
-desktop and a panel, so it does not replace this model. If independent sessions are all that is
-wanted, it should be chosen instead (question 1).
-
-Recommendation: shared instances first, declared by factory from the start.
+**synth.** `InteractiveUI` owns one `PatternEditor`, and switching views calls `setLiveMode()`, which swaps the
+editor's `PatternSource`. Two views at once need two editors, one for each source. The sources are separate
+classes already, so the cut is along a seam; the state the editors share now (`buffer_states_`, the clipboard,
+held notes) has to be divided by hand. The spectrum and heatmap panels are in both views too, each fed through
+one slot; a view that is showing gets slots of its own, or the scopes move out of the views.
 
 ## 2. Where today's state goes
 
@@ -359,7 +362,7 @@ Recommendation: shared instances first, declared by factory from the start.
 |---|---|---|
 | `Widget::plane_`, `move()`, `resize()`, `getDim()`, `shown()` | `Surface` | The widget keeps only *wants to be shown*, which semantics uses |
 | `focused_` in Button, Checkbox, Spinner, TextInput, TagBar, Table, Tree, Cards | `Seat::focus()`, asked while drawing | One fact, copied in each; `DropDown` too |
-| `hover_`, `pressed_` and the like | `Seat` | Shown on every presentation the seat is attached to |
+| `hover_`, `pressed_` and the like | `Seat` | Shown where the seat is attached. Hover is asked as "is any pointer here" |
 | `InputDispatcher::focus_`, `grab_`, `pressed_`, `hover_`, `drag_`, `after_drag_` | `Seat` | The dispatcher becomes functions over (seat, presentation, tree) |
 | `InputDispatcher::roots_` with remembered focus | `Seat`, per root | |
 | `InputDispatcher::areas_` | `Presentation` | Hit areas are of a frame, and each output has its frames |
@@ -369,8 +372,8 @@ Recommendation: shared instances first, declared by factory from the start.
 | `WheelAcceleration`, double-click times | `Seat` | |
 | `Application::root_plane_`, `buffer_`, `charts_` | `Presentation` | |
 | `Application::screen_`, `root_widget_` | The default `View` | |
-| `Application::backend_` | `Output`, `OutputProvider`, and one `EventLoop` for the process | A backend owns a loop today; two of them are two loops |
-| `Application::kind_`, `hasScreen()` | `Output::info()`; `hasScreen()` asks whether an output exists *now* | It becomes a thing that changes. stocks and synth read it as a constant |
+| `Application::backend_` | an `Output` from the `OutputProvider`, and one `EventLoop` for the process | A backend owns a loop today; two of them are two loops |
+| `Application::kind_`, `hasScreen()` | `Output::info()`; whether there is a screen is a question about *now* | stocks and synth read it as a constant |
 | `styles_` | A theme choice per presentation | `StyleProvider::window_focused` goes to the seat and `quality_reduced_motion_` to the output: both sit in the shared style today |
 | `FramePacer`, `NativeFrameGate`, `LinkMonitor`, `QualityClassifier`, `RenderingBudget` | Stay in the output | Already one for each backend. The part of the model that is done |
 | `FrameStarted` broadcast | Per presentation | Two outputs at 60 and 144 Hz would otherwise tick each animation at 204 Hz. Easing has to read the clock, not count frames |
@@ -378,45 +381,37 @@ Recommendation: shared instances first, declared by factory from the start.
 | `CommandPalette` | `Seat`, whole: query, list, selection | Two people can each have one open |
 | `UiContext` keymap profile, active reader | `Seat` | Clock, command text and app context stay |
 | `Reader`, the caret | The open editor in `Seat`; the caret is a node property in each presentation, one for each seat | A terminal has one hardware cursor: the attached seat with the keyboard gets it, others are drawn |
-| `Application::message`, `StatusLine::message_` | `CommandContext::reply`; the status line shows the messages of the seats attached there | A message for everyone (a source failed) is broadcast |
+| `Application::message`, `StatusLine::message_` | `CommandContext::reply`; the status line is on the seat's home output | A message for everyone (a source failed) goes to every seat |
 | `setClipboardText()` | The seat's own device | A remote person's copy must land on *their* clipboard |
-| `BackendEvent::CLOSE` quits | Closes the output. The application ends by policy: at the last output (today's behaviour, the default), or never (a daemon) | |
+| `BackendEvent::CLOSE` quits | Releases the output. Whether the program then ends is its `Lifetime` (section 7) | |
+| `Application::rows()`, `cols()` | The pane's size inside a view | The first thing to change: panes need it |
 
 ### Focus and the platform's focus
 
-The platform decides which *window* gets the keys; the seat decides which *widget*. With two
-windows and one seat they can disagree, and on Wayland a program cannot simply take the focus for
-another of its windows. The rule: **keys follow the seat, not the window they arrived on.** When the
-person activates a window, the seat's focus moves to the front view there and to the widget that
-view remembers. When the program moves the focus to a widget in another window, it asks the platform
-to activate that window and does not depend on the answer.
+The platform decides which *window* gets the keys; the seat decides which *widget*. With a window on each of
+four monitors and one seat they can disagree, and on Wayland a program cannot simply take the focus for another
+of its windows. The rule: **keys follow the seat, not the window they arrived on.** When the person clicks or
+activates a window, the seat's focus moves to the view there. When the program moves the focus to another
+monitor (`Tab`, `show-view`), it asks the platform to activate that window and does not depend on the answer.
+The focus is drawn as active while *any* of the application's windows has the platform's focus.
 
 ### Modal dialogs and nested loops
 
-`showModal()` runs a nested `EventLoop::run()` and returns when the dialog closes. With two seats
-this cannot be kept: if A opens a dialog and then B does, B's loop runs inside A's. When A closes
-theirs, A's `showModal()` cannot return until B's has, so A's program waits for a stranger.
+`showModal()` runs a nested `EventLoop::run()` and returns when the dialog closes. With one seat this goes on
+working, on one display and on four. With two it cannot: if A opens a dialog and then B does, B's loop runs
+inside A's, and when A closes theirs, A's `showModal()` cannot return until B's has. "Dialogs block nobody
+else" is therefore not true of the present mechanism.
 
 | Option | Verdict |
 |---|---|
-| Dialogs answer through a callback: `open(dialog, on_done)` | **Recommended.** C++20 coroutines could be put over it later |
+| Dialogs answer through a callback: `open(dialog, on_done)` | **Recommended**, before the second seat. C++20 coroutines could be put over it |
 | A thread for each seat | The widget tree is UI-thread only. No |
-| One dialog at a time in the process | One person's open form would lock out everyone |
+| One dialog at a time in the process | Is exactly the blocking that is not wanted |
 
-`showModal()` stays as a wrapper for programs with one seat and refuses, with a message, when a
-second seat exists. The callers to change are in synth `showInfoDialog()`, `showChoiceDialog()`,
-`showSongSettings()`, `showContextMenu()` and in stocks the forms and modals built in `Browser`.
-Several of synth's build a dialog in an inner block and act once it is gone; that shape becomes the
-callback.
-
-This is urgent out of proportion to its size, because the pattern is spreading. `DropDown`, merged
-while this was written, opens its list through `UiContext::chooseFromMenu()`, which returns the chosen
-index from a nested loop, and `Application::showMessage()` returns when the box is closed. Each such
-call that takes a value back is one more to turn round. A callback form costs the same to write now.
-
-A dialog is modal **for the seat that opened it**. It is shown on that seat's output, and its scrim
-covers that output. Another seat on the same presentation sees it, cannot operate it, and can use
-what it does not cover. Whether that is right in a shared VR space is question 5.
+It is not needed for panes or monitors, but the pattern is spreading. `DropDown` opens its list through
+`UiContext::chooseFromMenu()`, which returns the chosen index from a nested loop, and
+`Application::showMessage()` returns when the box is closed. New code that opens a dialog should take a
+callback from now on.
 
 ## 3. Interaction state in every widget
 
@@ -432,14 +427,15 @@ The rules:
 
 - A surface's state lives as long as the surface. A seat's state for a widget ends with either.
   Widgets are named by a registration number that is never reused, as owner tags are now.
-- **A new seat** starts from the widget's *current* value: the row the last person to move was on.
-- **With no seat** (a command from the prompt) the same value is read. A widget keeps it as one
-  ordinary member, and it is what `Table::selected()` returns to code that knows of no seats. An
-  application with one seat sees no difference.
-- **Scroll follows the cursor** in the presentation where the seat works. A presentation with no
-  seat (an audience's screen) follows the current value. Others stay where they are.
+- **With no seat**, a command that needs a choice or a cursor takes it as an argument or says that it is
+  missing. `Table::selected()`, which knows of no seats, answers for the seat the current event or command
+  came from, and in a program with one seat for that one.
+- **A new seat** starts from the leading seat's choices, and its own cursor on the same row.
+- **Scroll follows the cursor** of the seat that moved it, in the presentation where it works. A spectators'
+  display follows the leading seat's.
 
-M = model or shared by the view instance, V = per scene (surface), S = per seat.
+M = model, the same for everyone. V = per scene (surface). S = per seat; **bold** there marks a *choice*, of
+which the leading seat's is shown.
 
 ### cellui
 
@@ -448,13 +444,13 @@ M = model or shared by the view instance, V = per scene (surface), S = per seat.
 | `Button` | face, command | fitted size | focus, pressed |
 | `Checkbox` | the flag | drawn cache | focus |
 | `Spinner` | the value | slide animation, rim plane, drawn cache | focus, pressed arrow, `editing_`, `edit_buffer_`, `wrong_` |
-| `TextInput` (and `NumberInput`, `DateInput`), `TextField`, `LineEditor` | the committed text, `invalid_` | horizontal scroll, `rest_` | cursor, anchor, drag, last press. **The draft: see below** |
+| `TextInput` (and `NumberInput`, `DateInput`), `TextField`, `LineEditor` | the committed text | horizontal scroll, `rest_` | **the draft**, `invalid_`, caret, anchor, drag, last press |
 | `InlineEditor`, `Reader` | — | reader plane, indicator | open, draft, cursor |
 | `Label` | text | size | — |
-| `TagBar` | the chosen tag | chip planes | focus |
+| `TagBar` | the tags | chip planes | **the chosen tag**, focus |
 | `DropDown` | options, the chosen one | — | focus; the open list is a `PopupMenu` |
-| `Table` | model, columns, sort column and order, row order | `ScrollAxis`, wheel pace, column widths | selected row and key, cursor column and button, pressed cell or heading, hover, thumb drag |
-| `Tree`, `TreeView` | rows, opened and closed headings | viewport, drawn rows | cursor, pressed, wheel |
+| `Table` | model, columns | `ScrollAxis`, wheel pace, column widths | **sort column and order, row order**, selected row and key, cursor column and button, pressed cell or heading, hover, thumb drag |
+| `Tree`, `TreeView` | rows | viewport, drawn rows | **opened and closed headings**, cursor, pressed, wheel |
 | `Cards`, `CardView` | sections | viewport, columns, section tops | cursor, pressed, thumb drag |
 | `StatusLine` | broadcast message | — | own message, prompt, draft, completion |
 | `MenuBar`, `MenuBarWidget` | items | panel rectangle | open menu, selection |
@@ -471,11 +467,9 @@ M = model or shared by the view instance, V = per scene (surface), S = per seat.
 | Drag ghost | — | plane | the drag |
 | `UIMenu`, `DialogNode` | all | — | — |
 
-**The draft in a text field** can go either way. Two people typing into one search field is either
-one text with two carets or two texts. Recommended: the *text* is shared by the view instance and
-the *caret and selection* are the seat's, for a `TextInput` that is part of a view; in anything
-opened by a seat (a prompt, a form, an inline edit) the draft is the seat's. An edit by one seat
-moves the other's caret when it lies behind the edit. No merging beyond that.
+A field that is part of a view (a filter) shows the leading seat's draft with the caret of each seat attached. If two
+people type into it, both edit that draft; an insertion before the other's caret moves it. A field in anything a seat
+opened (a prompt, a form, an inline edit) is that seat's alone.
 
 ### synth
 
@@ -492,126 +486,119 @@ moves the other's caret when it lies behind the edit. No merging beyond that.
 | `MessagesView` | the log | wrapped rows, `first_`, `follow_` | selection (`mark_`, `point_`), dragging |
 | `ScopePanel` | paused | fitted size | — |
 | `InfoLine`, `TransportButton` | all | drawn cache | — |
-| `UI` | outline shown; theme choice | the front view (`view_`) | prompt |
+| `UI` | — | which views are in panes (`view_`); theme by display | **outline shown**, prompt |
 | `InteractiveUI` | `profile_` | layout, meter, spectrum and heatmap slots | `active_element_`, `escape_taker_`, `pointer_position_` |
 
-`Controller` also holds seat state: `clip_grid_focused_`, `focused_clip_id_` and
-`focused_clip_track_id_` say what a person looks at, and the clip preview follows them. They stay
-domain state ("the focused clip"), set by the last person to move, unless synth wants more.
+The arrangement's cursor row *is* the transport's position (`cursorFollowsTransport()`), and the current track is the
+song's, which connected Launchpads also move. This cursor is therefore in the model, for now. `Controller` holds more of
+the kind: `clip_grid_focused_`, `focused_clip_id_` and `focused_clip_track_id_` say what a person looks at, and the clip
+preview follows them.
 
-The step input path matters more than the count suggests: a half-typed chord or velocity that two
-people share is corrupt data in the song, not a cosmetic fault.
+With a second seat the step input matters more than the count suggests: a half-typed chord or velocity that two people
+share is wrong data in the song, not a cosmetic fault.
 
 ### stocks
 
-| Where | M (view instance unless said) | V | S |
+| Where | M | V | S |
 |---|---|---|---|
-| `Browser` | context, tag, period, portfolio, sort; undo history (the application's) | `fit_` (columns by width), scroll in `views_[]` | selection in `views_[]`, `hover_row_`, `hover_column_`, the price popup |
+| `Browser` | undo history | which contexts are in panes; `fit_` (columns by width), scroll in `views_[]` | **tag, period, portfolio, sort**, selection in `views_[]`, `hover_row_`, `hover_column_`, the price popup |
 | ... `action_key_`, `action_portfolio_` | — | — | goes: it is an ambient target for the command being run, which is what `CommandContext` carries |
-| ... `history_edges_`, `top_wanted_` | the **union** of what all presentations show | the rows shown there | — |
+| ... `history_edges_`, `top_wanted_` | the union of what all visible views show | the rows shown there | — |
 | `TopPage` | the lists | as `Cards` | `pressing_`, focus |
 | `AttributeModal`, `TransactionsModal`, `SourceStatusModal` | the data | `body_` scroll, wrapped lines, `value_cols_`, widths | — |
 
-The union is a real trap. What is visible decides which histories are loaded and which streams are
-subscribed. If each presentation set it in turn, two outputs would cancel each other's
-subscriptions for ever.
+## 4. Layout
 
-## 4. Layout per scene
+**In one output.** A change of size, of the extent or of the views gives a new division (`pane_layout::divide`);
+each visible view's root is placed in its pane, resized, and lays itself out as it does now. Panes are separated
+by a column, and by a row that is the lower one's heading. The heading names the view and shows which pane has
+the focus.
 
-**How it runs.** Before a presentation's frame: if its size, its cell metrics or a visible widget's
-wish to be shown changed, `layout(surface)` runs from the root down; then `draw()` for each
-invalid surface that is visible; then one commit. `Layout.h`'s `layoutRows()` and
-`layoutColumns()` take a `Surface` and place child surfaces, with the same arithmetic. Measuring
-takes the surface too (`preferredWidth(surface)`), since the width of proportional text is the
-output's.
+What a program must stop doing is asking the *display* for its size. stocks' `Browser::layout()` picks columns by
+the display's width; it has to be the pane's. The same goes for `getDim()` of the root and for `Application::rows()`
+and `cols()` anywhere inside a view.
 
-This removes a class of work that is done by hand today: synth's `layout()` and stocks' handler of
-`resized` run at the program's own call, and `Browser` picks columns by one width.
+**The cost** has not been measured. What can be said:
 
-**The cost**, where nothing has been measured:
+- Dividing and assigning are arithmetic over a handful of views, on a resize or a plug.
+- Four views showing are drawn as four views change. A table that is showing costs the same as it did when it was
+  the only one, so four cost four times one, and more of the store's changes are now visible.
+- Composition is by output and goes over what changed. A cell is 120 bytes (`sizeof(CellBuffer::Cell)` on Linux
+  x86-64, compiled for this proposal), so a grid of 384 x 108 is 5 MB, and an output keeps several of them. This is
+  the number to measure first on the large display: the frame time with four live views at full size.
+- Several outputs are composed one after the other on the UI thread. The scene was made so that this can move to a
+  thread of its own; several monitors are the first good reason to do so.
+- A picture drawn by a worker has one writer in each scene. The same view on the operator's and the spectators'
+  display is drawn once for each distinct size and published to both where the sizes agree.
 
-- Layout is a walk over the widgets with integer arithmetic, a few dozen in either application. It
-  runs on a resize or a change of structure, not each frame. Negligible for any number of outputs.
-- Drawing is done for each (invalid widget, visible surface). This is the cost that grows: the same
-  view on two outputs is drawn twice. Two *different* views cost what they cost.
-- A cell is 120 bytes (`sizeof(CellBuffer::Cell)` on Linux x86-64, compiled for this proposal), so
-  a 60 x 200 grid is 1.4 MB, and an output keeps several. Tens of megabytes for each output, not
-  hundreds.
-- Composition runs on the UI thread, and that is the limit. N outputs at 60 Hz take N compositions
-  within 16 ms. The scene was designed so that a compositor thread can be added; several outputs
-  are the first good reason to do it. Measure first, with `StageStats` split by output.
-- Pictures: a worker that draws into a slot (`ImageSlotWriter`) has one publisher for each scene. A
-  spectrum on two outputs is rasterised twice unless both slots have the same size in pixels, when
-  one immutable picture can be published to both. The worker asks a `PublisherGroup` for the
-  distinct sizes wanted and draws once for each.
+**A hidden view** keeps its planes, not shown: it is not drawn, is marked as changed once however much changes, and
+its slots are paused as covered ones are now. It is laid out when it is next shown, since its pane may be another size.
 
-**A tabbed-away view** keeps its surfaces, hidden: not laid out, not drawn, marked invalid once
-however much changes, its slots paused as covered slots are now. It is laid out when it comes to
-the front. Its scroll and each seat's cursor are as they were left.
+**A view that moves within an output** is resized and moved.
 
-**A moved view** is not moved. New surfaces are made in the new presentation and the old ones are
-destroyed. Per-scene state that should survive is handed over by meaning and not by number: a table
-gives the *key of its top row*, not an offset in cells of another size. Seats' state is untouched,
-since it was never in the surface: the focus, a draft and a selection survive the move. A drag in
-progress is cancelled, because its ghost and its hit areas belonged to the old presentation.
+**A view that moves to another output** changes scene, and nodes cannot change scene (the scene refuses a foreign
+handle). The view's widgets must not be rebuilt, as a draft or an inline edit would be lost. The planes are objects
+on the UI side whose nodes the mirror makes, so the subtree of planes can be handed from one root plane to another:
+nodes are destroyed in the old scene and made in the new, and everything is marked as changed. Slots have to be
+opened again, as their writers hold a node of the old scene; the widget is told, by a virtual call that the scopes
+in synth implement. The top row of a table is carried over by its *key*, since the offset in another size of pane
+means something else. The seat's state is untouched. A drag in progress is cancelled.
 
-**A removed output** is the same with a different cause. Everything that must outlive it is in the
-tree or the seat, which is the test of whether the state was put in the right place.
+With this, a widget needs only one plane at a time for panes, monitors and VR with one person. A widget in **two**
+scenes at once, which `draw(Surface &)` is for, is needed only by a spectators' display that shows the same view, and
+by a second person working apart.
+
+**With two scenes for one view**, layout runs for each: `layout(surface)` from the root down in the presentation
+whose size changed, then `draw(surface)` for what is visible and changed, then one commit. A position given with
+`Widget::place(row, col)` is kept in the tree and applied in each.
 
 ## 5. Semantics, the driver, the reader and the line prompt
 
-**State of that work.** Most of it is merged. Opaque owner
-tags, `UiContext`, the reader and names out of the plane, `Semantics.h`, several widget roots,
-`UiClock` and `testing::Driver` are on `main`. What remains is write-through surfaces in place of
-the mirror, moving the fixtures, and the end of the public
-`TestBackend`. So this proposal changes merged code and not only plans.
+**State of that work.** Most of it is merged: opaque owner tags, `UiContext`, the reader and names out of the plane,
+`Semantics.h`, several widget roots, `UiClock` and `testing::Driver`. What remains is write-through surfaces in place
+of the mirror, moving the fixtures, and the end of the public `TestBackend`.
 
 ### Conflicts
 
 | The semantics proposal | Here |
 |---|---|
-| "The host owns the **one active keyboard scope per display/session**" (section 5; question 3) | One per seat. The multi-root code stays: roots become views' roots, and the active root and remembered focus move into the seat |
-| "By default it restricts that display's input" (modals) | Restricts the seat that opened it |
+| "The host owns the **one active keyboard scope per display/session**" (section 5; question 3) | One per seat. With one person over four monitors there is one scope in all, and per display is wrong already then. The multi-root code stays: roots become views' roots |
+| "By default it restricts that display's input" (modals) | Restricts the seat that opened it, on all its displays, and nobody else |
 | `SemanticState` has `focused` and `pressed`; `SemanticChange` has focus | Not properties of the control. `semantics()` gives what is true for everyone; `seat.semantics(widget)` adds that seat's focus, press and cursor |
-| `selected` on rows and items | Split: a chosen tag is the view's and stays; a table's cursor row is the seat's |
+| `selected` on rows and items | The seat's. For a control whose selection is its value (a drop-down in a form), it stays the control's |
 | `visible` is derived from the plane | "Wants to be shown" is in the tree. "Is on screen" is asked of a presentation. With no output a control is still operable by name, so availability may not depend on the second |
-| `TableViewState` has first visible row and current cell | The first is the surface's, the second the seat's |
+| `TableViewState` has first visible row and current cell | The first is the surface's; the second, and the sort order, the seat's |
 | Deferred `SemanticSnapshot`: one `keyboard_focus`, `modal_scope`, bounds and epoch | One for each (seat, presentation). Not built, so only the design changes. A screen reader is one person's, on one output, and wants exactly this pair |
 | `ActionRequest` without an origin | Gets a `Seat *`, which may be null |
-| "A `Widget` receives a `UiContext` and an optional `Surface`" | Any number of surfaces, and not at construction |
+| "A `Widget` receives a `UiContext` and an optional `Surface`" | One at a time to begin with, but it changes scene when its view changes output; several from step 9 |
 | "One visible input caret per active scope" | One per seat in each presentation |
-| Its step 4: planes assign a node at creation | The largest overlap. If the write-through surface is built with **one** surface for each widget, this work would redo it. See section 9 |
+| Its step 4: planes assign a node at creation | The largest overlap. Section 9 says what has to be agreed |
 | Its question 7: keep synchronous modals, script the next turn in tests | Holds for one seat only |
 
-Where they agree, and it matters: neither the scene nor the widget points at the other; the tag is
-opaque; line queries read the model and never what is visible.
+Where they agree, and it matters: neither the scene nor the widget points at the other; the tag is opaque; line
+queries read the model and never what is visible.
 
 ### What each becomes
 
-- **Test driver.** `Driver` gets seats and outputs with one of each by default, so existing tests
-  stand. `auto second = driver.addSeat();` `second.type("abc");` `driver.addOutput({.rows = 50})`.
-  `find()` stays seatless: a name is a name for everyone. `read()` takes an optional seat.
-- **Screen reader.** Attached to a seat on one output. The platform's adapter exposes one window's
-  tree, so it takes the view shown there with that seat's focus.
-- **Line prompt.** Not a seat. It has no focus, no pointer and nothing to attach to. It is a source
-  of commands with a place for replies. `CommandContext` with a null seat states this in the type,
-  and stocks' command-first rule already gives the behaviour: a command that only presents says
-  that there is no screen here, and the others take explicit arguments. A remote client may have a
-  prompt of its own, with its own replies.
-- **No screen.** The tree without a scene is not quite true today. A platform without a screen has
-  a root plane of 0 x 0, `screen()` works on it, and synth's `HeadlessUI` still stands on a fake
-  `HeadlessPlane`. More important, synth does not *have* its widget tree there: `main.cpp` makes a
-  `HeadlessUI` **or** an `InteractiveUI`. stocks makes its `Browser` in every mode.
+- **Test driver.** One output and one seat by default, so existing tests stand. For panes nothing is added:
+  `Options{.rows = 108, .cols = 384}` is a large display. Later `driver.addOutput(...)` and `driver.addSeat()`.
+  `find()` stays seatless, since a name is a name for everyone; a view's root is a named group, so a control can be
+  looked for within it.
+- **Screen reader.** Belongs to one seat, and follows its focus from pane to pane and monitor to monitor. The
+  platforms' adapters expose one window's tree each, so the tree of an output is its panes, each a named group.
+- **Line prompt.** `views` lists the views, and the commands that only present say that there is no screen here, as
+  stocks' command-first rule has it. A period or a sort order set at the prompt is remembered in the session's seat.
+- **No screen.** The tree without a scene is not quite true today. A platform without a screen has a root plane of
+  0 x 0, and synth does not have its widget tree there at all: `main.cpp` makes a `HeadlessUI` **or** an
+  `InteractiveUI`. stocks makes its `Browser` in every mode.
 
 ## 6. What each platform allows
 
-Read in December 2026. **Source** says how each statement was checked: *doc* is the text of the
-document itself, *search* is a search engine's extract from the named official page, whose text
-could not be opened from where this was written, and *open* is not established. The GTK 4 text is
-from the 4.14 manual, `wayland.xml` from 1.22, xdg-shell from wayland-protocols 1.45, all as
-packaged by Ubuntu.
+Read in December 2026. **Source** says how each statement was checked: *doc* is the text of the document itself,
+*search* is a search engine's extract from the named page, *open* is not established. The OpenXR specification's site
+refuses automated readers, so those statements rest on `openxr.h` as packaged and on extracts.
 
-### Placing and fullscreening on a chosen display
+### Taking a chosen display full screen
 
 | Platform | Finding | Source |
 |---|---|---|
@@ -619,14 +606,13 @@ packaged by Ubuntu.
 | GTK 4 | `gtk_window_move()` and `gtk_window_set_position()` were removed as X11-specific. A *windowed* window cannot be placed on any backend through GTK | doc [2] |
 | Wayland | `xdg_toplevel.set_fullscreen(output)`: "the client's preference as to which display"; whether it happens "is subject to compositor policies". There is no request that places a toplevel | doc [3] |
 | X11 | The window manager decides; through GTK it is the same call as above | doc [1] |
-| Win32 | `SetWindowPos()` to the rectangle from `GetMonitorInfo()`: any window, any monitor. The one platform where all of *expand* and *fold* can be exact | search [4] |
-| macOS | `toggleFullScreen(_:)` takes no screen, only a sender. `setFrame(_:display:)` moves a window first. A borderless window over a screen's frame avoids Spaces | doc [5][6]; the borderless way *open* |
-| SDL 3 | `SDL_SetWindowPosition()` does nothing for an ordinary window on Wayland. A fullscreen request can be denied | search [7] |
+| Win32 | `SetWindowPos()` to the rectangle from `GetMonitorInfo()`: any window, any monitor. The one platform where *expand* and *fold* can be exact | doc [4] |
+| macOS | `toggleFullScreen(_:)` takes no screen, only a sender. `setFrame(_:display:)` places a window | doc [5][6] |
+| SDL 3 | Full screen is "borderless fullscreen desktop mode" by default, and `SDL_SetWindowPosition()` can move such a window "onto a different display"; on Wayland it does nothing for an ordinary window | doc [7] |
 
-So on Wayland **expand is a request that may come out differently**. This is why `Output::display()`
-reports and does not echo: after asking, the provider looks at where the window went (GTK's
-`enter-monitor`, which `src/gtk/Window.cpp` already connects), and the assignment is corrected to
-match. If two windows end up on one display, the second folds back.
+On Wayland *all displays* is a set of wishes that may come out differently. The provider therefore looks at where each
+window went (GTK's `enter-monitor`, which `src/gtk/Window.cpp` already connects) and reports that; the views are
+assigned by what was got. If two windows end up on one display, one is given back and its views go to the other.
 
 ### Geometry and hot-plug
 
@@ -635,268 +621,209 @@ match. If two windows end up on one display, the second folds back.
 | GTK 4 | `gdk_monitor_get_geometry()`: position and size "within the display coordinate space", in application pixels | `items-changed` on the list from `gdk_display_get_monitors()` | connector, manufacturer, model, description; no serial number | doc [8] |
 | Wayland | `xdg_output.logical_position` in the global compositor space. `wl_output`'s own position is partial and some compositors "might fake this information" | a global appears or goes | name and description | doc [3] |
 | X11 | RandR, one coordinate space | `RRScreenChangeNotify`, `RROutputChangeNotify` | output name; EDID as a property (*open*) | doc [9] |
-| Win32 | `EnumDisplayMonitors()`; the primary monitor holds the origin and others may be negative | `WM_DISPLAYCHANGE` to top-level windows; every `HMONITOR` must be checked again | `EnumDisplayDevices()` with `EDD_GET_DEVICE_INTERFACE_NAME`: a name for each monitor | search [4][10], doc for the flag [11] |
+| Win32 | `EnumDisplayMonitors()`; the primary monitor holds the origin and others may be negative | `WM_DISPLAYCHANGE` to top-level windows, documented for a change of resolution; that it comes for every plug is *open* | `EnumDisplayDevices()` with `EDD_GET_DEVICE_INTERFACE_NAME`: a name for each monitor | doc [4][10][11] |
 | macOS | `NSScreen.screens`: "The array should not be cached" | `didChangeScreenParametersNotification` | `NSScreenNumber`, `localizedName`; whether the number survives a replug is *open* | doc [5] |
+| SDL 3 | `SDL_GetDisplayBounds()` | `SDL_EVENT_DISPLAY_ADDED`, `_REMOVED`, `_MOVED` | the display's name; an id for the session | doc [7]; identity *open* |
 
-A GTK issue reports trouble with the monitor list's change signal [12], and people note
-that it says little. The provider should compare the whole list on any signal, and wait for it to
-settle: plugging one monitor often gives several events.
+A GTK issue reports trouble with the monitor list's change signal [12]. The provider should compare the whole list on
+any signal, and wait for it to settle: plugging one monitor often gives several events. Two identical monitors on
+GTK can be told apart only by connector, so an arrangement made by hand may come back with them exchanged.
 
 ### Several pointers or seats
 
 | Platform | Finding | Source |
 |---|---|---|
 | Wayland | `wl_seat` is "a group of keyboards, pointer and touch devices" that "maintains a keyboard focus and a pointer focus". There may be several | doc [3] |
-| GTK 4 | `GdkSeat` "represents a collection of input devices that belong to a user"; `gdk_display_list_seats()`, `seat-added`, and `gdk_event_get_seat()` names the seat of an event. GTK's *widgets* keep one focus for a window; cellui draws its own, so this does not stop us | doc [8] |
-| X11 | XInput2 master pointers and keyboards come in pairs, each pointer with a cursor on screen and each keyboard with a focus | search [13] |
-| Win32 | One keyboard focus and one system cursor. Raw Input tells two mice apart, but the application would have to draw the second cursor and route everything itself | search [14] |
-| macOS | `NSEvent` names a device only for tablets. `GCMouse` lists several mice, apart from the window system's events | doc [5][15] |
+| GTK 4 | `GdkSeat` "represents a collection of input devices that belong to a user"; `gdk_display_list_seats()`, `seat-added`, and `gdk_event_get_seat()` names the seat of an event. `gdk_surface_set_device_cursor()` sets a pointer's shape for one device | doc [8] |
+| X11 | XInput2: "A master pointer is represented by a visible cursor on the screen. A master keyboard is represented by a keyboard focus", and each pointer is paired with a keyboard. A second pair has to be made by the person | doc [13] |
+| Win32 | One keyboard focus, shared "among all windows on the display", and one system pointer. Raw Input can tell "two mouse devices" apart, but the application would draw the second pointer and route everything itself | doc [14]; that there is one pointer is *open* |
+| macOS | `NSEvent` names a device only for tablets | doc [5] |
 
-**Two local pointers as two seats: allowed by the model, and not worth building.** GTK hands us the
-seat with each event, so on Linux it is nearly free once seats exist, but the person has to set up
-the second master device first. On Windows and macOS it means a second input stack. Two people at
-one machine are better served by a second client. The provider's `seat_added` is all the model
-needs to carry.
+So with GTK on Linux the event says which seat it came from, and with one seat there is nothing to do. On Windows and macOS
+two pointers would be a second input system, and are not proposed.
+
+### macOS
+
+A window for macOS is planned and there is none now; the terminal works there. What this proposal asks of it, since it
+costs little at the start and much later:
+
+- a window for each `NSScreen`, made and closed while running, and `didChangeScreenParametersNotification` from the
+  first version;
+- *all displays* by borderless windows over the screens' frames, and not by `toggleFullScreen(_:)`, which takes no
+  screen and moves the window into a Space of its own. `NSScreen.screensHaveSeparateSpaces` says how the person has set
+  this up. That the borderless way hides the menu bar and the Dock on each display is to be tried;
+- one event loop for the process with the windows on it, as in section 9, step 5.
 
 ### Terminals
 
-A terminal is one output that cannot open another; `canOpen()` is false. What a second view can be:
+A terminal is one output, and can be divided: a terminal filling a large display gets panes exactly as a window does.
+It cannot open another, so *expand* in a terminal goes from one pane to several and no further. Two terminals in one
+process are refused now (`TerminalSession` keeps its saved modes in one global); this matters only for remote sessions.
 
-| Way | What it needs | Verdict |
-|---|---|---|
-| **A second terminal that attaches as a client** | The remote model, on the local machine | Recommended. Works in every terminal, over SSH, and in a tmux pane |
-| kitty's `launch --type=os-window` running that client | Remote control enabled (`allow_remote_control`). Can ask for fullscreen; its position option "never works on Wayland"; no option for a monitor was found | A convenience on top: it starts the client |
-| tmux | A pane running the client. tmux itself shares one screen among its clients, though sessions in a group keep "the current and previous window" independent | Nothing to do |
-| Two views split inside one terminal | Layout only | The application's business |
+### VR
 
-(kitty: search and page extracts [16]; tmux: doc [17].)
+What can be said without a device:
 
-**Now, two terminals in one process are refused**: `TerminalSession` keeps the saved modes, the
-restore sequence and the wake-up in one global, and a second `open()` says "a terminal session is
-already open". Its discovery also blocks, waiting for the terminal's answers, which would stop
-everyone else each time someone attaches.
+- **A panel is a quad layer.** `XrCompositionLayerQuad` is a rectangle with a `pose`, a `size` in metres and an image
+  from a swapchain; the specification describes it as meant for user interface elements and two-dimensional content. A
+  runtime must take at least 16 layers (`XR_MIN_COMPOSITION_LAYERS_SUPPORTED`), so a panel for each view and some for
+  dialogs and tooltips fit. A cylinder layer is an extension. *(header and search [15])*
+- **Layers are drawn in the order they are handed over and not by distance.** Panels that overlap from where the person
+  stands must be sorted by the application each frame. A ring avoids the question. *(search [15])*
+- **Drawing.** A frame in pixels for each panel, from the Vulkan renderer, which today draws only into a window's
+  swapchain. This is the one large piece of cellui work that VR needs and monitors do not.
+- **Legibility** decides the size of a panel in cells, by the headset's pixels per degree. That is an output's size and
+  capability like any other: `useful` and `divide()` already react to it.
+- **The pointer** is where a ray from the hand or controller meets a panel. Two hands are two pointers of one seat.
+- **Focus.** The session has input only in the state `FOCUSED`; in `VISIBLE` it is seen and gets none. This is the
+  platform's focus of section 2. *(search [15])*
+- **Two people in one room** are two headsets, so two runtimes and, most likely, two processes. The second one is a
+  remote client: the one real use for section 7.
+- **Without a device** the open runtime Monado has a simulated headset, and a driver that makes a virtual headset and
+  controllers moved by keyboard and mouse (`QWERTY_ENABLE=1`). Enough to build and test the provider, the ray and the
+  placing of panels, and not to judge legibility or comfort. *(search [16])*
 
-### VR, at the level of feasibility
+## 7. Remote sessions: not planned, not prevented
 
-- **Provider.** OpenXR's `XrCompositionLayerQuad` is a rectangle with a `pose`, a `size` in metres
-  and an image from a swapchain: a panel. A conformant runtime supports at least 16 layers
-  (`XR_MIN_COMPOSITION_LAYERS_SUPPORTED`), enough for a panel per view. *(header and search [18])*
-- **What cellui draws.** A frame in pixels for each panel. The Vulkan renderer is the natural
-  source, once it can render to an image it did not get from a window.
-- **Seat.** The controllers' or hands' aim pose becomes a ray, and its intersection with a panel a
-  pointer position in cells. Two hands are two rays and one person: one seat whose pointer is the
-  hand last used, or the seat gets several pointers. The keyboard is a physical one or panel keys.
-- **Focus.** Input arrives only in the `FOCUSED` session state; in `VISIBLE` the application is seen
-  and gets none. This maps to the seat losing its keyboard. *(search [18])*
-- **Living inside another VR application** needs `XR_EXTX_overlay`, which is experimental. Without
-  it the application is the whole scene. *(search [18])*
-- **Two people in one space** are two headsets, hence two runtimes and, most likely, two processes.
-  The second person is a *remote client* with a seat and head-tracked output. VR for two therefore
-  stands on the remote model.
-- **Not solved by cells**: legible text at an angle, comfort, frame pacing at the runtime's rate.
+There is no use for them now. They come back with a second person in VR, or with a synth that plays on a server and is
+looked into. A client would be an output provider with a seat, over one connection divided into channels, each with its
+own flow control, so that a channel for sound can be added.
 
-## 7. What the remote model requires now
+Nothing is built for this. What is kept, because it is cheap to keep and expensive to restore:
 
-A client is an output provider with its own seat, behind a connection. Nothing here designs the
-protocol; it lists what must hold so that one can be made.
+1. pacing, quality, link class and capabilities are per output, as they are per backend now;
+2. a frame holds no pointers into the application and no platform handles;
+3. the life of the application does not hang on an output (below);
+4. one output that is slow is simply not drawn, with no queue to grow, and nothing on the UI thread waits for it;
+5. `textWidth()` goes through the surface. It is a synchronous question to the display now, asked in layout; for a remote
+   window it would be a round trip for each string, so the answer must be able to come from metrics held on this side.
 
-**Per output, never per process:** size and cell metrics; `DisplayInfo`; theme; pacer, link class,
-quality and cadence; charts and picture encoders; reduced motion; the clipboard and pointer shape
-(by way of the seat).
+**The life of the application** depends on how it was started. Started as a local program, it ends with its last output:
+synth stops playing when its window closes. Started as a server, it goes on until told to stop. This is a setting made
+at the start (`Lifetime::WITH_LAST_OUTPUT`, the default, or `Lifetime::UNTIL_STOPPED`), and headless mode is the second
+today.
 
-**Channels.** One connection carries framed messages on numbered channels: control (versions,
-capabilities, outputs and seats appearing and going), output (to the client), input (from it),
-commands and replies as text, and room for others. An unknown channel is refused by name and not
-fatal, which keeps audio possible without designing it. Two properties have to be there from the
-start because they cannot be added: **each channel has its own flow control**, so pictures cannot
-hold up a key press or, later, sound; and **times are given in a clock whose offset is known**.
-
-**What travels for a graphical client.** There are two candidates:
-
-| | The composed `Frame` | Scene transactions |
-|---|---|---|
-| Content | Cells, text runs, borders, elevations, backdrops, placed pictures | Nodes and operations |
-| Client | Draws, as a backend does today | Needs the compositor too |
-| Coupling | To the frame format | To the scene's semantics and compositor version |
-| Smooth scrolling | A changed frame for each step, small if sent as differences | Can run in the client |
-| Is it data today? | Nearly: plain vectors and shared pictures | No. `Op` carries `shared_ptr<NodeState>`, and `Display` a polymorphic `StyleProvider` |
-
-Recommended: the frame, sent as a difference from the last one the client confirmed, with a client
-that falls behind skipping to the newest. Pictures travel once, under a content key. For a
-**terminal** client neither is needed: the application encodes escape sequences as it does now and
-the channel carries bytes.
-
-**A slow client must not slow a local window.** Because the scene, the pacer and the invalid flags
-are per output, one that is not ready is simply not drawn: changes collapse into its flags and there
-is no queue to grow. This holds only if nothing on the UI thread waits for a client, which today
-three things do: terminal discovery, the blocking writes at its start and end, and `textWidth()`.
-
-**Hard to add later, so decide now:**
-
-1. `Backend::textWidth()` is a synchronous question to the display, asked during layout by tables,
-   cards, tooltips and readers. For a remote window it would be a round trip for each string. The
-   client must deliver metrics in the handshake (or its fonts be known to both sides), and
-   measuring must go through the surface so that the answer can come from a cache.
-2. Input events that carry their seat and output, and pointer positions relative to the *presented*
-   frame. With latency, the frame clicked on is not the newest one.
-3. The life of the application separated from any output's.
-4. Dialogs that do not nest loops.
-5. No pointers and no platform handles in a frame.
-6. Everything that reads the environment (`TERM`, the locale, `COLORTERM`) taking it as an argument.
-   `SessionOptions::env` already does; `Application`, `Terminfo` and `Charset` read the process's.
-   A client's `TERM` is not the daemon's.
-7. Who may connect. A connection controls the application. Locally: a socket in a directory only the
-   user can enter, and `SO_PEERCRED` to check the peer's user id (unix(7) [19]). Across machines:
-   SSH, and no network listener of our own.
-
-**Terminal: pass the descriptor or relay bytes?** A local client could hand its terminal to the
-application with `SCM_RIGHTS` [19], and `SessionOptions::fd` would take it nearly as it is. Relaying
-bytes is recommended all the same: the client keeps the terminal and restores it if the application
-dies; the same channel works when the ends are on two machines; and tests need no pseudo-terminal.
-The price is that `TerminalSession` must work on a byte stream, with size and modes as messages.
+**Sound** to a client has two very different requirements, and the choice is not needed now. *Listening* to what a server
+plays can be buffered by a few hundred milliseconds. *Playing* an instrument on a remote synth means that a key pressed
+here is heard here within some ten milliseconds, there and back. The first needs only a channel; the second also needs a
+transport without queues and is not possible over many networks.
 
 ## 8. What to build first
 
-| | Multiple displays | Remote terminal | VR |
-|---|---|---|---|
-| **Needs** | Several outputs on one loop; per-output presentation; a windowed provider with displays; moving a view; two pattern editors in synth | Several outputs on one loop; per-output presentation; an application without an output; seats that come and go; `TerminalSession` without its global | All of multiple displays, rendering to a texture, OpenXR, ray input, text input |
-| **Proves: views and geometry** | Yes | No | Yes, in space |
-| **Proves: outputs come and go** | Partly. One always stays | Fully, down to none | Partly |
-| **Proves: seats** | No. One person | Yes, with two clients | One, unless remote |
-| **Proves: one widget in two scenes** | No. A view is in one place at a time | Yes, with two clients | No |
-| **Risk** | Platform behaviour: compositors may ignore the wish, and macOS has no window backend at all | Nested loops; blocking calls; the widget state inventory (only for the second client) | High everywhere |
-| **Tests without hardware** | Policy: yes, with a fake provider. Real placing and hot-plug: only by hand | Everything, in CI, through a socket pair; the real program with a pseudo-terminal | A simulated runtime at best |
-| **Useful at once for** | synth on stage | An installation or a daemon you can look into; stocks at home from a laptop | Nothing yet |
+| | Panes on one display | Several monitors | VR | Remote terminal |
+|---|---|---|---|---|
+| **Use now** | stocks on a 43-inch display; synth on a large one | synth and stocks, four monitors | The goal; no device yet | None |
+| **Needs in cellui** | Views, panes, division | Several outputs on one loop, a presentation for each, one seat over them, a GTK provider, moving views between scenes | The same, rendering to an image, OpenXR, rays | Outputs that come and go, `TerminalSession` without its global, a protocol |
+| **Needs in the programs** | Contexts of stocks as views; two pattern editors in synth | Nothing more | Nothing more, if it holds that no program knows its outputs | An interactive UI made on a running program |
+| **Proves** | Views; one focus over several; loading by union; the assignment, in the part about sizes | Outputs, geometry, hot-plug, several scenes | Poses, elastic outputs | Seats, no output |
+| **Does not prove** | Outputs, scenes, seats | Seats | Seats | Views, geometry |
+| **Risk** | Low. Mostly in the programs | The compositors' behaviour | High; legibility unknown until there is a device | Medium |
+| **Tests without hardware** | All, at any size | The rule and a fake provider in CI; real plugs by hand | A simulated runtime | All |
 
-**Recommendation: remote terminal sessions.**
+**Recommendation: panes first, in stocks.** It is useful at once on hardware that is here; it needs no change to the
+scene, to a backend or to how a widget draws; and its products (views as subtrees, the assignment, commands to move
+among views, two pattern editors in synth) are all needed by each later step. Each view in stocks that asks for the
+size of its pane and not of the display is a view that will work on a monitor and on a panel in VR.
 
-1. It exercises the parts that are hard to put in later. Outputs and seats that disappear, and an
-   application that outlives them, force state into its right place. If that holds, a second monitor
-   is one more output.
-2. Every step is tested in CI as it will be used. Multiple displays would rest on manual tests
-   against compositors.
-3. The first step needs **no change to any widget**, since one client at a time has one scene and
-   one seat. Multiple displays can also start without per-seat state, but is worth nothing to synth
-   until its views are separated.
-4. The remote model is needed for the second person in VR and for a second view in a terminal.
-
-The case against, which is fair: it is less visible, and tmux already gives detach and re-attach.
-What it does not give is the client's own pictures, colours and keyboard (they are tmux's), a
-daemon that needs no terminal, and any path to graphics or to a second person with a focus of
-their own. And geometry, displays and expand are not touched by it at all, so that half of the model
-stays unproved until the second project. If synth on two screens is wanted *this season*, take
-multiple displays first; steps 1 to 3 of section 9 are the same either way.
+What it leaves unproved is the half about outputs and seats. Monitors prove outputs next. Seats are proved last, since
+one person is all that any present use has.
 
 ### The smallest useful version
 
-> `stocks --ui headless --listen` runs with no display. `stocks --attach` in a terminal shows it
-> there, with that terminal's size, colours and pictures. Closing the terminal, or `detach`, leaves
-> it running. Attaching from another terminal continues where it was. **One client at a time**: a
-> second takes over and the first is told so.
+> stocks on a large display: F11 makes it full screen and shows Markets, Portfolio, News and Top at once, each with its
+> own sort, tag and selection. `Tab` goes from one to the next. F11 again returns to the window and its tabs. In a small
+> window or terminal nothing has changed.
 
-In stocks and not in synth, because `Browser` exists in every mode, whereas a headless synth has no
-`InteractiveUI` to show. (It asks `app_.hasScreen()`
-in a few places, which has to become a question about now.) synth follows when it can make its
-`InteractiveUI` on a running `Controller`, which is also where a detached client must release its
-held notes.
+One output, one seat, stocks only. Not in it: other monitors, dividers moved by hand, remembered arrangements, synth.
 
-Not in it: two clients, graphical clients, other machines except through SSH, Windows. The second
-version is **two clients at once**, and that is where per-seat and per-scene state is paid for.
+Two things to look at once it runs, and not before: whether a chart should be a view that follows the selected row rather
+than a dialog over everything, which on a large display is an obvious use of the room; and the default font size, as
+rows across 43 inches are read from further away.
 
 ## 9. Migration
 
-Each step leaves all three projects building and passing. stocks follows cellui's `main`, so a
-breaking change in cellui needs the stocks change ready to merge with it; synth is pinned and
-follows when its pin moves. New calls are therefore added beside the old, and the old removed when
-both have moved.
+Each step leaves all three projects building and passing. stocks follows cellui's `main`, so a breaking change in cellui
+needs the stocks change ready to merge with it; synth is pinned and follows when its pin moves. New calls are added
+beside the old, and the old removed when both have moved.
 
-| # | Step | cellui files | synth | stocks |
+| # | Step | cellui | synth | stocks |
 |---|---|---|---|---|
-| 1 | **One loop for the process.** `Application` owns the `EventLoop`; a backend is given it | `EventLoop.h`, `PlatformEventLoop.h`, `Backend.h`, `Application.*`, `term/TerminalSession.*`, `gtk/Window.*`, `gtk/GlibEventLoop.*`, `win32/`, `vulkan/`, `LineBackend.h`, `NoScreenBackend.h`, `TestBackend.h` | `InteractiveUI.cpp`, `WaitSources.h` (`backend().eventLoop()`) | `main.cpp`, `Browser.cpp` |
-| 2 | **`Presentation`**, still one. Root plane, hit areas, charts, theme and frame tick move into it | new `Presentation.*`; `Application.*`, `SurfacePlane.*`, `StyleProvider.h` | — | — |
-| 3 | **`Seat`**, still one. Dispatcher state, key reader, prefix, tooltips, palette, reader. `EventContext` gets `seat` and `output` | new `Seat.*`; `InputDispatcher.h`, `EventTypes.h`, `KeyReader.h`, `TooltipService.*`, `CommandPalette.*`, `UiContext.h`, `Widget.*` | `InteractiveUI.*`: `active_element_` becomes the seat's focus | — |
-| 4 | **`CommandContext`** beside the old `define()` | `CommandRegistry.h`, `Application.*`, `LineShell.*` | commands that use the cursor, when touched | `ActionScope` in `Browser.*` |
-| 5 | **Dialogs by callback**; `showModal()` a wrapper | `ModalDialog.*` and the dialogs over it; `DropDown.*`, `UiContext::chooseFromMenu()`, `Application::showMessage()` | the four callers in `InteractiveUI.cpp` | `Browser.cpp` and three modals |
-| 6 | **No output, then one.** `CLOSE` removes an output; an application can start with none; `TerminalSession` over a byte stream, without its global, discovery not blocking | `Application.*`, `term/TerminalSession.*`, `term/Discovery.*`, `Terminfo.*`, `Charset.*` | — | what reads `hasScreen()` |
-| 7 | **The connection**: channels, handshake, `--listen`, `--attach`. **First useful version** | new `remote/` | — | `main.cpp`, README |
-| 8 | **Drawing turned round**, a widget at a time: `draw(surface, seats)`. One not yet moved keeps `render()` and may have one surface only | `Widget.*`, `Layout.h`, then each widget by the table in section 3, and the parts that hold a `Plane &` from construction: `TreeView`, `CardView`, `ScrollBody`, `Dial`, `MenuBar`, `InlineEditor`, `Reader`, `Tooltip` | `InfoLine`, `TransportButton`, `ScopePanel`, `MessagesView`, `OutlineView`, `ArrangementGrid`, `ClipGrid`, and last `PatternEditor` | `TopPage`, the modals |
-| 9 | **Two clients.** Seat slots used; what stocks wants loaded is a union | `Table`, `Tree`, `Cards`, `TextInput`, ... | — | `Browser.*`, a table for each context |
-| 10 | **Views and displays**: `declareViews()`, `move-view`, then expand and fold; the GTK provider, then Win32 | `Application.*`, `gtk/`, `win32/`, `vulkan/SdlHost.*` | `InteractiveUI` split in two views with two pattern editors | contexts as views |
-| 11 | **Graphical client**, **VR** | frame transport; `vulkan/` to a texture | — | — |
+| 1 | **Views and panes** in one output: `declareViews()`, division, headings, `show-view`, `next-view`, `expand` and `fold` to full screen | new `View.*`, `PaneLayout.*`; `Application.*` | — | — |
+| 2 | **Contexts as views**, each with its table and tags; loading by union. One pane: looks as before | — | — | `Browser.*` divided; `TopPage.*`, tests |
+| 3 | **stocks uses panes. First useful version** | — | — | `Browser.*`, `main.cpp`, guide |
+| 4 | **Two pattern editors**, two views | — | `InteractiveUI.*` divided; `PatternEditor.*` (`setLiveMode()` goes), `UI.*`, the slot sinks, `ScopePanel.h` | — |
+| 5 | **One loop for the process.** `Application` owns it; a backend is given it | `EventLoop.h`, `PlatformEventLoop.h`, `Backend.h`, `Application.*`, `term/TerminalSession.*`, `gtk/Window.*`, `gtk/GlibEventLoop.*`, `win32/`, `vulkan/`, `LineBackend.h`, `NoScreenBackend.h`, `TestBackend.h` | `InteractiveUI.cpp`, `WaitSources.h` | `main.cpp`, `Browser.cpp` |
+| 6 | **`Presentation`**, then several. Root plane, hit areas, theme, charts and frame tick for each; a view handed from one to another | new `Presentation.*`; `Application.*`, `SurfacePlane.*`, `SceneMirror.*`, `StyleProvider.h`, `InputDispatcher.h`, `ImageSlot.*` | the slot sinks open again after a move | — |
+| 7 | **Output provider**: the assignment over outputs, hot-plug, *all displays*. GTK first, then Win32, SDL. **Several monitors** | new `OutputProvider.h`, `OutputAssignment.*`; `gtk/Window.*`, `win32/`, `vulkan/SdlHost.*` | — | — |
+| 8 | **VR**: Vulkan to an image; an OpenXR provider; rays | `vulkan/`, new `xr/` | — | — |
+| 9 | **`Seat`** taken out of the dispatcher; `CommandContext`; dialogs by callback; `draw(Surface &)` widget by widget; **spectators' display, second person** | new `Seat.*`; `InputDispatcher.h`, `EventTypes.h`, `KeyReader.h`, `TooltipService.*`, `CommandPalette.*`, `CommandRegistry.h`, `UiContext.h`, `ModalDialog.*`, `DropDown.*`, then each widget in section 3 | `InteractiveUI.*`, dialogs, the widgets, `PatternEditor` last | `Browser.*`, the modals |
 
-Steps 1 to 5 change nothing that can be seen and are good without the rest. Step 10 can go before 6
-to 9, since a view on one output at a time needs none of them.
+Steps 1 to 3 and step 4 are independent once 1 is in, and so are 5 to 7 of 4. Two parts of step 9 are worth taking earlier
+if they come up: new dialogs take a callback, and a `Seat` with one instance can replace the dispatcher's fields whenever
+the dispatcher is being changed.
 
-A widget that has not been moved in step 8 is a visible limit and not a silent fault: a presentation
-that would give it a second surface shows its name on an empty area and logs it.
+A macOS window enters at step 5 or later, so that it is written once, against a loop it does not own.
 
 ### Order with the semantics and testing work
 
-- **Agree on `Surface` before its write-through step starts.** That step gives each plane its node
-  at creation. If it is written for one plane in each widget, step 8 here undoes it. Written as
-  "a surface belongs to a presentation, and a widget can have any number", it *is* half of step 8.
-  It should come after step 2 here, and the two must not be in work at once: both rewrite
-  `SurfacePlane`, `SceneMirror` and `Widget`.
-- **`MenuBarWidget`** (#280, now merged) takes its keys through capture handlers on the root. Step 3
-  makes these per seat with the others: which menu is open is one person's.
-- **Moving fixtures off `TestBackend`** is easier after step 1 and is not blocked by anything here.
-  The fake provider in section 10 is its replacement inside cellui's own tests.
-- **Splitting `focused` out of `SemanticState`** goes with step 3. Until a platform adapter exists,
-  only the driver and tests read it.
-- The deferred snapshots should not be started before step 3.
+- **Steps 1 to 4 touch nothing of it** and can go on beside it.
+- **Agree on the write-through surface before it is started.** That step gives each plane its node at creation, in one
+  scene for good. Step 6 here needs a subtree of planes to change scene, and step 9 needs a widget to have several. If the
+  write-through step is written as "a plane's nodes belong to a scene it can be taken out of", both follow; if not, it is
+  undone. It rewrites `SurfacePlane` and `SceneMirror` as step 6 does, so the two must not be in work at once.
+- **`MenuBarWidget`** takes keys through capture handlers on the root. The menu belongs to the output and not to a view, so
+  with several views its root is the application's.
+- **Moving fixtures off `TestBackend`** is not blocked by anything here.
+- **Splitting `focused` out of `SemanticState`** goes with step 9.
 
 ## 10. Tests
 
-All in CI, with no display, on `ManualClock` and the real scene. Two fakes, in cellui's tests and,
-through the driver, for applications:
-
-- `FakeProvider`: displays with any geometry, `plug()`, `unplug()`, `move()`; opens outputs at once,
-  late, elsewhere than asked, or not at all; each output records its frames and can be told to stop
-  taking them.
-- `FakeSeat`: keys and pointer events at a place on an output.
+In CI, with no display, on `ManualClock` and the real scene.
 
 | Area | Test |
 |---|---|
-| **No scene** | Build a view with no output: names, values and actions work; `increment` by the prompt works; add an output and the first frame shows the changed value; remove it, and change more |
-| **Assignment** | Tables of geometry to placement: row, square, unequal sizes, ring of poses, one display, more displays than views, ties. The same set listed in another order gives the same result |
-| **Hot-plug while expanded** | Plug: the next hidden view appears and no other moves. Unplug: its view folds to the active output and its seat's focus and draft are kept. Unplug the active one. Unplug and replug the same: the arrangement returns. Unplug in the middle of a drag. Three events in one turn give one change |
-| **Wishes refused** | The provider puts the window on another display, or refuses: no view is lost, none is shown twice |
-| **Fold** | Expand then fold gives the placement, tabs and focus from before |
-| **Two seats, one scene** | Focus on different buttons; each key goes to its own; both highlights drawn; two presses at once, released in either order; two table cursors; a half-typed `C-x` in one does not touch the other's `x` |
-| **Two seats, dialogs** | A opens, B opens, A closes first and A's callback has run while B's is still open |
-| **Seat goes** | With a button down, a drag, an open prompt, a palette: no state left, no dangling widget, and an event for what was held (synth releases its notes) |
-| **Two scenes, one tree** | 24 x 80 and 50 x 200: one table, two scrolls, one sort order; a change of the model reaches both; the scroll of one does not move the other; different themes |
-| **Moved view** | The top row's key is on top at the new size; draft and selection intact; no node left in the old scene |
-| **Tabbed away** | No draw calls while hidden, one when shown; its slots paused |
-| **Slow output** | One output stops taking frames: the other's count is as without it, the UI thread never waits, and on resuming it gets the newest frame and not the old ones |
-| **Widget state goes with its owner** | Destroy the widget, the seat and the output in each order, under the address sanitizer |
-| **The connection** | A socket pair: handshake, attach, detach, attach with another size; an unknown channel; a client killed in mid-message; a wrong user id. One test with the real program on a pseudo-terminal |
+| **Division** | Tables of size to panes: 80 x 24, 384 x 108, tall, narrow, one view, more views than fit, a view too large for any grid. No pane is under its view's useful size, none overlap, all lie inside |
+| **Panes** | At 384 x 108 the four views of stocks are found by name, each in its own rectangle; `Tab` goes round them and back; `show-view` for one that is showing moves the focus and changes no pane; for a hidden one it takes the focused pane |
+| **Views are apart** | Sort one table: the others keep their order. Shrink to one pane and grow again: each has its sort, selection and top row |
+| **Loading** | Two visible views want different histories: both are asked for, and none twice; hide one and only its own are dropped |
+| **Expand, fold** | Window, full screen, all displays and back gives the first placement and focus. One view, one display |
+| **Assignment** | `FakeProvider` with any geometry: a row, a square, unequal sizes, a ring of poses, more displays than views, ties. The same set listed in another order gives the same result |
+| **Hot-plug** | Plug, unplug, unplug the active one, unplug and replug, unplug in the middle of a drag; three events in one turn give one change. No view in a pane changes output except when its own goes |
+| **Wishes not granted** | The provider puts the window elsewhere, or not at all: no view is lost and none is shown twice |
+| **A view changes scene** | An open inline edit survives with its text and caret; the table's top key is on top; no node is left in the old scene; the slot's worker goes on in the new one |
+| **Two scenes, two sizes** | Changes reach both; a scroll in one does not move the other; each has its own frame tick |
+| **Slow output** | One stops taking frames: the other's count is as without it, and on resuming it gets the newest and not the old ones |
+| **Two seats, one scene** | Two focuses, two cursors; hover stays until the last pointer leaves; sort by either changes the one order; a half-typed `C-x` of one does not touch the other's `x` |
+| **Two seats, two scenes** | Different sort orders of one table at once |
+| **Dialogs of two seats** | A opens, B opens, A closes first and A's callback has run; B could work throughout |
+| **Spectators** | A presentation with no seat shows the leader's choices and no focus, tooltip, dialog or message |
+| **A seat goes** | With a button down, a drag, an open prompt: nothing dangles, and what was held is released (synth's notes) |
+| **No scene** | Build the views with no output: names, values and actions work; add an output and the first frame shows the changed value |
+| **No seat** | A command from MIDI runs; one that needs a cursor says so |
 
-Real windows get a small test of what Xvfb can show: two windows in one process, each with its own
-frames, closing one. Whether Xvfb can be made to show GTK several monitors has to be tried. Placing
-and hot-plug on real compositors stay a written manual check: GNOME, KDE, one wlroots compositor,
-Windows.
+Real windows get a small test on what Xvfb can show: two windows in one process, one closed. Whether Xvfb can be made to
+show GTK several monitors has to be tried. Taking displays, and plugging them, stay a written manual check on GNOME, KDE,
+one wlroots compositor and Windows.
 
 ## 11. Questions
 
-1. **Are remote people working together or apart?** Together is the design here, with shared sort,
-   filter and open portfolio. If they should be independent, an `Application` per client over a
-   shared model is much cheaper and per-seat widget state is needed only for VR.
-2. **Remote terminal first, or synth on two displays first?** The recommendation is the first. The
-   answer turns on whether there is a date for the second.
-3. **May the first version be stocks only?** synth has to be able to make its `InteractiveUI` on a
-   running `Controller` first.
-4. **synth's cursor with two people**: is the arrangement's edit position the transport's for
-   everyone (as now), or does each person get an edit position apart from the transport? The same for
-   the current track and the Launchpads.
-5. **A dialog in a shared space**: may the other person answer it, or only the one who opened it?
-6. **Which status line?** With two views on two displays: on each, or only where the keyboard is?
-7. **At the last window's close**: does synth end while its audio plays, or go on without an output
-   until told to stop?
-8. **Is a macOS window planned?** There is none now, so macOS gets the terminal and remote parts
-   only.
-9. **Audio over the connection**: is it meant for listening (some latency is fine) or for playing
-   (it is not)? No design now, but it decides whether the channel can share a connection.
+**Answered in review:** use cases and their order; people may work apart and together; the first version may be stocks only;
+dialogs are seen by one seat and block nobody else; the program's end depends on how it was started; a macOS window will
+come; synth's edit position and current track stay the song's for now, and may become the seat's later, which is outside
+this proposal.
+
+**Open:**
+
+1. **A new display when no view is hidden.** All views are already in panes on one large display and another is plugged in.
+   Should it stay empty (a view never moves by itself), or take one from the divided display?
+2. **Which views will synth have?** Two to four at once are wanted, and there are two now. Should the pattern editor, the
+   clip grid, the scopes or the messages become views of their own?
+3. **The status line with several displays.** Proposed: only on the seat's home output, which is the operator's display if
+   one is designated and otherwise the one where the person expanded from. A spectators' display never has one. How is a
+   display designated for spectators: by a command, kept with the arrangement?
+4. **Should a large window that is not full screen be divided too?** Proposed: no.
+5. **A window for macOS**: a backend of its own like the Win32 one, or the SDL and Vulkan one brought over? The second also
+   serves VR, but its Vulkan would run over a translation layer there.
 
 ## Sources
 
@@ -906,16 +833,13 @@ Windows.
 4. Win32, [positioning objects on a multiple display setup](https://learn.microsoft.com/en-us/windows/win32/gdi/positioning-objects-on-a-multiple-display-setup) and [the virtual screen](https://learn.microsoft.com/en-us/windows/win32/gdi/the-virtual-screen)
 5. AppKit, [`NSScreen`](https://developer.apple.com/documentation/appkit/nsscreen), [`screens`](https://developer.apple.com/documentation/appkit/nsscreen/screens), [the change notification](https://developer.apple.com/documentation/appkit/nsapplication/didchangescreenparametersnotification), [`NSEvent`](https://developer.apple.com/documentation/appkit/nsevent), [`setFrame(_:display:)`](https://developer.apple.com/documentation/appkit/nswindow/setframe(_:display:))
 6. AppKit, [`toggleFullScreen(_:)`](https://developer.apple.com/documentation/appkit/nswindow/togglefullscreen(_:))
-7. SDL 3, [README-wayland](https://wiki.libsdl.org/SDL3/README-wayland) and [`SDL_SetWindowFullscreen()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowFullscreen)
-8. GDK 4, [`GdkMonitor`](https://docs.gtk.org/gdk4/class.Monitor.html), [`gdk_display_get_monitors()`](https://docs.gtk.org/gdk4/method.Display.get_monitors.html), [`GdkSeat`](https://docs.gtk.org/gdk4/class.Seat.html), [`gdk_event_get_seat()`](https://docs.gtk.org/gdk4/method.Event.get_seat.html)
+7. SDL 3, [`SDL_SetWindowPosition()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowPosition), [`SDL_EventType`](https://wiki.libsdl.org/SDL3/SDL_EventType), [README-wayland](https://wiki.libsdl.org/SDL3/README-wayland) and [`SDL_SetWindowFullscreen()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowFullscreen)
+8. GDK 4, [`GdkMonitor`](https://docs.gtk.org/gdk4/class.Monitor.html), [`gdk_display_get_monitors()`](https://docs.gtk.org/gdk4/method.Display.get_monitors.html), [`GdkSeat`](https://docs.gtk.org/gdk4/class.Seat.html), [`gdk_event_get_seat()`](https://docs.gtk.org/gdk4/method.Event.get_seat.html), [`gdk_surface_set_device_cursor()`](https://docs.gtk.org/gdk4/method.Surface.set_device_cursor.html)
 9. The RandR protocol, `randrproto.txt`, from [xorgproto](https://gitlab.freedesktop.org/xorg/proto/xorgproto)
 10. Win32, [`WM_DISPLAYCHANGE`](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-displaychange)
-11. Win32, [`EnumDisplayDevices()`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesa), read in Microsoft's Win32 documentation package on NuGet (0.1.42-alpha)
+11. Win32, [`EnumDisplayDevices()`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesa)
 12. [GTK issue 6486](https://gitlab.gnome.org/GNOME/gtk/-/issues/6486)
 13. [The XInput 2 protocol](https://www.x.org/releases/current/doc/inputproto/XI2proto.txt)
 14. Win32, [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) and [keyboard input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input)
-15. Game Controller, [`GCMouse`](https://developer.apple.com/documentation/gamecontroller/gcmouse)
-16. kitty, [`launch`](https://sw.kovidgoyal.net/kitty/launch/) and [remote control](https://sw.kovidgoyal.net/kitty/remote-control/)
-17. [tmux(1)](https://man7.org/linux/man-pages/man1/tmux.1.html)
-18. [OpenXR 1.1](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html), and `openxr.h`
-19. [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)
+15. [OpenXR 1.1](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html), and `openxr.h`
+16. [Monado](https://monado.freedesktop.org/), and [developing with it](https://monado.freedesktop.org/developing-with-monado.html)
