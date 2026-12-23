@@ -43,19 +43,19 @@ inline int driveDie(cellui::Application & app, cellui::Button & button) {
   auto connection = app.message.connect([&](const std::string & text) {
     if (text.rfind("Rolled ", 0) == 0) said.push_back(text);
   });
-  const std::regex rolled("  Rolled [1-6] *");
+  const std::regex rolled("   Rolled [1-6] *");
 
   app.settle();
-  DIE_CHECK(dieRow() == "  Roll");
-  DIE_CHECK(button.getDim() == std::pair(1, 4));
+  DIE_CHECK(dieRow() == "   Roll");
+  DIE_CHECK(button.getDim() == std::pair(1, 6));
 
   DIE_CHECK(app.execute("roll"));
   app.settle();
   DIE_CHECK(said.size() == 1 && std::regex_match(dieRow(), rolled));
-  DIE_CHECK(button.getDim() == std::pair(1, 8));
+  DIE_CHECK(button.getDim() == std::pair(1, 10));
 
-  die_backend->pushMouse(2, 9, Key::Button1, 0, Input::Kind::PRESS);  // the last cell of the grown button
-  die_backend->pushMouse(2, 9, Key::Button1, 0, Input::Kind::RELEASE);
+  die_backend->pushMouse(2, 11, Key::Button1, 0, Input::Kind::PRESS);  // the last cell of the grown button
+  die_backend->pushMouse(2, 11, Key::Button1, 0, Input::Kind::RELEASE);
   app.settle();
   DIE_CHECK(said.size() == 2);
 

@@ -70,6 +70,8 @@ struct ElevatedArea {
   // Where a plane painted after this one shows content over it (screen cells {row, col, rows, cols}, inside the
   // area): the border is not drawn over what lies there, as it would be over the cells of any other plane.
   std::vector<std::array<int, 4>> covers;
+  // A shadow just inside the rim (Plane::setInsetShadow()).
+  bool inset_shadow = false;
 };
 
 // Whether a backdrop at or above the area's layer lies over some of its cells: what the display draws over the
