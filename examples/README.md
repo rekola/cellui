@@ -11,4 +11,4 @@ The first three tasks of [7GUIs](https://eugenkiss.github.io/7guis/). Build cell
 - `flight_booker.cpp`: a `DropDown`, two `DateInput`s (dates are `YYYY-MM-DD`) and a `Button`. The return date is
   enabled for a return flight; Book is enabled while the dates make sense, and says what was booked.
 
-They need a screen: in line mode (`--ui dumb`) they have nothing to show.
+They need a screen: in line mode (`--ui line`) they have nothing to show.
