@@ -3,6 +3,7 @@
 #include <cellui/Button.h>
 #include <cellui/Checkbox.h>
 #include <cellui/ChoiceModal.h>
+#include <cellui/FormModal.h>
 #include <cellui/PopupMenu.h>
 #include <cellui/InfoDialog.h>
 #include <cellui/Table.h>
@@ -259,4 +260,51 @@ TEST(driver_types_into_the_command_palette_and_chooses_a_command) {
   CHECK(driver.press(second) == ActionResult::Applied);
   CHECK(ran == 2);
   CHECK(!driver.modal().valid());
+}
+
+TEST(driver_fills_in_a_form_and_cannot_accept_it_while_it_is_wrong) {
+  Driver driver;
+  FormField name{"Name"};
+  name.required = true;
+  FormField qty{"Quantity", FieldKind::NUMBER};
+  FormField mode{"Mode", FieldKind::CHOICE};
+  mode.options = {"Buy", "Sell"};
+  FormField scale{"Scale", FieldKind::SPINNER};
+  scale.options = {"12", "19", "31"};
+  FormField fee{"Fee", FieldKind::CHECKBOX};
+  FormModal form(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "Order", {name, qty, mode, scale, fee});
+  form.setAnimated(false);
+  driver.nextTurn([&] {
+    Target d = driver.modal();
+    CHECK(d.role == Role::Dialog && d.name == "Order");
+    Target ok = driver.findPart(d, Role::Button, "OK");
+    CHECK(driver.act(ok, Action::Press) == ActionResult::Unavailable);  // Name is required
+    CHECK(driver.read(d).description == "Name is required");
+    Target n = driver.findPart(d, Role::TextInput, "Name");
+    CHECK(driver.read(n).state.invalid);
+    CHECK(driver.act(n, Action::SetValue, std::string("Ada")) == ActionResult::Applied);
+    CHECK(!driver.read(n).state.invalid);
+    Target q = driver.findPart(d, Role::TextInput, "Quantity");
+    CHECK(driver.act(q, Action::SetValue, std::string("12,5")) == ActionResult::Applied);
+    CHECK(std::get<double>(driver.read(q).value) == 12.5);
+    Target m = driver.findPart(d, Role::SpinButton, "Mode");
+    CHECK(driver.act(m, Action::SetValue, std::string("Hold")) == ActionResult::InvalidArgument);
+    CHECK(driver.act(m, Action::SetValue, std::string("Sell")) == ActionResult::Applied);
+    Target sc = driver.findPart(d, Role::SpinButton, "Scale");
+    CHECK(driver.act(sc, Action::SetValue, std::string("31")) == ActionResult::Applied);
+    Target f = driver.findPart(d, Role::CheckBox, "Fee");
+    CHECK(!driver.read(f).state.checked.value_or(true));
+    CHECK(driver.act(f, Action::Toggle) == ActionResult::Applied);
+    CHECK(driver.read(f).state.checked.value_or(false));
+    CHECK(driver.act(ok, Action::Press) == ActionResult::Applied);
+  });
+  CHECK(form.showModal() == 0);
+  CHECK((form.texts() == std::vector<std::string>{"Ada", "12,5", "Sell", "31", "1"}));
+}
+
+TEST(driver_cancels_a_form) {
+  Driver driver;
+  FormModal form(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "Order", {FormField{"Name"}});
+  driver.nextTurn([&] { driver.press(driver.findPart(driver.modal(), Role::Button, "Cancel")); });
+  CHECK(form.showModal() == ModalDialog::kClosed);
 }

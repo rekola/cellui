@@ -296,6 +296,11 @@ end of stdin too.
   `MenuItem`s (a disabled one has no actions); the palette a Dialog with a `TextInput` part (SetValue edits the query) and a `ListItem` for
   each command shown (Press chooses and the application runs it). `MenuBar` is not a widget either: its owner hands on
   `MenuBar::semanticParts()`/`performPart()`, a `Menu` for each section (Expand opens, Collapse closes) with `MenuItem` children.
+  `FormModal` is a Dialog named by its title (its description the error line, else the summary) with a part for each field (`f<n>`: a
+  `TextInput` for text, number and date, its value the number where it is one and `invalid` while wrong; a `SpinButton` for choice and
+  spinner, SetValue naming an option; a `CheckBox`, Toggle) and `ok`/`cancel` buttons; Press on OK is Enter, so it is `Unavailable` and shows the
+  error while something is wrong. While a dialog opens another (a choice's list over the form) `activeDialog()` is the innermost; the outer
+  one is unreachable until it ends.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that
