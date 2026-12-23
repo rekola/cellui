@@ -2,6 +2,9 @@
 
 #include <cellui/Input.h>
 
+#include <algorithm>
+#include <cctype>
+
 namespace cellui {
 
 Button::Button(Plane & parent, ButtonFace face, Command command)
@@ -79,6 +82,9 @@ std::string Button::tooltip() const {
 SemanticInfo Button::semantics() const {
   std::string label = face_.label;
   if (label.empty() && uiContext()) label = uiContext()->commandText(command_).label;
+  // A face with a word on it names the button; a lone symbol does not.
+  if (label.empty() && std::any_of(face_.glyph.begin(), face_.glyph.end(), [](unsigned char c) { return std::isalnum(c) != 0; }))
+    label = face_.glyph;
   auto info = semanticInfo(Role::Button, std::move(label));
   if (!command_.empty()) info.command = command_;
   info.state.pressed = pressed_;
