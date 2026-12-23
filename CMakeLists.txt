@@ -198,6 +198,7 @@ add_library(cellui STATIC
   src/KeyReader.cpp
   src/Markdown.cpp
   src/MenuBar.cpp
+  src/MenuBarWidget.cpp
   src/Table.cpp
   src/Tooltip.cpp
   src/TooltipService.cpp
