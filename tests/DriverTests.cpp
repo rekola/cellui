@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/Button.h>
+#include <cellui/Cards.h>
 #include <cellui/Checkbox.h>
 #include <cellui/ChoiceModal.h>
 #include <cellui/FormModal.h>
@@ -358,4 +359,69 @@ TEST(driver_says_a_chart_with_no_values_is_loading) {
     driver.press(driver.findPart(d, Role::Button, "Close"));
   });
   chart.showModal();
+}
+
+namespace {
+CardContent testCard(const std::string & title, const std::string & value) {
+  CardContent c;
+  c.title = title;
+  c.subtitle = "SYM";
+  c.value = value;
+  c.change = "+1.00 %";
+  c.trace = {1, 2, 3};
+  c.light = {0.2f, 0.2f, 0.2f};
+  return c;
+}
+}  // namespace
+
+TEST(driver_reads_and_operates_cards_by_section_and_card) {
+  Driver driver(Options{30, 80, {}});
+  Cards cards(driver.app().screen(), driver.app().charts());
+  cards.setAccessibleName("Watchlist");
+  cards.resize(30, 80);
+  cards.setSections({{"1 day", "", {testCard("Alpha", "4.23"), testCard("Beta", "9.10")}}, {"1 month", "median of 3", {testCard("Gamma", "1.00")}}});
+  int section = -1, index = -1;
+  auto connection = cards.activated.connect([&](int s, int i) { section = s; index = i; });
+  driver.settle();
+  Target list = driver.find(Role::List, "Watchlist");
+  CHECK(list.valid());
+  auto groups = driver.parts(list);
+  CHECK(groups.size() == 2);
+  CHECK(groups[1].name == "1 month");
+  CHECK(std::get<std::string>(groups[1].value) == "median of 3");
+  Target beta = driver.findPart(list, Role::Card, "Beta");
+  CHECK(beta.valid());
+  CHECK(std::get<std::string>(driver.read(beta).value) == "9.10");
+  CHECK(std::get<std::string>(driver.read(driver.findPart(beta, Role::Text, "Change")).value) == "+1.00 %");
+  CHECK(driver.act(beta, Action::Select) == ActionResult::Applied);
+  CHECK(driver.read(beta).state.selected);
+  CHECK((cards.cursor() == CardPos{0, 1}));
+  CHECK(driver.press(driver.findPart(list, Role::Card, "Gamma")) == ActionResult::Applied);
+  CHECK(section == 1 && index == 0);
+}
+
+TEST(driver_moves_the_cards_cursor_by_keys_as_a_person_does) {
+  Driver driver(Options{30, 80, {}});
+  Cards cards(driver.app().screen(), driver.app().charts());
+  cards.setAccessibleName("Watchlist");
+  cards.resize(30, 80);
+  cards.setSections({{"1 day", "", {testCard("Alpha", "4.23"), testCard("Beta", "9.10")}}});
+  int index = -1;
+  auto connection = cards.activated.connect([&](int, int i) { index = i; });
+  driver.settle();
+  Target list = driver.find(Role::List, "Watchlist");
+  CHECK(driver.act(list, Action::Focus) == ActionResult::Applied);
+  driver.key(Key::Right);  // the first key shows where the cursor starts
+  driver.key(Key::Right);
+  CHECK(driver.read(driver.findPart(list, Role::Card, "Beta")).state.selected);
+  driver.key(Key::Enter);
+  CHECK(index == 1);
+}
+
+TEST(cards_need_a_name) {
+  Driver driver;
+  Cards cards(driver.app().screen(), driver.app().charts());
+  CHECK(!hasRequiredSemanticName(cards.semantics()));
+  cards.setAccessibleName("Watchlist");
+  CHECK(hasRequiredSemanticName(cards.semantics()));
 }
