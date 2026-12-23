@@ -10,14 +10,14 @@
 namespace cellui {
 
 // The Backend of a program with no screen: a display of no rows and no columns
-// that shows nothing. It is what the dumb and the headless platforms run on, so
+// that shows nothing. It is what the plain line prompt and the headless platform run on, so
 // they share one code path and an Application opens the same way for every
 // platform.
 //
 // It reports the end of the program as a CLOSE event: SIGTERM, SIGINT and
 // SIGHUP (on Windows Ctrl-C, Ctrl-Break and the console closing), so the
 // program ends cleanly, with status 0, from a kill or Ctrl-C, and, with a
-// command channel, the end of the input. With a command channel (the dumb
+// command channel, the end of the input. With a command channel (the line
 // platform) every line read from stdin is a LINE event; the terminal is left in
 // its own cooked mode, so the line is whatever the system handed over after its
 // erase and kill handling. Without one (headless) nothing reads stdin, and the

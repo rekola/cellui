@@ -64,8 +64,9 @@ class Application::DisplayCharts : public Charts {
 
 namespace {
 
-// The backend of `kind`; `light` is whether its display is light.
-std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & options, bool & light, std::string * error) {
+// The backend of `kind`; `light` is whether its display is light. `editable` is whether the terminal can be
+// addressed, so that the line prompt is edited in place.
+std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & options, [[maybe_unused]] bool editable, bool & light, std::string * error) {
   switch (kind) {
     case BackendKind::WINDOW: {
 #if defined(CELLUI_HAS_GTK)
@@ -113,25 +114,22 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 #endif
     }
     case BackendKind::LINE: {
+      light = false;
 #ifndef _WIN32
-      auto backend = std::make_unique<LineBackend>();
-      if (!backend->ok()) {
-        if (error) *error = "the line platform needs a terminal on stdin";
-        return nullptr;
+      if (editable) {
+        auto backend = std::make_unique<LineBackend>();
+        if (!backend->ok()) {
+          if (error) *error = "the line platform needs a terminal on stdin";
+          return nullptr;
+        }
+        return backend;
       }
-      light = false;
-      return backend;
-#else
-      if (error) *error = "there is no line platform on Windows";
-      return nullptr;
 #endif
+      return std::make_unique<NoScreenBackend>(true);
     }
-    case BackendKind::DUMB:
-    case BackendKind::HEADLESS: {
-      auto backend = std::make_unique<NoScreenBackend>(kind == BackendKind::DUMB);
+    case BackendKind::HEADLESS:
       light = false;
-      return backend;
-    }
+      return std::make_unique<NoScreenBackend>(false);
     case BackendKind::AUTO: break;
   }
   if (error) *error = "no backend";
@@ -193,7 +191,7 @@ Application::Startup Application::start(int argc, char ** argv, ApplicationOptio
     if (arg == "--ui") {
       is_ui = true;
       if (i + 1 >= argc) {
-        return Startup::failed(std::move(options), "--ui needs a platform: auto, terminal, window, dumb, line or headless");
+        return Startup::failed(std::move(options), "--ui needs a platform: auto, terminal, window, line or headless");
       }
       name = argv[++i];
     } else if (arg.substr(0, 5) == "--ui=") {
@@ -237,7 +235,7 @@ Application::Startup Application::start(int argc, char ** argv, ApplicationOptio
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      return Startup::failed(std::move(options), "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, dumb, line or headless");
+      return Startup::failed(std::move(options), "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, line or headless");
     }
   }
   Startup startup = start(std::move(options));
@@ -253,7 +251,7 @@ Application::Startup Application::start(ApplicationOptions options) {
     bool understood = true;
     requested = platformFromEnvironment(&understood);
     if (!understood) {
-      return Startup::failed(std::move(options), "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, dumb, line or headless");
+      return Startup::failed(std::move(options), "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, line or headless");
     }
     source = "requested by CELLUI_PLATFORM";
   }
@@ -276,9 +274,9 @@ Application::Startup Application::start(ApplicationOptions options) {
   for (BackendKind kind : candidates) {
     std::string why;
     bool light = false;
-    if (auto backend = openOne(kind, options, light, &why)) {
+    if (auto backend = openOne(kind, options, dumbRule(environment).empty(), light, &why)) {
       std::string rule = source;
-      if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
+      if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::LINE && !dumbRule(environment).empty()) rule = source + ": " + selectPlatform(requested, environment).rule;
       if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
       if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
       return {std::move(backend), {}, std::move(options), {kind, rule}, light, {}};
@@ -382,14 +380,16 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     return text;
   });
   installRootHandlers();
-  if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
+  if (kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
     prompting_ = screenless.inputIsTerminal();
     OutputWidth width = outputWidth();
+    [[maybe_unused]] bool edited = false;
 #ifndef _WIN32
     // A terminal that can be addressed knows its own width.
-    if (kind_ == BackendKind::LINE) {
-      const int columns = static_cast<LineBackend &>(*backend_).columns();
+    if (auto * line = dynamic_cast<LineBackend *>(backend_.get())) {
+      edited = true;
+      const int columns = line->columns();
       if (columns > 0) width = {columns, "the terminal"};
     }
 #endif
@@ -398,7 +398,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     context.app_name = app_name_;
     context.app_version = app_version_;
     context.platform = backendName(kind_);
-    ascii_output_ = kind_ != BackendKind::LINE;
+    ascii_output_ = true;
     context.ascii = ascii_output_;
     if (const char * term = std::getenv("TERM")) context.term = term;
     context.width = width.columns;
@@ -407,7 +407,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     shell_ = std::make_unique<LineShell>(shellHost(), std::move(context));
     console_ = std::make_unique<PlainConsole>(stdout, "> ");
 #ifndef _WIN32
-    if (kind_ == BackendKind::LINE) {
+    if (edited) {
       // The prompt is edited where it stands: the console draws around it, and Tab completes the program's commands.
       auto & line = static_cast<LineBackend &>(*backend_);
       prompting_ = true;
@@ -470,10 +470,6 @@ void Application::print(const std::string & text) {
       // A terminal that can be addressed and speaks UTF-8 shows it: only what could act as a control sequence goes.
       if (ascii_output_) for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       else for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
-      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
-      break;
-    case BackendKind::DUMB:
-      for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       // More may follow: the prompt waits until it has been quiet for a moment.
       if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
@@ -505,14 +501,13 @@ void Application::print(const std::string & text) {
 }
 
 void Application::printLines(const std::vector<StyledLine> & lines) {
-  // What could act as a control sequence goes; the rest is kept (ASCII on the dumb platform, and the line platform's too where its set is).
+  // What could act as a control sequence goes; the rest is kept (ASCII at the plain prompt, and at the edited one where its set is).
   auto printable = [this](const StyledLine & line) {
     StyledLine out;
-    for (const StyledSpan & s : line.spans) out.spans.push_back({kind_ == BackendKind::DUMB || ascii_output_ ? toAscii(s.text) : toPrintable(s.text), s.role, s.color});
+    for (const StyledSpan & s : line.spans) out.spans.push_back({ascii_output_ ? toAscii(s.text) : toPrintable(s.text), s.role, s.color});
     return out;
   };
   switch (kind_) {
-    case BackendKind::DUMB:
     case BackendKind::LINE:
       // Inside a command: it has said something, so the shell says no "ok".
       if (say_ && shell_) shell_->noteSaid();

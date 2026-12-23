@@ -1294,7 +1294,7 @@ TEST(application_a_button_is_the_size_of_its_face_until_resized) {
 
 TEST(application_with_no_screen_widgets_are_objects_that_never_appear) {
   ApplicationOptions options;
-  options.ui = BackendKind::DUMB;
+  options.ui = BackendKind::HEADLESS;
   auto app = Application::open(std::move(options));
   CHECK(app != nullptr);
   if (!app) return;

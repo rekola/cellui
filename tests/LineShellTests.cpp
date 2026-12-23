@@ -31,7 +31,7 @@ struct Shell {
       LineShell::Context context;
       context.app_name = "app";
       context.app_version = "9";
-      context.platform = "dumb";
+      context.platform = "line";
       context.term = "dumb";
       context.width = width;
       context.width_source = "COLUMNS";
@@ -95,7 +95,7 @@ TEST(line_shell_has_help_quit_version_and_info_of_its_own) {
   CHECK(s.run("version"));
   CHECK((s.said == std::vector<std::string>{"app 9", versionString()}));
   s.run("info");
-  CHECK((s.said == std::vector<std::string>{"platform: dumb", "TERM: dumb", "width: 100 (COLUMNS)", "selected by: TERM is dumb"}));
+  CHECK((s.said == std::vector<std::string>{"platform: line", "TERM: dumb", "width: 100 (COLUMNS)", "selected by: TERM is dumb"}));
   CHECK(!s.run("quit"));
   CHECK(!s.run("q"));
   s.run("help");

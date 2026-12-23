@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drives cellui_dumb_probe on the dumb and headless platforms: through pipes,
+"""Drives cellui_dumb_probe on the plain line prompt and the headless platform: through pipes,
 a pty and signals. Usage: run_assertions.py PROBE"""
 
 import os
@@ -51,7 +51,7 @@ check(code == 0, "end of input exits with status 0 (got %d)" % code)
 lines = out.split("\n")
 check(lines[0] == "probe 1.2", "version names the program and its version: %r" % lines[0])
 check(lines[1].startswith("cellui "), "version names the toolkit: %r" % lines[1])
-check("platform: dumb" in out, "info says the platform")
+check("platform: line" in out, "info says the platform")
 check("TERM: (unset)" in out, "info says TERM")
 check("width: 72 (default)" in out, "info says the width: %r" % out)
 check("selected by: TERM is unset or empty" in out, "info says the rule")
@@ -112,27 +112,27 @@ code, out, err = run("long\n", env=env_with(TERM="dumb", COLUMNS="30"))
 check(len(out.split("\n")) > 5, "a long sentence is wrapped")
 check("verylongwordwithoutanyspaces" in out.replace("\n", ""), "a word longer than the line is broken, not lost")
 
-# Selection rules, each choosing the dumb platform.
+# Selection rules, each choosing the line prompt.
 def rule_of(env, args=()):
     code, out, err = run("info\n", args=args, env=env)
     return code, out
 
 
 code, out = rule_of(env_with(TERM="dumb"))
-check("platform: dumb" in out and "selected by: TERM is dumb" in out, "TERM=dumb")
+check("platform: line" in out and "selected by: TERM is dumb" in out, "TERM=dumb")
 code, out = rule_of(env_with())
-check("platform: dumb" in out and "selected by: TERM is unset or empty" in out and "TERM: (unset)" in out, "TERM unset: %r" % out)
+check("platform: line" in out and "selected by: TERM is unset or empty" in out and "TERM: (unset)" in out, "TERM unset: %r" % out)
 code, out = rule_of(env_with(TERM=""))
-check("platform: dumb" in out and "selected by: TERM is unset or empty" in out, "TERM empty")
+check("platform: line" in out and "selected by: TERM is unset or empty" in out, "TERM empty")
 code, out = rule_of(env_with(TERM="xterm"))
-check("platform: dumb" in out and "selected by: stdin is not a tty" in out, "piped stdin with TERM=xterm: %r" % out)
+check("platform: line" in out and "selected by: stdin is not a tty" in out, "piped stdin with TERM=xterm: %r" % out)
 
 # Asking for the terminal is asking for the terminal there is: where it cannot be addressed, the line prompt.
 code, out, err = run("info\nhello\n", args=("--ui", "terminal"), env=env_with(TERM="dumb", COLUMNS="200"))
-check(code == 0 and "platform: dumb" in out and "selected by: requested by --ui: the terminal cannot be addressed (TERM is dumb)" in out, "--ui terminal on TERM=dumb is the line prompt: %r %r" % (out, err))
+check(code == 0 and "platform: line" in out and "selected by: requested by --ui: the terminal cannot be addressed (TERM is dumb)" in out, "--ui terminal on TERM=dumb is the line prompt: %r %r" % (out, err))
 check("hello, world" in out, "and runs commands")
 code, out, err = run("info\n", args=("--ui", "terminal"), env=env_with(TERM="xterm", COLUMNS="200"))
-check("platform: dumb" in out and "the terminal cannot be addressed (stdin is not a tty)" in out, "--ui terminal with stdin on a pipe: %r" % out)
+check("platform: line" in out and "the terminal cannot be addressed (stdin is not a tty)" in out, "--ui terminal with stdin on a pipe: %r" % out)
 
 # On a pty (stdin and stdout both ttys), an explicit request wins over what auto would pick.
 def on_pty(args, env, lines, timeout=5):
@@ -165,23 +165,23 @@ def on_pty(args, env, lines, timeout=5):
     return proc.returncode, out.decode(errors="replace")
 
 
-code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm"), ["info", "quit"])
+code, out = on_pty(["--ui", "line"], env_with(TERM="dumb"), ["info", "quit"])
 check(code == 0, "on a tty, quit exits 0 (got %r)" % code)
-check("platform: dumb" in out and "selected by: requested by --ui" in out, "--ui dumb wins on a tty with TERM=xterm: %r" % out)
+check("platform: line" in out and "selected by: requested by --ui" in out, "--ui line on a tty with TERM=dumb: %r" % out)
 check("> " in out and "probe 1.2: help lists the commands" in out, "on a tty the prompt and a greeting are shown: %r" % out)
 code, out = on_pty(["--ui", "terminal"], env_with(TERM="dumb"), ["info", "quit"])
-check(code == 0 and "platform: dumb" in out and "> " in out, "--ui terminal on a tty with TERM=dumb: a prompt, then the line prompt: %r" % out)
-code, out = on_pty([], env_with(TERM="xterm", CELLUI_PLATFORM="dumb"), ["info", "quit"])
-check("selected by: requested by CELLUI_PLATFORM" in out, "CELLUI_PLATFORM=dumb wins: %r" % out)
-code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm", CELLUI_PLATFORM="headless"), ["info", "quit"])
-check("platform: dumb" in out, "--ui beats CELLUI_PLATFORM")
-code, out = on_pty([], env_with(TERM="xterm", CELLUI_PLATFORM="dumb"), ["^D"][:0] + ["hello"], timeout=3)
+check(code == 0 and "platform: line" in out and "> " in out, "--ui terminal on a tty with TERM=dumb: a prompt, then the line prompt: %r" % out)
+code, out = on_pty([], env_with(TERM="dumb", CELLUI_PLATFORM="line"), ["info", "quit"])
+check("selected by: requested by CELLUI_PLATFORM" in out, "CELLUI_PLATFORM=line wins: %r" % out)
+code, out = on_pty(["--ui", "line"], env_with(TERM="dumb", CELLUI_PLATFORM="headless"), ["info", "quit"])
+check("platform: line" in out, "--ui beats CELLUI_PLATFORM")
+code, out = on_pty([], env_with(TERM="dumb", CELLUI_PLATFORM="line"), ["hello"], timeout=3)
 check("hello, world" in out, "a command typed on a tty runs")
 
 # The prompt waits for a quiet moment after a command, so what the command sets going lands before it.
 def deferred_prompt():
     master, slave = pty.openpty()
-    proc = subprocess.Popen([PROBE, "--ui", "dumb"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="xterm"), close_fds=True)
+    proc = subprocess.Popen([PROBE, "--ui", "line"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="dumb"), close_fds=True)
     os.close(slave)
     out = b""
 
@@ -218,7 +218,7 @@ check(text == "later\r\nok\r\nlater: done\r\n> ", "and the prompt comes once, af
 # An empty line runs nothing, so its prompt is not held back as a command's is.
 def prompt_delay(line):
     master, slave = pty.openpty()
-    proc = subprocess.Popen([PROBE, "--ui", "dumb"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="xterm"), close_fds=True)
+    proc = subprocess.Popen([PROBE, "--ui", "line"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="dumb"), close_fds=True)
     os.close(slave)
     got = b""
     end = time.time() + 5
@@ -250,7 +250,7 @@ check(blank + 0.05 < command, "the prompt after an empty line is not delayed (%.
 # Ctrl-D (end of input) on a tty quits cleanly.
 def ctrl_d():
     master, slave = pty.openpty()
-    proc = subprocess.Popen([PROBE, "--ui", "dumb"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="xterm"), close_fds=True)
+    proc = subprocess.Popen([PROBE, "--ui", "line"], stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, env=env_with(TERM="dumb"), close_fds=True)
     os.close(slave)
     out = b""
     deadline = time.time() + 5
@@ -321,7 +321,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.kill(pid, signal.SIGKILL)
         check(False, "the daemon ends on SIGTERM")
     check("] started" in open(log_file).read(), "a daemon's diagnostics go to the log file")
-    bad = subprocess.run([PROBE, "--daemon", "--ui", "dumb"], capture_output=True, env=env_with(TERM="dumb"), timeout=10)
+    bad = subprocess.run([PROBE, "--daemon", "--ui", "line"], capture_output=True, env=env_with(TERM="dumb"), timeout=10)
     check(bad.returncode == 1 and b"--daemon runs headless" in bad.stderr, "--daemon with another --ui is an error: %r" % bad.stderr)
 
 # The line platform: the same prompt, edited where it stands (raw mode, Tab, history), on a terminal that can be addressed.
@@ -375,12 +375,14 @@ check(out.count("caf\xe9") >= 2, "--ui line in an ISO-8859-1 locale reads a type
 check("\xc3" not in out, "--ui line in an ISO-8859-1 locale writes no UTF-8: %r" % out)
 code, out = line_session([("echo café\r".encode(), b"caf"), (b"\x04", None)], env=env_with(TERM="xterm", LANG="C"))
 check(all(ord(c) < 128 for c in out) and "echo caf\r" in out, "--ui line where the locale names no set is ASCII both ways (bytes that are no character are dropped): %r" % out)
-code, out = on_pty(["--ui", "dumb"], env_with(TERM="xterm", LANG="en_US.UTF-8"), ["echo café €5", "quit"])
-check("cafe EUR5" in out or "cafe" in out and "caf\u00e9" not in out, "the dumb platform still gives ASCII: %r" % out)
+code, out = on_pty(["--ui", "line"], env_with(TERM="dumb", LANG="en_US.UTF-8"), ["echo café €5", "quit"])
+check("cafe EUR5" in out or "cafe" in out and "caf\u00e9" not in out, "the plain prompt still gives ASCII: %r" % out)
 code, out = line_session([(b"info\r", b"platform:"), (b"\x04", None)])
 check("platform: line" in out, "--ui line: info names the platform: %r" % out)
 code, out = line_session([(b"info\r", b"platform:"), (b"\x04", None)], env=env_with(TERM="dumb"))
-check("platform: dumb" in out, "--ui line on TERM=dumb is the dumb platform: %r" % out)
+check("platform: line" in out and "\x1b" not in out, "--ui line on TERM=dumb is the plain prompt: %r" % out)
+code, out, err = run("info\n", args=("--ui", "dumb"), env=env_with(TERM="dumb"))
+check(code == 1 and "unknown --ui 'dumb'" in err, "dumb is not a platform name: %r %r" % (code, err))
 
 if failures:
     print("%d check(s) failed" % failures)
