@@ -1087,6 +1087,26 @@ TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_wi
   CHECK(f.backend->capsLockReleases() == 2);
 }
 
+TEST(application_leaves_caps_lock_alone_while_the_palette_has_the_keys) {
+  TipFixture f;
+  f.w.setCapsLockKey(true);
+  f.app->input().setFocus(&f.w);
+  auto press = [&] {
+    f.backend->pushKey(Key::CapsLock);
+    f.pump();
+  };
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);
+  f.app->openCommandPalette();
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);  // the palette is open: the lock is the person's
+  f.backend->pushKey(Key::Escape);
+  f.pump();
+  CHECK(!f.app->commandPaletteOpen());
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);
+}
+
 TEST(application_shows_the_focused_widgets_tooltip_without_any_pointer) {
   TipFixture f;
   f.app->input().setFocus(&f.w);

@@ -771,7 +771,8 @@ lamp at the picture's edge glows past it. A frame without light past white costs
 **The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with its own constants (`kPictureCore*`/`kPictureHalo*`, read only by `Window.cpp`; the CPU path's are `kCpuBloom`, so changing one leaves the other alone), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
 `DisplayInfo::caps_lock_key` (the GTK and Vulkan windows; `Plane::displayReportsCapsLock()`) says the display delivers Caps Lock, so a hint names it there and another key elsewhere. Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
 is reported as `Key::CapsLock` whatever the widget says; after a press `Application` has the backend turn the lock off
-(`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key. The GTK window does that on X11 (with
+(`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key and no palette or modal dialog is open
+(they take the key, and what is typed there is text). The GTK window does that on X11 (with
 Xlib found at configure time, `CELLUI_HAS_X11`) through XKB (`src/gtk/X11CapsLock.cpp`, its own file because Xlib's macros
 collide with the key names), so the lock never stays on. The server toggles the lock before the key reaches the window, so the
 LED may flicker; Wayland lets a client do nothing about the lock, and a terminal gets no key for it, so there the lock toggles
