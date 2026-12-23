@@ -916,8 +916,9 @@ void Application::offerInput(const Input & in) {
     tooltips_->dismiss();  // a key, a button or the wheel
   }
   dispatchInput(in);
-  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE) {
-    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off.
+  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE && !palette_.isOpen() && !dispatcher_->activeModal()) {
+    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off, unless the palette or
+    // a dialog has the key: what is typed there is text, and the lock is the person's.
     for (Widget * w = dispatcher_->focused(); w; w = w->parent()) {
       if (w->capsLockKey()) {
         backend_->releaseCapsLock();
