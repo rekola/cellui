@@ -226,11 +226,12 @@ struct Window::Impl {
     int align;
     std::vector<uint32_t> emphasis_colors;
     bool emphasis_bold;
+    std::vector<std::pair<int, int>> italic_ranges;
     bool operator<(const RunKey & o) const {
       return std::tie(text, color, emphasis_color, weight, w, h, emphasis, italic, underline, ellipsis, has_emphasis_color, single_row, align,
-                      emphasis_colors, emphasis_bold) <
+                      emphasis_colors, emphasis_bold, italic_ranges) <
              std::tie(o.text, o.color, o.emphasis_color, o.weight, o.w, o.h, o.emphasis, o.italic, o.underline, o.ellipsis, o.has_emphasis_color,
-                      o.single_row, o.align, o.emphasis_colors, o.emphasis_bold);
+                      o.single_row, o.align, o.emphasis_colors, o.emphasis_bold, o.italic_ranges);
     }
   };
   std::map<RunKey, GskRenderNode *> run_nodes, run_nodes_old;
@@ -1362,7 +1363,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   const auto rgb = run.fg.value_or(*display_info.default_fg).toSrgb8();
   RunKey key{run.text, static_cast<uint32_t>(rgb[0]) << 16 | static_cast<uint32_t>(rgb[1]) << 8 | rgb[2], 0, run.weight, static_cast<int>(w), static_cast<int>(h),
              run.emphasis, run.italic, run.underline, run.overflow == TextOverflow::ELLIPSIS, run.emphasis_fg.has_value(), box_rows == 1,
-             static_cast<int>(run.align), {}, run.emphasis_bold};
+             static_cast<int>(run.align), {}, run.emphasis_bold, run.italic_ranges};
   for (const Color & c : run.emphasis_colors) {
     const auto e = c.toSrgb8();
     key.emphasis_colors.push_back(static_cast<uint32_t>(e[0]) << 16 | static_cast<uint32_t>(e[1]) << 8 | e[2]);
@@ -1391,7 +1392,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
     pango_layout_set_width(layout, static_cast<int>(w) * PANGO_SCALE);
     pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
   }
-  if (run.underline || !run.emphasis.empty()) {
+  if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty()) {
     PangoAttrList * attrs = pango_attr_list_new();
     if (run.underline) pango_attr_list_insert(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
     // The emphasised parts, by byte, bold and in their colour.
@@ -1408,6 +1409,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
         mark(pango_attr_foreground_new(static_cast<guint16>(e[0] * 257), static_cast<guint16>(e[1] * 257), static_cast<guint16>(e[2] * 257)), from, to);
       }
     }
+    for (const auto & [from, to] : run.italic_ranges) mark(pango_attr_style_new(PANGO_STYLE_ITALIC), from, to);
     pango_layout_set_attributes(layout, attrs);
     pango_attr_list_unref(attrs);
   }
@@ -1807,6 +1809,9 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         p.add(run.emphasis_fg);
         for (const Color & c : run.emphasis_colors) p.add(std::optional<Color>(c));
         p.add(static_cast<uint64_t>(run.emphasis_bold));
+        // Counted, so these ranges are never read as emphasised ones.
+        p.add(static_cast<uint64_t>(run.italic_ranges.size()));
+        for (const auto & [from, to] : run.italic_ranges) p.add(static_cast<uint64_t>(from) << 32 | static_cast<uint32_t>(to));
         run_prints[k] = p.value();
       }
       auto cellsPrint = [&](Print & out, const Painted & pr, const CellBuffer & cells) {

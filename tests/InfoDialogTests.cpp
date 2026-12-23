@@ -3,6 +3,8 @@
 #include <cellui/SurfacePlane.h>
 #include <cellui/InfoDialog.h>
 
+#include <algorithm>
+
 using namespace cellui;
 
 TEST(infodialog_draws_a_titled_panel_without_a_border_around_wrapped_markdown) {
@@ -79,6 +81,30 @@ TEST(infodialog_italic_ends_with_its_run) {
   CHECK(!b.at(3, 2).italic);
   CHECK(b.at(3, 4).italic);
   CHECK(!b.at(3, 6).italic);
+}
+
+TEST(infodialog_sets_each_line_as_one_proportional_run_where_the_display_lays_text_out) {
+  StyleProvider styles;
+  CellBuffer b(9, 30);
+  SurfacePlane root(b, styles);
+  root.setProportionalText(true);
+  root.setTextMeasure([](const std::string & text, const TextFace &) { return static_cast<double>(text.size()) / 2; });
+  InfoDialog d;
+  // 39 letters: two lines in cells, one where a letter is half a cell wide.
+  d.show(root, "T", "plain **bold** and *italic* or **some *both* here**", 28, 9);
+  d.move(0, 0);
+  root.refresh();
+  CHECK(d.rows() == 5);
+  auto runs = root.takeTextRuns();
+  CHECK(runs.size() == 2);
+  for (const TextRun & run : runs) CHECK(run.font == TextFont::PROPORTIONAL);
+  const auto line = std::find_if(runs.begin(), runs.end(), [](const TextRun & r) { return r.text != "T"; });
+  CHECK(line != runs.end());
+  if (line == runs.end()) return;
+  CHECK(line->text == "plain bold and italic or some both here");
+  using Ranges = std::vector<std::pair<int, int>>;
+  CHECK((line->emphasis == Ranges{ { 6, 10 }, { 25, 29 }, { 30, 34 }, { 35, 39 } }));  // the spaces between words are plain
+  CHECK((line->italic_ranges == Ranges{ { 15, 21 }, { 30, 34 } }));
 }
 
 TEST(infodialog_is_glass_where_the_display_blurs_pixels_with_a_border_instead_of_an_edge) {

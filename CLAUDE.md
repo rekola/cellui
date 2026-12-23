@@ -508,10 +508,11 @@ finished picture, and ask for a frame.
   for pictures. `Table` sets its headings and cells this way (`setFont()` for the
   cells' own face), so a window shows them proportional, numbers right-aligned.
   `Plane::putEmphasisedText()` is `putText()` with byte ranges bold in a colour of their own
-  (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour and `bold` false leaves the weight alone; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
+  (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour, `bold` false leaves the weight alone and `italic` is ranges of its own set in italics; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
   window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (built with
   mingw in CI; no test draws it), and cells do it where text is cells; so
-  `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too.
+  `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too, and `InfoDialog` its Markdown (each line one
+  text, wrapped by `Plane::textWidth()` through `markdown::layout()`'s `measure`).
   The wheel scrolls a `ChoiceList` without moving its selection (`scroll()` detaches the window until the selection
   moves, so the selection may be out of view); a press on an entry draws it pressed (`setPressed()`, following the
   pointer) and the release over it chooses it (`CommandPalette`/`ChoiceDialog` `press()`, `drag()`, `click()`).

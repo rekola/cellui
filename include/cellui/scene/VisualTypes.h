@@ -31,6 +31,8 @@ struct TextRun {
   // One colour for each range, when they differ (then `emphasis_fg` is the first), and whether they are bold.
   std::vector<Color> emphasis_colors;
   bool emphasis_bold = true;
+  // Parts in italics, whatever their weight and colour (TextEmphasis::italic).
+  std::vector<std::pair<int, int>> italic_ranges;
   // Original layout box in the coordinate space of the cells carrying this run.
   // Zero width denotes a legacy run whose box is inferred from its marks.
   int box_row = 0, box_col = 0, box_cols = 0;
