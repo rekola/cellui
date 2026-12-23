@@ -18,6 +18,6 @@ inline int ExampleCounter(cellui::testing::Driver & driver) {
   for (int i = 0; i < 9; i++) driver.key(cellui::Key::Space);
   driver.settle();
   EXAMPLE_CHECK(valueOf(driver, texts[0]) == "10");
-  EXAMPLE_CHECK(driver.frameText().find("10      Count") != std::string::npos);
+  EXAMPLE_CHECK(driver.frameText().find("10       Count") != std::string::npos);
   return 0;
 }

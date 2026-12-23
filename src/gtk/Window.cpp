@@ -1664,6 +1664,37 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     }
     i = level_end;
   }
+  // Sunk areas (Plane::setInsetShadow()): a shadow inside the rim, from above, under the borders.
+  for (const ElevatedArea & a : elevations) {
+    if (!a.inset_shadow) continue;
+    graphene_rect_t rect = rectOf(a);
+    GskRoundedRect outline;
+    gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(a));
+    const float scale = static_cast<float>(display_info.display_scale);
+    const GdkRGBA shade = { 0.0f, 0.0f, 0.0f, 0.65f };
+    for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, a)) {
+      graphene_rect_t part = GRAPHENE_RECT_INIT(static_cast<float>(piece[1] * cell_w), static_cast<float>(piece[0] * cell_h),
+                                                static_cast<float>(piece[3] * cell_w), static_cast<float>(piece[2] * cell_h));
+      gtk_snapshot_push_clip(snap, &part);
+      gtk_snapshot_append_inset_shadow(snap, &outline, &shade, 0, 3.0f * scale, 0, 5.0f * scale);
+      // Drawn again over the shadow: what is painted over the area, and its cells that stand above it (a cursor).
+      auto again = [&](const graphene_rect_t & over) {
+        gtk_snapshot_push_clip(snap, &over);
+        redraw(a);
+        gtk_snapshot_pop(snap);
+      };
+      for (const std::array<int, 4> & cover : a.covers) {
+        again(GRAPHENE_RECT_INIT(static_cast<float>(cover[1] * cell_w), static_cast<float>(cover[0] * cell_h),
+                                 static_cast<float>(cover[3] * cell_w), static_cast<float>(cover[2] * cell_h)));
+      }
+      for (const ElevatedArea & lifted : elevations) {
+        if (lifted.shadow || lifted.inset_shadow || lifted.border_px > 0 || lifted.elevation <= a.elevation) continue;
+        if (lifted.row < a.row || lifted.col < a.col || lifted.row + lifted.rows > a.row + a.rows || lifted.col + lifted.cols > a.col + a.cols) continue;
+        again(rectOf(lifted));
+      }
+      gtk_snapshot_pop(snap);
+    }
+  }
   // The planes' borders, inside each area's rectangle and rounded like it. They are drawn over what is
   // composed, so one a covered area has (under a backdrop) is left out with it.
   for (const ElevatedArea & a : elevations) {

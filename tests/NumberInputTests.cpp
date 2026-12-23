@@ -65,3 +65,25 @@ TEST(button_with_a_word_for_a_face_is_named_by_it) {
   CHECK(word.semantics().name == "Count");
   CHECK(symbol.semantics().name.empty());
 }
+
+TEST(text_input_is_a_sunk_box_whose_border_shows_the_focus) {
+  auto a = app();
+  auto & backend = static_cast<test::TestBackend &>(a->backend());
+  TextInput in(a->screen(), 10);
+  auto area = [&] {
+    a->settle();
+    for (const ElevatedArea & e : backend.info().elevations) if (e.inset_shadow) return e;
+    return ElevatedArea{};
+  };
+  const ElevatedArea idle = area();
+  CHECK(idle.inset_shadow && idle.cols == 10 && idle.border_px > 0 && !idle.shadow);
+  CHECK(a->input().focusNext());
+  const ElevatedArea focused = area();
+  CHECK(focused.border_px > idle.border_px);
+  // The cursor's cell stands above the field, casting nothing, so the inner shadow leaves it alone.
+  bool cursor_lifted = false;
+  for (const ElevatedArea & e : backend.info().elevations) {
+    cursor_lifted |= !e.shadow && !e.inset_shadow && e.elevation > focused.elevation && e.row == focused.row && e.col == focused.col + 1 && e.cols == 1;
+  }
+  CHECK(cursor_lifted);
+}

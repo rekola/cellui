@@ -153,7 +153,8 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
       }
     }
     const bool bordered = p.view->info->effects.border && p.view->info->effects.border->px > 0 && p.view->info->effects.border->alpha > 0.0f;
-    if (!owner && !elevated && !bordered && p.view->info->effects.mouse_cursor == MouseCursor::INHERIT) continue;
+    const bool inset = p.view->info->effects.inset_shadow;
+    if (!owner && !elevated && !bordered && !inset && p.view->info->effects.mouse_cursor == MouseCursor::INHERIT) continue;
     if (!inside) continue;
     if (owner) frame_.hits.push_back(SceneFrame::Hit{ r0, c0, r1 - r0, c1 - c0, p.view->info->tag });
     if (p.view->info->effects.mouse_cursor != MouseCursor::INHERIT) {
@@ -163,14 +164,17 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     if (has_area) {
       frame_.elevations.push_back(ElevatedArea{ outline_r0, outline_c0, outline_r1 - outline_r0, outline_c1 - outline_c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
     }
-    if (bordered) {
-      // The border goes with the view's area, or is an area of its own that casts nothing.
+    if (bordered || inset) {
+      // The border and the inset shadow go with the view's area, or are an area of their own that casts nothing.
       if (!has_area) frame_.elevations.push_back(ElevatedArea{ outline_r0, outline_c0, outline_r1 - outline_r0, outline_c1 - outline_c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), false, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, false, p.view->info->effects.see_through });
       ElevatedArea & area = frame_.elevations.back();
-      area.border_px = p.view->info->effects.border->px;
-      area.border_color = p.view->info->effects.border->color;
-      area.border_alpha = p.view->info->effects.border->alpha;
-      bordered_areas.push_back(frame_.elevations.size() - 1);
+      area.inset_shadow = inset;
+      if (bordered) {
+        area.border_px = p.view->info->effects.border->px;
+        area.border_color = p.view->info->effects.border->color;
+        area.border_alpha = p.view->info->effects.border->alpha;
+        bordered_areas.push_back(frame_.elevations.size() - 1);
+      }
     }
   }
   collectLifts(target, frame_.layers.size());

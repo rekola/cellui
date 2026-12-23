@@ -71,6 +71,7 @@ struct Effects {
   std::optional<Border> border;
   std::optional<Hatch> hatch;  // lines over the cells nothing was written to
   bool casts_shadow = true;
+  bool inset_shadow = false;
   bool covers_borders = true;
   bool elevation_area = true;
   bool scrim = false;
