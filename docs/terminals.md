@@ -6,23 +6,26 @@ report key releases; the others do not. Terminals with Kitty graphics or Sixels
 show pictures, and the rest get glyph versions of them.
 
 Known to work are kitty, xterm, GNOME Terminal and foot; the rest are untested
-here. The Graphics and Mouse columns come from testing another program
-(nanoclj) in these terminals; xterm's lack of true color applies to cellui as
-well.
+here. On the untested terminals, the feature availability comes from testing another program
+(nanoclj) in these terminals.
 
 | Terminal | Status | Graphics | Mouse | Notes |
 | - | - | - | - | - |
-| foot | Works | OK | OK | Wayland only |
-| kitty | Works | OK | ? | True color images |
+| kitty | Works | OK | OK | True color images |
+| foot | Works | OK | OK | Wayland only, Sixel images only |
+| xterm | Works | True color where built with it and `directColor` is on (found by asking the terminal); else the 256-color palette | OK | Sixel support must be enabled in `.Xresources` (see [xterm setup](#xterm-setup)), and images have maximum size 1000x1000 |
+| GNOME Terminal | Works | None | OK | Sixel support is not enabled by default |
 | wezterm | Untested | OK | OK | Buggy (as of 20230712) |
 | mlterm | Untested | OK | ? | |
 | Konsole | Untested | OK | ? | True color images, but on HiDPI system images are upscaled |
 | contour | Untested | Inline image layout doesn't work | ? | |
-| xterm | Works | True color where built with it and `directColor` is on (found by asking the terminal); else the 256-color palette | OK | Sixel support must be enabled in `.Xresources` (see [xterm setup](#xterm-setup)), and images have maximum size 1000x1000 |
 | Black Box | Untested | Inline image layout doesn't work | ? | On HiDPI system the images are upscaled, and the terminal and the flatpak system use too much CPU time when idling. |
 | Alacritty | Untested | None | ? | |
-| GNOME Terminal | Works | None | ? | Sixel support is not enabled by default |
 | mintty | Untested | ? | ? | Not tested yet. |
+
+## Terminal multiplexers
+
+Terminal multiplexers such as `screen` and `tmux` are not tested yet, but it is expected that Sixel images would work under new versions of `tmux`. However, this raises the question of how feature discovery should be handled under a terminal multiplexer. If `tmux` is initially started in a terminal without Sixel image support, but then it is attached to another that has the support, how does cellui and the apps know it is time to do feature rediscovery?
 
 ## xterm setup
 
