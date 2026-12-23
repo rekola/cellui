@@ -606,6 +606,40 @@ TEST(vulkan_render_a_raised_area_casts_a_shadow_that_falls_down_and_to_the_right
   CHECK(lightOf(p.at(32, 41)) < lightOf(p.at(32, 47)) + 1e-4f);
 }
 
+// Raised cells scrolled partly out of view: only what is in view is drawn and casts, with no edge where the view
+// cuts them, and the shadow falls outside the view as it does at rest.
+TEST(vulkan_render_raised_cells_cut_by_a_scrolled_view_draw_nothing_beyond_it_but_their_shadow) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  const Color body(200, 50, 50);
+  std::string error;
+  auto draw = [&](int rows, bool clipped, Picture & p) {
+    CellBuffer frame(8, 8);
+    cellui::FrameInfo info;
+    info.elevations.push_back(areaOf(frame, 1, 2, 2, 4, 2.0f, body));
+    info.elevations[0].rows = rows;
+    if (clipped) info.elevations[0].scroll_clip = std::array<int, 4>{0, 0, 3, 8};
+    Image target = f.renderer->makeTarget(8, 8, params, &error);
+    return target && f.renderer->render(frame, params, {}, info, target, &error) && read(f, target, p);
+  };
+  Picture cut, whole;
+  CHECK(draw(4, true, cut));     // four rows, of which the view shows two
+  CHECK(draw(2, false, whole));  // an area of those two rows
+  if (cut.rgba.empty() || whole.rgba.empty()) return;
+  bool same = true;
+  for (int y = 24; y < 64; y++)
+    for (int x = 0; x < 64; x++)
+      for (int c = 0; c < 3; c++) same &= cut.at(x, y)[c] == whole.at(x, y)[c];
+  CHECK(same);                                                        // below the view: the shadow of what shows
+  CHECK(lightOf(cut.at(32, 25)) < lightOf(cut.at(63, 0)) * 0.93f);    // which is there
+  CHECK(is(cut.at(32, 23), body));                                    // the last row in view has no edge
+  CHECK(!is(whole.at(32, 23), body));                                 // as an area that ends there has
+}
+
 TEST(vulkan_render_an_area_that_casts_no_shadow_leaves_what_is_around_it) {
   Fixture f;
   if (!f) return;

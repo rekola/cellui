@@ -72,7 +72,24 @@ struct ElevatedArea {
   std::vector<std::array<int, 4>> covers;
   // A shadow just inside the rim (Plane::setInsetShadow()).
   bool inset_shadow = false;
+  // Lifted cells of a scrolled plane: the part of the screen the plane shows (cells {row, col, rows, cols}), which
+  // does not move with the shift. The outline above is whole, also where it is scrolled out of view: the display
+  // cuts the area's cells and edges to this, and what is in view (visibleOutline()) casts the shadow.
+  std::optional<std::array<int, 4>> scroll_clip = std::nullopt;
 };
+
+// The part of an area's outline that is in view, {row, col, rows, cols} in fractions of a cell: where it is drawn,
+// shifted, and cut to its scroll_clip. No rows or no columns when it is scrolled out of view. A shadow is cast from
+// this and may itself fall outside the clip, as it does when nothing is scrolled.
+inline std::array<double, 4> visibleOutline(const ElevatedArea & a) {
+  double r0 = a.row - a.shift_row, c0 = a.col - a.shift_col, r1 = r0 + a.rows, c1 = c0 + a.cols;
+  if (a.scroll_clip) {
+    const auto & s = *a.scroll_clip;
+    r0 = std::max(r0, static_cast<double>(s[0])), c0 = std::max(c0, static_cast<double>(s[1]));
+    r1 = std::min(r1, static_cast<double>(s[0] + s[2])), c1 = std::min(c1, static_cast<double>(s[1] + s[3]));
+  }
+  return { r0, c0, std::max(0.0, r1 - r0), std::max(0.0, c1 - c0) };
+}
 
 // Whether a backdrop at or above the area's layer lies over some of its cells: what the display draws over the
 // composed frame for the area (its border, its edges, a redraw of its cells) is then left out, being under that

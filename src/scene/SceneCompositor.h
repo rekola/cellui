@@ -71,7 +71,7 @@ class SceneCompositor {
   void collect(const View & view, std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float base) const;
   void composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height);
   void collectLifts(const CellBuffer & cells, size_t layer, int row = 0, int col = 0, float base = 0.0f, double shift_row = 0.0, double shift_col = 0.0,
-                    int max_rows = -1, int max_cols = -1);
+                    const std::optional<std::array<int, 4>> & scroll_clip = std::nullopt);
   void coverBorders(int row, int col);
   // The pictures of the hatched cells of a view, one for each run of unwritten cells in a row.
   void hatchPictures(const View & view, std::vector<Shown> & out);
