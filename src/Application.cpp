@@ -1,4 +1,6 @@
 #include <cellui/Application.h>
+#include <cellui/InfoModal.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/DialogNode.h>
 #include <cellui/ModalDialog.h>
 
@@ -372,6 +374,12 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     return true;
   });
   uiContext()->setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
+  uiContext()->setMenuChooser([this](const std::vector<std::string> & choices, int selected, int row, int col) {
+    PopupMenu menu(widgets(), root(), backend_->eventLoop(), choices);
+    menu.setSelected(selected);
+    menu.setAnchor(row, col);
+    return menu.showModal();
+  });
   uiContext()->setCommandTextProvider([this](const Command & command) {
     // A built-in's words give way to the source's, where it has a command of the name.
     const bool replaced = builtinQuit(command.name) && sourceLists(command.name);
@@ -502,6 +510,14 @@ void Application::print(const std::string & text) {
     }
     default: message.emit(text); break;
   }
+}
+
+void Application::showMessage(const std::string & title, const std::string & text) {
+  if (!hasScreen()) {
+    print(text);
+    return;
+  }
+  InfoModal(widgets(), root(), backend_->eventLoop(), title, text).showModal();
 }
 
 void Application::printLines(const std::vector<StyledLine> & lines) {

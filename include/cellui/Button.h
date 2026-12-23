@@ -69,6 +69,10 @@ class Button : public Widget {
   void render();
 
  protected:
+  void enabledChanged() override {
+    pressed_ = false;
+    render();
+  }
   void onResize() override {
     if (!fitting_) sized_ = true;
     render();

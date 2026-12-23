@@ -171,6 +171,7 @@ class Widget {
     if (enabled_ == enabled) return;
     enabled_ = enabled;
     semanticsChanged(SemanticChange::State);
+    announceEnabled();
   }
   bool enabled() const {
     for (auto * widget = this; widget; widget = widget->parent_) if (!widget->enabled_) return false;
@@ -420,6 +421,8 @@ protected:
   // `resize()` is not virtual (it's called through base-typed handles), so
   // this hook exists to still reach subclass-specific behavior on resize.
   virtual void onResize() { }
+  // This widget, or one around it, was enabled or disabled: a widget that looks different when disabled draws again.
+  virtual void enabledChanged() { }
 
 public:
   // How `command` is bound in this widget's keymap on the display's profile
@@ -510,6 +513,11 @@ private:
   // when found stale (the widget gone, moved to another tree, or with no
   // handler of that type left); each list is put in tree order only when the
   // tree changed since it last was.
+  void announceEnabled() {
+    enabledChanged();
+    for (Widget * child : children_) child->announceEnabled();
+  }
+
   struct Registry {
     struct Entry {
       std::vector<std::shared_ptr<detail::HandlerTable>> tables;

@@ -87,7 +87,7 @@ There is no screen there: the button exists and is never seen.
 
 ## Applications and examples
 
-[`examples/`](examples/) has the first two [7GUIs](https://eugenkiss.github.io/7guis/) tasks, a counter and a temperature converter, each a short program of its own.
+[`examples/`](examples/) has the first three [7GUIs](https://eugenkiss.github.io/7guis/) tasks, a counter, a temperature converter and a flight booker, each a short program of its own.
 
 The included `cellui_gallery` is a compact way to inspect rendering, controls and styles. Real applications include [synth](https://github.com/rekola/synth), a music application, and [stocks](https://github.com/rekola/stocks), a portfolio application. They demonstrate more complicated interfaces, but are not prerequisites for understanding the toolkit.
 
