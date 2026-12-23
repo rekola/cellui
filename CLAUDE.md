@@ -296,8 +296,7 @@ end of stdin too.
   choice's menu) reads as disabled and its actions are `Unavailable` until the inner one ends. `ChoiceModal` is a `Role::Dialog` named by its title with a
   `ListItem` for each entry (selected at the highlight, checked where in use; Select moves, Press chooses); `PopupMenu` a `Role::Menu` of
   `MenuItem`s (a disabled one has no actions); the palette a Dialog with a `TextInput` part (SetValue edits the query) and a `ListItem` for
-  each command shown (Press chooses and the application runs it). `MenuBar` is not a widget either: its owner hands on
-  `MenuBar::semanticParts()`/`performPart()`, a `Menu` for each section (Expand opens, Collapse closes) with `MenuItem` children.
+  each command shown (Press chooses and the application runs it). `MenuBar` is a part like `TreeView`: `MenuBarWidget` (`MenuBarWidget.h`) is the widget for it (a plane across the top of its parent; the keys, click and wheel taken by root capture handlers, so it needs no focus; `activated(section, item)` for an item with no command), a `Role::Menu` whose parts are `MenuBar::semanticParts()`/`performPart()`: a `Menu` for each section (Expand opens, Collapse closes) with `MenuItem` children. A bar with no focus has no action of its own, so it needs no accessible name; its sections have theirs.
   `FormModal` is a Dialog named by its title (its description the error line, else the summary) with a part for each field (`f<n>`: a
   `TextInput` for text, number and date, its value the number where it is one and `invalid` while wrong; a `SpinButton` for choice and
   spinner, SetValue naming an option; a `CheckBox`, Toggle) and `ok`/`cancel` buttons; Press on OK is Enter, so it is `Unavailable` and shows the

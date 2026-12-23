@@ -2,6 +2,7 @@
 
 #include <cellui/Button.h>
 #include <cellui/Cards.h>
+#include <cellui/MenuBarWidget.h>
 #include <cellui/Checkbox.h>
 #include <cellui/ChoiceModal.h>
 #include <cellui/FormModal.h>
@@ -463,4 +464,29 @@ TEST(driver_finds_a_dialog_in_the_tree_and_an_outer_one_waits_for_the_inner) {
   });
   CHECK(form.showModal() == ModalDialog::kClosed);
   CHECK(!driver.find(Role::Dialog, "Order").valid());
+}
+
+TEST(driver_operates_a_menu_bar_by_its_sections_and_by_keys) {
+  Driver driver;
+  MenuBarWidget bar(driver.app().screen());
+  bar.setAccessibleName("Menu bar");
+  bar.setSections({{"File", 'f', {{"Open"}, {"", true}, {"Quit"}}}, {"Help", 'h', {{"About"}}}});
+  std::pair<int, int> chosen{-1, -1};
+  auto connection = bar.activated.connect([&](int s, int i) { chosen = {s, i}; });
+  driver.settle();
+  Target menu = driver.find(Role::Menu, "Menu bar");
+  CHECK(menu.valid());
+  Target file = driver.findPart(menu, Role::Menu, "File");
+  CHECK(file.valid());
+  CHECK(driver.act(file, Action::Expand) == ActionResult::Applied);
+  CHECK(bar.bar().isOpen());
+  CHECK(driver.act(driver.findPart(file, Role::MenuItem, "Quit"), Action::Press) == ActionResult::Applied);
+  CHECK(chosen == std::pair(0, 2));
+  CHECK(!bar.bar().isOpen());
+  // Alt and the mnemonic open a section as a person's key does, with no focus on the bar.
+  driver.key('h', kModAlt);
+  CHECK(bar.bar().openSection() == 1);
+  driver.key(Key::Down);
+  driver.key(Key::Enter);
+  CHECK(chosen == std::pair(1, 0));
 }
