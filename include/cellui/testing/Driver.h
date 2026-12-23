@@ -35,8 +35,6 @@ struct Target {
   std::string name;
   // For a part of a composite control (a table row, a tree item): its id within the control; empty for the control.
   std::string part;
-  // The dialog that has the input (a menu, a choice list), which is not a widget of the tree; path is empty.
-  bool modal = false;
   bool valid() const { return !name.empty() || role != Role::None; }
 };
 
@@ -55,7 +53,8 @@ class Driver {
   Target find(Role role, std::string_view name, const Target * within = nullptr);
   // Every control of `role` (inside `within`), in tree order.
   std::vector<Target> findAll(Role role, const Target * within = nullptr);
-  // The dialog that has the input now (Role::Dialog, Menu...), or an invalid Target when there is none.
+  // The dialog that has the input now (the innermost one: Role::Dialog, Menu...), or an invalid Target when there is none. A dialog is a
+  // control in the tree like any other, so find(Role::Dialog, title) reaches it too, and an outer one reads as disabled while another is up.
   Target modal();
   // The parts of a composite control, read from its model now (nested: a row's cells are its children); the parts of a
   // part are its children, so a row scopes its cells.

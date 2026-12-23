@@ -1,5 +1,6 @@
 #include <cellui/ModalDialog.h>
 
+#include <cellui/DialogNode.h>
 #include <cellui/InputEvents.h>
 
 namespace cellui {
@@ -35,6 +36,7 @@ void ModalDialog::connect() {
 int ModalDialog::showModal() {
   ModalDialog * previous = root_.activeModal();
   root_.setActiveModal(this);
+  node_ = std::make_unique<DialogNode>(root_, *this, [this] { return root_.activeModal() == this; });
   result_ = kClosed;
   connect();
   relayout();
@@ -47,6 +49,7 @@ int ModalDialog::showModal() {
   loop_.run(this);
   frame.disconnect();
   connections_.clear();
+  node_.reset();
   root_.setActiveModal(previous);
   scrim_.close();
   close();

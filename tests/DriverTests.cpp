@@ -14,6 +14,8 @@
 #include <cellui/Tree.h>
 #include <cellui/testing/Driver.h>
 
+#include <functional>
+
 using namespace cellui;
 using namespace cellui::testing;
 
@@ -424,4 +426,41 @@ TEST(cards_need_a_name) {
   CHECK(!hasRequiredSemanticName(cards.semantics()));
   cards.setAccessibleName("Watchlist");
   CHECK(hasRequiredSemanticName(cards.semantics()));
+}
+
+TEST(driver_finds_a_dialog_in_the_tree_and_an_outer_one_waits_for_the_inner) {
+  Driver driver;
+  FormField mode{"Mode", FieldKind::CHOICE};
+  mode.options = {"Buy", "Sell"};
+  FormModal form(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "Order", {mode});
+  bool inner_seen = false;
+  driver.nextTurn([&] {
+    Target outer = driver.find(Role::Dialog, "Order");
+    CHECK(outer.valid());
+    CHECK(driver.modal().name == "Order");
+    Target field = driver.findPart(outer, Role::SpinButton, "Mode");
+    CHECK(driver.act(field, Action::Focus) == ActionResult::Applied);
+    // Space opens the drop-down: a menu over the form, run inside the key's own loop.
+    // The turn that runs it may come before the key has been taken: wait until the menu is up.
+    std::function<void()> inner = [&] {
+      Target menu = driver.modal();
+      if (menu.role != Role::Menu) {
+        driver.nextTurn(inner);
+        return;
+      }
+      inner_seen = true;
+      CHECK(!driver.read(outer).state.enabled);
+      CHECK(driver.act(field, Action::SetValue, std::string("Sell")) == ActionResult::Unavailable);
+      CHECK(driver.act(driver.findPart(menu, Role::MenuItem, "Sell"), Action::Press) == ActionResult::Applied);
+    };
+    driver.nextTurn(inner);
+    driver.key(' ');
+    CHECK(inner_seen);
+    CHECK(driver.read(outer).state.enabled);
+    CHECK(driver.modal().role == Role::Dialog);
+    CHECK(std::get<std::string>(driver.read(field).value) == "Sell");
+    driver.press(driver.findPart(outer, Role::Button, "Cancel"));
+  });
+  CHECK(form.showModal() == ModalDialog::kClosed);
+  CHECK(!driver.find(Role::Dialog, "Order").valid());
 }

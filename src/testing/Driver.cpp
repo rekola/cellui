@@ -1,5 +1,6 @@
 #include <cellui/testing/Driver.h>
 
+#include <cellui/DialogNode.h>
 #include <cellui/TestBackend.h>
 #include <cellui/Widget.h>
 
@@ -106,41 +107,34 @@ Target Driver::find(Role role, std::string_view name, const Target * within) {
 }
 
 namespace {
-// What a Target names: a widget of the tree or the dialog that has the input, both read the same way.
+// What a Target names: a widget of the tree (a dialog that is up is one too: DialogNode).
 struct Subject {
   Widget * widget = nullptr;
-  SemanticDialog * modal = nullptr;
-  explicit operator bool() const { return widget || modal; }
-  SemanticInfo semantics() const { return widget ? widget->semantics() : modal->semantics(); }
-  std::vector<SemanticPart> parts() const { return widget ? widget->semanticParts() : modal->semanticParts(); }
-  ActionResult performPart(const std::string & id, const ActionRequest & r) const {
-    return widget ? widget->performPart(id, r) : modal->performPart(id, r);
-  }
+  explicit operator bool() const { return widget; }
+  SemanticInfo semantics() const { return widget->semantics(); }
+  std::vector<SemanticPart> parts() const { return widget->semanticParts(); }
+  ActionResult performPart(const std::string & id, const ActionRequest & r) const { return widget->performPart(id, r); }
 };
 
-Subject subjectOf(Application & app, const Target & target) {
-  if (target.modal) return Subject{nullptr, app.activeDialog()};
-  return Subject{resolvePath(app.widgets(), target.path), nullptr};
-}
+Subject subjectOf(Application & app, const Target & target) { return Subject{resolvePath(app.widgets(), target.path)}; }
 }  // namespace
 
 Target Driver::modal() {
   error_.clear();
-  SemanticDialog * dialog = app_->activeDialog();
-  if (!dialog) {
-    error_ = "no dialog has the input";
-    return {};
+  // The dialogs that are up are children of the root, the one that opened last the last: the one that has the input.
+  const auto & kids = app_->widgets().children();
+  for (size_t i = kids.size(); i-- > 0;) {
+    if (!dynamic_cast<DialogNode *>(kids[i])) continue;
+    SemanticInfo info = kids[i]->semantics();
+    if (info.role == Role::None || !info.state.enabled) continue;
+    Target t;
+    t.path = {static_cast<int>(i)};
+    t.role = info.role;
+    t.name = info.name;
+    return t;
   }
-  SemanticInfo info = dialog->semantics();
-  if (info.role == Role::None) {
-    error_ = "the dialog that has the input says nothing about itself";
-    return {};
-  }
-  Target t;
-  t.modal = true;
-  t.role = info.role;
-  t.name = info.name;
-  return t;
+  error_ = "no dialog has the input";
+  return {};
 }
 
 std::vector<SemanticPart> Driver::parts(const Target & control) const {
