@@ -998,6 +998,31 @@ TEST(gtk_window_draws_the_emphasised_parts_of_a_text_run) {
   CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
 }
 
+// The same text with a part in italics is another layout, not the plain one found again.
+TEST(gtk_window_lays_a_run_with_an_italic_part_out_apart_from_the_plain_one) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  StyleProvider styles;
+  auto present = [&](const TextEmphasis & emphasis) {
+    CellBuffer screen(w->rows(), w->cols());
+    SurfacePlane root(screen, styles);
+    root.setProportionalText(true);
+    root.putEmphasisedText(1, 2, 20, "slanted in part", TextStyle{}, emphasis);
+    root.refresh();
+    FrameInfo info;
+    info.text_runs = root.takeTextRuns();
+    size_t before = w->stats().frames;
+    w->present(screen, {}, root.images(), &info);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+  };
+  present({});
+  const size_t plain = w->stats().text_runs_laid_out;
+  TextEmphasis italic;
+  italic.italic = { { 0, 7 } };
+  present(italic);
+  CHECK(w->stats().text_runs_laid_out == plain + 1);
+}
+
 // A run of text shown again as it was (a table that redraws, or scrolls by whole rows) is not laid out again; one that
 // differs in its text, its colour or its box is.
 TEST(gtk_window_lays_a_text_run_out_once_however_often_it_is_shown) {

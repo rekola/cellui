@@ -161,15 +161,15 @@ void appendRun(Line & line, const string & text, bool bold, bool italic) {
   else line.push_back({ text, bold, italic });
 }
 
-int lineWidth(const Line & line) {
-  int width = 0;
-  for (auto & run : line) width += utf8::displayWidth(run.text);
+double lineWidth(const Line & line, const Measure & measure) {
+  double width = 0;
+  for (auto & run : line) width += measure ? measure(run) : utf8::displayWidth(run.text);
   return width;
 }
 
 } // namespace
 
-vector<Line> layout(const Document & doc, int width) {
+vector<Line> layout(const Document & doc, int width, const Measure & measure) {
   vector<Line> lines;
   if (width <= 0) return lines;
 
@@ -177,15 +177,15 @@ vector<Line> layout(const Document & doc, int width) {
     if (!lines.empty()) lines.emplace_back();
     Line current;
     for (auto & word : splitWords(block.spans, block.kind == Block::Kind::HEADING)) {
-      auto word_width = utf8::displayWidth(word.text);
-      bool space = word.space_before && !current.empty();
-      if (!current.empty() && lineWidth(current) + (space ? 1 : 0) + word_width > width) {
+      // The line with the word on it, measured whole: the parts' widths need not add up to it.
+      Line longer = current;
+      if (word.space_before && !longer.empty()) appendRun(longer, " ", false, false);
+      appendRun(longer, word.text, word.bold, word.italic);
+      if (!current.empty() && lineWidth(longer, measure) > width) {
 	lines.push_back(std::move(current));
-	current = Line();
-	space = false;
+	longer = { { word.text, word.bold, word.italic } };
       }
-      if (space) appendRun(current, " ", false, false);
-      appendRun(current, word.text, word.bold, word.italic);
+      current = std::move(longer);
     }
     if (!current.empty()) lines.push_back(std::move(current));
   }

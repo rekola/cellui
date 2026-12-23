@@ -194,7 +194,7 @@ void SurfacePlane::putstr(int y, int x, const std::string & s, const TextFace & 
 void SurfacePlane::putText(int y, int x, int cols, const std::string & text, const TextStyle & style) { putRun(y, x, cols, text, style, nullptr); }
 
 void SurfacePlane::putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
-  putRun(y, x, cols, text, style, emphasis.ranges.empty() ? nullptr : &emphasis);
+  putRun(y, x, cols, text, style, emphasis.empty() ? nullptr : &emphasis);
 }
 
 void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis) {
@@ -208,22 +208,25 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
     int gap = std::max(0, cols - utf8::displayWidth(cut));
     int column = style.align == TextAlign::RIGHT ? gap : style.align == TextAlign::CENTER ? gap / 2 : 0;
     std::optional<Color> saved = style_.fg;
-    TextFace bold = style.face;
-    if (emphasis->bold) bold.weight = kWeightBold;
-    for (size_t at = 0; at < cut.size();) {
-      size_t next = at + 1;
-      while (next < cut.size() && (static_cast<unsigned char>(cut[next]) & 0xC0) == 0x80) next++;
-      std::optional<size_t> marked;
-      for (size_t r = 0; r < emphasis->ranges.size() && !marked; r++) {
-        if (static_cast<int>(at) >= emphasis->ranges[r].first && static_cast<int>(at) < emphasis->ranges[r].second) marked = r;
+    auto rangeAt = [](const std::vector<std::pair<int, int>> & ranges, int at) -> std::optional<size_t> {
+      for (size_t r = 0; r < ranges.size(); r++) {
+        if (at >= ranges[r].first && at < ranges[r].second) return r;
       }
-      std::string glyph = cut.substr(at, next - at);
-      if (marked) {
-        style_.fg = emphasis->colorOf(*marked);
-        putstr(y, x + column, glyph, bold);
+      return std::nullopt;
+    };
+    int at = 0;
+    for (const std::string & glyph : utf8::clusters(cut)) {
+      const auto marked = rangeAt(emphasis->ranges, at);
+      const bool italic = rangeAt(emphasis->italic, at).has_value();
+      if (marked || italic) {
+        TextFace face = style.face;
+        if (marked && emphasis->bold) face.weight = kWeightBold;
+        if (italic) face.slant = TextSlant::ITALIC;
+        style_.fg = marked ? std::optional<Color>(emphasis->colorOf(*marked)) : saved;
+        putstr(y, x + column, glyph, face);
       }
       column += utf8::displayWidth(glyph);
-      at = next;
+      at += static_cast<int>(glyph.size());
     }
     style_.fg = saved;
     return;
@@ -248,7 +251,8 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
   run.align = style.align;
   if (emphasis) {
     run.emphasis = emphasis->ranges;
-    run.emphasis_fg = emphasis->colorOf(0);
+    if (!emphasis->ranges.empty()) run.emphasis_fg = emphasis->colorOf(0);
+    run.italic_ranges = emphasis->italic;
     run.emphasis_bold = emphasis->bold;
     if (!emphasis->colors.empty()) run.emphasis_colors = emphasis->colors;
   }

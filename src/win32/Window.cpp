@@ -406,10 +406,10 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
   if (run.underline) layout->SetUnderline(TRUE, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(text.size()) });
   // The emphasised parts (byte ranges of the UTF-8 text, so their places in the UTF-16 one are counted), bold and in
   // their own colour: a brush as the drawing effect of the range.
+  auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
   if (!run.emphasis.empty()) {
     Com<ID2D1SolidColorBrush> emphasis_brush;
     if (run.emphasis_fg) rt_->CreateSolidColorBrush(colorOf(tinted(*run.emphasis_fg, x, y, w, h)), emphasis_brush.put());
-    auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
     for (size_t r = 0; r < run.emphasis.size(); r++) {
       const auto [from, to] = run.emphasis[r];
       UINT32 start = utf16_at(from), end = utf16_at(to);
@@ -421,6 +421,10 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
       if (own) layout->SetDrawingEffect(own.get(), range);
       else if (emphasis_brush) layout->SetDrawingEffect(emphasis_brush.get(), range);
     }
+  }
+  for (const auto & [from, to] : run.italic_ranges) {
+    const UINT32 start = utf16_at(from), end = utf16_at(to);
+    if (end > start) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_RANGE{ start, end - start });
   }
   if (run.align == TextAlign::RIGHT) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
   else if (run.align == TextAlign::CENTER) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

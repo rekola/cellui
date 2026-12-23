@@ -1367,6 +1367,32 @@ TEST(vulkan_render_the_emphasised_part_of_a_run_has_its_own_colour_and_is_wider)
   CHECK(red_b > 0.5f && green_b < 0.01f);
 }
 
+TEST(vulkan_render_an_italic_part_of_a_run_is_drawn_slanted_in_the_runs_colour) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  std::string error;
+  auto draw = [&](bool italic, Picture & p) {
+    cellui::TextRun run;
+    run.text = "HHHH";
+    run.fg = Color::linear(0, 1, 0);
+    if (italic) run.italic_ranges = {{2, 4}};
+    RunFrame frame(10, 0, 10, run);
+    Image target = f.renderer->makeTarget(2, 10, params, &error);
+    if (!target) return false;
+    return f.renderer->render(frame.cells, params, {}, frame.info, target, &error) && read(f, target, p);
+  };
+  Picture upright, slanted;
+  CHECK(draw(false, upright) && draw(true, slanted));
+  CHECK(upright.rgba != slanted.rgba);
+  float red, green;
+  lightIn(slanted, 0, 80, 16, red, green);
+  CHECK(green > 0.5f && red < 0.01f);
+}
+
 TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
   Fixture f;
   if (!f) return;
