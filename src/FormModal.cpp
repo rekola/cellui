@@ -245,7 +245,7 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
   dialog::style(*plane_);
   const StyleProvider & styles = plane_->getStyles();
   const Color bg = styles.picker_bg_color, fg = styles.window_fg_color, strong = styles.window_accent_fg_color, quiet = styles.theme.text_secondary;
-  const Color wrong(0xf8, 0x51, 0x49);
+  const Color wrong = styles.error_color;
   auto paint = [&](const Color & foreground, const Color & background) {
     plane_->clearFrosted();
     plane_->setFgColor(foreground);

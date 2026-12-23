@@ -70,6 +70,7 @@ class StyleProvider {
     menu_section_bg_color = t.menu_section_bg;
     plane_base_bg_color = t.plane_base_bg;
     picker_bg_color = t.picker_bg;
+    error_color = Color(0xf8, 0x51, 0x49);
     picker_fg_color = t.picker_fg;
     tooltip_bg_color = t.tooltip_bg;
     tooltip_fg_color = t.tooltip_fg;
@@ -188,6 +189,8 @@ class StyleProvider {
   // list picker's background and text.
   Color plane_base_bg_color;
   Color picker_bg_color;
+  // What is wrong: a field that cannot be accepted.
+  Color error_color;
   Color picker_fg_color;
   // A tooltip's note, its ink, and its ink for what counts.
   Color tooltip_bg_color;

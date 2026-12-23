@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 #include <utility>
 #include <unordered_set>
 
@@ -39,6 +40,15 @@ class UiContext {
     return !command.empty() && binding ? binding(command) : std::string{};
   }
 
+  // How a widget opens a list to choose from: it returns the index chosen, or -1, once the list is closed. The list
+  // opens under the screen cell (row, col), its right edge at that column. -1 where the display cannot.
+  using MenuChooser = std::function<int(const std::vector<std::string> & options, int selected, int row, int col)>;
+  void setMenuChooser(MenuChooser chooser) { chooser_ = std::move(chooser); }
+  int chooseFromMenu(const std::vector<std::string> & options, int selected, int row, int col) const {
+    auto chooser = chooser_;
+    return chooser ? chooser(options, selected, row, col) : -1;
+  }
+
   void setCommandTextProvider(std::function<CommandText(const Command &)> provider) { command_text_ = std::move(provider); }
   CommandText commandText(const Command & command) const {
     auto provider = command_text_;
@@ -60,6 +70,7 @@ class UiContext {
   std::shared_ptr<void> app_context_;
   std::shared_ptr<UiClock> clock_ = std::make_shared<UiClock>();
   std::function<bool(const Command &)> invoke_;
+  MenuChooser chooser_;
   std::function<CommandText(const Command &)> command_text_;
   std::function<std::string(const Command &)> binding_;
 };

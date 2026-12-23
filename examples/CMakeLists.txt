@@ -26,3 +26,4 @@ endfunction()
 
 cellui_example(counter ExampleCounter)
 cellui_example(temperature ExampleTemperature)
+cellui_example(flight_booker ExampleFlightBooker)

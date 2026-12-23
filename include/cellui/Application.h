@@ -238,6 +238,9 @@ class Application {
   // goes to stderr with a time, and with a screen it is the echo line's `message`. Outside a
   // command (a notification) it is a line of its own that never lands in the middle of another.
   void print(const std::string & text);
+  // Tells the user something they close before going on: a box over the screen (InfoModal; `text` is its Markdown),
+  // returning once it is closed. With no screen it is printed, without the title.
+  void showMessage(const std::string & title, const std::string & text);
   // How `command` is bound on this display ("C-x C-c", "Ctrl+Q"; the command source's, then keymap()'s); "" if it is not.
   std::string bindingFor(const std::string & command) const;
   std::string bindingFor(const Command & command) const { return command.empty() ? std::string{} : bindingFor(command.name); }

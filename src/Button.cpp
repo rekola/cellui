@@ -127,15 +127,16 @@ void Button::render() {
   getPlane().erase();
   const bool worded = face_.worded();
   // The accent border says where the focus is; without borders the fill has to.
-  const bool filled = focused_ && !pressed_ && !(worded && getPlane().cellBorders());
-  setFgColor(filled ? styles.highlight_fg_color : worded ? styles.button_fg_color : styles.window_accent_fg_color);
-  setBgColor(pressed_ ? styles.button_pressed_bg_color : filled ? styles.highlight_bg_color : worded ? styles.button_bg_color : styles.window_bg_color);
+  const bool on = enabled();
+  const bool filled = on && focused_ && !pressed_ && !(worded && getPlane().cellBorders());
+  setFgColor(!on ? styles.theme.text_disabled : filled ? styles.highlight_fg_color : worded ? styles.button_fg_color : styles.window_accent_fg_color);
+  setBgColor(pressed_ ? styles.button_pressed_bg_color : filled ? styles.highlight_bg_color : on && worded ? styles.button_bg_color : styles.window_bg_color);
   fill();
   putstr(rows / 2, worded ? 1 : 0, face_.glyph);
   getPlane().setCornerRadius(worded ? kCornerRadius : 0);
   if (!worded) getPlane().setBorder(styles.window_fg_color, 0);
-  else if (focused_) getPlane().setBorder(styles.highlight_bg_color, 2.0);
-  else getPlane().setBorder(styles.window_fg_color, 1.0, 0.5f);
+  else if (on && focused_) getPlane().setBorder(styles.highlight_bg_color, 2.0);
+  else getPlane().setBorder(styles.window_fg_color, 1.0, on ? 0.5f : 0.2f);
   invalidate();
 }
 

@@ -41,6 +41,14 @@ class TextInput : public Widget {
     changed.emit();
   }
   std::string text() const { return field_.text(); }
+  // Marks what the field holds as wrong: it is drawn in the error colour while it is enabled.
+  void setInvalid(bool invalid) {
+    if (invalid_ == invalid) return;
+    invalid_ = invalid;
+    render();
+    semanticsChanged(SemanticChange::State);
+  }
+  bool invalid() const { return invalid_; }
   void setHint(std::string hint) {
     hint_ = std::move(hint);
     render();
@@ -49,6 +57,7 @@ class TextInput : public Widget {
   SemanticInfo semantics() const override {
     auto info = semanticInfo(Role::TextInput);
     info.value = text();
+    info.state.invalid = invalid_;
     info.actions.push_back(Action::SetValue);
     info.actions.push_back(Action::Press);
     return info;
@@ -77,8 +86,11 @@ class TextInput : public Widget {
     if (!hasPlane() || getDim().first <= 0 || getDim().second <= 0) return;
     const StyleProvider & styles = getPlane().getStyles();
     const int cols = getDim().second;
-    const bool here = focused_;
-    const Color fg = styles.window_fg_color, bg = styles.picker_bg_color;
+    const bool on = enabled();
+    const bool here = on && focused_;
+    const bool wrong = on && invalid_;
+    const Color fg = on ? styles.window_fg_color : styles.theme.text_disabled;
+    const Color bg = !on ? styles.window_bg_color : wrong ? styles.picker_bg_color.blend(0.45f, styles.error_color) : styles.picker_bg_color;
     setFgColor(fg);
     setBgColor(bg);
     putstr(0, 0, std::string(static_cast<size_t>(cols), ' '));
@@ -109,14 +121,19 @@ class TextInput : public Widget {
       getPlane().setLift(0);
     }
     getPlane().setCornerRadius(kCornerRadius);
-    getPlane().setInsetShadow(true);
-    if (here) getPlane().setBorder(styles.highlight_bg_color, 2.0);
-    else getPlane().setBorder(styles.window_fg_color, 1.0, 0.35f);
+    getPlane().setInsetShadow(on);
+    if (wrong) getPlane().setBorder(styles.error_color, here ? 2.0 : 1.0);
+    else if (here) getPlane().setBorder(styles.highlight_bg_color, 2.0);
+    else getPlane().setBorder(styles.window_fg_color, 1.0, on ? 0.35f : 0.2f);
     invalidate();
   }
 
  protected:
   void onResize() override { render(); }
+  void enabledChanged() override {
+    dragging_ = false;
+    render();
+  }
 
  private:
   static constexpr int kPadding = 1;
@@ -235,6 +252,7 @@ class TextInput : public Widget {
   TextField field_;
   std::string hint_;
   bool focused_ = false;
+  bool invalid_ = false;
   bool dragging_ = false;
   int drag_column_ = 0;
   double rest_ = 0;

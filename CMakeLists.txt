@@ -145,6 +145,7 @@ add_library(cellui_widgets STATIC
   src/KeyStrokeNames.cpp
   src/TagBar.cpp
   src/Button.cpp
+  src/DropDown.cpp
   src/ImageSlot.cpp
   src/CellSlot.cpp
   src/ImageScale.cpp
@@ -591,7 +592,7 @@ add_executable(cellui_tests
   tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
-  tests/TextInputTests.cpp tests/NumberInputTests.cpp
+  tests/TextInputTests.cpp tests/NumberInputTests.cpp tests/DropDownTests.cpp
   tests/TreeTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
