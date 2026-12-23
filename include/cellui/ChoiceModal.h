@@ -17,6 +17,12 @@ class ChoiceModal : public ModalDialog {
 
   bool animating() const override { return dialog_.animating(); }
 
+  // A Dialog named by its title with a ListItem for each entry (selected at the highlight, checked where it is the one in
+  // use). Select moves the highlight, Press chooses.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   void layout(Plane & screen, int rows, int cols) override;
   void keyDown(const KeyDown & e) override;

@@ -45,6 +45,12 @@ class PopupMenu : public ModalDialog {
   // The highlighted item, -1 for none.
   int selected() const { return selected_; }
 
+  // A Menu with a MenuItem for each item that is not a separator (the highlighted one selected; a disabled one has no
+  // actions). Select moves the highlight, Press chooses, as Enter does. The id is the item's index.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   bool dimsScreen() const override { return false; }
   void layout(Plane & screen, int rows, int cols) override;

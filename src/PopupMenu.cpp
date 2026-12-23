@@ -3,6 +3,7 @@
 #include <cellui/Utf8.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace cellui {
 
@@ -18,6 +19,44 @@ PopupMenu::PopupMenu(Widget & root, Plane & screen, EventLoop & loop, const std:
 }
 
 void PopupMenu::init() { selected_ = step(-1, 1); }
+
+SemanticInfo PopupMenu::semantics() const {
+  SemanticInfo info;
+  info.role = Role::Menu;
+  return info;
+}
+
+std::vector<SemanticPart> PopupMenu::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  for (size_t i = 0; i < items_.size(); i++) {
+    const Item & item = items_[i];
+    if (item.separator) continue;
+    SemanticPart part;
+    part.id = std::to_string(i);
+    part.role = Role::MenuItem;
+    part.name = item.label;
+    part.state.enabled = item.enabled;
+    part.state.selected = static_cast<int>(i) == selected_;
+    if (!item.command.empty()) part.value = item.command.name;
+    if (item.enabled) part.actions = {Action::Select, Action::Press};
+    parts.push_back(std::move(part));
+  }
+  return parts;
+}
+
+ActionResult PopupMenu::performPart(const std::string & id, const ActionRequest & request) {
+  const int i = std::atoi(id.c_str());
+  if (!choosable(i)) return ActionResult::Unavailable;
+  if (request.action == Action::Select) {
+    select(i);
+    return ActionResult::Applied;
+  }
+  if (request.action == Action::Press) {
+    done(i);
+    return ActionResult::Applied;
+  }
+  return ActionResult::Unsupported;
+}
 
 void PopupMenu::finished(int result) {
   if (!choosable(result)) return;

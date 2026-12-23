@@ -282,6 +282,9 @@ class Application {
   void openCommandPalette();
   bool commandPaletteOpen() const { return palette_.isOpen(); }
   const CommandPalette & commandPalette() const { return palette_; }
+  // The dialog that has the input, as something that can say what it is and be acted on (the test driver's way in): the
+  // modal being shown, else the command palette where it is open, else nullptr.
+  SemanticDialog * activeDialog();
 
   // Offered every key and mouse input before the dispatcher; returns whether
   // it took it. A last resort: a key binding (keymap()) or a capture handler on
@@ -435,6 +438,14 @@ class Application {
   CommandRegistry commands_;
   Keymap keymap_;
   CommandPalette palette_;
+  // The palette as a SemanticDialog: acts on it and then does what the application does for a key (draws, runs the choice).
+  struct PaletteDialog final : SemanticDialog {
+    explicit PaletteDialog(Application & a) : app(a) {}
+    SemanticInfo semantics() const override { return app.palette_.semantics(); }
+    std::vector<SemanticPart> semanticParts() const override { return app.palette_.semanticParts(); }
+    ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+    Application & app;
+  } palette_dialog_{*this};
   // The prefix key (C-x) of a sequence, while it waits for the key after it.
   std::optional<uint64_t> pending_prefix_;
   CommandSource command_source_;

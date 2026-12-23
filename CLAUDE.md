@@ -288,6 +288,14 @@ end of stdin too.
   `Tree` is a `Role::Tree` of `TreeItem`s nested as the rows are (selected at the cursor, expanded for a heading; Select, Press, Expand, Collapse;
   an item under a closed heading is not there). The driver reaches them with `parts()`/`findPart()`, and a part's `Target` carries the id, so a
   row that has gone reads as `Role::None`. A Table or Tree is a user-operated control and needs `setAccessibleName()`.
+- Dialogs are not widgets (a modal is made on the stack for a nested loop, the command palette is the application's), so they are
+  `SemanticDialog`s: `semantics()`, `semanticParts()`, `performPart()` as a Widget has them. `ModalDialog` and `CommandPalette` are one, and
+  `Application::activeDialog()` gives the one that has the input (the modal, else the open palette), which the driver reaches with
+  `modal()` (a `Target` with `modal` set; its parts are found as a control's). `ChoiceModal` is a `Role::Dialog` named by its title with a
+  `ListItem` for each entry (selected at the highlight, checked where in use; Select moves, Press chooses); `PopupMenu` a `Role::Menu` of
+  `MenuItem`s (a disabled one has no actions); the palette a Dialog with a `TextInput` part (SetValue edits the query) and a `ListItem` for
+  each command shown (Press chooses and the application runs it). `MenuBar` is not a widget either: its owner hands on
+  `MenuBar::semanticParts()`/`performPart()`, a `Menu` for each section (Expand opens, Collapse closes) with `MenuItem` children.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that

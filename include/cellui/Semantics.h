@@ -11,7 +11,7 @@
 namespace cellui {
 
 // Live UI-thread values, not a second tree or a published snapshot.
-enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList, Table, Row, ColumnHeader, Cell, Tree, TreeItem };
+enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList, Table, Row, ColumnHeader, Cell, Tree, TreeItem, Dialog, List, ListItem, Menu, MenuItem };
 enum class Action { Press, Toggle, Focus, SetValue, Select, Expand, Collapse };
 enum class ActionResult { Applied, Unsupported, Unavailable, InvalidArgument };
 enum class SemanticChange { Properties, Value, State, Focus, Children, Model };
@@ -53,6 +53,17 @@ struct SemanticPart {
 struct ActionRequest {
   Action action;
   Value argument = {};
+};
+
+// What a dialog says about itself and its items, as a Widget does: a dialog is not a widget of the tree (a modal is made on
+// the stack for the length of a nested loop, the command palette is the application's own), so the application hands the
+// driver the one that has the input (Application::activeDialog()). Read and acted on the UI thread.
+class SemanticDialog {
+ public:
+  virtual ~SemanticDialog() = default;
+  virtual SemanticInfo semantics() const { return {}; }
+  virtual std::vector<SemanticPart> semanticParts() const { return {}; }
+  virtual ActionResult performPart(const std::string & /*id*/, const ActionRequest & /*request*/) { return ActionResult::Unsupported; }
 };
 
 // A control with interactive actions must have a meaningful name, even

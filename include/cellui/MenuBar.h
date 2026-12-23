@@ -4,6 +4,7 @@
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/Semantics.h>
 
 #include <memory>
 #include <optional>
@@ -76,6 +77,13 @@ class MenuBar {
   int selectedItem() const { return open_ >= 0 ? selected_ : -1; }
   // The (section, item) of the last activation without a command name; cleared by the read.
   std::optional<std::pair<int, int>> takeActivated();
+
+  // For the widget that owns the bar to hand on as its semantic parts: a Menu for each section (named by it, expanded while it
+  // is open; Expand opens it, Collapse closes it) with a MenuItem for each item that is not a separator (selected at the
+  // highlight, none of its actions where it is disabled; Select moves the highlight of the open section, Press chooses it as
+  // Enter does, the command or the takeActivated() index following). Ids are "s<section>" and "s<section>/<item>".
+  std::vector<SemanticPart> semanticParts() const;
+  ActionResult performPart(const std::string & id, const ActionRequest & request);
 
   // Where each section's name starts on the header row.
   int sectionColumn(int section) const;

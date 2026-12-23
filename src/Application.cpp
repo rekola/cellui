@@ -1,4 +1,5 @@
 #include <cellui/Application.h>
+#include <cellui/ModalDialog.h>
 
 #include <cellui/BackendChoice.h>
 #include <cellui/Daemon.h>
@@ -1147,6 +1148,22 @@ void Application::quit(int status) {
   exit_status_ = status;
   quitting_ = true;
   backend_->eventLoop().quitAll();
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+SemanticDialog * Application::activeDialog() {
+  if (ModalDialog * modal = widgets().activeModal()) return modal;
+  return palette_.isOpen() ? &palette_dialog_ : nullptr;
+}
+
+ActionResult Application::PaletteDialog::performPart(const std::string & id, const ActionRequest & request) {
+  ActionResult result = app.palette_.performPart(id, request);
+  if (result != ActionResult::Applied) return result;
+  app.paletteResult(app.palette_.takeChosen() ? CommandPalette::Result::CHOSEN : CommandPalette::Result::NONE);
+  return result;
 }
 
 }  // namespace cellui

@@ -2,6 +2,8 @@
 
 #include <cellui/Button.h>
 #include <cellui/Checkbox.h>
+#include <cellui/ChoiceModal.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/InfoDialog.h>
 #include <cellui/Table.h>
 #include <cellui/TextInput.h>
@@ -196,4 +198,65 @@ TEST(a_table_and_a_tree_are_user_operated_controls_that_need_a_name) {
   tree.setAccessibleName("Settings");
   CHECK(hasRequiredSemanticName(table.semantics()));
   CHECK(hasRequiredSemanticName(tree.semantics()));
+}
+
+TEST(driver_operates_a_choice_list_in_its_dialog) {
+  Driver driver;
+  Widget & root = driver.app().widgets();
+  ChoiceModal modal(root, driver.app().root(), driver.app().backend().eventLoop(), "Scale", {"12-EDO", "19-EDO", "31-EDO"}, 1);
+  std::vector<std::string> seen;
+  driver.nextTurn([&] {
+    Target dialog = driver.modal();
+    CHECK(dialog.role == Role::Dialog);
+    CHECK(dialog.name == "Scale");
+    Target current = driver.findPart(dialog, Role::ListItem, "19-EDO");
+    CHECK(driver.read(current).state.checked.value_or(false));
+    CHECK(driver.read(current).state.selected);
+    Target third = driver.findPart(dialog, Role::ListItem, "31-EDO");
+    CHECK(driver.act(third, Action::Select) == ActionResult::Applied);
+    CHECK(driver.read(third).state.selected);
+    CHECK(!driver.read(current).state.selected);
+    CHECK(driver.act(third, Action::Press) == ActionResult::Applied);
+  });
+  CHECK(modal.showModal() == 2);
+  CHECK(!driver.modal().valid());
+  CHECK(!driver.error().empty());
+}
+
+TEST(driver_operates_a_menu_and_skips_what_is_disabled) {
+  Driver driver;
+  Widget & root = driver.app().widgets();
+  std::vector<PopupMenu::Item> items{{"Cut"}, {"", true}, {"Paste", false, false}, {"Delete"}};
+  PopupMenu menu(root, driver.app().root(), driver.app().backend().eventLoop(), items);
+  driver.nextTurn([&] {
+    Target m = driver.modal();
+    CHECK(m.role == Role::Menu);
+    CHECK(driver.parts(m).size() == 3);  // the separator is not an item
+    Target paste = driver.findPart(m, Role::MenuItem, "Paste");
+    CHECK(!driver.read(paste).state.enabled);
+    CHECK(driver.act(paste, Action::Press) == ActionResult::Unavailable);
+    Target del = driver.findPart(m, Role::MenuItem, "Delete");
+    CHECK(driver.act(del, Action::Press) == ActionResult::Applied);
+  });
+  CHECK(menu.showModal() == 3);
+}
+
+TEST(driver_types_into_the_command_palette_and_chooses_a_command) {
+  Driver driver;
+  int ran = 0;
+  driver.app().commands().define(Command{"first-thing"}, "", "Does the first thing", [&] { ran = 1; });
+  driver.app().commands().define(Command{"second-thing"}, "", "Does the second thing", [&] { ran = 2; });
+  CHECK(!driver.modal().valid());
+  driver.command("command-palette");
+  Target palette = driver.modal();
+  CHECK(palette.name == "Command palette");
+  Target query = driver.findPart(palette, Role::TextInput, "Command");
+  CHECK(driver.act(query, Action::SetValue, std::string("second")) == ActionResult::Applied);
+  CHECK(driver.parts(palette).size() == 2);  // the query and the one command that matches
+  Target second = driver.findPart(palette, Role::ListItem, "second-thing");
+  CHECK(second.valid());
+  CHECK(driver.read(second).state.selected);
+  CHECK(driver.press(second) == ActionResult::Applied);
+  CHECK(ran == 2);
+  CHECK(!driver.modal().valid());
 }
