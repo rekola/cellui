@@ -4,6 +4,8 @@
 #include <cellui/Checkbox.h>
 #include <cellui/ChoiceModal.h>
 #include <cellui/FormModal.h>
+#include <cellui/ChartModal.h>
+#include <cellui/InfoModal.h>
 #include <cellui/PopupMenu.h>
 #include <cellui/InfoDialog.h>
 #include <cellui/Table.h>
@@ -307,4 +309,53 @@ TEST(driver_cancels_a_form) {
   FormModal form(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "Order", {FormField{"Name"}});
   driver.nextTurn([&] { driver.press(driver.findPart(driver.modal(), Role::Button, "Cancel")); });
   CHECK(form.showModal() == ModalDialog::kClosed);
+}
+
+TEST(driver_reads_an_info_dialog_and_closes_it) {
+  Driver driver;
+  InfoModal info(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "About", "Some **text**");
+  driver.nextTurn([&] {
+    Target d = driver.modal();
+    CHECK(d.name == "About");
+    CHECK(std::get<std::string>(driver.read(d).value) == "Some **text**");
+    CHECK(driver.press(driver.findPart(d, Role::Button, "Close")) == ActionResult::Applied);
+  });
+  CHECK(info.showModal() == 0);
+}
+
+TEST(driver_moves_a_charts_cursor_and_reads_the_value_under_it) {
+  Driver driver;
+  ChartData data;
+  data.title = "Price";
+  data.values = {1.f, 2.f, 3.f, 4.f};
+  data.labels = {"a", "b", "c", "d"};
+  ChartModal chart(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), driver.app().charts(), data);
+  driver.nextTurn([&] {
+    Target d = driver.modal();
+    CHECK(d.name == "Price");
+    Target cursor = driver.findPart(d, Role::SpinButton, "Cursor");
+    Target reading = driver.findPart(d, Role::Text, "Reading");
+    CHECK(std::get<RangeValue>(driver.read(cursor).value).value == 3.0);  // starts at the latest
+    CHECK(driver.act(cursor, Action::SetValue, int64_t(1)) == ActionResult::Applied);
+    CHECK(chart.cursor() == 1);
+    CHECK(std::get<std::string>(driver.read(reading).value) == chart.reading());
+    CHECK(driver.act(cursor, Action::SetValue, int64_t(9)) == ActionResult::InvalidArgument);
+    CHECK(driver.press(driver.findPart(d, Role::Button, "Close")) == ActionResult::Applied);
+  });
+  CHECK(chart.showModal() == 0);
+}
+
+TEST(driver_says_a_chart_with_no_values_is_loading) {
+  Driver driver;
+  ChartData data;
+  data.title = "Price";
+  data.status = "Loading history...";
+  ChartModal chart(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), driver.app().charts(), data);
+  driver.nextTurn([&] {
+    Target d = driver.modal();
+    CHECK(driver.read(d).description == "Loading history...");
+    CHECK(!driver.findPart(d, Role::SpinButton, "Cursor").valid());
+    driver.press(driver.findPart(d, Role::Button, "Close"));
+  });
+  chart.showModal();
 }

@@ -20,3 +20,31 @@ void InfoModal::keyDown(const KeyDown & e) {
 }
 
 }  // namespace cellui
+
+namespace cellui {
+
+SemanticInfo InfoModal::semantics() const {
+  SemanticInfo info;
+  info.role = Role::Dialog;
+  info.name = title_;
+  info.value = markdown_;
+  return info;
+}
+
+std::vector<SemanticPart> InfoModal::semanticParts() const {
+  SemanticPart close;
+  close.id = "close";
+  close.role = Role::Button;
+  close.name = "Close";
+  close.actions = {Action::Press};
+  return {close};
+}
+
+ActionResult InfoModal::performPart(const std::string & id, const ActionRequest & request) {
+  if (id != "close") return ActionResult::Unavailable;
+  if (request.action != Action::Press) return ActionResult::Unsupported;
+  done(0);
+  return ActionResult::Applied;
+}
+
+}  // namespace cellui

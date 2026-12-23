@@ -15,6 +15,11 @@ class InfoModal : public ModalDialog {
 
   bool wantsNativeSelection() const override { return true; }
 
+  // A Dialog named by its title, its value the Markdown source, with a "close" button (Press is Escape).
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   void layout(Plane & screen, int rows, int cols) override;
   void keyDown(const KeyDown & e) override;
