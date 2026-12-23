@@ -18,7 +18,8 @@ namespace cellui {
 // Under the desktop profile Ctrl+A selects all, Shift with the arrows selects, Ctrl+C and Ctrl+X copy and cut (a
 // paste arrives as a Paste), and a press or drag of the left button places the cursor or selects; a second press
 // close to the first selects the word, and a drag held past either end scrolls the text on, one cluster for each
-// move and for each `kAutoscrollInterval` the pointer rests. While it has
+// move and for each `kAutoscrollInterval` the pointer rests. It is a sunk box with a border, the accent's while it has
+// the focus, and one cell of padding at each side of the text. While it has
 // the focus the cursor cell is drawn in the highlight; with no focus and no text it shows `hint` quietly.
 class TextInput : public Widget {
  public:
@@ -82,10 +83,11 @@ class TextInput : public Widget {
     setBgColor(bg);
     putstr(0, 0, std::string(static_cast<size_t>(cols), ' '));
     const TextField::Ink ink{fg, bg};
-    const TextField::Drawn view = field_.draw(getPlane(), 0, 0, cols - 1, &ink);
+    // One cell stays clear at each side: the cursor may stand one past the text, in the right one.
+    const TextField::Drawn view = field_.draw(getPlane(), 0, kPadding, std::max(1, cols - 2 * kPadding), &ink);
     if (view.text.empty() && !here && !hint_.empty()) {
       setFgColor(styles.theme.text_secondary);
-      putstr(0, 0, utf8::truncateToWidth(hint_, cols));
+      putstr(0, kPadding, utf8::truncateToWidth(hint_, std::max(0, cols - 2 * kPadding)));
     } else if (view.selection_begin < view.selection_end) {
       // The selected cells, in the highlight (the focused one's look, quieter without the focus).
       setFgColor(styles.highlight_fg_color);
@@ -96,12 +98,20 @@ class TextInput : public Widget {
         if (at >= view.selection_begin && at < view.selection_end) shown += cluster;
         at += utf8::displayWidth(cluster);
       }
-      putstr(0, view.selection_begin, shown);
+      getPlane().setLift(kCursorLift, false, false);
+      putstr(0, kPadding + view.selection_begin, shown);
+      getPlane().setLift(0);
     } else if (here) {
       setFgColor(styles.highlight_fg_color);
       setBgColor(styles.highlight_bg_color);
-      putstr(0, view.cursor_column, TextField::cellUnder(view));
+      getPlane().setLift(kCursorLift, false, false);
+      putstr(0, kPadding + view.cursor_column, TextField::cellUnder(view));
+      getPlane().setLift(0);
     }
+    getPlane().setCornerRadius(kCornerRadius);
+    getPlane().setInsetShadow(true);
+    if (here) getPlane().setBorder(styles.highlight_bg_color, 2.0);
+    else getPlane().setBorder(styles.window_fg_color, 1.0, 0.35f);
     invalidate();
   }
 
@@ -109,6 +119,15 @@ class TextInput : public Widget {
   void onResize() override { render(); }
 
  private:
+  static constexpr int kPadding = 1;
+  static constexpr double kCornerRadius = 4.0;
+  // Lifts the cursor and the selection out of the field's inner shadow, casting none of their own.
+  static constexpr float kCursorLift = 0.1f;
+
+  // The text column under a screen cell, as LineEditor counts it.
+  int textColumn(int row, int col) const { return localCell(row, col).second - kPadding; }
+  int textWidth() const { return std::max(1, getDim().second - 2 * kPadding); }
+
   void init() {
     setFocusable(true);
     handle<FocusIn>([this](const FocusIn &, EventContext &) { return setFocused(true); });
@@ -118,7 +137,7 @@ class TextInput : public Widget {
     handle<MouseDown>([this](const MouseDown & e, EventContext & ctx) {
       if (e.button != 1) return Handled::no;
       dragging_ = true;
-      const int column = localCell(e.row, e.col).second;
+      const int column = textColumn(e.row, e.col);
       const bool again = last_press_ >= 0 && ctx.time - last_press_ <= kDoubleClickSeconds && column == last_column_;
       last_press_ = again ? -1 : ctx.time;
       last_column_ = column;
@@ -133,12 +152,12 @@ class TextInput : public Widget {
     });
     handle<MouseMove>([this](const MouseMove & e, EventContext &) {
       if (!dragging_ || !(e.buttons & 1u)) return Handled::no;
-      drag_column_ = localCell(e.row, e.col).second;
+      drag_column_ = textColumn(e.row, e.col);
       dragTo(drag_column_);
       return Handled::yes;
     });
     handle<FrameStarted>([this](const FrameStarted & e, EventContext &) {
-      if (!dragging_ || (drag_column_ >= 0 && drag_column_ < getDim().second - 1)) return Handled::no;
+      if (!dragging_ || (drag_column_ >= 0 && drag_column_ < textWidth())) return Handled::no;
       rest_ += e.seconds;
       if (rest_ >= kAutoscrollInterval) {
         rest_ = 0;
@@ -163,10 +182,10 @@ class TextInput : public Widget {
   void dragTo(int column) {
     const size_t before = field_.editor().cursor();
     if (column < 0) field_.editor().extendBy(-1);
-    else if (column >= getDim().second - 1) field_.editor().extendBy(1);
+    else if (column >= textWidth()) field_.editor().extendBy(1);
     else field_.editor().placeCursor(column, true);
     // At an end with nothing left to scroll to, drawing again would only keep frames coming.
-    if (field_.editor().cursor() != before || (column >= 0 && column < getDim().second - 1)) render();
+    if (field_.editor().cursor() != before || (column >= 0 && column < textWidth())) render();
   }
 
   void pasteText(const std::string & text) {

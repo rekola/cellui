@@ -106,15 +106,15 @@ TEST(text_input_a_click_places_the_cursor_and_a_drag_selects) {
   in.resize(1, 12);
   in.setText("abcdef");
   f.app->settle();
-  f.backend->pushMouse(0, 2, Key::Button1);
-  f.backend->pushMouse(0, 2, Key::Button1, 0, Input::Kind::RELEASE);
+  f.backend->pushMouse(0, 3, Key::Button1);  // the text starts after a cell of padding
+  f.backend->pushMouse(0, 3, Key::Button1, 0, Input::Kind::RELEASE);
   f.app->settle();
   f.backend->pushKey('X');
   f.app->settle();
   CHECK(in.text() == "abXcdef");
-  f.backend->pushMouse(0, 1, Key::Button1);
-  f.backend->pushMotion(0, 4);  // the pointer moving with the button held
-  f.backend->pushMouse(0, 4, Key::Button1, 0, Input::Kind::RELEASE);
+  f.backend->pushMouse(0, 2, Key::Button1);
+  f.backend->pushMotion(0, 5);  // the pointer moving with the button held
+  f.backend->pushMouse(0, 5, Key::Button1, 0, Input::Kind::RELEASE);
   f.app->settle();
   f.backend->pushKey(Key::Backspace);
   f.app->settle();
