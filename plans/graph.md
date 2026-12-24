@@ -2,7 +2,9 @@
 
 `Graph`: a focusable control for node-link data, as `Table` is for rows. It
 has a cursor, pan and zoom, and a layout that is an interface: a simple one is
-built in, and ForceAtlas2 can be added through it. A proposal, nothing built.
+built in, and ForceAtlas2 can be added through it. Steps 1 to 3 below are built
+(`Graph.h`, `GraphModel.h`, `GraphTopology.h`, `GraphLayout.h`, `GraphImage.h`);
+the demo in synth is not.
 
 The first version draws small graphs, in the simplest way, on the UI thread. The
 API is the one a million nodes need, so that getting there changes what is
@@ -67,7 +69,8 @@ class GraphModel {
   // A palette index for each node, empty for one colour; and the palette. An
   // immutable array, since a drawing thread may read it one day.
   virtual std::shared_ptr<const std::vector<uint8_t>> nodeColors() const { return nullptr; }
-  virtual std::vector<Color> palette() const { return {}; }
+  using Paint = std::variant<Color, Color StyleProvider::*>;  // a fixed colour, or a role of the theme
+  virtual std::vector<Paint> palette() const { return {}; }
 };
 ```
 
@@ -98,10 +101,11 @@ class GraphLayout {
   run time.
 
 **Built in: `SpringLayout`.** Nodes start on a spiral, in order, so there is no
-random seed. Edges attract, and a node is repelled only by those in the nearest
-cells of a uniform grid, a crowded cell counting as one mass. A round is O(nodes +
-edges), and a cooling schedule ends it. The repulsion is local, so a large
-graph gets its neighbourhoods right but does not unfold as a whole.
+random seed. Edges attract, and a cooling schedule ends it. In a graph of up to 512
+nodes every node repels every other, so a small graph unfolds as a whole. In a
+larger one a node is repelled only by those in the nearest cells of a uniform
+grid, a crowded cell counting as one mass, and a round is O(nodes + edges): the
+neighbourhoods come out right and the whole does not unfold.
 
 **ForceAtlas2** is a separate class, added when a graph needs it. Its repulsion is over
 the whole graph through a Barnes-Hut tree, O(n log n) a round, which is what
@@ -157,7 +161,7 @@ API, and is written down to show that it can:
 
 All are named commands (`graph-...`), as in `Tree`. `setCursor(node)`
 brings a node into view, which is how a program's own search reaches one.
-Signals: `selection_changed`, `activated`, `node_hovered`.
+Signals: `selection_changed`, `activated`, `node_hovered`, `layout_settled`.
 
 ## Semantics
 

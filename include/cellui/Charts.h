@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/GraphImage.h>
 #include <cellui/HeatmapChart.h>
 #include <cellui/SparklineImage.h>
 #include <cellui/TraceImage.h>
@@ -59,6 +60,8 @@ class Charts {
   // each a bar centred in the row's width.
   virtual void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices,
                                const WaveformLook & look) const = 0;
+  // A graph over the whole plane, its background included: a line for each edge, a mark for each node (see GraphDrawing).
+  virtual void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const = 0;
 };
 
 // The graphical implementation, used by backends that render pictures.

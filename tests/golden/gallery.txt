@@ -91,6 +91,17 @@ idle      selected  pressed   off
 │-20│     │-10│     │-6 │     │off│
 ╰─A─╯     ╰─B─╯     ╰─M─╯     ╰─A─╯
 
+Graph
+
+   ● one                     ⣀⡠● four
+    ⠑⡌⠉⠒⠢⠤⣀⡀           ⣀⡠⠤⠒⠊⠉
+     ⠈⢢    ⠈⠉⠒⠢⠤⣀◉ hub
+       ⠑⢤       ⡔⠉⠒⢄
+         ⠑⡄   ⢀⠎    ⠉⠢⢄           alone ●
+          ⠈⢢ ⡠⠃        ⠑⠢⡀
+            ● two ⠒⠒⠒⠒⠒⠒⠒⠚● three
+
+
 Cell borders
 
  all edges   no left     no right    gap

@@ -190,6 +190,9 @@ add_library(cellui STATIC
   src/InfoDialog.cpp
   src/InfoModal.cpp
   src/ChartModal.cpp
+  src/Graph.cpp
+  src/GraphImage.cpp
+  src/GraphLayout.cpp
   src/FormModal.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
@@ -594,6 +597,7 @@ add_executable(cellui_tests
   tests/CheckboxTests.cpp
   tests/TextInputTests.cpp tests/NumberInputTests.cpp tests/DropDownTests.cpp
   tests/TreeTests.cpp
+  tests/GraphTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp
