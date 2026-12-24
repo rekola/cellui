@@ -6,23 +6,41 @@ on:
   pull_request:
 
 jobs:
+  changes:
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/changes.yml
+
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04-arm
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-linux-arm64-${{ github.sha }}
+          restore-keys: ccache-linux-arm64-
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake pkg-config libutf8proc-dev \
+          sudo apt-get install -y ccache cmake pkg-config libutf8proc-dev \
             libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool
 
       - name: Configure
-        # utf8proc here, libunistring on x86-64: both Unicode backends are tested.
-        run: cmake -B build -DCELLUI_UNICODE=utf8proc
+        run: cmake -B build
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
+
+      - name: ccache statistics
+        run: ccache -s
 
       - name: Test
         # xvfb-run gives the GTK window tests a display; one that cannot open is a failure.

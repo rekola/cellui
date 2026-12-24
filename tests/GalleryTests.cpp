@@ -1,6 +1,7 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 
 #include <cstdlib>
@@ -14,9 +15,9 @@ namespace {
 std::string renderPage(int & rows) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
-  CellBuffer buffer(120, 72);
-  BufferPlane plane(buffer, styles);
-  Gallery gallery(plane, theme);
+  CellBuffer buffer(140, 72);
+  SurfacePlane plane(buffer, styles);
+  Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();
   rows = gallery.rows();
   return buffer.toPlainText();
@@ -54,9 +55,9 @@ TEST(gallery_row_count_matches_the_text) {
 TEST(gallery_ansi_carries_the_theme_colours) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
-  CellBuffer buffer(120, 72);
-  BufferPlane plane(buffer, styles);
-  Gallery gallery(plane, theme);
+  CellBuffer buffer(140, 72);
+  SurfacePlane plane(buffer, styles);
+  Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();
   std::string ansi = buffer.toAnsi(gallery.rows());
   // The accent token #75d4eb is a background in the accent list.

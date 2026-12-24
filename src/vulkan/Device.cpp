@@ -47,6 +47,7 @@ struct Candidate {
   double timestamp_period_ns = 0;
   uint32_t timestamp_bits = 0;
   DeviceInfo info;
+  bool google_display_timing = false;
 };
 
 // Loads the Vulkan loader once; false, with why, where the machine has none.
@@ -74,7 +75,9 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
   app.apiVersion = std::min(version, VK_API_VERSION_1_3);
   std::vector<const char *> names;
   for (const std::string & name : wanted) names.push_back(name.c_str());
-  if (colorspace && !wanted.empty()) names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+  if (colorspace && !wanted.empty() &&
+      std::find(wanted.begin(), wanted.end(), VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == wanted.end())
+    names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
@@ -112,6 +115,7 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
     c.info.dmabuf_export = hasExtension(extensions, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME) &&
                            hasExtension(extensions, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME);
     c.info.hdr_metadata = hasExtension(extensions, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    c.google_display_timing = hasExtension(extensions, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
 
     if (props.apiVersion < VK_API_VERSION_1_3) {
       c.info.reason = "Vulkan 1.3 is needed";
@@ -231,6 +235,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   uint32_t version = 0;
   bool colorspace = false;
   if (!createInstance(s.instance_, version, colorspace, error, provider ? provider->instance_extensions : std::vector<std::string>{})) return nullptr;
+  s.extended_colorspaces_ = provider && colorspace && !provider->instance_extensions.empty();
   if (provider) {
     s.surface_ = provider->create(s.instance_, error);
     if (!s.surface_) return nullptr;
@@ -262,12 +267,19 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   f13.dynamicRendering = VK_TRUE;
   f13.synchronization2 = VK_TRUE;
   f13.shaderDemoteToHelperInvocation = VK_TRUE;  // newer glslang turns `discard` into it
-  const char * swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+  std::vector<const char *> device_extensions;
+  if (s.surface_) {
+    device_extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (chosen->google_display_timing) {
+      device_extensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+      s.google_display_timing_ = true;
+    }
+  }
   VkDeviceCreateInfo device_info{};
   device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
   device_info.pNext = &f13;
-  device_info.enabledExtensionCount = s.surface_ ? 1 : 0;
-  device_info.ppEnabledExtensionNames = &swapchain;
+  device_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+  device_info.ppEnabledExtensionNames = device_extensions.data();
   device_info.queueCreateInfoCount = 1;
   device_info.pQueueCreateInfos = &queue_info;
   VkResult r = vkCreateDevice(s.physical_, &device_info, nullptr, &s.device_);
@@ -276,6 +288,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
     return nullptr;
   }
   volkLoadDevice(s.device_);
+  s.google_display_timing_ = s.google_display_timing_ && vkGetPastPresentationTimingGOOGLE && vkGetRefreshCycleDurationGOOGLE;
   VmaVulkanFunctions functions{};
   functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
   functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;

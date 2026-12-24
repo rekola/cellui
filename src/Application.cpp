@@ -1,4 +1,9 @@
 #include <cellui/Application.h>
+#include <cellui/InfoModal.h>
+#include <cellui/FormModal.h>
+#include <cellui/PopupMenu.h>
+#include <cellui/DialogNode.h>
+#include <cellui/ModalDialog.h>
 
 #include <cellui/BackendChoice.h>
 #include <cellui/Daemon.h>
@@ -36,7 +41,10 @@ namespace cellui {
 // it, and it follows the display when its pictures, cell size or scale change.
 class Application::DisplayCharts : public Charts {
  public:
-  void reset(const DisplayInfo & display) { inner_ = chartsFor(display); }
+  void reset(const Backend & backend) { inner_ = backend.createCharts(); }
+
+  int sparklineSteps(const Plane & plane, int rows) const override { return inner_->sparklineSteps(plane, rows); }
+  int traceSteps(const Plane & plane, int rows) const override { return inner_->traceSteps(plane, rows); }
 
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
     return inner_->heatmap(parent, grid_cols, grid_rows);
@@ -52,6 +60,7 @@ class Application::DisplayCharts : public Charts {
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     inner_->drawWaveformRow(plane, row, col, width, slices, look);
   }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { inner_->drawGraph(plane, graph, look); }
 
  private:
   std::unique_ptr<Charts> inner_;
@@ -59,8 +68,9 @@ class Application::DisplayCharts : public Charts {
 
 namespace {
 
-// The backend of `kind`; `light` is whether its display is light.
-std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & options, bool & light, std::string * error) {
+// The backend of `kind`; `light` is whether its display is light. `editable` is whether the terminal can be
+// addressed, so that the line prompt is edited in place.
+std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & options, [[maybe_unused]] bool editable, bool & light, std::string * error) {
   switch (kind) {
     case BackendKind::WINDOW: {
 #if defined(CELLUI_HAS_GTK)
@@ -108,25 +118,22 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 #endif
     }
     case BackendKind::LINE: {
+      light = false;
 #ifndef _WIN32
-      auto backend = std::make_unique<LineBackend>();
-      if (!backend->ok()) {
-        if (error) *error = "the line platform needs a terminal on stdin";
-        return nullptr;
+      if (editable) {
+        auto backend = std::make_unique<LineBackend>();
+        if (!backend->ok()) {
+          if (error) *error = "the line platform needs a terminal on stdin";
+          return nullptr;
+        }
+        return backend;
       }
-      light = false;
-      return backend;
-#else
-      if (error) *error = "there is no line platform on Windows";
-      return nullptr;
 #endif
+      return std::make_unique<NoScreenBackend>(true);
     }
-    case BackendKind::DUMB:
-    case BackendKind::HEADLESS: {
-      auto backend = std::make_unique<NoScreenBackend>(kind == BackendKind::DUMB);
+    case BackendKind::HEADLESS:
       light = false;
-      return backend;
-    }
+      return std::make_unique<NoScreenBackend>(false);
     case BackendKind::AUTO: break;
   }
   if (error) *error = "no backend";
@@ -135,11 +142,51 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 
 }  // namespace
 
+struct Application::Startup {
+  std::unique_ptr<Backend> backend;
+  std::vector<std::string> arguments;
+  ApplicationOptions options;
+  PlatformSelection platform;
+  bool light = false;
+  std::string error;
+
+  // A start that failed: no screen and no input, so the program's widgets and commands are objects that do
+  // nothing until run() says why.
+  static Startup failed(ApplicationOptions && options, std::string error) {
+    if (error.empty()) error = "no display could be opened";
+    return {nullptr, {}, std::move(options), {BackendKind::HEADLESS, "the start failed"}, false, std::move(error)};
+  }
+};
+
+Application::Application(Startup && startup)
+    : Application(startup.backend ? std::move(startup.backend) : std::make_unique<NoScreenBackend>(false, 0, false), std::move(startup.arguments),
+                  std::move(startup.options), std::move(startup.platform), startup.light) {
+  error_ = std::move(startup.error);
+}
+
+Application::Application(int argc, char ** argv, ApplicationOptions base) : Application(start(argc, argv, std::move(base))) {}
+
+std::unique_ptr<Application> Application::opened(Startup && startup, std::string * error) {
+  if (!startup.error.empty()) {
+    if (error) *error = startup.error;
+    return nullptr;
+  }
+  return std::unique_ptr<Application>(new Application(std::move(startup)));
+}
+
 std::unique_ptr<Application> Application::open(int argc, char ** argv, std::string * error) {
   return open(argc, argv, ApplicationOptions{}, error);
 }
 
-std::unique_ptr<Application> Application::open(int argc, char ** argv, ApplicationOptions options, std::string * error) {
+std::unique_ptr<Application> Application::open(int argc, char ** argv, ApplicationOptions base, std::string * error) {
+  return opened(start(argc, argv, std::move(base)), error);
+}
+
+std::unique_ptr<Application> Application::open(ApplicationOptions options, std::string * error) {
+  return opened(start(std::move(options)), error);
+}
+
+Application::Startup Application::start(int argc, char ** argv, ApplicationOptions options) {
   std::vector<std::string> rest;
   for (int i = 1; i < argc; i++) {
     std::string_view arg = argv[i];
@@ -148,8 +195,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (arg == "--ui") {
       is_ui = true;
       if (i + 1 >= argc) {
-        if (error) *error = "--ui needs a platform: auto, terminal, window, dumb, line or headless";
-        return nullptr;
+        return Startup::failed(std::move(options), "--ui needs a platform: auto, terminal, window, line or headless");
       }
       name = argv[++i];
     } else if (arg.substr(0, 5) == "--ui=") {
@@ -168,8 +214,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       } else if (i + 1 < argc) {
         value = argv[++i];
       } else {
-        if (error) *error = std::string(arg) + " needs a file name";
-        return nullptr;
+        return Startup::failed(std::move(options), std::string(arg) + " needs a file name");
       }
       (log ? options.log_file : options.pid_file) = value;
       continue;
@@ -177,8 +222,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
     if (!is_ui && (arg == "--theme" || arg.substr(0, 8) == "--theme=")) {
       if (arg == "--theme") {
         if (i + 1 >= argc) {
-          if (error) *error = "--theme needs a name: dark or light";
-          return nullptr;
+          return Startup::failed(std::move(options), "--theme needs a name: dark or light");
         }
         options.theme = argv[++i];
       } else {
@@ -186,8 +230,7 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       }
       Theme probe;
       if (!Theme::byName(options.theme, probe)) {
-        if (error) *error = "unknown --theme '" + options.theme + "': use dark or light";
-        return nullptr;
+        return Startup::failed(std::move(options), "unknown --theme '" + options.theme + "': use dark or light");
       }
       continue;
     }
@@ -196,16 +239,15 @@ std::unique_ptr<Application> Application::open(int argc, char ** argv, Applicati
       continue;
     }
     if (!parseBackendKind(name, options.ui)) {
-      if (error) *error = "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, dumb, line or headless";
-      return nullptr;
+      return Startup::failed(std::move(options), "unknown --ui '" + std::string(name) + "': use auto, terminal, window, vulkan, line or headless");
     }
   }
-  auto app = open(std::move(options), error);
-  if (app) app->arguments_ = std::move(rest);
-  return app;
+  Startup startup = start(std::move(options));
+  startup.arguments = std::move(rest);
+  return startup;
 }
 
-std::unique_ptr<Application> Application::open(ApplicationOptions options, std::string * error) {
+Application::Startup Application::start(ApplicationOptions options) {
   // An explicit request always wins: the program's, then CELLUI_PLATFORM; --daemon is a request for headless.
   BackendKind requested = options.ui;
   std::string source = "requested by --ui";
@@ -213,42 +255,39 @@ std::unique_ptr<Application> Application::open(ApplicationOptions options, std::
     bool understood = true;
     requested = platformFromEnvironment(&understood);
     if (!understood) {
-      if (error) *error = "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, dumb, line or headless";
-      return nullptr;
+      return Startup::failed(std::move(options), "unknown CELLUI_PLATFORM '" + std::string(std::getenv("CELLUI_PLATFORM")) + "': use auto, terminal, window, vulkan, line or headless");
     }
     source = "requested by CELLUI_PLATFORM";
   }
   if (options.daemon) {
     if (requested != BackendKind::AUTO && requested != BackendKind::HEADLESS) {
-      if (error) *error = "--daemon runs headless; it cannot be combined with --ui " + std::string(backendName(requested));
-      return nullptr;
+      return Startup::failed(std::move(options), "--daemon runs headless; it cannot be combined with --ui " + std::string(backendName(requested)));
     }
     requested = BackendKind::HEADLESS;
     source = "requested by --daemon";
   }
   if ((!options.log_file.empty() || !options.pid_file.empty()) && !options.daemon) {
-    if (error) *error = "--log-file and --pid-file need --daemon";
-    return nullptr;
+    return Startup::failed(std::move(options), "--log-file and --pid-file need --daemon");
   }
   BackendEnvironment environment = probeBackendEnvironment(requested);
   std::vector<BackendKind> candidates = backendCandidates(requested, environment);
   // Detached before any thread or descriptor of the program exists; the launching process waits for run() to say it is up.
-  if (options.daemon && !daemonize(options.log_file, options.pid_file, error)) return nullptr;
+  std::string detach;
+  if (options.daemon && !daemonize(options.log_file, options.pid_file, &detach)) return Startup::failed(std::move(options), detach);
   std::string failure;
   for (BackendKind kind : candidates) {
     std::string why;
     bool light = false;
-    if (auto backend = openOne(kind, options, light, &why)) {
+    if (auto backend = openOne(kind, options, dumbRule(environment).empty(), light, &why)) {
       std::string rule = source;
-      if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::DUMB) rule = source + ": " + selectPlatform(requested, environment).rule;
+      if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::LINE && !dumbRule(environment).empty()) rule = source + ": " + selectPlatform(requested, environment).rule;
       if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
       if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
-      return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {kind, rule}, light));
+      return {std::move(backend), {}, std::move(options), {kind, rule}, light, {}};
     }
     failure += (failure.empty() ? "" : "; ") + std::string(backendName(kind)) + ": " + why;
   }
-  if (error) *error = failure;
-  return nullptr;
+  return Startup::failed(std::move(options), failure);
 }
 
 std::unique_ptr<Application> Application::adopt(std::unique_ptr<Backend> backend, ApplicationOptions options) {
@@ -264,13 +303,15 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       rule_(std::move(platform.rule)),
       light_(light),
       buffer_(backend_->rows(), backend_->cols()),
-      root_plane_(buffer_, *styles_, std::move(options.app_context)),
+      ui_context_(std::make_shared<UiContext>(std::move(options.app_context))),
+      root_plane_(buffer_, ui_context_, *styles_),
       charts_(std::make_unique<DisplayCharts>()),
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
       keymap_override_(options.keymap),
       app_name_(options.title),
       app_version_(options.version),
-      frame_requests_(backend_->eventLoop(), [this] { backend_->requestFrame(); }) {
+      frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
+  own_root_widget_.setUiContext(uiContext());
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
   poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
   task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
@@ -278,6 +319,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     backend_->requestFrame();
     return Handled::yes;
   });
+  styles_->quality_reduced_motion_ = renderingBudget().quality.reduced_motion;
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   makeTooltipService();
@@ -294,8 +336,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   // unless what has the focus wants it at once, or the palette or a modal dialog is up.
   key_reader_.takeEscape = [this](const Input & escape) {
     Widget * focused = dispatcher_->focused();
-    if (!palette_.isOpen() && !own_root_widget_.activeModal() && (!focused || !focused->wantsBareEscape())) return false;
-    escape_given_to_widget_ = !palette_.isOpen() && !own_root_widget_.activeModal();
+    if (!palette_.isOpen() && !dispatcher_->activeModal() && (!focused || !focused->wantsBareEscape())) return false;
+    escape_given_to_widget_ = !palette_.isOpen() && !dispatcher_->activeModal();
     tooltips_->dismiss();
     dispatcher_->offer(escape);
     return true;
@@ -311,25 +353,67 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     if (escape_given_to_widget_ && focused && focused->wantsBareEscape()) focused->bareEscapeStood();
     escape_given_to_widget_ = false;
   };
-  commands_.define("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
-  keymap_.bind(KeymapProfile::TERMINAL, "M-x", "command-palette");
-  keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", "command-palette");
+  commands_.defineBuiltin("command-palette", "Search the commands and run one", [this] { openCommandPalette(); });
+  keymap_.bind(KeymapProfile::TERMINAL, "M-x", Command{"command-palette"});
+  keymap_.bind(KeymapProfile::DESKTOP, "Ctrl+Shift+P", Command{"command-palette"});
   // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
   // resize that left debris), so the next frame is drawn whole, pictures included.
-  commands_.define("redraw-screen", "Draw the whole screen again", [this] {
+  commands_.defineBuiltin("redraw-screen", "Draw the whole screen again", [this] {
     backend_->redraw();
     backend_->requestFrame();
   });
-  keymap_.bind(KeymapProfile::TERMINAL, "C-l", "redraw-screen");
+  keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
+  // The default way to leave. A program's "quit" replaces it (to ask about unsaved work, say), and its own
+  // bindings take these keys over.
+  commands_.defineBuiltin("quit", "Leave the program", [this] { quit(); });
+  keymap_.bindDefault(KeymapProfile::TERMINAL, "C-x C-c", Command{"quit"});
+  keymap_.bindDefault(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"});
+  // Controls on a plane without a Widget (such as a menu bar) use the same commands as the palette.
+  uiContext()->setCommandInvoker([this](const Command & command) {
+    executeOrReport(command);
+    return true;
+  });
+  uiContext()->setCommandBindingProvider([this](const Command & command) { return bindingFor(command); });
+  uiContext()->setMenuChooser([this](const std::vector<std::string> & choices, int selected, int row, int col) {
+    PopupMenu menu(widgets(), root(), backend_->eventLoop(), choices);
+    menu.setSelected(selected);
+    menu.setAnchor(row, col);
+    return menu.showModal();
+  });
+  uiContext()->setFormAsker([this](const std::string & title, const std::vector<UiContext::FormEntry> & entries) -> std::optional<std::vector<std::string>> {
+    std::vector<FormField> fields;
+    for (auto & entry : entries) {
+      FormField field;
+      field.label = entry.label;
+      field.initial = entry.text;
+      field.required = true;
+      field.check = entry.check;
+      fields.push_back(std::move(field));
+    }
+    FormModal form(widgets(), root(), backend_->eventLoop(), title, std::move(fields));
+    if (form.showModal() != 0) return std::nullopt;
+    return form.texts();
+  });
+  uiContext()->setCommandTextProvider([this](const Command & command) {
+    // A built-in's words give way to the source's, where it has a command of the name.
+    const bool replaced = builtinQuit(command.name) && sourceLists(command.name);
+    CommandText text;
+    if (!replaced) text = {commands_.label(command), commands_.description(command)};
+    if (text.label.empty() && command_source_.label) text.label = command_source_.label(command.name);
+    if (text.description.empty() && command_source_.description) text.description = command_source_.description(command.name);
+    return text;
+  });
   installRootHandlers();
-  if (kind_ == BackendKind::DUMB || kind_ == BackendKind::LINE) {
+  if (kind_ == BackendKind::LINE) {
     auto & screenless = static_cast<NoScreenBackend &>(*backend_);
     prompting_ = screenless.inputIsTerminal();
     OutputWidth width = outputWidth();
+    [[maybe_unused]] bool edited = false;
 #ifndef _WIN32
     // A terminal that can be addressed knows its own width.
-    if (kind_ == BackendKind::LINE) {
-      const int columns = static_cast<LineBackend &>(*backend_).columns();
+    if (auto * line = dynamic_cast<LineBackend *>(backend_.get())) {
+      edited = true;
+      const int columns = line->columns();
       if (columns > 0) width = {columns, "the terminal"};
     }
 #endif
@@ -338,7 +422,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     context.app_name = app_name_;
     context.app_version = app_version_;
     context.platform = backendName(kind_);
-    ascii_output_ = kind_ != BackendKind::LINE;
+    ascii_output_ = true;
     context.ascii = ascii_output_;
     if (const char * term = std::getenv("TERM")) context.term = term;
     context.width = width.columns;
@@ -347,7 +431,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     shell_ = std::make_unique<LineShell>(shellHost(), std::move(context));
     console_ = std::make_unique<PlainConsole>(stdout, "> ");
 #ifndef _WIN32
-    if (kind_ == BackendKind::LINE) {
+    if (edited) {
       // The prompt is edited where it stands: the console draws around it, and Tab completes the program's commands.
       auto & line = static_cast<LineBackend &>(*backend_);
       prompting_ = true;
@@ -370,31 +454,28 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
 LineShell::Host Application::shellHost() {
   LineShell::Host host;
   host.names = [this] {
-    std::vector<std::string> names = commands_.names();
-    if (command_source_.names) {
-      for (std::string & name : command_source_.names()) {
-        if (!commands_.has(name)) names.push_back(std::move(name));
-      }
-    }
-    // The palette has no screen to open on.
-    names.erase(std::remove(names.begin(), names.end(), "command-palette"), names.end());
+    std::vector<std::string> names = commandNamesShown();
+    // The palette has no screen to open on, and the prompt has a quit of its own where the program has none.
+    names.erase(std::remove_if(names.begin(), names.end(),
+                               [this](const std::string & name) { return name == "command-palette" || (builtinQuit(name) && !sourceLists(name)); }),
+                names.end());
     return names;
   };
   host.description = [this](const std::string & name) {
-    std::string text = commands_.description(name);
-    if (text.empty() && command_source_.description) text = command_source_.description(name);
-    return text;
+    return uiContext()->commandText(Command{name}).description;
   };
   host.detail = [this](const std::string & name) { return commands_.detail(name); };
-  host.accepts_args = [this](const std::string & name) {
-    if (commands_.has(name)) return commands_.acceptsArgs(name);
+  // commands()'s own, rather than the built-in quit where the source has one.
+  auto own = [this](const std::string & name) { return commands_.has(name) && !(builtinQuit(name) && sourceLists(name)); };
+  host.accepts_args = [this, own](const std::string & name) {
+    if (own(name)) return commands_.acceptsArgs(name);
     return command_source_.accepts_args && command_source_.accepts_args(name);
   };
-  host.execute = [this](const std::string & name, const std::string & args, const LineShell::Say & say) {
+  host.execute = [this, own](const std::string & name, const std::string & args, const LineShell::Say & say) {
     const LineShell::Say * outer = say_;
     say_ = &say;
     bool ran;
-    if (commands_.has(name)) ran = commands_.execute(name, args);
+    if (own(name)) ran = commands_.execute(name, args);
     else if (command_source_.execute_with_args) ran = command_source_.execute_with_args(name, args);
     else ran = command_source_.execute && command_source_.execute(name);
     say_ = outer;
@@ -413,12 +494,8 @@ void Application::print(const std::string & text) {
       // A terminal that can be addressed and speaks UTF-8 shows it: only what could act as a control sequence goes.
       if (ascii_output_) for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       else for (const std::string & line : wrapDisplay(toPrintable(text), output_width_)) console_->writeLine(line);
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
-      break;
-    case BackendKind::DUMB:
-      for (const std::string & line : wrapPlain(toAscii(text), output_width_)) console_->writeLine(line);
       // More may follow: the prompt waits until it has been quiet for a moment.
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
     case BackendKind::HEADLESS: {
       auto now = std::chrono::system_clock::now();
@@ -447,20 +524,27 @@ void Application::print(const std::string & text) {
   }
 }
 
+void Application::showMessage(const std::string & title, const std::string & text) {
+  if (!hasScreen()) {
+    print(text);
+    return;
+  }
+  InfoModal(widgets(), root(), backend_->eventLoop(), title, text).showModal();
+}
+
 void Application::printLines(const std::vector<StyledLine> & lines) {
-  // What could act as a control sequence goes; the rest is kept (ASCII on the dumb platform, and the line platform's too where its set is).
+  // What could act as a control sequence goes; the rest is kept (ASCII at the plain prompt, and at the edited one where its set is).
   auto printable = [this](const StyledLine & line) {
     StyledLine out;
-    for (const StyledSpan & s : line.spans) out.spans.push_back({kind_ == BackendKind::DUMB || ascii_output_ ? toAscii(s.text) : toPrintable(s.text), s.role, s.color});
+    for (const StyledSpan & s : line.spans) out.spans.push_back({ascii_output_ ? toAscii(s.text) : toPrintable(s.text), s.role, s.color});
     return out;
   };
   switch (kind_) {
-    case BackendKind::DUMB:
     case BackendKind::LINE:
       // Inside a command: it has said something, so the shell says no "ok".
       if (say_ && shell_) shell_->noteSaid();
       for (const StyledLine & line : lines) console_->writeStyled(printable(line));
-      if (prompt_due_) prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+      if (prompt_due_) prompt_due_ = now() + kPromptQuiet;
       break;
     default: {
       std::string text;
@@ -486,7 +570,7 @@ void Application::runLine(const std::string & line) {
     return;
   }
   // Not at once: the command may have set something going whose output should come before the prompt.
-  prompt_due_ = std::chrono::steady_clock::now() + kPromptQuiet;
+  prompt_due_ = now() + kPromptQuiet;
 }
 
 // On the root of the widget tree: the palette ahead of everything while it is
@@ -494,15 +578,23 @@ void Application::runLine(const std::string & line) {
 // and the keymap for a key the focused widget left (bubble), unless the
 // program offers keys to it itself (KeymapOrder::PROGRAM).
 void Application::installRootHandlers() {
-  root_handlers_.clear();
-  Widget & root = *root_widget_;
+  installRootHandlers(*root_widget_);
+}
+
+void Application::installRootHandlers(Widget & root) {
+  std::vector<Connection> root_handlers;
   auto yes = [](bool taken) { return taken ? Handled::yes : Handled::no; };
+  root_handlers.push_back(root.on<Command>([this, yes](const Command & command, EventContext &) {
+    return yes(uiContext()->invokeCommand(command));
+  }));
+
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
-  root_handlers_.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
-    backend_->requestFrame();
+  root_handlers.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
+    if (rendering_frame_) backend_->requestAutonomousFrame();
+    else backend_->requestFrame();
     return Handled::no;
   }));
-  root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
+  root_handlers.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
     if (palette_.isOpen()) {
       paletteResult(palette_.key(e));
       return Handled::yes;
@@ -510,40 +602,45 @@ void Application::installRootHandlers() {
     return yes(prefixedKey(e));
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<Paste>([this, yes](const Paste & e, EventContext &) {
+  root_handlers.push_back(root.on<Paste>([this, yes](const Paste & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     paletteResult(palette_.paste(e.text));
     return Handled::yes;
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
-  root_handlers_.push_back(root.on<MouseDown>([this](const MouseDown & e, EventContext &) {
+  root_handlers.push_back(root.on<CopyToClipboard>([this](const CopyToClipboard & e, EventContext &) {
+    backend_->setClipboardText(e.text);
+    return Handled::yes;
+  }));
+  root_handlers.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
+  root_handlers.push_back(root.on<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.button == 1) paletteResult(palette_.press(e.row, e.col));
     return Handled::yes;
   },
                                               Phase::capture));
-  root_handlers_.push_back(root.on<MouseMove>([this](const MouseMove & e, EventContext &) {
+  root_handlers.push_back(root.on<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.buttons & 1u) paletteResult(palette_.drag(e.row, e.col));
     return Handled::yes;
   },
                                               Phase::capture));
-  root_handlers_.push_back(root.on<MouseUp>([this](const MouseUp & e, EventContext &) {
+  root_handlers.push_back(root.on<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.button == 1) paletteResult(palette_.click(e.row, e.col));
     return Handled::yes;
   },
                                             Phase::capture));
-  root_handlers_.push_back(root.on<Wheel>([this](const Wheel & e, EventContext &) {
+  root_handlers.push_back(root.on<Wheel>([this](const Wheel & e, EventContext &) {
     if (!palette_.isOpen()) return Handled::no;
     if (e.dy != 0) paletteResult(palette_.wheel(e.dy > 0));
     return Handled::yes;
   },
                                           Phase::capture));
-  root_handlers_.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
+  root_handlers.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
     return yes(keymap_order_ == KeymapOrder::AFTER_FOCUS && keyBinding(e));
   }));
+  dispatcher_->setRootHandlers(root, std::move(root_handlers));
 }
 
 namespace {
@@ -566,9 +663,10 @@ bool Application::prefixedKey(const KeyDown & e) {
   pending_prefix_.reset();
   uint64_t stroke = strokeOf(e, profile());
   // A started sequence takes the key after it, bound or not, so a half-typed prefix never does something else.
-  if (const std::string * name = keymap_.lookupPrefixed(prefix, stroke, profile())) {
+  if (const Command * command = keymap_.lookupPrefixed(prefix, stroke, profile())) {
+    Command binding = *command;
     message.emit("");
-    runBinding(*name);
+    runBinding(std::move(binding));
   } else {
     message.emit(KeyStroke::describe({prefix, stroke}, profile()) + " is undefined");
   }
@@ -582,42 +680,63 @@ bool Application::keyBinding(const KeyDown & e) {
     message.emit(KeyStroke::describe({stroke}, profile()) + "-");
     return true;
   }
-  if (const std::string * name = keymap_.lookup(stroke, profile())) return runBinding(*name);
+  if (const Command * command = keymap_.lookup(stroke, profile())) return runBinding(*command);
   return false;
 }
 
-bool Application::execute(const std::string & name) {
-  if (commands_.execute(name)) return true;
-  return command_source_.execute && command_source_.execute(name);
+bool Application::execute(const Command & command) {
+  return !command.empty() && dispatch(command, command_source_.execute);
 }
 
-bool Application::runBinding(const std::string & name) {
-  if (commands_.execute(name)) return true;
-  if (command_source_.run_binding) return command_source_.run_binding(name);
-  return command_source_.execute && command_source_.execute(name);
+bool Application::dispatch(const Command & command, const std::function<bool(const std::string &)> & source) {
+  const bool builtin = builtinQuit(command.name);
+  if (!builtin && commands_.execute(command)) return true;
+  if (source && source(command.name)) return true;
+  return builtin && commands_.execute(command);
+}
+
+bool Application::sourceLists(const std::string & name) const {
+  if (!command_source_.names) return false;
+  const std::vector<std::string> names = command_source_.names();
+  return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+void Application::executeOrReport(const Command & command) {
+  if (!command.empty() && !execute(command)) message.emit("No command " + command.name);
+}
+
+bool Application::runBinding(Command command) {
+  return !command.empty() && dispatch(command, command_source_.run_binding ? command_source_.run_binding : command_source_.execute);
 }
 
 std::string Application::bindingFor(const std::string & command) const {
   std::string binding = command_source_.binding ? command_source_.binding(command) : std::string();
-  if (binding.empty()) binding = keymap_.bindingFor(command, root_plane_.keymapProfile());
+  if (binding.empty()) binding = keymap_.bindingFor(command, uiContext()->keymapProfile());
   return binding;
 }
 
-void Application::openCommandPalette() {
-  pending_prefix_.reset();
+// commands()'s names, then the command source's that are not among them.
+std::vector<std::string> Application::commandNamesShown() const {
   std::vector<std::string> names = commands_.names();
   if (command_source_.names) {
     for (std::string & name : command_source_.names()) {
       if (!commands_.has(name)) names.push_back(std::move(name));
     }
   }
+  return names;
+}
+
+void Application::openCommandPalette() {
+  pending_prefix_.reset();
+  std::vector<std::string> names = commandNamesShown();
   std::vector<PaletteEntry> entries;
   for (const std::string & name : names) {
-    std::string description = commands_.description(name);
-    if (description.empty() && command_source_.description) description = command_source_.description(name);
+    std::string description = uiContext()->commandText(Command{name}).description;
     entries.push_back({name, std::move(description), bindingFor(name)});
   }
   palette_.open(std::move(entries));
+  if (!palette_node_)
+    palette_node_ = std::make_unique<DialogNode>(widgets(), palette_dialog_, [this] { return palette_.isOpen() && !widgets().activeModal(); });
   layoutPalette();
 }
 
@@ -630,14 +749,17 @@ void Application::paletteResult(CommandPalette::Result result) {
     layoutPalette();  // the new query or selection
     return;
   }
-  std::string name;
-  if (result == CommandPalette::Result::CHOSEN && palette_.chosen()) name = palette_.chosen()->name;
+  Command command;
+  if (result == CommandPalette::Result::CHOSEN && palette_.chosen()) command = Command{palette_.chosen()->name};
   // Closed before the command runs, which may open something of its own.
   palette_.close();
-  if (!name.empty() && !execute(name)) message.emit("No command " + name);
+  executeOrReport(command);
 }
 
 Application::~Application() {
+  uiContext()->setCommandInvoker({});
+  uiContext()->setCommandBindingProvider({});
+  uiContext()->setCommandTextProvider({});
   // A worker still holding a poster finds it closed; the inbox goes after it can no longer be reached.
   std::lock_guard<std::mutex> lock(poster_state_->mutex);
   poster_state_->sink = nullptr;
@@ -676,10 +798,21 @@ Widget & Application::screen() {
   return *screen_;
 }
 
+void Application::syncQualityMotion() {
+  const bool reduced = renderingBudget().quality.reduced_motion;
+  if (styles_->quality_reduced_motion_ == reduced) return;
+  const bool was = styles_->reducedMotion();
+  styles_->quality_reduced_motion_ = reduced;
+  if (was == styles_->reducedMotion()) return;
+  motion_change_pending_ = true;
+  stylesChanged();
+}
+
 void Application::stylesChanged() {
   root_plane_.restyleSlots();
   // Widgets that drew themselves from the style draw again, and a frame shows it.
-  root_widget_->broadcast(StylesChanged{});
+  dispatcher_->broadcast(StylesChanged{});
+  if (palette_.isOpen()) layoutPalette();
   backend_->requestFrame();
 }
 
@@ -698,10 +831,11 @@ void Application::configurePlane() {
   root_plane_.setHdrPictures(display.hdr_pictures);
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
+  root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
   root_plane_.setTextMeasure([this](const std::string & text, const TextFace & face) { return backend_->textWidth(text, face); });
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBorders(display.cell_borders);
-  root_plane_.setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
+  uiContext()->setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
   root_plane_.setThemedBases(true);
   key_reader_.setEscapeAsMeta(display.escape_as_meta);
   if (display.pictures && display.cell_px_height > 0 && display.cell_px_width > 0) {
@@ -709,22 +843,31 @@ void Application::configurePlane() {
   } else {
     root_plane_.setCellPixelSize(0, 0);
   }
-  charts_->reset(display);
+  charts_->reset(*backend_);
 }
 
 void Application::setRootWidget(Widget & root) {
+  root.setUiContext(uiContext());
   root_widget_ = &root;
   if (screen_) screen_->attach(root);
   tooltips_.reset();  // before the dispatcher it reads
+  dispatcher_.reset();
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
   dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
   installRootHandlers();
 }
 
+bool Application::registerWidgetRoot(Widget & root) {
+  if (!dispatcher_->registerRoot(root)) return false;
+  root.setUiContext(uiContext());
+  installRootHandlers(root);
+  return true;
+}
+
 void Application::setKeymapProfile(KeymapProfile profile) {
   keymap_override_ = profile;
-  root_plane_.setKeymapProfile(profile);
+  uiContext()->setKeymapProfile(profile);
 }
 
 void Application::resizeTo(int rows, int cols) {
@@ -734,11 +877,12 @@ void Application::resizeTo(int rows, int cols) {
   if (screen_) screen_->resize(rows, cols);
   layoutPalette();
   // Before the program's own layout: what is open over it (a modal dialog) follows the screen too.
-  root_widget_->broadcast(Resize{rows, cols});
+  dispatcher_->broadcast(Resize{rows, cols});
   resized.emit(rows, cols);
 }
 
 void Application::handle(const BackendEvent & event) {
+  syncQualityMotion();
   switch (event.type) {
     case BackendEvent::Type::CLOSE:
       if (quit_on_close_) quit();
@@ -759,7 +903,7 @@ void Application::handle(const BackendEvent & event) {
       break;
     }
     case BackendEvent::Type::PASTE:
-      if (!root_plane_.insertIntoReader(event.text)) {
+      if (!uiContext()->insertIntoReader(event.text)) {
         std::string line = event.text;
         std::replace(line.begin(), line.end(), '\n', ' ');
         // Nothing wants text: Ctrl+V is the program's own key (its paste command).
@@ -772,6 +916,12 @@ void Application::handle(const BackendEvent & event) {
       break;
     case BackendEvent::Type::LINE:
       if (shell_ && !quitting_) runLine(event.text);
+      break;
+    case BackendEvent::Type::POINTER_LEAVE:
+      tooltips_->pointerLeft();
+      dispatcher_->pointerLeft();
+      pointer_left.emit();
+      backend_->requestFrame();
       break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
@@ -787,7 +937,7 @@ void Application::makeTooltipService() {
 
 // What the tooltips make of an input: the pointer at rest shows one, a key, a click or the wheel hides it.
 void Application::offerInput(const Input & in) {
-  const auto now = std::chrono::steady_clock::now();
+  const auto now = this->now();
   tooltips_->setEnabled(!palette_.isOpen());
   const int id = in.getId();
   if (id == Key::Motion) {
@@ -798,8 +948,9 @@ void Application::offerInput(const Input & in) {
   // A dialog or menu a click opens grows out of the cell it was on.
   if (id == Key::Button1) root_widget_->noteActivation(in.getY(), in.getX());
   dispatchInput(in);
-  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE) {
-    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off.
+  if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE && !palette_.isOpen() && !dispatcher_->activeModal()) {
+    // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off, unless the palette or
+    // a dialog has the key: what is typed there is text, and the lock is the person's.
     for (Widget * w = dispatcher_->focused(); w; w = w->parent()) {
       if (w->capsLockKey()) {
         backend_->releaseCapsLock();
@@ -825,19 +976,46 @@ void Application::dispatchInput(const Input & in) {
   }
 }
 
+namespace {
+
+// Invalidation while preparing/rendering a frame is a continuation, not a
+// new explicit request. Preserve the state across nested frame dispatch.
+struct RenderingFrame {
+  bool & flag;
+  bool previous;
+  explicit RenderingFrame(bool & f) : flag(f), previous(f) { flag = true; }
+  ~RenderingFrame() { flag = previous; }
+};
+
+}  // namespace
+
 void Application::present() {
-  auto now = std::chrono::steady_clock::now();
-  double seconds = last_frame_ ? std::min(0.1, std::chrono::duration<double>(now - *last_frame_).count()) : 0.0;
-  last_frame_ = now;
+  syncQualityMotion();
+  const auto now = this->now();
+  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now());
+}
+
+void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start) {
+  motion_change_pending_ = false;
+  RenderingFrame rendering(rendering_frame_);
+  const auto now = this->now();
+  if (clock_driven_) frame_time_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
+  // Retain the idle-jump guard but allow the elapsed time of a deliberately
+  // slow cadence, so an animation does not slow down merely because of a pin.
+  const auto interval = backend_->linkStatus().cadence.autonomousInterval();
+  const double max_step = interval ? std::max(0.1, std::chrono::duration<double>(*interval).count()) : 0.1;
+  const double seconds = last_frame_us_ ? std::clamp(static_cast<double>(frame_time_us - *last_frame_us_) / 1e6, 0.0, max_step) : 0.0;
+  last_frame_us_ = frame_time_us;
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
+  dispatcher_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {
     palette_.tick(seconds);
     layoutPalette();
-    if (palette_.animating()) backend_->requestFrame();
+    if (palette_.animating()) backend_->requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
   root_plane_.refresh();
@@ -854,16 +1032,23 @@ void Application::present() {
     info.planes = root_plane_.describe();
     if (focus_name_) info.focus = focus_name_();
   }
+  // Stop the clock before backend submission/presentation can block. An
+  // unused frame opportunity never reaches this measurement.
+  backend_->recordFramePreparation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count());
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
 }
 
 void Application::wireLoop() {
   EventLoop & loop = backend_->eventLoop();
-  backend_->setFrameHandler([this](int64_t) {
+  syncQualityMotion();
+  backend_->setFrameHandler([this](int64_t frame_time_us) {
+    const auto preparation_start = std::chrono::steady_clock::now();
+    RenderingFrame rendering(rendering_frame_);
+    syncQualityMotion();
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed) {
-      present();
+    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_) {
+      presentFrame(frame_time_us, preparation_start);
       frames_presented_++;
     }
   });
@@ -883,18 +1068,21 @@ void Application::wireLoop() {
   // settled when its grace runs out, and a frame the pacer held back starts when it may; and the "ESC-" echo is
   // due a moment into a bare Escape's wait.
   using Clock = std::chrono::steady_clock;
-  auto msUntil = [](Clock::time_point t) {
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t - Clock::now()).count() + 1;
+  // The backend's deadlines are on its own (real) clock, the UI's on the UI clock.
+  auto msUntil = [](Clock::time_point t, Clock::time_point from) {
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t - from).count() + 1;
     return static_cast<int>(std::clamp<long long>(ms, 0, 60000));
   };
   loop.setBefore([this, msUntil] {
+    const auto ui_now = now();
+    syncQualityMotion();
     int wait = -1;
     auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
-    if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline));
-    if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due));
-    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due));
-    if (prompt_due_) sooner(msUntil(*prompt_due_));
-    if (auto due = tooltips_->due()) sooner(msUntil(*due));
+    if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline, Clock::now()));
+    if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due, ui_now));
+    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due, ui_now));
+    if (prompt_due_) sooner(msUntil(*prompt_due_, ui_now));
+    if (auto due = tooltips_->due()) sooner(msUntil(*due, ui_now));
     if (before_turn_) {
       if (int own = before_turn_(); own >= 0) sooner(own);
     }
@@ -906,12 +1094,13 @@ void Application::wireLoop() {
     }
     expireEscape();
     echoEscape();
-    tooltips_->tick(Clock::now());
-    if (prompt_due_ && !quitting_ && Clock::now() >= *prompt_due_) {
+    tooltips_->tick(now());
+    if (prompt_due_ && !quitting_ && now() >= *prompt_due_) {
       prompt_due_.reset();
       console_->showPrompt();
     }
     if (after_turn_) after_turn_(woken);
+    syncQualityMotion();
   });
 }
 
@@ -934,6 +1123,10 @@ int Application::settle(int max_turns) {
 }
 
 int Application::run() {
+  if (!error_.empty()) {
+    std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
+    return 1;
+  }
   EventLoop & loop = backend_->eventLoop();
   wireLoop();
   backend_->requestFrame();
@@ -958,9 +1151,15 @@ void Application::clearEscapeEcho() {
 }
 
 // A bare Escape no key followed in time is a lone Escape (KeyReader::setEscapeDeadline()).
+void Application::setClock(std::shared_ptr<UiClock> clock) {
+  ui_context_->setClock(std::move(clock));
+  clock_driven_ = dynamic_cast<ManualClock *>(ui_context_->clock().get()) != nullptr;
+  key_reader_.now = [this] { return now(); };
+}
+
 void Application::expireEscape() {
   auto due = key_reader_.escapeDue();
-  if (!due || std::chrono::steady_clock::now() < *due) return;
+  if (!due || now() < *due) return;
   // The "ESC-" echo goes first: what the expiry lets a widget say must not be wiped by it.
   clearEscapeEcho();
   Input in(0, -1, -1, false, false, false, false);
@@ -971,7 +1170,7 @@ void Application::expireEscape() {
 // Emacs's "ESC-" in the echo area while a bare Escape waits for the key it may be the Meta of.
 void Application::echoEscape() {
   auto due = key_reader_.indicatorDue();
-  if (due && !escape_echoed_ && std::chrono::steady_clock::now() >= *due) {
+  if (due && !escape_echoed_ && now() >= *due) {
     escape_echoed_ = true;
     message.emit("ESC-");
     backend_->requestFrame();
@@ -982,6 +1181,17 @@ void Application::quit(int status) {
   exit_status_ = status;
   quitting_ = true;
   backend_->eventLoop().quitAll();
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+ActionResult Application::PaletteDialog::performPart(const std::string & id, const ActionRequest & request) {
+  ActionResult result = app.palette_.performPart(id, request);
+  if (result != ActionResult::Applied) return result;
+  app.paletteResult(app.palette_.takeChosen() ? CommandPalette::Result::CHOSEN : CommandPalette::Result::NONE);
+  return result;
 }
 
 }  // namespace cellui

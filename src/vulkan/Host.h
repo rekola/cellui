@@ -11,6 +11,8 @@
 #include <cellui/EventLoop.h>
 #include <cellui/PlaneInfo.h>
 
+#include <chrono>
+
 namespace cellui::vulkan {
 
 struct HostMetrics {
@@ -27,13 +29,32 @@ class Host {
   virtual ~Host() = default;
 
   virtual HostMetrics metrics() const = 0;
-  // What the display says of its colour: unset when the host shows nothing beyond SDR white and says so.
+  // Configured fractional refresh rate for the window's current display;
+  // zero when unknown. Never inferred from submission speed.
+  virtual double refreshHz() const { return 0; }
+
+  struct PresentationTiming {
+    std::chrono::steady_clock::time_point presented;
+    std::chrono::nanoseconds physical_period;
+  };
+  // Only new feedback for the most recently queued frame, when supported.
+  virtual std::optional<PresentationTiming> presentationTiming() { return std::nullopt; }
+  // An optional earliest presentation time for the next (autonomous)
+  // frame. Urgent frames pass no target; never hold an image far ahead.
+  virtual void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point>) { }
+  // The installed HDR output state; unset for a host with no HDR presentation path.
   virtual std::optional<HdrInfo> hdr() const { return HdrInfo{}; }
 
   // A host with a window gives the device its surface (null: it shows its frames some other way), and is told
-  // when the device exists, before the first frame; the device outlives the host.
+  // when the device and renderer exist, before the first frame; both outlive the host.
   virtual const SurfaceProvider * surface() const { return nullptr; }
-  virtual bool attach(Device &, std::string *) { return true; }
+  virtual bool attach(Device &, Renderer &, std::string *) { return true; }
+
+  // Recheck the window output after display events, even before a scene exists.
+  enum class OutputReady { READY, SKIPPED, FAILED, LOST };
+  virtual OutputReady updateOutput(std::string *) { return OutputReady::READY; }
+  // An installed output profile changed, not merely a requested mode.
+  virtual bool takeOutputChanged() { return false; }
 
   // Where text is being typed (a cell, in the frame just drawn), or that none is: the host turns the keyboard's
   // text input on there (dead keys, input methods) and puts an input method's windows by it.

@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 
 #include <cmath>
 #include <set>
@@ -103,7 +103,7 @@ TEST(sparkline_image_spaces_its_bars_evenly_with_the_rest_at_the_edges) {
 TEST(sparkline_cell_version_is_the_braille_bar_clipped_to_its_rows) {
   StyleProvider styles;
   CellBuffer b(6, 2);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineReading reading{0.6f, 0.9f};
   // Five rows from row 0, the top one clipped away.
   term::drawCellSparkline(root, 0, 1, 5, {reading}, SparklineLook{styles.window_bg_color, std::nullopt}, 1, 6);
@@ -118,7 +118,7 @@ TEST(sparkline_pixel_version_shows_only_its_visible_rows) {
   if (!scopes) return;  // no pixel backend in this build
   StyleProvider styles;
   CellBuffer b(6, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(8, 4);
   // A five-row meter from row -2: rows 0-2 show, of the whole picture.
   scopes->drawSparkline(root, -2, 2, 5, SparklineReading{0.5f, 0.0f}, SparklineLook{styles.window_bg_color, std::nullopt}, 0, 6);
@@ -141,20 +141,55 @@ TEST(sparkline_pixel_version_shows_only_its_visible_rows) {
   scopes->drawSparkline(root, 0, 2, 5, SparklineReading{0.5f, 0.0f}, SparklineLook{styles.window_bg_color, std::nullopt}, 1, 3, 9);
   root.refresh();
   CHECK(!b.at(0, 2).image && b.at(1, 2).image && b.at(2, 2).image && !b.at(3, 2).image);
-  // Without the cell size in pixels it falls back to cells.
+  // Without pixel geometry the graphical renderer never substitutes glyphs.
   CellBuffer c(5, 1);
-  BufferPlane plain(c, styles);
+  SurfacePlane plain(c, styles);
   scopes->drawSparkline(plain, 0, 0, 5, SparklineReading{1.0f, 0.0f}, SparklineLook{styles.window_bg_color, std::nullopt}, 0, 5);
   plain.refresh();
-  CHECK(plain.images().empty() && c.at(4, 0).text != " ");
+  CHECK(plain.images().empty() && c.at(4, 0).text == " ");
+}
+
+TEST(terminal_chart_renderer_selects_its_representation_for_the_target) {
+  StyleProvider styles;
+  CellBuffer b(3, 4);
+  SurfacePlane root(b, styles);
+  auto charts = term::terminalCharts(false, false);
+  SparklineReading reading{0.6f, 0.9f};
+  SparklineLook look{styles.window_bg_color, std::nullopt};
+  charts->drawSparkline(root, 0, 0, 3, reading, look, 0, 3);
+  root.refresh();
+  CHECK(root.images().empty());
+  CHECK(b.at(2, 0).text != " ");
+  CHECK(charts->sparklineSteps(root, 3) == 12);
+  root.erase();
+  root.setCellPixelSize(16, 8);
+  charts->drawSparkline(root, 0, 0, 3, reading, look, 0, 3);
+  root.refresh();
+  CHECK(root.images().size() == 1);
+  CHECK(charts->sparklineSteps(root, 3) == 48);
+}
+
+TEST(graphical_charts_without_pixel_geometry_do_not_emit_chart_glyphs) {
+  auto charts = pixelCharts();
+  StyleProvider styles;
+  CellBuffer b(5, 6);
+  SurfacePlane root(b, styles);
+  charts->drawSparkline(root, 0, 0, 3, SparklineReading{1.0f, 0.9f}, {styles.window_bg_color, std::nullopt}, 0, 5);
+  charts->drawTrace(root, 0, 1, 3, 4, std::vector<float>{0.0f, 1.0f}, {styles.window_bg_color, styles.window_fg_color}, 0, 5);
+  charts->drawWaveformRow(root, 4, 0, 6, std::vector<float>(kWaveformSlices, 1.0f), {styles.window_fg_color, styles.window_bg_color, styles.window_fg_color});
+  root.refresh();
+  CHECK(root.images().empty());
+  for (int r = 0; r < b.rows(); ++r)
+    for (int c = 0; c < b.cols(); ++c)
+      CHECK(b.at(r, c).text == " ");
 }
 
 TEST(waveform_row_cell_version_fills_loud_slices_and_dots_quiet_ones) {
   StyleProvider styles;
   CellBuffer b(1, 16);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   WaveformLook look{styles.window_fg_color, styles.window_bg_color, styles.window_border_color};
-  auto scopes = cellCharts();
+  auto scopes = cellui::term::cellCharts();
   // A full-width bar in every slice fills the row; silence leaves guide lines and dots.
   scopes->drawWaveformRow(root, 0, 0, 16, std::vector<float>(kWaveformSlices, 1.0f), look);
   root.refresh();
@@ -195,7 +230,7 @@ TEST(waveform_row_float_picture_lights_only_the_loud_slices_past_white) {
 TEST(sparkline_with_several_bars_puts_two_to_a_cell_from_the_left) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt};
   // Three bars: two cells, the second with only its left bar.
   term::drawCellSparkline(root, 0, 1, 4, {{1.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 0.0f}}, look, 0, 4);
@@ -221,7 +256,7 @@ TEST(octant_codepoints_are_the_standard_blocks) {
 TEST(sparkline_label_is_text_over_the_bottom_row_on_the_bars_colour) {
   StyleProvider styles;
   CellBuffer b(4, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt, "AB"};
   // Two full bars, then two silent ones.
   term::drawCellSparkline(root, 0, 0, 3, {{1.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}}, look, 0, 3, term::glyph_meter::Glyphs::OCTANTS);
@@ -237,7 +272,7 @@ TEST(sparkline_label_is_text_over_the_bottom_row_on_the_bars_colour) {
 TEST(sparkline_label_space_shows_the_bars_and_block_glyphs_have_no_peak) {
   StyleProvider styles;
   CellBuffer b(4, 3);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   SparklineLook look{styles.window_bg_color, std::nullopt, " B"};
   // Half-full bars with a peak well above: no peak step in octants.
   term::drawCellSparkline(root, 0, 0, 3, {{0.5f, 0.9f}, {0.5f, 0.9f}, {0.5f, 0.9f}, {0.5f, 0.9f}}, look, 0, 3, term::glyph_meter::Glyphs::OCTANTS);

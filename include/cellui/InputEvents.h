@@ -36,6 +36,17 @@ struct Paste {
   std::string text;
 };
 
+// A frame is about to be composed, `seconds` after the last (at most 0.1). A notice (broadcast): a widget that eases
+// moves on by it and, while it is still moving, draws and invalidate()s so the next frame is asked for.
+struct FrameStarted {
+  double seconds = 0;
+};
+
+// A widget asks for `text` to go on the system clipboard (a copy). Posted to the root; the application passes it to the display.
+struct CopyToClipboard {
+  std::string text;
+};
+
 // Only where DisplayInfo::key_release.
 struct KeyUp {
   int key = 0;

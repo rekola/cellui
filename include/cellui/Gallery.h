@@ -3,6 +3,7 @@
 #include <cellui/ChoiceDialog.h>
 #include <cellui/DisplayInfo.h>
 #include <cellui/Dial.h>
+#include <cellui/Graph.h>
 #include <cellui/InfoDialog.h>
 #include <cellui/LineChart.h>
 #include <cellui/Spinner.h>
@@ -17,17 +18,13 @@ namespace cellui {
 // The gallery page, drawn onto `plane` when constructed: every text style,
 // the theme's colour tokens, the level meter ramp, proportional text,
 // a Markdown document, wide and combining characters, a choice list, an info
-// dialog, a choice dialog, the meters, spin box and dial widgets, and cell borders, as
+// dialog, a choice dialog, the meters, spin box and dial widgets, a graph, and cell borders, as
 // the terminal shows them. The page keeps the widgets and their planes, so it
 // must outlive the refresh() that shows them. It draws through Plane
 // only, so any backend can show it.
 class Gallery {
  public:
-  // The charts are the ones chartsFor() picks for `display`: pictures when
-  // it shows them (the root plane then needs its cell size,
-  // BufferPlane::setCellPixelSize()), braille cells for a default
-  // DisplayInfo.
-  Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display = {});
+  Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> charts);
 
   // The number of rows the page uses.
   int rows() const { return rows_; }
@@ -39,7 +36,9 @@ class Gallery {
   std::unique_ptr<Charts> charts_;  // what the widgets below draw with: declared first, so it outlives them
   std::shared_ptr<LineChart> spectrum_;
   std::unique_ptr<Spinner> spin_, spin_wide_;
+  std::vector<std::unique_ptr<Widget>> controls_;
   std::vector<std::unique_ptr<Dial>> dials_;
+  std::unique_ptr<Graph> graph_;
   std::vector<std::unique_ptr<Plane>> border_planes_;
   int rows_ = 0;
 };

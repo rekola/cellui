@@ -5,6 +5,11 @@
 
 namespace cellui::term {
 
+// Terminal-only renderers. The terminal chooses its own representation from
+// the capabilities of the target plane.
+std::unique_ptr<Charts> cellCharts(bool sextants = false, bool octants = false);
+std::unique_ptr<Charts> terminalCharts(bool sextants, bool octants);
+
 // The scopes drawn in cells by hand - braille bars, a quadrant or sextant
 // heatmap, a quadrant or sextant waveform, the labels in text - for a display
 // that shows no pictures. Nothing outside the terminal backend knows these
@@ -20,5 +25,9 @@ void drawCellTrace(Plane & plane, int row, int col, int rows, int cols, std::spa
 
 void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look,
                          bool sextants);
+
+// A graph: its edges in braille dots, its nodes a glyph each over them. A cell has one colour, so it takes that of the
+// strongest edge through it, one of the cursor's before any other.
+void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look);
 
 }  // namespace cellui::term

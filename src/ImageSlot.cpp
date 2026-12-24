@@ -6,11 +6,6 @@
 
 namespace cellui {
 
-uint64_t nextImageVersion() {
-  static std::atomic<uint64_t> version{ 0 };
-  return version.fetch_add(1, std::memory_order_relaxed) + 1;
-}
-
 std::shared_ptr<const WriterSnapshot> ImageSlotWriter::snapshot() const {
   if (auto snapshot = publisher_.snapshot()) return snapshot;
   static const auto inert = std::make_shared<const WriterSnapshot>();

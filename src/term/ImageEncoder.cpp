@@ -5,6 +5,8 @@
 #include <cellui/term/Deflate.h>
 #include <cellui/term/FrameEncoder.h>
 
+#include "scene/RoundedBox.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -1080,13 +1082,15 @@ int pictureColours(PictureQuality quality) {
   }
 }
 
-PictureQuality pictureQualityFor(LinkClass cls) {
+PictureQuality pictureQualityFor(QualityLevel cls) {
   switch (cls) {
-    case LinkClass::FULL:
-    case LinkClass::HZ_30: return PictureQuality::FULL;
-    case LinkClass::HZ_15: return PictureQuality::REDUCED;
-    default: return PictureQuality::LOW;
+    case QualityLevel::FULL:
+    case QualityLevel::ECONOMY: return PictureQuality::FULL;
+    case QualityLevel::REDUCED: return PictureQuality::REDUCED;
+    case QualityLevel::LOW:
+    case QualityLevel::MINIMAL: return PictureQuality::LOW;
   }
+  return PictureQuality::FULL;
 }
 
 namespace {
@@ -1237,7 +1241,19 @@ void ImageEncoder::uploadKitty(const Image & img, uint32_t id, std::string & out
   };
   Upload up;
   int colours = pictureColours(quality_);
-  if (colours > 0) {
+  // A picture with transparency goes up with its alpha: a palette PNG has none, nor has RGB.
+  const bool alpha = std::any_of(img.pixels.begin(), img.pixels.end(), [](uint32_t px) { return Image::alpha(px) != 255; });
+  if (alpha) {
+    up.bytes.reserve(img.pixels.size() * 4);
+    for (uint32_t px : img.pixels) up.bytes.insert(up.bytes.end(), { Image::red(px), Image::green(px), Image::blue(px), Image::alpha(px) });
+    if (compress_) {
+      std::vector<uint8_t> z = zlibCompress(up.bytes, 2, static_cast<size_t>(img.width) * 4);
+      if (z.size() * 10 < up.bytes.size() * 9) {
+        up.bytes = std::move(z);
+        up.deflated = true;
+      }
+    }
+  } else if (colours > 0) {
     if (palette_png_) {
       up.bytes = encodePalettePng(img, 0, 0, img.width, img.height, colours, img.stretched());
       up.png = true;
@@ -1264,7 +1280,7 @@ void ImageEncoder::uploadKitty(const Image & img, uint32_t id, std::string & out
     size_t chunk_start = out.size();
     out += "\x1b_G";
     if (i == 0 && as_png) out += "a=t,f=100,i=" + std::to_string(id) + ",";
-    else if (i == 0) out += std::string(deflated ? "o=z," : "") + "a=t,f=24,s=" + std::to_string(img.width) + ",v=" + std::to_string(img.height) + ",i=" + std::to_string(id) + ",";
+    else if (i == 0) out += std::string(deflated ? "o=z," : "") + (alpha ? "a=t,f=32,s=" : "a=t,f=24,s=") + std::to_string(img.width) + ",v=" + std::to_string(img.height) + ",i=" + std::to_string(id) + ",";
     out += "q=1,m=" + std::string(more ? "1" : "0") + ";";
     out += data.substr(i, kKittyChunk);
     out += "\x1b\\";
@@ -1843,8 +1859,8 @@ std::string ImageEncoder::encode(const CellBuffer & frame, const std::vector<Ima
   return out;
 }
 
-// The borders as placements of 1-pixel pictures: top and bottom are cell-wide and one pixel tall, left
-// and right one pixel wide and cell-tall, each put at its edge by a pixel offset inside the cell. The
+// The borders as placements of small pictures: a straight edge is a line, cell-wide or cell-tall, put at its
+// edge by a pixel offset inside the cell, and a rounded corner is one picture of the whole cell. The
 // placements are diffed against the last frame's; a removed one keeps its picture (`d=i`, lower case).
 std::string ImageEncoder::kittyBorders(const std::vector<CellBorder> & borders, bool cleared) {
   std::string out;
@@ -1858,61 +1874,84 @@ std::string ImageEncoder::kittyBorders(const std::vector<CellBorder> & borders, 
   std::set<BorderKey> wanted;
   for (const CellBorder & b : borders) {
     auto rgb = b.color.toSrgb8();
-    uint32_t colour = (uint32_t{ rgb[0] } << 16) | (uint32_t{ rgb[1] } << 8) | rgb[2];
+    const uint32_t colour = (uint32_t{ rgb[0] } << 16) | (uint32_t{ rgb[1] } << 8) | rgb[2];
+    const uint32_t width = std::clamp<uint32_t>(b.width, 1, static_cast<uint32_t>(std::min(cw, ch)));
+    const uint32_t row = static_cast<uint32_t>(b.row), col = static_cast<uint32_t>(b.col);
+    if (b.radius > 0 && (b.edges & (EDGE_TOP | EDGE_BOTTOM)) && (b.edges & (EDGE_LEFT | EDGE_RIGHT))) {
+      const uint32_t radius = std::min<uint32_t>(b.radius, static_cast<uint32_t>(std::min(cw, ch)));
+      wanted.insert({ row, col, 0, colour, width, radius, b.edges });
+      continue;
+    }
     for (uint32_t edge = 0; edge < 4; edge++) {
-      if (b.edges & (1u << edge)) wanted.insert({ static_cast<uint32_t>(b.row), static_cast<uint32_t>(b.col), edge, colour });
+      if (b.edges & (1u << edge)) wanted.insert({ row, col, edge, colour, width, 0, 0 });
     }
   }
-  auto id_of = [&](uint32_t colour, uint32_t edge) { return border_images_.at(colour)[edge]; };
+  auto picture_of = [](const BorderKey & key) { return PictureKey{ key[3], key[4], key[5], key[6] }; };
+  auto id_of = [&](const BorderKey & key) { return border_images_.at(picture_of(key))[key[6] ? 0 : key[2]]; };
   for (auto it = border_placed_.begin(); it != border_placed_.end();) {
     if (wanted.count(it->first)) {
       ++it;
       continue;
     }
-    std::string del = "\x1b_Ga=d,d=i,i=" + std::to_string(id_of(it->first[3], it->first[2])) + ",p=" + std::to_string(it->second) + ",q=1\x1b\\";
+    std::string del = "\x1b_Ga=d,d=i,i=" + std::to_string(id_of(it->first)) + ",p=" + std::to_string(it->second) + ",q=1\x1b\\";
     sizes_.placement += del.size();
     out += del;
     it = border_placed_.erase(it);
   }
   for (const BorderKey & key : wanted) {
     if (border_placed_.count(key)) continue;
-    uint32_t colour = key[3], edge = key[2];
-    if (!border_images_.count(colour)) {
+    const PictureKey picture = picture_of(key);
+    const auto [colour, width, radius, corner] = picture;
+    if (!border_images_.count(picture)) {
       // Raw pixels, whatever the link: they are a few bytes, and kept for good.
       // (never deflated or a PNG, so the terminal's answer to a refusal of those is not taken for theirs)
       PictureQuality quality = quality_;
       bool compress = compress_;
       quality_ = PictureQuality::FULL;
       compress_ = false;
-      std::array<uint32_t, 4> ids{};
-      uint32_t pixel = Image::pack(static_cast<uint8_t>(colour >> 16), static_cast<uint8_t>(colour >> 8), static_cast<uint8_t>(colour));
-      for (uint32_t e = 0; e < 4; e++) {
+      std::vector<uint32_t> ids;
+      const uint8_t r = static_cast<uint8_t>(colour >> 16), g = static_cast<uint8_t>(colour >> 8), bl = static_cast<uint8_t>(colour);
+      const int line = static_cast<int>(width);
+      for (uint32_t e = 0; e < (corner ? 1u : 4u); e++) {
         Image img;
-        img.width = e < 2 ? cw : 1;
-        img.height = e < 2 ? 1 : ch;
-        img.pixels.assign(static_cast<size_t>(img.width) * static_cast<size_t>(img.height), pixel);
-        ids[e] = registry_->allocate();
+        img.width = corner || e < 2 ? cw : line;
+        img.height = corner || e >= 2 ? ch : line;
+        img.pixels.assign(static_cast<size_t>(img.width) * static_cast<size_t>(img.height), Image::pack(r, g, bl));
+        if (corner) {
+          // The ring of a rounded box that reaches far past the cell on the sides that are no edge.
+          const double far = 1e6;
+          const double left = corner & EDGE_LEFT ? 0 : -far, top = corner & EDGE_TOP ? 0 : -far;
+          const double right = corner & EDGE_RIGHT ? cw : far, bottom = corner & EDGE_BOTTOM ? ch : far;
+          for (int y = 0; y < ch; y++) {
+            for (int x = 0; x < cw; x++) {
+              const double d = roundedBoxDistance(x + 0.5, y + 0.5, left, top, right, bottom, radius);
+              const double cover = std::clamp(0.5 - d, 0.0, 1.0) - std::clamp(0.5 - d - width, 0.0, 1.0);
+              img.pixels[static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x)] =
+                  Image::pack(r, g, bl, static_cast<uint8_t>(std::lround(cover * 255)));
+            }
+          }
+        }
+        ids.push_back(registry_->allocate());
         size_t before = sizes_.upload;
-        uploadKitty(img, ids[e], out);
+        uploadKitty(img, ids.back(), out);
         picture_stats_["border"].uploads++;
         picture_stats_["border"].bytes += sizes_.upload - before;
       }
       quality_ = quality;
       compress_ = compress;
-      border_images_[colour] = ids;
+      border_images_[picture] = std::move(ids);
     }
     if (++next_border_place_ == 0) next_border_place_ = 1;
-    int x = edge == 3 ? cw - 1 : 0, y = edge == 1 ? ch - 1 : 0;
-    std::string place = cup(static_cast<int>(key[0]), static_cast<int>(key[1])) + "\x1b_Ga=p,i=" + std::to_string(id_of(colour, edge)) +
+    int x = !corner && key[2] == 3 ? cw - static_cast<int>(width) : 0, y = !corner && key[2] == 1 ? ch - static_cast<int>(width) : 0;
+    std::string place = cup(static_cast<int>(key[0]), static_cast<int>(key[1])) + "\x1b_Ga=p,i=" + std::to_string(id_of(key)) +
                         ",p=" + std::to_string(next_border_place_) + ",X=" + std::to_string(x) + ",Y=" + std::to_string(y) + ",C=1,z=1,q=1\x1b\\";
     sizes_.placement += place.size();
     out += place;
     border_placed_[key] = next_border_place_;
   }
-  // A colour nothing shows loses its pictures: the terminal would drop them itself, and a placement of
-  // a dropped one is refused.
-  std::set<uint32_t> in_use;
-  for (const BorderKey & key : wanted) in_use.insert(key[3]);
+  // A picture nothing shows goes: the terminal would drop it itself, and a placement of a dropped one is refused.
+  std::set<PictureKey> in_use;
+  for (const BorderKey & key : wanted) in_use.insert(picture_of(key));
   for (auto it = border_images_.begin(); it != border_images_.end();) {
     if (in_use.count(it->first)) {
       ++it;
@@ -1937,7 +1976,7 @@ std::string ImageEncoder::handleKittyReply(const std::string & body) {
   // frame that shows it sends it again, and leave the compression and edit settings alone.
   if (id && message.rfind("ENOENT", 0) == 0) {
     bool border = false;
-    for (const auto & [colour, ids] : border_images_) border |= std::find(ids.begin(), ids.end(), id) != ids.end();
+    for (const auto & [picture, ids] : border_images_) border |= std::find(ids.begin(), ids.end(), id) != ids.end();
     if (!border) {
       for (auto it = shared_uploads_.begin(); it != shared_uploads_.end();) {
         if (it->second.id == id) it = shared_uploads_.erase(it);
@@ -1963,7 +2002,7 @@ std::string ImageEncoder::handleKittyReply(const std::string & body) {
     if (!id || std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
     for (uint32_t freed : ids) border_pending_ += "\x1b_Ga=d,d=I,i=" + std::to_string(freed) + ",q=1\x1b\\";
     for (auto placed = border_placed_.begin(); placed != border_placed_.end();) {
-      if (placed->first[3] == it->first) placed = border_placed_.erase(placed);
+      if (PictureKey{ placed->first[3], placed->first[4], placed->first[5], placed->first[6] } == it->first) placed = border_placed_.erase(placed);
       else ++placed;
     }
     border_images_.erase(it);
@@ -2024,7 +2063,7 @@ std::string ImageEncoder::clear() {
   }
   shared_uploads_.clear();
   shown_.clear();
-  for (const auto & [colour, ids] : border_images_) {
+  for (const auto & [picture, ids] : border_images_) {
     if (profile_.protocol != PixelProtocol::KITTY) break;
     for (uint32_t id : ids) out += freeImage(id);
   }

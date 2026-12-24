@@ -105,8 +105,8 @@ class TableModel {
 // act when the button is released over what it was pressed on, and show a
 // pressed look while it is held (moving off cancels); the wheel scrolls and the arrow, page, Home and End keys move the selection.
 // A trace column shows each row's series as a small line chart in the
-// display's own version (pictures where it has them, braille dots where it
-// has not), with the area under the line filled in the line's colour; a series that
+// backend's own representation, with the area under the line filled in the
+// line's colour where supported; a series that
 // covers only part of the span (`traceSpan()`) takes that part of the cell, at its right end.
 //
 // It lays out with the plane's own position in the parent, so a table sits on
@@ -219,6 +219,13 @@ class Table : public Widget {
   // Shows or hides the table, its rows with it: the rows are on a plane made from the table's, which in a flat tree is not under it, so hiding
   // the table's own plane alone would leave them (and the pointer's hits) where they are.
   Table & setVisible(bool visible);
+
+ // Semantics: the table, and its headers, rows and cells read from the model in the order shown. A row is named by the
+  // first text column, identified by the model's rowKey() where it has one, and can be selected or activated; a heading
+  // can be pressed to sort.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
 
  protected:
   void onResize() override;

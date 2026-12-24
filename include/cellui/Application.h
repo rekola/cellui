@@ -3,7 +3,7 @@
 #include <cellui/Backend.h>
 #include <cellui/BackendChoice.h>
 #include <cellui/StyledText.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Charts.h>
 #include <cellui/ThreadPosts.h>
 #include <cellui/UiPoster.h>
@@ -15,6 +15,7 @@
 #include <cellui/PlainConsole.h>
 #include <cellui/KeyReader.h>
 #include <cellui/Keymap.h>
+#include <cellui/Shortcut.h>
 #include <cellui/Signal.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/TooltipService.h>
@@ -52,8 +53,8 @@ struct ApplicationOptions {
   // its own (a class derived from StyleProvider, whose colours are then the
   // program's to set). Empty: a plain one in `theme`.
   std::unique_ptr<StyleProvider> styles;
-  // The object planes carry for the program (Plane::getAppContext()); it can
-  // also be given later (root().setAppContext()).
+  // The object planes carry for the program (UiContext::appContext()); it can
+  // also be given later (uiContext()->setAppContext()).
   std::shared_ptr<void> app_context;
   // The keymap profile to use instead of the display's own.
   std::optional<KeymapProfile> keymap;
@@ -69,13 +70,11 @@ struct ApplicationOptions {
 // builds its widgets on root(), lays them out from rows() and cols() (and
 // again on `resized`), and calls run().
 //
-//   auto app = cellui::Application::open(argc, argv, &error);
-//   if (!app) { /* report error */ return 1; }
-//   Table table(app->root(), app->charts());
-//   table.attach(app->widgets());
-//   auto resized = app->resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
-//   app->command("quit", "Leave the program", "C-x C-c", [&] { app->quit(); });
-//   return app->run();
+//   cellui::Application app(argc, argv);
+//   Table table(app.screen(), app.charts());
+//   auto resized = app.resized.connect([&](int rows, int cols) { table.resize(rows, cols); });
+//   auto save = app.command("save", "Save the file", {.terminal = "C-x C-s", .desktop = "Ctrl+S"}, [&] { ... });
+//   return app.run();  // a failed start is said on stderr here, and returned as 1
 //
 // It also does what every program on cellui does with the display it got: the
 // plane's attributes from DisplayInfo (colours, scale, pictures, keymap
@@ -87,21 +86,23 @@ struct ApplicationOptions {
 // bound to them (keymap()) and the command palette run. A key goes to the
 // focused widget first; one it does not take is looked up in the keymap, and
 // one nothing takes moves the focus if it is Tab or Shift+Tab. A prefix (C-x)
-// takes the key after it whatever has the focus. "command-palette" is defined
-// and bound already (M-x on the terminal keymap, Ctrl+Shift+P on the desktop
-// one); while the palette is open it has every key and pointer event, Escape
+// takes the key after it whatever has the focus. "command-palette",
+// "redraw-screen" and "quit" (C-x C-c, Ctrl+Q) are built in; a program's command
+// of the same name replaces one (quit also by one the command source runs). A program's bindings take the
+// built-in quit's keys over; one that leaves under another name (asking about unsaved work, say) still has to
+// replace "quit", which the palette otherwise offers. While the palette is open it has every key and pointer event, Escape
 // included at once.
 //
-// The command line: `--ui auto|terminal|window|vulkan|dumb|line|headless` (or `--ui=...`) picks the
+// The command line: `--ui auto|terminal|window|vulkan|line|headless` (or `--ui=...`) picks the
 // platform, `auto` (the default) being a window where the build has one and a
-// display is there, the terminal otherwise, and the dumb platform where the terminal cannot be
+// display is there, the terminal otherwise, and the line prompt where the terminal cannot be
 // addressed (BackendChoice.h). CELLUI_PLATFORM names one the same way where the command line and
 // the program do not. `--daemon` (`--log-file F`, `--pid-file F`) is headless, detached.
 // `--theme dark|light` overrides the theme. Everything else is left in arguments() for
 // the program.
 //
-// The dumb and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.
-// The program is its commands. Headless reads nothing and runs until SIGTERM or SIGINT; dumb
+// The line and headless platforms have no screen: the root plane is 0 by 0 and nothing is drawn.
+// The program is its commands. Headless reads nothing and runs until SIGTERM or SIGINT; line
 // reads lines from stdin in the terminal's own cooked mode and runs each as a command
 // (LineShell.h), printing plain ASCII (print()).
 //
@@ -112,6 +113,11 @@ struct ApplicationOptions {
 // through ApplicationOptions and setInputHook().
 class Application {
  public:
+  // Opens the display `argv` asks for, with `base` as the options `argv` adds to. It always constructs: where
+  // the display cannot be started, error() says why, there is no screen, and run() returns 1 without running.
+  Application(int argc, char ** argv, ApplicationOptions base = {});
+  // Why the start failed; empty when it did not.
+  const std::string & error() const { return error_; }
   // Opens the display `argv` asks for. nullptr, with *error set, when a named
   // backend cannot start, when none of the automatic candidates can, or when
   // `--ui` is not understood.
@@ -132,11 +138,20 @@ class Application {
 
   // The screen-sized root plane to build widgets on, and the root of their
   // tree (attach() a widget to it to give it keys, the mouse and focus).
-  BufferPlane & root() { return root_plane_; }
+  SurfacePlane & root() { return root_plane_; }
+  const std::shared_ptr<UiContext> & uiContext() const { return ui_context_; }
+  // The UI thread's time (UiClock.h): animations, tooltip delays, the escape deadline, the prompt's quiet time. A test
+  // sets a ManualClock and moves it with step()/settle(); the frame after it then eases by the time the clock moved,
+  // not by the backend's frame times. The backend's pacing and the audio and wall clocks are not UI time.
+  UiClock::Clock::time_point now() const { return ui_context_->now(); }
+  void setClock(std::shared_ptr<UiClock> clock);
   Widget & widgets() { return *root_widget_; }
   // Makes `root` the root of the widget tree instead of the application's own, for a program whose top-level
   // widget is the one that takes modal dialogs and posted events. Call it before anything uses input().
   void setRootWidget(Widget & root);
+  // Additional logical roots share display input/services, but remember their own focus.
+  bool registerWidgetRoot(Widget & root);
+
   InputDispatcher & input() { return *dispatcher_; }
   // The one service that shows the tooltips widgets declare (Widget::setTooltip()): it is fed every input the application
   // sees, ticks in run()'s loop and in present(), and draws its popup above everything. Its delays are set here
@@ -155,24 +170,25 @@ class Application {
   const Charts & charts() const;
   Backend & backend() { return *backend_; }
   const DisplayInfo & display() const { return backend_->display(); }
+  RenderingBudget renderingBudget() const { return backend_->renderingBudget(); }
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
   // The platform and why it was chosen.
   PlatformSelection platform() const { return {kind_, rule_}; }
-  // Whether there is a screen to draw on (not the dumb and headless platforms).
-  // Whether a line prompt is shown (the dumb platform with a terminal on stdin); anywhere else a program's own
+  // Whether there is a screen to draw on (not the line and headless platforms).
+  // Whether a line prompt is shown (the line platform with a terminal on stdin); anywhere else a program's own
   // status lines are better kept off stdout.
   bool hasPrompt() const { return prompting_; }
   // Lines of styled text, for a program with no screen (or any: a display with a screen writes them as one message).
-  // Colour only where the display has it (the line platform); the dumb platform and a log get the plain text. Each
+  // Colour only where the display has it (the edited line prompt); the plain prompt and a log get the plain text. Each
   // line is as wide as outputColumns() at most (flowColumns() fits a list to it), and the text is made printable here.
   void printLines(const std::vector<StyledLine> & lines);
   // The width the output is wrapped to on a platform with no screen, in columns.
   int outputColumns() const { return output_width_; }
-  // Whether the output is ASCII only (the dumb platform, or a locale that names no character set): what a program cuts a list with.
+  // Whether the output is ASCII only (the plain line prompt, or a locale that names no character set): what a program cuts a list with.
   bool asciiOutput() const { return ascii_output_; }
-  bool hasScreen() const { return kind_ != BackendKind::DUMB && kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
+  bool hasScreen() const { return kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
   int rows() const { return buffer_.rows(); }
   int cols() const { return buffer_.cols(); }
@@ -188,6 +204,8 @@ class Application {
   Signal<double> frame_started;
   // The window got or lost the keyboard focus (styles().window_focused is set).
   Signal<bool> focus_changed;
+  // The backend reports that the pointer left the display. Keyboard focus is unchanged.
+  Signal<> pointer_left;
   // The display went away: the end of input, or the window was closed.
   Signal<> closed;
 
@@ -199,27 +217,33 @@ class Application {
 
   // --- Commands
   // The program's named commands and the keys bound to them (see above).
-  // Define a command with a description, which the palette shows.
-  // Defines `name` and binds `keys` to it in one step, checked: false, with nothing changed, when `name` is defined already
-  // or `keys` cannot be bound (not one key or a prefix and a key, taken by another command, or both a prefix and a
-  // shortcut). Empty `keys` defines the command alone. Returns true when both were done.
-  bool command(std::string name, std::string description, std::string_view keys, std::function<void()> fn) {
-    if (commands_.has(name) || (!keys.empty() && !keymap_.canBind(keys, name))) return false;
-    if (!keys.empty()) keymap_.bind(keys, name);
-    commands_.define(std::move(name), std::move(description), std::move(fn));
-    return true;
+  // Defines a named command and optionally binds a shortcut in one checked step, and returns it, for a widget to
+  // invoke. Returns an empty command (false in a condition) without changing anything if it has no name, is already
+  // defined by the program, or any of the shortcut's bindings cannot be made. A built-in's name replaces it.
+  Command command(std::string name, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
+    return command(Command{std::move(name)}, std::move(description), shortcut, std::move(fn), std::move(label));
+  }
+  Command command(Command action, std::string description, const Shortcut & shortcut, std::function<void()> fn, std::string label = {}) {
+    if (action.empty() || (commands_.has(action) && !commands_.isBuiltin(action.name)) || !keymap_.bind(shortcut, action)) return {};
+    commands_.define(action, std::move(label), std::move(description), std::move(fn));
+    return action;
   }
   CommandRegistry & commands() { return commands_; }
   Keymap & keymap() { return keymap_; }
   // Runs a command by name (commands(), then the command source's); false when there is none.
-  bool execute(const std::string & name);
+  bool execute(const Command & command);
+  bool execute(const std::string & name) { return execute(Command{name}); }
   // Text for the person using the program, the one way a command says something on every platform:
   // at a line prompt it is printed (ASCII, wrapped to the terminal's width), in a headless program it
   // goes to stderr with a time, and with a screen it is the echo line's `message`. Outside a
   // command (a notification) it is a line of its own that never lands in the middle of another.
   void print(const std::string & text);
+  // Tells the user something they close before going on: a box over the screen (InfoModal; `text` is its Markdown),
+  // returning once it is closed. With no screen it is printed, without the title.
+  void showMessage(const std::string & title, const std::string & text);
   // How `command` is bound on this display ("C-x C-c", "Ctrl+Q"; the command source's, then keymap()'s); "" if it is not.
   std::string bindingFor(const std::string & command) const;
+  std::string bindingFor(const Command & command) const { return command.empty() ? std::string{} : bindingFor(command.name); }
 
   // Commands the program keeps itself, for one whose commands are not all in
   // commands(): spread over several registries, or run differently by what
@@ -241,6 +265,7 @@ class Application {
     // execute() runs them.
     std::function<bool(const std::string &)> accepts_args;
     std::function<bool(const std::string & name, const std::string & args)> execute_with_args;
+    std::function<std::string(const std::string &)> label = {};
   };
   void setCommandSource(CommandSource source) { command_source_ = std::move(source); }
 
@@ -302,7 +327,10 @@ class Application {
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived).
   void requestFrame() { backend_->requestFrame(); }
-  // The same from any thread (a thread that has drawn something a plane shows): coalesced, and the frame is asked
+  // An animation, meter, scope or other optional update. Does not bypass
+  // the backend's selected cadence; a pending explicit frame includes it.
+  void requestAutonomousFrame() { backend_->requestAutonomousFrame(); }
+  // An autonomous update from any thread (e.g. a thread drawing an image slot): coalesced, and the frame is asked
   // for on the UI thread, so the backend's pacing and the program's own frame rate decide when it is made. Copy
   // it to the thread; it does nothing once the application is gone.
   FrameRequester frameRequester() const { return frame_requests_.requester(); }
@@ -312,7 +340,8 @@ class Application {
   // end in one coalesced frame.
   // A widget as large as the display, kept so, to put children in: `Button b(app->screen(), "OK");` is drawn, hit,
   // focused and asked for frames with no attach() call (Widget(ChildOf)). Made on first use; it only
-  // encloses, so its own plane draws nothing.
+  // encloses, so its own plane draws nothing. There is one on every platform: with no screen (hasScreen()) it is
+  // 0 by 0, and widgets made on it work as objects and never appear.
   Widget & screen();
   UiPoster uiPoster() const { return UiPoster(poster_state_); }
 
@@ -340,12 +369,14 @@ class Application {
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
+  void syncQualityMotion();
   void applyTheme(const std::string & name);
   void offerInput(const Input & input);
   void dispatchInput(const Input & input);
   void makeTooltipService();
   void resizeTo(int rows, int cols);
   void installRootHandlers();
+  void installRootHandlers(Widget & root);
   // The key the focused widget left: a binding of the keymap, or the start of a prefix.
   bool keyBinding(const KeyDown & e);
   // The key after a prefix, whatever has the focus.
@@ -354,9 +385,22 @@ class Application {
   void echoEscape();
   void expireEscape();
   void paletteResult(CommandPalette::Result result);
-  KeymapProfile profile() const { return root_plane_.keymapProfile(); }
+  KeymapProfile profile() const { return uiContext()->keymapProfile(); }
 
   class DisplayCharts;
+  // What opening the display came to: what the constructor takes.
+  struct Startup;
+  explicit Application(Startup && startup);
+  static Startup start(int argc, char ** argv, ApplicationOptions options);
+  static Startup start(ApplicationOptions options);
+  static std::unique_ptr<Application> opened(Startup && startup, std::string * error);
+  std::vector<std::string> commandNamesShown() const;
+  // Whether `name` is the toolkit's own quit, which the program's command of that name, wherever it is kept, replaces.
+  bool builtinQuit(const std::string & name) const { return name == "quit" && commands_.isBuiltin(name); }
+  // Runs commands()'s command, else what `source` makes of the name; the built-in quit only where `source` does not take it.
+  bool dispatch(const Command & command, const std::function<bool(const std::string &)> & source);
+  bool sourceLists(const std::string & name) const;
+  std::string error_;
 
   std::unique_ptr<Backend> backend_;
   std::vector<std::string> arguments_;
@@ -366,7 +410,9 @@ class Application {
   std::string rule_;
   bool light_;
   CellBuffer buffer_;
-  BufferPlane root_plane_;
+  std::shared_ptr<UiContext> ui_context_;
+  bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
+  SurfacePlane root_plane_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;
   Widget * root_widget_ = &own_root_widget_;
@@ -379,7 +425,10 @@ class Application {
   std::function<std::string()> focus_name_;
   bool quit_on_close_ = true;
   std::string theme_name_;
-  std::optional<std::chrono::steady_clock::time_point> last_frame_;
+  std::optional<int64_t> last_frame_us_;
+  bool rendering_frame_ = false;
+  bool motion_change_pending_ = false;
+  void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start);
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;
@@ -389,20 +438,29 @@ class Application {
   CommandRegistry commands_;
   Keymap keymap_;
   CommandPalette palette_;
+  // The palette as a SemanticDialog: acts on it and then does what the application does for a key (draws, runs the choice).
+  struct PaletteDialog final : SemanticDialog {
+    explicit PaletteDialog(Application & a) : app(a) {}
+    SemanticInfo semantics() const override { return app.palette_.semantics(); }
+    std::vector<SemanticPart> semanticParts() const override { return app.palette_.semanticParts(); }
+    ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+    Application & app;
+  } palette_dialog_{*this};
+  std::unique_ptr<Widget> palette_node_;  // the palette in the widget tree (DialogNode), made when it first opens; says nothing while closed
   // The prefix key (C-x) of a sequence, while it waits for the key after it.
   std::optional<uint64_t> pending_prefix_;
   CommandSource command_source_;
   KeymapOrder keymap_order_ = KeymapOrder::AFTER_FOCUS;
   // Runs what a key is bound to: commands(), then the source's.
-  bool runBinding(const std::string & name);
-  std::vector<Connection> root_handlers_;
-  // The line prompt of the dumb platform.
+  bool runBinding(Command command);
+  void executeOrReport(const Command & command);
+  // The line prompt of the line platform.
   std::unique_ptr<LineShell> shell_;
   std::unique_ptr<PlainConsole> console_;
   std::string app_name_;
   std::string app_version_;
   bool prompting_ = false;
-  // The line platform writes ASCII too where the locale is not UTF-8 (the dumb platform always does).
+  // The edited prompt writes ASCII too where the locale is not UTF-8 (the plain one always does).
   bool ascii_output_ = true;
   // After a command the prompt waits for a quiet moment, so what the command sets going (a status line that
   // arrives a few milliseconds later) is printed before it and not after: when it may show.

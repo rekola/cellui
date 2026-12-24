@@ -1,5 +1,15 @@
 #include <cellui/Gallery.h>
 
+#include <cellui/CurveView.h>
+#include <cellui/Fader.h>
+#include <cellui/Gauge.h>
+#include <cellui/Knob.h>
+#include <cellui/LevelBar.h>
+#include <cellui/PolarPad.h>
+#include <cellui/RangeBar.h>
+#include <cellui/SegmentedControl.h>
+#include <cellui/Stepper.h>
+#include <cellui/ToggleControl.h>
 #include <cellui/Lamp.h>
 
 #include <cellui/ChoiceList.h>
@@ -71,6 +81,33 @@ std::string hex(const Color & c) {
   return buf;
 }
 
+// A graph with a node in the middle, two colours and edges of different strengths, its nodes in fixed places.
+class SampleGraph : public GraphModel {
+ public:
+  static constexpr int kRows = 9, kCols = 44;
+  std::shared_ptr<const GraphTopology> topology() const override { return topology_; }
+  std::string label(uint32_t node) const override {
+    static constexpr const char * kLabels[] = {"hub", "one", "two", "three", "four", "alone"};
+    return kLabels[node];
+  }
+  std::shared_ptr<const std::vector<uint8_t>> nodeColors() const override { return colors_; }
+  std::vector<Paint> palette() const override { return {&StyleProvider::window_fg_color, &StyleProvider::emphasis_color}; }
+
+ private:
+  std::shared_ptr<const GraphTopology> topology_ =
+    GraphTopology::make(6, {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {2, 3}}, {1.0f, 0.7f, 0.4f, 0.1f, 0.5f, 0.5f});
+  std::shared_ptr<const std::vector<uint8_t>> colors_ = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{0, 0, 0, 1, 1, 0});
+};
+
+class SampleLayout : public GraphLayout {
+ public:
+  void start(std::shared_ptr<const GraphTopology>, std::span<GraphPoint> positions) override {
+    static constexpr GraphPoint kAt[] = {{0, 0}, {-3, -1}, {-1, 1.5f}, {2, 1.5f}, {3, -1}, {5, 0.5f}};
+    std::copy_n(kAt, std::min(positions.size(), std::size(kAt)), positions.begin());
+  }
+  bool step(std::span<GraphPoint>, const std::atomic<bool> &) override { return false; }
+};
+
 // Black or white, whichever reads better on `bg`.
 Color readableOn(const Color & bg) {
   return bg.luminance() > 0.26f ? Color(0, 0, 0) : Color(255, 255, 255);
@@ -78,8 +115,7 @@ Color readableOn(const Color & bg) {
 
 }  // namespace
 
-Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display) {
-  charts_ = chartsFor(display);
+Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> renderer) : charts_(std::move(renderer)) {
   const Charts & charts = *charts_;
   const StyleProvider & styles = plane.getStyles();
   int width = plane.getDim().second;
@@ -259,6 +295,11 @@ Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display
     // A lamp, off and lit, to the right of them.
     drawLamp(plane, page.row(), 50, false, plane.getStyles().window_bg_color, 0, plane.getDim().first);
     drawLamp(plane, page.row(), 53, true, plane.getStyles().window_bg_color, 0, plane.getDim().first);
+    // Under them the gauges: a pie at each quarter, and a bar.
+    const auto & s = plane.getStyles();
+    const GaugeLook gauge{s.level_active_color, s.window_bg_color.blend(0.3f, s.window_fg_color), s.window_bg_color};
+    for (int i = 0; i <= 4; i++) drawPieGauge(plane, page.row() + 2, 50 + 3 * i, static_cast<float>(i) / 4.0f, gauge);
+    drawBarGauge(plane, page.row() + 4, 50, 14, 0.4f, gauge);
   }
   page.skip(5);
 
@@ -304,6 +345,92 @@ Gallery::Gallery(Plane & plane, const Theme & theme, const DisplayInfo & display
       col += 10;
     }
     page.skip(1 + Dial::kRows);
+  }
+
+  page.skip();
+  page.heading("Panel controls");
+  {
+    auto keep = [&](std::unique_ptr<Widget> widget, int row, int col) {
+      widget->place(page.row() + row, col);
+      controls_.push_back(std::move(widget));
+    };
+    // The caps and the sizes of a knob.
+    struct Sample { const char * name; ControlSkin::Cap cap; Knob::Size size; float value; };
+    const Sample knob_samples[] = {
+      {"Size", ControlSkin::Cap::LINE, Knob::Size::SMALL, 0.3f}, {"Time", ControlSkin::Cap::SKIRT, Knob::Size::MEDIUM, 0.6f},
+      {"Grain", ControlSkin::Cap::DOT, Knob::Size::SMALL, 0.8f}, {"Drive", ControlSkin::Cap::POINTER, Knob::Size::LARGE, 0.45f},
+    };
+    int col = 0;
+    for (auto & sample : knob_samples) {
+      auto knob = std::make_unique<Knob>(plane, sample.name, ValueScale::percent(), sample.size);
+      ControlSkin skin;
+      skin.cap_shape = sample.cap;
+      skin.ticks = sample.cap == ControlSkin::Cap::SKIRT;
+      knob->setSkin(skin);
+      knob->setValue(sample.value);
+      keep(std::move(knob), 0, col);
+      col += Knob::colsOf(sample.size) + 1;
+    }
+    auto tilt = std::make_unique<Knob>(plane, "Tilt", ValueScale::decibels(-12.0f, 12.0f));
+    tilt->setValue(-4.0f);
+    keep(std::move(tilt), 0, col);
+    auto fader = std::make_unique<Fader>(plane, "Return", ValueScale::gain());
+    fader->resize(7, 8);
+    fader->setValue(0.5f);
+    fader->setLevel(0.4f);
+    keep(std::move(fader), 0, col + 11);
+    auto power = std::make_unique<PowerButton>(plane, "On");
+    power->setOn(true);
+    keep(std::move(power), 5, col);
+    keep(std::make_unique<PowerButton>(plane, "Off"), 5, col + 4);
+
+    auto shape = std::make_unique<SegmentedControl>(plane, "Shape", std::vector<std::string>{"Tanh", "Asym", "Soft", "Fold"});
+    shape->setSelected(1);
+    keep(std::move(shape), 8, 0);
+    auto freeze = std::make_unique<LatchButton>(plane, "Freeze");
+    freeze->setOn(true);
+    keep(std::move(freeze), 8, 30);
+    auto level = std::make_unique<LevelBar>(plane, "Reduction", true);
+    level->resize(1, 30);
+    level->setLevel(0.3f, "-6 dB");
+    keep(std::move(level), 8, 42);
+    auto stepper = std::make_unique<Stepper>(plane, "Time", ValueScale::number(0.0f, 4.0f));
+    stepper->setValue(0.75f);
+    keep(std::move(stepper), 10, 0);
+    auto lying = std::make_unique<Fader>(plane, "Gain", ValueScale::decibels(-24.0f, 24.0f), Fader::Way::LYING);
+    lying->resize(1, 30);
+    lying->setValue(6.0f);
+    keep(std::move(lying), 11, 16);
+
+    auto curve = std::make_unique<CurveView>(plane, "Decay", charts, ValueScale::seconds(0.0f, 5.0f, ValueScale::Taper::LINEAR), ValueScale::percent());
+    curve->resize(6, 34);
+    curve->setCurve([](float t) { return t < 0.4f ? 0.0f : std::exp(-(t - 0.4f)); });
+    curve->setHandles({{"", "Pre-delay", "", 0.4f, 0.98f, false}, {"", "Decay", "", 3.0f, 0.1f, false}});
+    curve->setMarks({{0.0f, "0"}, {2.5f, "2.5 s"}, {5.0f, "5 s"}});
+    keep(std::move(curve), 13, 0);
+    auto pad = std::make_unique<PolarPad>(plane, "Direction");
+    pad->resize(6, 14);
+    pad->setHandle("Azimuth", "Spread", ValueScale::number(0.0f, 180.0f, 0, "\u00b0"), true);
+    pad->setValues(40.0f, 50.0f);
+    keep(std::move(pad), 13, 36);
+    auto range = std::make_unique<RangeBar>(plane, "Scan", charts, ValueScale::seconds(0.0f, 5.0f, ValueScale::Taper::LINEAR), "From", "To");
+    range->resize(5, 24);
+    range->setRange(1.0f, 2.5f);
+    std::vector<float> wave(60);
+    for (size_t i = 0; i < wave.size(); i++) wave[i] = 0.5f + 0.4f * std::sin(static_cast<float>(i) * 0.5f) * std::cos(static_cast<float>(i) * 0.11f);
+    range->setWave(std::move(wave));
+    keep(std::move(range), 13, 52);
+  }
+  page.skip(20);
+  page.heading("Graph");
+  {
+    graph_ = std::make_unique<Graph>(plane, charts);
+    graph_->setLayout(std::make_unique<SampleLayout>());
+    graph_->resize(SampleGraph::kRows, SampleGraph::kCols);
+    graph_->move(page.row(), 0);
+    graph_->setModel(std::make_shared<SampleGraph>());
+    graph_->setCursor(0u);
+    page.skip(SampleGraph::kRows);
   }
 
   page.skip();

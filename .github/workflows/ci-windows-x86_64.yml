@@ -6,12 +6,22 @@ on:
   pull_request:
 
 jobs:
+  changes:
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/changes.yml
+
   # MSYS2 UCRT64 (MinGW-w64 GCC), as synth builds it; canvas draws with
   # GDI+ here, and the Win32 window backend is compiled (its tests run
   # without a window). Text width and clusters come from utf8proc, which CMake builds (MSYS2 has
   # no package).
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
 
     defaults:
       run:
@@ -20,11 +30,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-windows-x86_64-${{ github.sha }}
+          restore-keys: ccache-windows-x86_64-
+
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           install: >-
+            mingw-w64-ucrt-x86_64-ccache
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -32,10 +49,13 @@ jobs:
             git
 
       - name: Configure
-        run: cmake -G Ninja -B build -DCELLUI_UNICODE=utf8proc
+        run: cmake -G Ninja -B build
 
       - name: Build
         run: cmake --build build
+
+      - name: ccache statistics
+        run: ccache -s
 
       - name: Test
         # The hosted runner has no desktop (CreateWindowExW fails), so cellui_win32_tests is reported skipped.

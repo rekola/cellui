@@ -39,7 +39,7 @@ class LineShell {
   struct Context {
     std::string app_name = "cellui";
     std::string app_version;
-    std::string platform;   // "dumb"
+    std::string platform;   // "line"
     // Plain ASCII for paper (accents and box characters replaced), else UTF-8 kept and wrapped by display width
     // (the line platform, whose terminal shows it).
     bool ascii = true;

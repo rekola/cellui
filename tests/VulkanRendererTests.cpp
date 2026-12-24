@@ -606,6 +606,40 @@ TEST(vulkan_render_a_raised_area_casts_a_shadow_that_falls_down_and_to_the_right
   CHECK(lightOf(p.at(32, 41)) < lightOf(p.at(32, 47)) + 1e-4f);
 }
 
+// Raised cells scrolled partly out of view: only what is in view is drawn and casts, with no edge where the view
+// cuts them, and the shadow falls outside the view as it does at rest.
+TEST(vulkan_render_raised_cells_cut_by_a_scrolled_view_draw_nothing_beyond_it_but_their_shadow) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  const Color body(200, 50, 50);
+  std::string error;
+  auto draw = [&](int rows, bool clipped, Picture & p) {
+    CellBuffer frame(8, 8);
+    cellui::FrameInfo info;
+    info.elevations.push_back(areaOf(frame, 1, 2, 2, 4, 2.0f, body));
+    info.elevations[0].rows = rows;
+    if (clipped) info.elevations[0].scroll_clip = std::array<int, 4>{0, 0, 3, 8};
+    Image target = f.renderer->makeTarget(8, 8, params, &error);
+    return target && f.renderer->render(frame, params, {}, info, target, &error) && read(f, target, p);
+  };
+  Picture cut, whole;
+  CHECK(draw(4, true, cut));     // four rows, of which the view shows two
+  CHECK(draw(2, false, whole));  // an area of those two rows
+  if (cut.rgba.empty() || whole.rgba.empty()) return;
+  bool same = true;
+  for (int y = 24; y < 64; y++)
+    for (int x = 0; x < 64; x++)
+      for (int c = 0; c < 3; c++) same &= cut.at(x, y)[c] == whole.at(x, y)[c];
+  CHECK(same);                                                        // below the view: the shadow of what shows
+  CHECK(lightOf(cut.at(32, 25)) < lightOf(cut.at(63, 0)) * 0.93f);    // which is there
+  CHECK(is(cut.at(32, 23), body));                                    // the last row in view has no edge
+  CHECK(!is(whole.at(32, 23), body));                                 // as an area that ends there has
+}
+
 TEST(vulkan_render_an_area_that_casts_no_shadow_leaves_what_is_around_it) {
   Fixture f;
   if (!f) return;
@@ -1333,6 +1367,32 @@ TEST(vulkan_render_the_emphasised_part_of_a_run_has_its_own_colour_and_is_wider)
   CHECK(red_b > 0.5f && green_b < 0.01f);
 }
 
+TEST(vulkan_render_an_italic_part_of_a_run_is_drawn_slanted_in_the_runs_colour) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  std::string error;
+  auto draw = [&](bool italic, Picture & p) {
+    cellui::TextRun run;
+    run.text = "HHHH";
+    run.fg = Color::linear(0, 1, 0);
+    if (italic) run.italic_ranges = {{2, 4}};
+    RunFrame frame(10, 0, 10, run);
+    Image target = f.renderer->makeTarget(2, 10, params, &error);
+    if (!target) return false;
+    return f.renderer->render(frame.cells, params, {}, frame.info, target, &error) && read(f, target, p);
+  };
+  Picture upright, slanted;
+  CHECK(draw(false, upright) && draw(true, slanted));
+  CHECK(upright.rgba != slanted.rgba);
+  float red, green;
+  lightIn(slanted, 0, 80, 16, red, green);
+  CHECK(green > 0.5f && red < 0.01f);
+}
+
 TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
   Fixture f;
   if (!f) return;
@@ -1416,3 +1476,186 @@ TEST(vulkan_render_a_text_run_draws_a_character_its_font_lacks_in_another_font) 
   CHECK_NEAR(same, ink, 0.001f);
 }
 #endif
+
+namespace {
+// Independent ST 2084 reference (absolute luminance).
+double pqCode(double nits) {
+  const double m = std::pow(std::clamp(nits / 10000.0, 0.0, 1.0), 2610.0 / 16384);
+  return 1023 * std::pow((3424.0 / 4096 + 2413.0 / 128 * m) / (1 + 2392.0 / 128 * m), 2523.0 / 32);
+}
+
+double shoulderScale(double peak, double limit) {
+  const double knee = (1 + limit) / 2;
+  if (peak <= knee) return 1;
+  const double span = limit - knee;
+  return (limit - span * span / (span + peak - knee)) / peak;
+}
+
+bool hdr10Supported(const Device & device) {
+  VkImageFormatProperties props{};
+  return vkGetPhysicalDeviceImageFormatProperties(device.physical(), VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+      VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &props) == VK_SUCCESS;
+}
+
+uint32_t packedPixel(const std::vector<uint8_t> & bytes, size_t i) {
+  uint32_t word = 0;
+  std::memcpy(&word, bytes.data() + i * sizeof(word), sizeof(word));
+  return word;
+}
+
+double channel(uint32_t word, unsigned c) {
+  return static_cast<double>((word >> (10 * c)) & 1023u);
+}
+}
+
+TEST(vulkan_hdr10_pq_reference_code_values) {
+  CHECK(std::lround(pqCode(0)) == 0);
+  CHECK(std::lround(pqCode(80)) == 497);
+  CHECK(std::lround(pqCode(100)) == 520);
+  CHECK(std::lround(pqCode(203)) == 594);
+  CHECK(std::lround(pqCode(406)) == 669);
+  CHECK(std::lround(pqCode(1000)) == 769);
+  CHECK(std::lround(pqCode(10000)) == 1023);
+}
+
+TEST(vulkan_hdr10_output_keeps_white_wide_gamut_and_highlights_and_encodes_margins) {
+  Fixture f;
+  if (!f) return;
+  if (!hdr10Supported(*f.device)) {
+    std::printf("packed HDR10 render target unsupported on %s\n", f.device->info().name.c_str());
+    return;
+  }
+  std::string error;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.bloom = false;
+  const std::vector<Color> colours{Color::linear(0,0,0), Color::linear(1,1,1), Color::linear(0,1,0),
+      Color::linear(2,2,2), Color::linear(3,3,3), Color::linear(4,4,4), Color::linear(8,8,8),
+      Color::linear(8,4,2)};
+  CellBuffer frame(1, static_cast<int>(colours.size()));
+  for (size_t i = 0; i < colours.size(); ++i)
+    frame.put(0, static_cast<int>(i), cellWithBg(colours[i]));
+  Image scene = f.renderer->makeTarget(frame.rows(), frame.cols(), params, &error);
+  CHECK(scene);
+  if (!scene) return;
+  CHECK(f.renderer->render(frame, params, scene, &error));
+  const uint32_t width = scene.width() + 3, height = scene.height() + 2;
+  Image out = f.renderer->makeHdr10Target(width, height, &error);
+  CHECK(out);
+  if (!out) return;
+  const Color bg = Color::linear(0.25f, 0.5f, 1);
+  if (!f.renderer->toHdr10(scene, out, 203, 4, bg, &error)) {
+    std::fprintf(stderr, "%s\n", error.c_str());
+    CHECK(false);
+    return;
+  }
+  std::vector<uint8_t> bytes, again;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != static_cast<size_t>(width) * height * 4) { CHECK(false); return; }
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < width; ++x) {
+      const Color & c = x < scene.width() && y < scene.height() ? colours[x / 8] : bg;
+      const double scale = shoulderScale(std::max({c.r(), c.g(), c.b()}), 4);
+      const uint32_t pixel = packedPixel(bytes, static_cast<size_t>(y) * width + x);
+      CHECK((pixel >> 30) == 3);
+      CHECK_NEAR(channel(pixel, 0), pqCode(c.r() * scale * 203), 1.01);
+      CHECK_NEAR(channel(pixel, 1), pqCode(c.g() * scale * 203), 1.01);
+      CHECK_NEAR(channel(pixel, 2), pqCode(c.b() * scale * 203), 1.01);
+    }
+  }
+  CHECK(f.renderer->toHdr10(scene, out, 203, 4, bg, &error));
+  CHECK(f.device->download(out, again, &error));
+  CHECK(bytes == again);
+  CHECK(!f.renderer->toHdr10(scene, out, 0, 4, bg, &error));
+  CHECK(!f.renderer->toHdr10(scene, out, 203, 1, bg, &error));
+}
+
+TEST(vulkan_hdr10_output_sanitizes_nonfinite_scene_values) {
+  Fixture f;
+  if (!f || !hdr10Supported(*f.device)) return;
+  std::string error;
+  Image scene = Image::create(*f.device, {1, 1, VK_FORMAT_R16G16B16A16_SFLOAT,
+      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT}, &error);
+  CHECK(scene);
+  if (!scene) return;
+  const uint16_t rgba[] = {0x7e00, 0x7c00, 0xfc00, 0x3c00};  // NaN, +inf, -inf, 1
+  CHECK(f.device->upload(scene, rgba, sizeof rgba, &error));
+  Image out = f.renderer->makeHdr10Target(1, 1, &error);
+  CHECK(out);
+  if (!out) return;
+  CHECK(f.renderer->toHdr10(scene, out, 203, 4, Color(), &error));
+  std::vector<uint8_t> bytes;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != 4) { CHECK(false); return; }
+  const uint32_t pixel = packedPixel(bytes, 0);
+  CHECK(channel(pixel, 0) == 0 && channel(pixel, 2) == 0);
+  CHECK_NEAR(channel(pixel, 1), pqCode(812), 1.01);
+  CHECK((pixel >> 30) == 3);
+}
+
+TEST(vulkan_hdr10_output_keeps_float_picture_light_and_its_bloom) {
+  Fixture f;
+  if (!f || !hdr10Supported(*f.device)) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 16;
+  params.bloom = true;
+  CellBuffer frame(5, 5);
+  auto picture = std::make_shared<cellui::Image>();
+  picture->width = picture->height = 16;
+  picture->hdr.resize(16 * 16 * 4);
+  for (size_t i = 0; i < picture->hdr.size(); i += 4) {
+    picture->hdr[i] = 4;
+    picture->hdr[i + 1] = 0.5f;
+    picture->hdr[i + 3] = 1;
+  }
+  picture->hdr_scale = 2;
+  picture->hdr_peak = 8;
+  picture->version = cellui::nextImageVersion();
+  std::vector<cellui::ImagePlacement> images{place(frame, picture, 2, 2, 16, 16)};
+  std::string error;
+  Image scene = f.renderer->makeTarget(5, 5, params, &error);
+  CHECK(scene);
+  if (!scene) return;
+  CHECK(f.renderer->render(frame, params, images, scene, &error));
+  Picture linear;
+  if (!read(f, scene, linear)) { CHECK(false); return; }
+  CHECK(linear.at(40, 40)[0] > 8);
+  CHECK(linear.at(30, 40)[0] > 0.05);
+  Image out = f.renderer->makeHdr10Target(scene.width(), scene.height(), &error);
+  CHECK(out);
+  if (!out) return;
+  CHECK(f.renderer->toHdr10(scene, out, 203, 10, Color(), &error));
+  std::vector<uint8_t> bytes;
+  CHECK(f.device->download(out, bytes, &error));
+  if (bytes.size() != static_cast<size_t>(scene.width()) * scene.height() * 4) { CHECK(false); return; }
+  for (int x : {30, 40}) {
+    const float * c = linear.at(x, 40);
+    const double scale = shoulderScale(std::max({c[0], c[1], c[2]}), 10);
+    const uint32_t pixel = packedPixel(bytes, 40 * static_cast<size_t>(scene.width()) + static_cast<size_t>(x));
+    for (unsigned i = 0; i < 3; ++i) CHECK_NEAR(channel(pixel, i), pqCode(c[i] * scale * 203), 1.01);
+  }
+}
+
+TEST(vulkan_scene_cost_uses_optional_gpu_queries_without_presentation) {
+  Fixture f;
+  if (!f) return;
+  CHECK(!f.renderer->lastSceneGpuMs());
+  const bool timed = f.renderer->enableCostTiming();
+  FrameParams params;
+  params.bloom = false;
+  CellBuffer frame(2, 3);
+  frame.put(0, 0, cellWithBg(Color(255, 0, 0)));
+  std::string error;
+  Image target = f.renderer->makeTarget(frame.rows(), frame.cols(), params, &error);
+  CHECK(target);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, target, &error));
+  const auto cost = f.renderer->lastSceneGpuMs();
+  if (timed) CHECK(cost && std::isfinite(*cost) && *cost >= 0);
+  else CHECK(!cost);
+  // A failed render must not reuse the previous successful query.
+  CellBuffer wrong_size(3, 3);
+  CHECK(!f.renderer->render(wrong_size, params, target, &error));
+  CHECK(!f.renderer->lastSceneGpuMs());
+}

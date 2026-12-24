@@ -80,7 +80,7 @@ TEST(discovery_xterm) {
   CHECK(c.display.cell_px_height == 20 && c.display.cell_px_width == 10);
   CHECK(c.display.display_scale == 1.0);
   CHECK(c.rows == 24 && c.cols == 80);
-  CHECK(!c.kitty_keyboard && !c.display.sextants);
+  CHECK(!c.kitty_keyboard && !c.sextants);
   CHECK(c.display.default_bg && c.display.default_bg->getRed() == 255);
 }
 
@@ -92,7 +92,7 @@ TEST(discovery_kitty) {
   CHECK(c.pixels == PixelProtocol::KITTY && c.kitty_graphics_animation);
   CHECK(c.display.cell_borders);
   CHECK(c.sync == SyncForm::NONE);  // reported, but not used on kitty
-  CHECK(c.display.sextants && c.quadrants && c.distinct_default_bg);
+  CHECK(c.sextants && c.quadrants && c.distinct_default_bg);
 }
 
 TEST(discovery_foot) {
@@ -109,7 +109,7 @@ TEST(discovery_wezterm) {
   Capabilities c = discover(readFixture("wezterm"));
   CHECK(c.terminal == "wezterm" && c.version == "20240203-110809-5046fc22");
   CHECK(c.colors == ColorDepth::TRUECOLOR);
-  CHECK(c.display.sextants && c.undercurl);
+  CHECK(c.sextants && c.undercurl);
   CHECK(c.pixels == PixelProtocol::KITTY && !c.kitty_graphics_animation);
   CHECK(c.sync == SyncForm::MODE);
 }
@@ -117,7 +117,7 @@ TEST(discovery_wezterm) {
 TEST(discovery_vte) {
   Capabilities c = discover(readFixture("vte"));
   CHECK(c.terminal == "vte");
-  CHECK(c.quadrants && c.display.sextants);
+  CHECK(c.quadrants && c.sextants);
   CHECK(c.colors == ColorDepth::C256);
   CHECK(c.pixels == PixelProtocol::NONE);
 }
@@ -137,7 +137,7 @@ TEST(discovery_minimal_and_silent_terminals) {
   Capabilities silent = discover("");
   CHECK(!silent.answered);
   CHECK(silent.colors == ColorDepth::C256 && silent.pixels == PixelProtocol::NONE && silent.sync == SyncForm::NONE);
-  CHECK(silent.half_blocks && silent.braille && !silent.quadrants && !silent.display.sextants);
+  CHECK(silent.half_blocks && silent.braille && !silent.quadrants && !silent.sextants);
 }
 
 TEST(discovery_replies_split_anywhere) {

@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Input.h>
 #include <cellui/TreeView.h>
 
@@ -21,7 +21,7 @@ std::vector<TreeRow> sampleRows() {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{12, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   TreeView tree{root};
   Fixture() {
     tree.setRows(sampleRows());
@@ -155,6 +155,25 @@ TEST(tree_view_the_wheel_scrolls_the_view_and_leaves_the_cursor) {
   auto lines = f.lines();
   CHECK(lines[0] == "  ▾ Instruments");
   CHECK(f.tree.cursor() == 0);
+}
+
+TEST(tree_view_reduced_motion_finishes_the_scroll_and_cursor) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  f.tree.setArea(0, 0, 4, 30);
+  f.tree.setCursor(0);
+  f.lines();
+  f.tree.setCursor(9);
+  CHECK(f.tree.animating());
+  f.styles.reduced_motion = true;
+  f.lines();
+  CHECK(!f.tree.animating());
+  CHECK(f.tree.rowAt(3, 1) == 9);
+  CHECK(f.tree.cursor() == 9);
+  f.styles.reduced_motion = false;
+  f.lines();
+  f.tree.setCursor(0);
+  CHECK(f.tree.animating());
 }
 
 TEST(tree_view_the_last_rows_scroll_out_from_under_an_overlay_and_a_page_leaves_them) {

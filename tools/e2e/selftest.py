@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Checks ptyscreen.Screen against a child that asks the start-up queries and
-prints what it is answered. Exits 77 (ctest: skipped) where pyte is missing."""
+prints what it is answered. Exits 77 (ctest: skipped) where pyte is missing, or 1
+where CELLUI_REQUIRE_PYTE is set (a job that installs it)."""
 import os
 import sys
 
 try:
     import pyte  # noqa: F401
 except ImportError:
+    if os.environ.get("CELLUI_REQUIRE_PYTE"):
+        print("FAIL: pyte is not installed, and CELLUI_REQUIRE_PYTE says it must be")
+        sys.exit(1)
     print("pyte is not installed; skipping")
     sys.exit(77)
 

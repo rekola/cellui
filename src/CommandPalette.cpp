@@ -132,7 +132,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   int inner = width_ - 2;
 
   // The list follows its scroll position with an animation where the display scrolls smoothly.
-  list_.setSmooth(parent.smoothScroll());
+  list_.setSmooth(parent.smoothScroll() && !styles.reducedMotion());
   list_.firstVisible(visibleRows());
   if (count == 0) {
     glass(quiet, bg);
@@ -209,7 +209,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
 
   // The query on the last row, with a block where the next character goes
   // and the keys that matter at the right when there is room.
-  string prompt = plane_->keymapProfile() == KeymapProfile::TERMINAL ? "M-x " : "> ";
+  string prompt = plane_->uiContext()->keymapProfile() == KeymapProfile::TERMINAL ? "M-x " : "> ";
   int prompt_width = utf8::displayWidth(prompt);
   plain(strong);
   plane_->putstr(rows_ - 1, 1, prompt, kBoldFace);
@@ -324,6 +324,67 @@ CommandPalette::Result CommandPalette::paste(const std::string & text) {
   query_.paste(text);
   refilter();
   return Result::NONE;
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+SemanticInfo CommandPalette::semantics() const {
+  SemanticInfo info;
+  info.role = open_ ? Role::Dialog : Role::None;
+  info.name = "Command palette";
+  return info;
+}
+
+std::vector<SemanticPart> CommandPalette::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  SemanticPart query;
+  query.id = "query";
+  query.role = Role::TextInput;
+  query.name = "Command";
+  query.value = query_.text();
+  query.state.focused = true;
+  query.actions = {Action::SetValue};
+  parts.push_back(std::move(query));
+  for (size_t i = 0; i < shown_.size(); i++) {
+    const PaletteEntry & entry = entries_[shown_[i].entry];
+    SemanticPart item;
+    item.id = "c" + entry.name;
+    item.role = Role::ListItem;
+    item.name = entry.name;
+    item.value = entry.binding;
+    item.state.selected = static_cast<int>(i) == list_.selected();
+    item.actions = {Action::Select, Action::Press};
+    parts.push_back(std::move(item));
+  }
+  return parts;
+}
+
+ActionResult CommandPalette::performPart(const std::string & id, const ActionRequest & request) {
+  if (!open_) return ActionResult::Unavailable;
+  if (id == "query") {
+    if (request.action != Action::SetValue) return ActionResult::Unsupported;
+    const auto * text = std::get_if<std::string>(&request.argument);
+    if (!text) return ActionResult::Unsupported;
+    query_.setText(*text);
+    refilter();
+    return ActionResult::Applied;
+  }
+  for (size_t i = 0; i < shown_.size(); i++) {
+    if (id != "c" + entries_[shown_[i].entry].name) continue;
+    if (request.action == Action::Select) {
+      list_.select(static_cast<int>(i));
+      return ActionResult::Applied;
+    }
+    if (request.action == Action::Press) {
+      list_.select(static_cast<int>(i));
+      chosen_by_part_ = true;
+      return ActionResult::Applied;
+    }
+    return ActionResult::Unsupported;
+  }
+  return ActionResult::Unavailable;
 }
 
 }  // namespace cellui

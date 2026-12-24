@@ -10,7 +10,8 @@
 //   cellui_gallery --gtk      the same in a GTK window (when built with it)
 //   cellui_gallery --vulkan   the same in the Vulkan backend's window (when built with it)
 #include <cellui/Backend.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/term/CellCharts.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
@@ -31,27 +32,25 @@
 
 namespace {
 
-// The gallery on a page of its own, for a display: the charts are the ones
-// chartsFor() picks and the page knows the cell size in pixels. A default
-// DisplayInfo (no pictures) gives the text version.
+// The gallery on a page of its own, with the backend's chart renderer.
 struct Page {
   cellui::Theme theme = cellui::Theme::dark();
   cellui::StyleProvider styles{theme};
   cellui::CellBuffer buffer{120, 72};
-  cellui::BufferPlane plane{buffer, styles};
+  cellui::SurfacePlane plane{buffer, styles};
   std::unique_ptr<cellui::Gallery> gallery;
   // The proportional text a display sets itself; cells mark the run they belong to.
   std::vector<cellui::TextRun> text_runs;
   std::vector<cellui::CellBorder> borders;
 
-  explicit Page(const cellui::DisplayInfo & display) {
+  Page(const cellui::DisplayInfo & display, std::unique_ptr<cellui::Charts> charts) {
     plane.setProportionalText(display.proportional_text);
     if (display.pictures && display.cell_px_height > 0 && display.cell_px_width > 0) {
       plane.setCellPixelSize(display.cell_px_height, display.cell_px_width);
       plane.setDisplayScale(display.display_scale);
       plane.setHdrPictures(display.hdr_pictures);
     }
-    gallery = std::make_unique<cellui::Gallery>(plane, theme, display);
+    gallery = std::make_unique<cellui::Gallery>(plane, theme, std::move(charts));
     plane.refresh();
     text_runs = plane.takeTextRuns();
     borders = plane.takeBorders();
@@ -116,7 +115,7 @@ int live() {
     return 1;
   }
   const Capabilities & caps = session->capabilities();
-  Page page(caps.display);
+  Page page(caps.display, session->createCharts());
   int page_rows = page.gallery->rows();
   std::string summary = caps.terminal + (caps.version.empty() ? "" : " " + caps.version) +
                         (caps.answered ? "" : " (no reply)") + ", colours " + colorName(caps.colors) +
@@ -159,7 +158,7 @@ int live() {
 
 #if defined(CELLUI_HAS_GTK) || defined(CELLUI_VULKAN_BACKEND)
 int liveWindow(cellui::Backend * window, const char * what) {
-  Page page(window->display());
+  Page page(window->display(), window->createCharts());
   int page_rows = page.gallery->rows();
   std::string summary = std::string(what) + ", cell " + std::to_string(window->display().cell_px_width) + "x" +
                         std::to_string(window->display().cell_px_height) + " px, scale " +
@@ -258,7 +257,7 @@ int main(int argc, char ** argv) {
   if (full_screen) return live();
 #endif
   (void)full_screen;
-  Page page{cellui::DisplayInfo{}};
+  Page page{cellui::DisplayInfo{}, cellui::term::cellCharts()};
   std::cout << (plain ? page.buffer.toPlainText() : page.buffer.toAnsi(page.gallery->rows()));
   return 0;
 }

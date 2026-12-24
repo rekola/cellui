@@ -57,6 +57,25 @@ TEST(win32_window_turns_key_messages_into_input) {
   }
 }
 
+TEST(win32_window_reports_pointer_departure_and_reentry_at_the_same_position) {
+  win32::Window * w = theWindow();
+  if (!w) return;
+  w->poll();
+  HWND hwnd = static_cast<HWND>(w->nativeHandle());
+  const LPARAM position = MAKELPARAM(30, 40);
+  SendMessageW(hwnd, WM_MOUSEMOVE, 0, position);
+  w->poll();
+  SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+  SendMessageW(hwnd, WM_MOUSEMOVE, 0, position);
+  auto events = w->poll();
+  bool left = false, returned = false;
+  for (const auto & e : events) {
+    if (e.type == BackendEvent::Type::POINTER_LEAVE) left = true;
+    if (left && e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::Motion) returned = true;
+  }
+  CHECK(left && returned);
+}
+
 TEST(win32_window_close_is_an_event_not_the_end_of_the_window) {
   win32::Window * w = theWindow();
   if (!w) return;

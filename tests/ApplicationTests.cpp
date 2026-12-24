@@ -6,6 +6,8 @@
 #include <cellui/Checkbox.h>
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
+#include <cellui/MenuBar.h>
+#include <cellui/PopupMenu.h>
 #include <cellui/TestBackend.h>
 
 #include <thread>
@@ -13,6 +15,17 @@
 using namespace cellui;
 
 namespace {
+
+template <class... Args>
+concept RegistersCommand = requires(Application & app, Args... args) { app.command(args...); };
+
+using CommandHandler = std::function<void()>;
+static_assert(RegistersCommand<Command, const char *, Shortcut, CommandHandler>);
+static_assert(RegistersCommand<const char *, const char *, Shortcut, CommandHandler>);
+static_assert(!RegistersCommand<Command, const char *, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Command, Shortcut, const char *, CommandHandler>);
+static_assert(!RegistersCommand<Shortcut, const char *, Command, CommandHandler>);
+static_assert(!RegistersCommand<const char *, const char *, const char *, CommandHandler>);
 
 struct Fixture {
   test::TestBackend * backend;
@@ -33,6 +46,46 @@ TEST(application_root_starts_at_the_display_size) {
   CHECK(f.app->rows() == 10 && f.app->cols() == 40);
   CHECK(f.app->root().getDim() == std::pair(10, 40));
   CHECK(f.app->arguments().empty());
+}
+
+TEST(application_rendering_budget_follows_independent_backend_policies) {
+  Fixture f;
+  int notifications = 0;
+  f.backend->setLinkHandler([&](const LinkStatus &) { notifications++; });
+  LinkStatus measured;
+  measured.cadence = graphicalCadence(240, RefreshSource::MODE);
+  f.backend->setLinkStatus(measured);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 240);
+  f.backend->setCadencePin(4);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  f.backend->setQualityPin(QualityLevel::LOW);
+  CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
+  CHECK(f.app->renderingBudget().quality.backdrop_mode == BackdropMode::STATIC);
+  f.backend->setQualityPin(std::nullopt);
+  CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  CHECK(notifications == 4);
+  f.backend->setLinkHandler({});
+}
+
+TEST(application_graphical_budget_preserves_picture_and_backdrop_fidelity) {
+  for (bool pictures : {false, true}) {
+    DisplayInfo display;
+    display.pictures = pictures;
+    display.cell_px_height = pictures ? 16 : 0;
+    display.cell_px_width = pictures ? 8 : 0;
+    auto owned = std::make_unique<test::TestBackend>(10, 40, display);
+    LinkStatus status;
+    status.cadence = graphicalCadence(60, RefreshSource::MODE);
+    owned->setLinkStatus(status);
+    auto app = Application::adopt(std::move(owned));
+    for (auto level : {QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+      app->backend().setQualityPin(level);
+      const auto budget = app->renderingBudget().quality;
+      CHECK(budget.picture_quality == PictureQuality::FULL);
+      CHECK(budget.backdrop_mode == BackdropMode::STATIC);
+    }
+  }
 }
 
 TEST(application_runs_draws_a_widget_and_keeps_it_filling_after_a_resize) {
@@ -331,7 +384,7 @@ TEST(application_takes_the_programs_styles_and_object_and_serves_its_own_loop) {
   auto app = Application::adopt(std::move(owned), std::move(options));
   CHECK(static_cast<OwnStyles &>(app->styles()).marker == 42);
   CHECK(&app->root().getStyles() == &app->styles());
-  CHECK(*std::static_pointer_cast<int>(app->root().getAppContext()) == 7);
+  CHECK(*std::static_pointer_cast<int>(app->uiContext()->appContext()) == 7);
   CHECK(!app->setTheme("light"));  // the program's own colours are its own to set
 
   // What a loop of its own does: hand over each event, draw from its frame handler.
@@ -385,7 +438,165 @@ void press(Application & app, int key, unsigned mods = 0) {
   app.handle(BackendEvent::makeInput(keyInput(key, mods, Input::Kind::PRESS)));
   app.present();
 }
+void press(Application & app, int row, int col, int button) {
+  app.handle(BackendEvent::makeInput(Input(button, row, col, false, false, false, false, Input::Kind::PRESS)));
+  app.present();
+}
 }  // namespace
+
+TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
+  Fixture f;
+  int count = 0, clicks = 0, observed = 0;
+  CHECK(f.app->command(Command{"increment"}, "Increase count", Shortcut{"C-x i"}, [&] { count++; }));
+  Button button(f.app->screen(), "Increment", Command{"increment"});
+  button.resize(1, 12);
+  button.move(2, 2);
+  auto listener = button.clicked.connect([&] { clicks++; observed = count; });
+  f.app->present();
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::PRESS)));
+  f.app->handle(BackendEvent::makeInput(Input(Key::Button1, 2, 2, false, false, false, false, Input::Kind::RELEASE)));
+  CHECK(count == 1 && clicks == 1 && observed == 1);
+  f.app->input().setFocus(&button);
+  press(*f.app, Key::Enter);
+  press(*f.app, Key::Space);
+  CHECK(count == 3 && clicks == 3 && observed == 3);
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'i');
+  CHECK(count == 4 && clicks == 3);
+  press(*f.app, 'x', kModAlt);
+  for (char c : std::string("increment")) press(*f.app, c);
+  press(*f.app, Key::Enter);
+  CHECK(count == 5 && clicks == 3);
+
+  button.bind(Command{"reset"});
+  f.app->commands().define("reset", [&] { count = 0; });
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 4 && observed == 0);
+  button.unbind();
+  press(*f.app, Key::Enter);
+  CHECK(count == 0 && clicks == 5);
+}
+
+TEST(application_named_button_works_without_a_plane_and_with_a_replaced_root) {
+  Fixture f;
+  Widget root;
+  f.app->setRootWidget(root);
+  struct KeyboardButton : Button {
+    using Button::Button;
+    using Widget::hasPlane;
+  };
+  KeyboardButton button(root, "Play", Command{"play"});
+  int count = 0, requests = 0;
+  CHECK(button.command().name == "play");
+  auto request = button.on<Command>([&](const Command & command, EventContext &) {
+    CHECK(command.name == "play");
+    requests++;
+    return Handled::no;
+  });
+  Application::CommandSource source;
+  source.execute = [&](const std::string & name) {
+    if (name != "play") return false;
+    count++;
+    return true;
+  };
+  source.run_binding = [&](const std::string &) { CHECK(false); return false; };
+  f.app->setCommandSource(std::move(source));
+  CHECK(!button.hasPlane());
+  KeyDown e;
+  e.key = Key::Enter;
+  button.post(e);
+  CHECK(count == 1 && requests == 1);
+  e.repeat = true;
+  button.post(e);
+  CHECK(count == 1 && requests == 1);
+  // A command bound to a plane-based control can also be requested without attaching it to the widget tree.
+  Button detached(f.app->root(), "Play", Command{"play"});
+  e.repeat = false;
+  detached.post(e);
+  CHECK(count == 2);
+}
+
+TEST(application_named_button_reports_unknown_commands_and_survives_destruction_during_activation) {
+  Fixture f;
+  std::unique_ptr<Button> button = std::make_unique<Button>(f.app->screen(), "Go", Command{"missing"});
+  std::vector<std::string> messages;
+  auto message = f.app->message.connect([&](const std::string & text) { messages.push_back(text); });
+  int clicks = 0;
+  auto clicked = button->clicked.connect([&] { clicks++; });
+  KeyDown e;
+  e.key = Key::Enter;
+  button->post(e);
+  CHECK(messages == std::vector<std::string>{"No command missing"});
+  CHECK(clicks == 1);
+  f.app->commands().define("remove", [&] { button.reset(); });
+  button->bind(Command{"remove"});
+  button->post(e);
+  CHECK(!button && clicks == 1 && !clicked.connected());
+}
+
+TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_choices) {
+  Fixture f;
+  f.app->styles().reduced_motion = true;
+  auto plane = f.app->root().createChild();
+  MenuBar bar(*plane);
+  bar.setSections({{"File", 'f', {
+    {.label = "Run", .command = Command{"run"}},
+    {.label = "Disabled", .enabled = false, .command = Command{"run"}},
+    {.label = "Choice"},
+    {.label = "Missing", .command = Command{"missing"}},
+  }}});
+  bar.layout(f.app->cols());
+  int runs = 0;
+  f.app->commands().define("run", [&] { CHECK(!bar.isOpen()); runs++; });
+  bar.open(0);
+  KeyDown down;
+  down.key = Key::Down;
+  KeyDown enter;
+  enter.key = Key::Enter;
+  CHECK(bar.keyDown(down));
+  CHECK(bar.keyDown(enter));
+  CHECK(runs == 1 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(bar.mouseUp(1, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && !bar.takeActivated());
+  bar.open(0);
+  CHECK(!bar.mouseUp(2, bar.sectionColumn(0) + 1));
+  CHECK(runs == 2 && bar.isOpen());
+  CHECK(bar.mouseUp(3, bar.sectionColumn(0) + 1));
+  const auto choice = bar.takeActivated();
+  CHECK(choice && *choice == std::pair(0, 2));
+  std::string said;
+  auto message = f.app->message.connect([&](const std::string & text) { said = text; });
+  bar.open(0);
+  CHECK(bar.mouseUp(4, bar.sectionColumn(0) + 1));
+  CHECK(said == "No command missing" && !bar.takeActivated() && runs == 2);
+}
+
+TEST(application_named_popup_menu_runs_after_the_dialog_closes_and_cancellation_does_not_run_it) {
+  Fixture f;
+  int runs = 0;
+  auto & loop = f.app->backend().eventLoop();
+  f.app->commands().define("run", [&] {
+    CHECK(f.app->widgets().activeModal() == nullptr);
+    CHECK(f.app->root().describe().children.empty());
+    runs++;
+  });
+  const std::vector<PopupMenu::Item> items{{.label = "Run", .command = Command{"run"}}};
+  loop.setBefore([] { return 0; });
+  int turn = 0;
+  int key = Key::Enter;
+  auto frame = loop.onFrame([&] {
+    if (turn++ == 0) press(*f.app, key);
+    else loop.quit();
+  });
+  PopupMenu menu(f.app->widgets(), f.app->root(), loop, items);
+  CHECK(menu.showModal() == 0);
+  CHECK(runs == 1);
+  turn = 0;
+  key = Key::Escape;
+  CHECK(menu.showModal() == ModalDialog::kClosed);
+  CHECK(runs == 1);
+}
 
 TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   Fixture f;
@@ -394,8 +605,8 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   auto m = f.app->message.connect([&](std::string s) { said.push_back(std::move(s)); });
   f.app->commands().define("save", "Save", [&] { saves++; });
   f.app->commands().define("quit", "Quit", [&] { quits++; });
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   press(*f.app, 's', kModCtrl);
   CHECK(saves == 1);
   press(*f.app, 'x', kModCtrl);
@@ -417,7 +628,7 @@ TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {
   int widget_keys = 0, commands = 0;
   auto c = w.on<KeyDown>([&](const KeyDown & e, EventContext &) { return e.key == 'r' ? (widget_keys++, Handled::yes) : Handled::no; });
   f.app->commands().define("reload", [&] { commands++; });
-  f.app->keymap().bind("r", "reload");
+  f.app->keymap().bind("r", Command{"reload"});
   press(*f.app, 'r');
   CHECK(widget_keys == 1 && commands == 0);
   c.disconnect();
@@ -442,7 +653,7 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
   f.app->input().setFocus(&a);
   int quits = 0;
   f.app->commands().define("quit", "Leave", [&] { quits++; });
-  f.app->keymap().bind("q", "quit");
+  f.app->keymap().bind("q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   CHECK(f.app->commandPaletteOpen());
   CHECK(f.backend->text().find("command-palette") != std::string::npos);
@@ -462,10 +673,89 @@ TEST(application_palette_lists_the_commands_takes_every_key_and_escape_closes_it
   CHECK(f.app->input().focused() == &b);
 }
 
+TEST(application_reduced_motion_settles_an_open_palette_and_keeps_its_choice) {
+  DisplayInfo display;
+  display.smooth_scroll = true;
+  auto app = Application::adopt(std::make_unique<test::TestBackend>(20, 60, display));
+  for (int i = 0; i < 30; i++) {
+    app->commands().define("action-" + std::to_string(i), [] {});
+  }
+  press(*app, 'x', kModAlt);
+  for (int i = 0; i < 15; i++) press(*app, Key::Down);
+  CHECK(app->commandPalette().animating());
+  const auto name = app->commandPalette().chosen()->name;
+  app->styles().reduced_motion = true;
+  app->stylesChanged();
+  CHECK(!app->commandPalette().animating());
+  CHECK(app->commandPalette().chosen()->name == name);
+  CHECK(app->root().smoothScroll());
+}
+
+TEST(application_quality_motion_preserves_cadence_and_user_preference) {
+  DisplayInfo display;
+  display.smooth_scroll = true;
+  auto owned = std::make_unique<test::TestBackend>(20, 60, display);
+  auto * backend = owned.get();
+  LinkStatus status;
+  status.cadence = graphicalCadence(240, RefreshSource::MODE);
+  backend->setLinkStatus(status);
+  auto app = Application::adopt(std::move(owned));
+  auto & styles = app->styles();
+  for (int i = 0; i < 30; i++) app->commands().define(Command{"action-" + std::to_string(i)}, [] {});
+  press(*app, 'x', kModAlt);
+  for (int i = 0; i < 15; i++) press(*app, Key::Down);
+  CHECK(app->commandPalette().animating());
+  const auto name = app->commandPalette().chosen()->name;
+
+  // A low presentation cadence by itself must leave motion enabled.
+  backend->setCadencePin(16);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+  CHECK(app->commandPalette().animating());
+  // A quality change must present even when the application has no new content.
+  app->setFrameHook([] { return false; });
+  const auto frames = backend->frameCount();
+  backend->setQualityPin(QualityLevel::REDUCED);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::LOW);
+  app->settle();
+  if (auto due = backend->nextDeadline()) std::this_thread::sleep_until(*due);
+  app->settle();
+  CHECK(backend->frameCount() > frames);
+  CHECK(styles.reducedMotion() && !styles.reduced_motion);
+  CHECK(styles.snapshot()->reducedMotion());
+  CHECK(!app->commandPalette().animating());
+  CHECK(app->commandPalette().chosen()->name == name);
+  CHECK(app->root().smoothScroll());
+
+  styles.reduced_motion = true;
+  app->stylesChanged();
+  backend->setQualityPin(QualityLevel::FULL);
+  app->settle();
+  CHECK(styles.reducedMotion());
+  styles.reduced_motion = false;
+  app->stylesChanged();
+  CHECK(!styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::LOW);
+  app->settle();
+  CHECK(styles.reducedMotion());
+  backend->setQualityPin(QualityLevel::FULL);
+  app->settle();
+  CHECK(!styles.reducedMotion());
+}
+
+TEST(application_inherits_initial_quality_motion) {
+  auto backend = std::make_unique<test::TestBackend>();
+  backend->setQualityPin(QualityLevel::MINIMAL);
+  auto app = Application::adopt(std::move(backend));
+  CHECK(app->styles().reducedMotion() && !app->styles().reduced_motion);
+}
+
 TEST(application_run_returns_the_status_given_to_quit) {
   Fixture f;
   f.app->commands().define("fail", [&] { f.app->quit(3); });
-  f.app->keymap().bind("q", "fail");
+  f.app->keymap().bind("q", Command{"fail"});
   f.backend->pushKey('q');
   CHECK(f.app->run() == 3);
 }
@@ -493,7 +783,7 @@ TEST(application_palette_lists_runs_and_names_the_programs_own_commands) {
   };
   f.app->setCommandSource(std::move(source));
   f.app->commands().define("quit", "Leave", [&] { ran.push_back("own quit"); });
-  f.app->keymap().bind("C-q", "quit");
+  f.app->keymap().bind("C-q", Command{"quit"});
   press(*f.app, 'x', kModAlt);
   std::string text = f.backend->text();
   CHECK(text.find("play") != std::string::npos && text.find("SPC") != std::string::npos);
@@ -571,8 +861,8 @@ TEST(application_keymap_where_the_program_offers_it_runs_ahead_of_the_focused_wi
   source.run_binding = [&](const std::string & name) { return ran.push_back("key " + name), true; };
   source.binding = [](const std::string & name) { return name == "save" ? std::string("F2") : std::string(); };
   f.app->setCommandSource(std::move(source));
-  f.app->keymap().bind("C-s", "save");
-  f.app->keymap().bind("C-x C-c", "quit");
+  f.app->keymap().bind("C-s", Command{"save"});
+  f.app->keymap().bind("C-x C-c", Command{"quit"});
   // The program's layer on the root, ahead of the focused widget.
   bool layer_open = true;
   auto layer = f.app->widgets().on<KeyDown>([&](const KeyDown & e, EventContext &) {
@@ -604,7 +894,7 @@ TEST(application_a_bare_escape_reaches_an_open_modal_at_once) {
     InfoModal box(f.app->widgets(), f.app->root(), f.app->backend().eventLoop(), "Title", "text");
     result = box.showModal();
   });
-  f.app->keymap().bind("i", "info");
+  f.app->keymap().bind("i", Command{"info"});
   f.app->backend().eventLoop().setBefore([] { return 0; });
   int turn = 0;
   auto frame = f.app->backend().eventLoop().onFrame([&] {
@@ -624,7 +914,7 @@ struct StackedModals {
   bool cleaned_up = false;
   void open(const std::function<void(Application &)> & stop) {
     EventLoop & loop = f.app->backend().eventLoop();
-    f.app->commands().define("info", [&] {
+    f.app->commands().define("info", [&, stop] {
       InfoModal a(f.app->widgets(), f.app->root(), loop, "A", "a");
       auto frame = loop.onFrame([&] {
         if (loop.depth() == 2 && second == -2) {
@@ -640,7 +930,7 @@ struct StackedModals {
       first = a.showModal();
       cleaned_up = f.app->widgets().activeModal() == nullptr;
     });
-    f.app->keymap().bind("i", "info");
+    f.app->keymap().bind("i", Command{"info"});
     loop.setBefore([] { return 0; });
     f.backend->pushKey('i');
   }
@@ -723,6 +1013,59 @@ TEST(application_hides_a_tooltip_on_a_click_and_on_the_wheel_and_when_the_pointe
   }
 }
 
+TEST(application_pointer_leave_clears_hover_and_tooltip_and_allows_reentry) {
+  TipFixture f;
+  int enters = 0, leaves = 0, departures = 0, keys = 0;
+  auto enter = f.w.on<Enter>([&](const Enter &, EventContext &) {
+    enters++;
+    return Handled::no;
+  });
+  auto leave = f.w.on<Leave>([&](const Leave &, EventContext &) {
+    leaves++;
+    return Handled::no;
+  });
+  auto departure = f.app->pointer_left.connect([&] { departures++; });
+  f.app->setInputHook([&](const Input &) { keys++; return false; });
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 1 && leaves == 0);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  f.app->present();
+  CHECK(!f.shows() && leaves == 1 && departures == 1);
+  CHECK(keys == 1);  // departure is not a key or a motion at an invented position
+
+  f.backend->pushMotion(3, 6);
+  f.pump();
+  f.app->present();
+  CHECK(f.shows() && enters == 2 && leaves == 1);
+}
+
+TEST(application_pointer_leave_does_not_change_focus_or_cancel_a_held_button) {
+  TipFixture f;
+  int releases = 0;
+  auto up = f.w.on<MouseUp>([&](const MouseUp &, EventContext &) {
+    releases++;
+    return Handled::yes;
+  });
+  f.backend->pushMouse(3, 6, Key::Button1);
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u);
+
+  f.backend->push(BackendEvent::makePointerLeave());
+  f.pump();
+  CHECK(f.app->input().focused() == &f.w);
+  CHECK(f.app->input().pressedButtons() == 1u && releases == 0);
+
+  f.backend->pushMouse(8, 30, Key::Button1, 0, Input::Kind::RELEASE);
+  f.pump();
+  CHECK(f.app->input().pressedButtons() == 0u && releases == 1);
+}
+
 TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_widget_that_takes_it_as_a_key_has_the_focus) {
   TipFixture f;
   Widget inner{ChildOf(f.w)};  // a widget inside the one that takes the key
@@ -745,6 +1088,26 @@ TEST(application_has_the_display_release_caps_lock_after_a_press_only_while_a_wi
   f.pump();
   CHECK(f.backend->capsLockReleases() == 2);  // only for Caps Lock
   f.w.setCapsLockKey(false);
+  press();
+  CHECK(f.backend->capsLockReleases() == 2);
+}
+
+TEST(application_leaves_caps_lock_alone_while_the_palette_has_the_keys) {
+  TipFixture f;
+  f.w.setCapsLockKey(true);
+  f.app->input().setFocus(&f.w);
+  auto press = [&] {
+    f.backend->pushKey(Key::CapsLock);
+    f.pump();
+  };
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);
+  f.app->openCommandPalette();
+  press();
+  CHECK(f.backend->capsLockReleases() == 1);  // the palette is open: the lock is the person's
+  f.backend->pushKey(Key::Escape);
+  f.pump();
+  CHECK(!f.app->commandPaletteOpen());
   press();
   CHECK(f.backend->capsLockReleases() == 2);
 }
@@ -783,15 +1146,226 @@ TEST(application_run_shows_a_tooltip_after_its_delay_with_no_other_input) {
 TEST(application_command_defines_and_binds_and_refuses_what_would_clash) {
   auto app = Application::adopt(std::make_unique<test::TestBackend>(8, 30));
   int ran = 0;
-  CHECK(app->command("save", "Saves", "C-x C-s", [&] { ran++; }));
-  CHECK(app->commands().has("save"));
-  CHECK(app->commands().execute("save") && ran == 1);
-  CHECK(app->command("plain", "No keys", "", [] {}));
-  CHECK(!app->command("save", "Again", "C-x C-w", [] {}));       // name taken
-  CHECK(app->keymap().canBind("C-x C-w", "save"));               // the refused call bound nothing
-  CHECK(!app->command("other", "Clash", "C-x C-s", [] {}));      // key bound to another command
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"save"}, "Saves", Shortcut{.terminal = "C-x C-s", .desktop = "Ctrl+S"}, [&] { ran++; }));
+  CHECK(app->commands().has(Command{"save"}));
+  CHECK(app->commands().description(Command{"save"}) == "Saves");
+  CHECK(app->bindingFor("save") == "C-x C-s");
+  auto child = app->root().createChild();
+  CHECK(child->uiContext()->bindingFor(Command{"save"}) == "C-x C-s");
+  CHECK(!app->execute(Command{}));
+  CHECK(app->execute(Command{"save"}) && ran == 1);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 1);
+  press(*app, 'x', kModCtrl);
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 2);
+  app->setKeymapProfile(KeymapProfile::DESKTOP);
+  CHECK(app->bindingFor("save") == "Ctrl+S");
+  CHECK(child->uiContext()->bindingFor(Command{"save"}) == "Ctrl+S");
+  press(*app, 's', kModCtrl);
+  CHECK(ran == 3);
+  app->setKeymapProfile(KeymapProfile::TERMINAL);
+  CHECK(app->command(Command{"plain"}, "No keys", {}, [] {}));
+  CHECK(app->bindingFor("plain").empty());
+  CHECK(app->command(Command{"bare"}, "", {}, [] {}));
+  CHECK(app->commands().has("bare"));
+  CHECK(!app->command(Command{}, "", Shortcut{"z"}, [] {}));
+  CHECK(!app->commands().has("") && app->keymap().canBind("z", Command{"other"}));
+  CHECK(!app->command(Command{"save"}, "Again", Shortcut{"C-x C-w"}, [] {}));       // name taken
+  CHECK(app->keymap().canBind("C-x C-w", Command{"save"}));               // the refused call bound nothing
+  CHECK(!app->command(Command{"other"}, "Clash", Shortcut{"C-x C-s"}, [] {}));      // key bound to another command
   CHECK(!app->commands().has("other"));
-  CHECK(!app->command("bad", "Not a key", "C-x C-s C-d", [] {}));  // three strokes
-  CHECK(!app->command("pre", "Prefix as key", "C-x", [] {}));      // C-x is a prefix
+  CHECK(!app->command(Command{"collide"}, "Clash in desktop profile", Shortcut{.terminal = "M-z", .desktop = "Ctrl+S"}, [] {}));
+  CHECK(!app->commands().has("collide"));
+  CHECK(app->keymap().canBind(KeymapProfile::TERMINAL, "M-z", Command{"different"}));
+  CHECK(!app->command(Command{"bad"}, "Not a key", Shortcut{"C-x C-s C-d"}, [] {}));  // three strokes
+  CHECK(!app->command(Command{"pre"}, "Prefix as key", Shortcut{"C-x"}, [] {}));      // C-x is a prefix
   CHECK(!app->commands().has("bad") && !app->commands().has("pre"));
+}
+
+TEST(application_plane_command_binding_uses_the_command_source) {
+  Fixture f;
+  Application::CommandSource source;
+  source.binding = [](const std::string & name) { return name == "play" ? "F5" : ""; };
+  source.execute = [](const std::string & name) { return name == "play"; };
+  f.app->setCommandSource(std::move(source));
+  auto child = f.app->root().createChild();
+  CHECK(child->uiContext()->bindingFor(Command{"play"}) == "F5");
+  CHECK(child->uiContext()->bindingFor(Command{}).empty());
+  CHECK(child->uiContext()->bindingFor(Command{"unknown"}).empty());
+  CHECK(f.app->execute(Command{"play"}));
+  CHECK(!f.app->execute(Command{"unknown"}));
+}
+
+TEST(application_says_whether_the_display_delivers_caps_lock) {
+  DisplayInfo display;
+  display.caps_lock_key = true;
+  auto with = Application::adopt(std::make_unique<test::TestBackend>(5, 20, display));
+  CHECK(with->root().displayReportsCapsLock());
+  auto without = Application::adopt(std::make_unique<test::TestBackend>(5, 20));
+  CHECK(!without->root().displayReportsCapsLock());
+}
+
+TEST(application_quit_is_built_in_and_bound_in_both_profiles) {
+  for (KeymapProfile profile : {KeymapProfile::TERMINAL, KeymapProfile::DESKTOP}) {
+    Fixture f;
+    f.app->setKeymapProfile(profile);
+    CHECK(f.app->commands().has("quit"));
+    CHECK(f.app->bindingFor("quit") == (profile == KeymapProfile::TERMINAL ? "C-x C-c" : "Ctrl+Q"));
+    if (profile == KeymapProfile::TERMINAL) {
+      f.backend->pushKey('x', kModCtrl, Input::Kind::PRESS);
+      f.backend->pushKey('c', kModCtrl, Input::Kind::PRESS);
+    } else {
+      f.backend->pushKey('q', kModCtrl, Input::Kind::PRESS);
+    }
+    CHECK(runWhile(f, [] { return true; }) == 0);  // 7 had nothing quit
+  }
+}
+
+TEST(application_a_programs_quit_replaces_the_built_in_one_on_its_keys_too) {
+  // By command(), with no keys of its own and with some, and by commands().define().
+  for (int way = 0; way < 3; way++) {
+    Fixture f;
+    int asked = 0;
+    if (way == 0) CHECK(f.app->command("quit", "Ask first", {}, [&] { asked++; }));
+    if (way == 1) CHECK(f.app->command("quit", "Ask first", {.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, [&] { asked++; }));
+    if (way == 2) f.app->commands().define("quit", "Ask first", [&] { asked++; });
+    press(*f.app, 'x', kModCtrl);
+    press(*f.app, 'c', kModCtrl);
+    CHECK(asked == 1);
+    CHECK(f.app->execute("quit") && asked == 2);
+    // It is the program's own now: a second definition is refused.
+    CHECK(!f.app->command("quit", "Again", {}, [] {}));
+  }
+}
+
+TEST(application_a_program_can_take_the_quit_keys_for_a_command_of_another_name) {
+  Fixture f(20, 60);
+  int asked = 0;
+  CHECK(f.app->keymap().bind(Shortcut{.terminal = "C-x C-c", .desktop = "Ctrl+Q"}, Command{"ask-and-leave"}));
+  f.app->commands().define("ask-and-leave", "Ask first", [&] { asked++; });
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(asked == 1);
+  CHECK(f.app->bindingFor("quit").empty());
+}
+
+TEST(application_a_key_of_the_programs_own_wins_over_the_built_in_quit) {
+  Fixture f;
+  int plain = 0;
+  // C-x as a complete key: C-x C-c is then no sequence at all.
+  CHECK(f.app->keymap().bind(Shortcut{.terminal = "C-x"}, Command{"plain"}));
+  f.app->commands().define("plain", [&] { plain++; });
+  press(*f.app, 'x', kModCtrl);
+  CHECK(plain == 1);
+  CHECK(f.app->bindingFor("quit").empty());
+}
+
+TEST(application_command_returns_what_a_button_binds) {
+  Fixture f;
+  Button button(f.app->screen(), "Roll");
+  int rolls = 0;
+  auto roll = f.app->command("roll", "Roll", {.terminal = "C-x r", .desktop = "Ctrl+R"}, [&] { rolls++; });
+  CHECK(roll == Command{"roll"});
+  button.bind(roll);
+  KeyDown e;
+  e.key = Key::Enter;
+  button.post(e);
+  CHECK(rolls == 1);
+  CHECK(!f.app->command("roll", "Again", {}, [] {}));
+}
+
+TEST(application_a_button_is_the_size_of_its_face_until_resized) {
+  Fixture f(5, 30);
+  Button button(f.app->screen(), "Roll");
+  CHECK(button.getDim() == std::pair(1, 6));
+  button.place(2, 3);
+  CHECK(button.getPosition() == std::pair(2, 3));
+  button.setFace("Rolled 6");
+  CHECK(button.getDim() == std::pair(1, 10));
+  f.app->settle();
+  CHECK(f.backend->text() == "\n\n    Rolled 6\n");
+  button.setFace("ok");
+  CHECK(button.getDim() == std::pair(1, 4));
+  f.app->settle();
+  CHECK(f.backend->text() == "\n\n    ok\n");
+  button.resize(1, 6);
+  button.setFace("a longer face");
+  CHECK(button.getDim() == std::pair(1, 6));
+  button.setFace("x");
+  CHECK(button.getDim() == std::pair(1, 6));
+}
+
+TEST(application_with_no_screen_widgets_are_objects_that_never_appear) {
+  ApplicationOptions options;
+  options.ui = BackendKind::HEADLESS;
+  auto app = Application::open(std::move(options));
+  CHECK(app != nullptr);
+  if (!app) return;
+  CHECK(!app->hasScreen());
+  CHECK(app->screen().getDim() == std::pair(0, 0));
+  Button button(app->screen(), "Roll");
+  button.place(2, 2);
+  button.setFace("Rolled 4");
+  button.bind(Command{"quit"});
+  button.resize(1, 12);
+  button.render();
+  app->settle();
+  CHECK(button.face().glyph == "Rolled 4");
+  CHECK(app->rows() == 0 && app->cols() == 0);
+}
+
+TEST(application_that_could_not_start_returns_the_failure_from_run) {
+  std::string program = "test", flag = "--ui", name = "nonsense";
+  char * argv[] = {program.data(), flag.data(), name.data(), nullptr};
+  Application app(3, argv);
+  CHECK(app.error().find("nonsense") != std::string::npos);
+  CHECK(!app.hasScreen());
+  // What a program does before run() still works on it.
+  Button button(app.screen(), "Roll");
+  button.place(2, 2);
+  CHECK(app.command("roll", "Roll", {.terminal = "C-x r"}, [] {}));
+  CHECK(app.run() == 1);
+  std::string error;
+  CHECK(Application::open(3, argv, &error) == nullptr);
+  CHECK(error == app.error());
+}
+
+TEST(application_a_quit_the_command_source_has_replaces_the_built_in_one) {
+  Fixture f;
+  int asked = 0;
+  Application::CommandSource source;
+  source.names = [] { return std::vector<std::string>{"quit"}; };
+  source.description = [](const std::string &) { return std::string("Ask first"); };
+  source.execute = [&](const std::string & name) { return name == "quit" && ++asked; };
+  f.app->setCommandSource(std::move(source));
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(asked == 1);
+  CHECK(f.app->execute("quit") && asked == 2);
+  CHECK(f.app->uiContext()->commandText(Command{"quit"}).description == "Ask first");
+}
+
+TEST(application_popup_menu_wheel_scrolls_only_what_overflows_and_the_highlight_follows_the_pointer) {
+  for (const int rows : {10, 3}) {
+    Fixture f(rows, 40);
+    auto & loop = f.app->backend().eventLoop();
+    PopupMenu menu(f.app->widgets(), f.app->root(), loop, {"One", "Two", "Three", "Four", "Five"});
+    loop.setBefore([] { return 0; });
+    int turn = 0;
+    auto frame = loop.onFrame([&] {
+      // A notch off the menu, then one over its first row: an overflowing menu has by then scrolled two items.
+      if (turn == 0) press(*f.app, rows - 1, 30, Key::Button5);
+      else if (turn == 1) CHECK(menu.selected() == 0);
+      else if (turn == 2) press(*f.app, 0, 2, Key::Button5);
+      else if (turn == 3) {
+        CHECK(menu.selected() == (rows == 3 ? 2 : 0));
+        press(*f.app, Key::Escape);
+      }
+      if (++turn > 50) loop.quit();
+    });
+    CHECK(menu.showModal() == ModalDialog::kClosed);
+    CHECK(turn >= 4);
+  }
 }

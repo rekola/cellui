@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cellui/DisplayInfo.h>
+#include <cellui/GraphImage.h>
 #include <cellui/HeatmapChart.h>
 #include <cellui/SparklineImage.h>
 #include <cellui/TraceImage.h>
@@ -27,6 +27,11 @@ struct WaveformLook {
 class Charts {
  public:
   virtual ~Charts() = default;
+
+  // Number of distinguishable vertical steps, for callers suppressing
+  // redraws of visually unchanged readings. Independent of audio ballistics.
+  virtual int sparklineSteps(const Plane & plane, int rows) const = 0;
+  virtual int traceSteps(const Plane & plane, int rows) const { return sparklineSteps(plane, rows); }
 
   // A heatmap of a grid_cols x grid_rows grid.
   virtual std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const = 0;
@@ -55,26 +60,11 @@ class Charts {
   // each a bar centred in the row's width.
   virtual void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices,
                                const WaveformLook & look) const = 0;
+  // A graph over the whole plane, its background included: a line for each edge, a mark for each node (see GraphDrawing).
+  virtual void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const = 0;
 };
 
-// The fallback for a display with no pictures, drawn in cells (cellui/term/
-// CellCharts.h). Every backend can show these. `sextants`/`octants`: the display
-// can draw the finer glyphs (DisplayInfo::sextants, octants); the meters use the
-// finest there is.
-std::unique_ptr<Charts> cellCharts(bool sextants = false, bool octants = false);
-
-// Drawn as pixels with canvas, for a backend whose planes show images
-// (Plane::pixelSize()/drawImage()). Not available where canvas has no
-// pixel backend built (nullptr).
+// The graphical implementation, used by backends that render pictures.
 std::unique_ptr<Charts> pixelCharts();
-
-// The scopes a display shows: the pixel version when pictures can be shown,
-// else the cell version.
-inline std::unique_ptr<Charts> chartsFor(const DisplayInfo & display) {
-  if (display.pictures && display.cell_px_height > 0 && display.cell_px_width > 0) {
-    if (auto pixel = pixelCharts()) return pixel;
-  }
-  return cellCharts(display.sextants, display.octants);
-}
 
 }  // namespace cellui

@@ -366,6 +366,58 @@ void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::
   }
 }
 
+void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) {
+  const auto [rows, cols] = plane.getDim();
+  if (rows <= 0 || cols <= 0) return;
+  struct Dots {
+    int mask = 0;
+    float strength = 0.0f;
+    bool of_cursor = false;
+  };
+  std::vector<Dots> cells(static_cast<size_t>(rows) * static_cast<size_t>(cols));
+  if (graph.topology) {
+    const int dot_cols = 2 * cols, dot_rows = 4 * rows;
+    const auto edges = graph.topology->edges();
+    for (uint32_t i = 0; i < edges.size(); i++) {
+      const auto [from, to] = edges[i];
+      if (from == to) continue;
+      float x0 = graph.positions[from].x * 2.0f, y0 = graph.positions[from].y * 4.0f;
+      float x1 = graph.positions[to].x * 2.0f, y1 = graph.positions[to].y * 4.0f;
+      if (!graph_image::clipLine(x0, y0, x1, y1, static_cast<float>(dot_cols), static_cast<float>(dot_rows))) continue;
+      const bool of_cursor = graph.cursor && (from == *graph.cursor || to == *graph.cursor);
+      const float strength = graph_image::edgeStrength(graph.topology->weight(i));
+      const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0)))));
+      for (int s = 0; s <= steps; s++) {
+        const float t = static_cast<float>(s) / static_cast<float>(steps);
+        const int x = std::clamp(static_cast<int>(x0 + (x1 - x0) * t), 0, dot_cols - 1);
+        const int y = std::clamp(static_cast<int>(y0 + (y1 - y0) * t), 0, dot_rows - 1);
+        Dots & cell = cells[static_cast<size_t>(y / 4) * static_cast<size_t>(cols) + static_cast<size_t>(x / 2)];
+        cell.mask |= 1 << ((y % 4) * 2 + x % 2);
+        if (of_cursor != cell.of_cursor) cell.strength = of_cursor ? strength : cell.strength;
+        else cell.strength = std::max(cell.strength, strength);
+        cell.of_cursor |= of_cursor;
+      }
+    }
+  }
+  plane.setBgColor(look.background);
+  for (int row = 0; row < rows; row++) {
+    for (int col = 0; col < cols; col++) {
+      const Dots & cell = cells[static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col)];
+      plane.setFgColor(look.background.blend(cell.strength, cell.of_cursor ? look.cursor_edge : look.edge));
+      plane.putstr(row, col, utf8::encodeCodepoint(brailleCodepoint(cell.mask)));
+    }
+  }
+  if (!graph.topology) return;
+  auto mark = [&](uint32_t node, const char * glyph, const Color & color) {
+    const GraphPoint & at = graph.positions[node];
+    if (!(at.x >= 0.0f && at.x < static_cast<float>(cols) && at.y >= 0.0f && at.y < static_cast<float>(rows))) return;
+    plane.setFgColor(color);
+    plane.putstr(static_cast<int>(at.y), static_cast<int>(at.x), glyph);
+  };
+  for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) mark(i, "●", graph.colors[i]);
+  if (graph.cursor) mark(*graph.cursor, "◉", look.cursor);
+}
+
 namespace {
 
 class CellCharts : public Charts {
@@ -373,6 +425,8 @@ class CellCharts : public Charts {
   CellCharts(bool sextants, bool octants)
     : sextants_(sextants), meter_glyphs_(octants ? glyph_meter::Glyphs::OCTANTS : sextants ? glyph_meter::Glyphs::BLOCKS : glyph_meter::Glyphs::BRAILLE) { }
 
+  int sparklineSteps(const Plane &, int rows) const override { return rows * glyph_meter::stepsPerCell(meter_glyphs_); }
+  int traceSteps(const Plane &, int rows) const override { return rows * 4; }
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
     return std::make_shared<CellHeatmapChart>(parent, grid_cols, grid_rows, sextants_);
   }
@@ -387,16 +441,51 @@ class CellCharts : public Charts {
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     drawCellWaveformRow(plane, row, col, width, slices, look, sextants_);
   }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { drawCellGraph(plane, graph, look); }
 
  private:
   bool sextants_;
   glyph_meter::Glyphs meter_glyphs_;
 };
 
+// Only the terminal renderer may choose glyph charts when the target has no
+// picture geometry (including private planes used by background producers).
+class TerminalCharts : public Charts {
+ public:
+  TerminalCharts(bool sextants, bool octants) : cells_(sextants, octants), pixels_(pixelCharts()) {}
+
+  int sparklineSteps(const Plane & plane, int rows) const override { return forPlane(plane).sparklineSteps(plane, rows); }
+  int traceSteps(const Plane & plane, int rows) const override { return forPlane(plane).traceSteps(plane, rows); }
+  std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
+    return forPlane(parent).heatmap(parent, grid_cols, grid_rows);
+  }
+  void drawSparkline(Plane & plane, int row, int col, int rows, const std::vector<SparklineReading> & readings, const SparklineLook & look,
+                     int clip_top, int clip_bottom, uint64_t id) const override {
+    forPlane(plane).drawSparkline(plane, row, col, rows, readings, look, clip_top, clip_bottom, id);
+  }
+  void drawTrace(Plane & plane, int row, int col, int rows, int cols, std::span<const float> values, const TraceLook & look,
+                 int clip_top, int clip_bottom, uint64_t id) const override {
+    forPlane(plane).drawTrace(plane, row, col, rows, cols, values, look, clip_top, clip_bottom, id);
+  }
+  void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
+    forPlane(plane).drawWaveformRow(plane, row, col, width, slices, look);
+  }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { forPlane(plane).drawGraph(plane, graph, look); }
+
+ private:
+  const Charts & forPlane(const Plane & plane) const {
+    int h = 0, w = 0;
+    if (pixels_ && plane.cellPixelSize(h, w) && h > 0 && w > 0) return *pixels_;
+    return cells_;
+  }
+  CellCharts cells_;
+  std::unique_ptr<Charts> pixels_;
+};
+
 }  // namespace
 
+std::unique_ptr<Charts> cellCharts(bool sextants, bool octants) { return std::make_unique<CellCharts>(sextants, octants); }
+std::unique_ptr<Charts> terminalCharts(bool sextants, bool octants) { return std::make_unique<TerminalCharts>(sextants, octants); }
+
 }  // namespace term
-
-std::unique_ptr<Charts> cellCharts(bool sextants, bool octants) { return std::make_unique<term::CellCharts>(sextants, octants); }
-
 }  // namespace cellui

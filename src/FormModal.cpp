@@ -245,7 +245,7 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
   dialog::style(*plane_);
   const StyleProvider & styles = plane_->getStyles();
   const Color bg = styles.picker_bg_color, fg = styles.window_fg_color, strong = styles.window_accent_fg_color, quiet = styles.theme.text_secondary;
-  const Color wrong(0xf8, 0x51, 0x49);
+  const Color wrong = styles.error_color;
   auto paint = [&](const Color & foreground, const Color & background) {
     plane_->clearFrosted();
     plane_->setFgColor(foreground);
@@ -472,6 +472,110 @@ void FormModal::mouseUp(const MouseUp & e) {
     return;
   }
   relayout();
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+namespace {
+std::string fieldId(size_t i) { return "f" + std::to_string(i); }
+}  // namespace
+
+SemanticInfo FormModal::semantics() const {
+  SemanticInfo info;
+  info.role = Role::Dialog;
+  info.name = title_;
+  info.description = error_.empty() ? summary_ : error_;
+  return info;
+}
+
+std::vector<SemanticPart> FormModal::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  for (size_t i = 0; i < fields_.size(); i++) {
+    const FormField & f = fields_[i];
+    SemanticPart part;
+    part.id = fieldId(i);
+    part.name = f.label;
+    part.state.focusable = true;
+    part.state.focused = focus_ == i;
+    part.state.invalid = !fieldError(i).empty();
+    part.actions = {Action::Focus, Action::SetValue};
+    switch (f.kind) {
+      case FieldKind::CHECKBOX:
+        part.role = Role::CheckBox;
+        part.state.checked = text(i) == "1";
+        part.actions.push_back(Action::Toggle);
+        break;
+      case FieldKind::CHOICE:
+      case FieldKind::SPINNER:
+        part.role = Role::SpinButton;
+        part.value = text(i);
+        break;
+      default:
+        part.role = Role::TextInput;
+        if (auto n = number(i)) part.value = *n;
+        else part.value = text(i);
+        break;
+    }
+    parts.push_back(std::move(part));
+  }
+  for (const char * id : {"ok", "cancel"}) {
+    SemanticPart button;
+    button.id = id;
+    button.role = Role::Button;
+    button.name = id == std::string("ok") ? "OK" : "Cancel";
+    button.state.focusable = true;
+    button.state.focused = focus_ == fields_.size() + (id == std::string("ok") ? 0 : 1);
+    button.actions = {Action::Press};
+    parts.push_back(std::move(button));
+  }
+  return parts;
+}
+
+ActionResult FormModal::performPart(const std::string & id, const ActionRequest & request) {
+  if (id == "cancel") {
+    if (request.action != Action::Press) return ActionResult::Unsupported;
+    done(kClosed);
+    return ActionResult::Applied;
+  }
+  if (id == "ok") {
+    if (request.action != Action::Press) return ActionResult::Unsupported;
+    accept();  // shows what is wrong, or ends the form
+    return valid() ? ActionResult::Applied : ActionResult::Unavailable;
+  }
+  for (size_t i = 0; i < fields_.size(); i++) {
+    if (id != fieldId(i)) continue;
+    const FieldKind kind = fields_[i].kind;
+    switch (request.action) {
+      case Action::Focus:
+        setFocus(i);
+        return ActionResult::Applied;
+      case Action::Toggle:
+        if (kind != FieldKind::CHECKBOX) return ActionResult::Unsupported;
+        pick(i, 1 - chosen_[i]);
+        return ActionResult::Applied;
+      case Action::SetValue: {
+        if (kind == FieldKind::CHECKBOX) {
+          const bool * on = std::get_if<bool>(&request.argument);
+          if (!on) return ActionResult::InvalidArgument;
+          pick(i, *on ? 1 : 0);
+          return ActionResult::Applied;
+        }
+        const std::string * value = std::get_if<std::string>(&request.argument);
+        if (!value) return ActionResult::InvalidArgument;
+        if (listed(i)) {
+          const auto & options = fields_[i].options;
+          if (std::find(options.begin(), options.end(), *value) == options.end()) return ActionResult::InvalidArgument;
+        }
+        setText(i, *value);
+        return ActionResult::Applied;
+      }
+      default:
+        return ActionResult::Unsupported;
+    }
+  }
+  return ActionResult::Unavailable;
 }
 
 }  // namespace cellui

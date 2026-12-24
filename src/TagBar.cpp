@@ -39,8 +39,25 @@ TagBar::TagBar(Plane & parent) : Widget(parent) {
   });
 }
 
+SemanticInfo TagBar::semantics() const {
+  auto info = semanticInfo(Role::TabList);
+  if (selected_ >= 0) info.value = tags_[static_cast<size_t>(selected_)];
+  info.actions.push_back(Action::Select);
+  return info;
+}
+
+ActionResult TagBar::perform(const ActionRequest & request) {
+  if (request.action != Action::Select) return Widget::perform(request);
+  if (!semanticActionAvailable()) return ActionResult::Unavailable;
+  auto value = std::get_if<int64_t>(&request.argument);
+  if (!value || *value < 0 || static_cast<uint64_t>(*value) >= tags_.size()) return ActionResult::InvalidArgument;
+  select(static_cast<int>(*value));
+  return ActionResult::Applied;
+}
+
 void TagBar::setTags(std::vector<std::string> tags) {
   tags_ = std::move(tags);
+  semanticsChanged(SemanticChange::Model);
   if (selected_ >= static_cast<int>(tags_.size())) selected_ = -1;
   render();
 }
@@ -49,6 +66,7 @@ void TagBar::select(int index) {
   if (index < 0 || index >= static_cast<int>(tags_.size())) index = -1;
   if (index == selected_) return;
   selected_ = index;
+  semanticsChanged(SemanticChange::Value);
   render();
   chosen.emit(selected_);
 }

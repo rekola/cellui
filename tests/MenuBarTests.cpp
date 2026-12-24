@@ -1,8 +1,9 @@
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/MenuBar.h>
+#include <cellui/Keymap.h>
 
 using namespace cellui;
 
@@ -33,7 +34,7 @@ TEST(menubar_header_and_open_section) {
   StyleProvider styles;
   styles.reduced_motion = true;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());
@@ -64,11 +65,50 @@ TEST(menubar_header_and_open_section) {
   CHECK(!menu.takeActivated());
 }
 
+TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
+  StyleProvider styles;
+  styles.reduced_motion = true;
+  CellBuffer b(8, 40);
+  SurfacePlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  Keymap keymap;
+  CHECK(keymap.bind(Shortcut{"C-x C-s"}, Command{"save"}));
+  CHECK(keymap.bind(Shortcut{.terminal = "C-x C-c", .desktop = "C-q"}, Command{"quit"}));
+  CHECK(keymap.bind(Shortcut{.desktop = "Esc"}, Command{"cancel"}));
+  root.uiContext()->setCommandBindingProvider([&](const Command & command) { return keymap.bindingFor(command, root.uiContext()->keymapProfile()); });
+  menu.setSections({{"File", 'f', {
+    {.label = "Save", .command = Command{"save"}},
+    {.label = "Quit", .command = Command{"quit"}},
+    {.label = "Cancel", .command = Command{"cancel"}},
+    {.label = "Choice"},
+  }}});
+  menu.layout(40);
+  menu.open(0);
+  root.refresh();
+  std::string text = b.toPlainText();
+  CHECK(text.find("C-x C-s") != std::string::npos && text.find("C-x C-c") != std::string::npos);
+  CHECK(text.find("Ctrl+") == std::string::npos && text.find("Esc") == std::string::npos);
+  root.uiContext()->setKeymapProfile(KeymapProfile::DESKTOP);
+  menu.draw();
+  root.refresh();
+  text = b.toPlainText();
+  CHECK(text.find("Ctrl+X Ctrl+S") != std::string::npos && text.find("Ctrl+Q") != std::string::npos);
+  CHECK(text.find("Esc") != std::string::npos && text.find("C-x") == std::string::npos);
+  // A remap changes the menu's displayed shortcut without rebuilding the items.
+  keymap.bind(KeymapProfile::DESKTOP, "C-q", Command{"another-command"});
+  keymap.bind(KeymapProfile::DESKTOP, "F10", Command{"quit"});
+  menu.draw();
+  root.refresh();
+  text = b.toPlainText();
+  CHECK(text.find("Ctrl+Q") == std::string::npos && text.find("F10") != std::string::npos);
+}
+
 TEST(menubar_mouse) {
   StyleProvider styles;
   styles.reduced_motion = true;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());
@@ -91,7 +131,7 @@ TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
   StyleProvider styles;
   styles.reduced_motion = true;
   CellBuffer b(4, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setBgColor(0x80, 0x80, 0x80);
   root.putstr(0, 0, std::string(12, ' '));
   auto plane = root.createChild();
@@ -112,7 +152,7 @@ TEST(menubar_open_section_floats_over_the_planes_below) {
   StyleProvider styles;
   styles.reduced_motion = true;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());
@@ -133,10 +173,56 @@ TEST(menubar_open_section_floats_over_the_planes_below) {
   CHECK(root.takeElevations().empty());
 }
 
+TEST(menubar_describes_its_sections_and_acts_on_them_by_id) {
+  StyleProvider styles;
+  styles.reduced_motion = true;
+  CellBuffer b(8, 30);
+  SurfacePlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  auto parts = menu.semanticParts();
+  CHECK(parts.size() == 2);
+  CHECK(parts[0].role == Role::Menu && parts[0].name == "File");
+  CHECK(!parts[0].state.expanded.value_or(true));
+  CHECK(parts[0].children.size() == 2);  // the separator is not an item
+  CHECK(menu.performPart(parts[0].id, ActionRequest{Action::Expand}) == ActionResult::Applied);
+  CHECK(menu.isOpen() && menu.openSection() == 0);
+  CHECK(menu.semanticParts()[0].state.expanded.value_or(false));
+  const std::string quit = menu.semanticParts()[0].children[1].id;
+  CHECK(menu.performPart(quit, ActionRequest{Action::Select}) == ActionResult::Applied);
+  CHECK(menu.semanticParts()[0].children[1].state.selected);
+  CHECK(menu.performPart(quit, ActionRequest{Action::Press}) == ActionResult::Applied);
+  CHECK(!menu.isOpen());
+  CHECK(menu.takeActivated() == std::optional(std::pair(0, 2)));
+  CHECK(menu.performPart("s9", ActionRequest{Action::Expand}) == ActionResult::Unavailable);
+}
+
+TEST(menubar_wheel_leaves_the_highlight_and_scrolls_only_an_overflowing_section) {
+  StyleProvider styles;
+  styles.reduced_motion = true;
+  for (const int screen_rows : {8, 4}) {
+    CellBuffer b(screen_rows, 30);
+    SurfacePlane root(b, styles);
+    auto plane = root.createChild();
+    MenuBar menu(*plane);
+    menu.setSections({{"File", 'f', {{"One"}, {"Two"}, {"Three"}, {"Four"}, {"Five"}}}});
+    menu.layout(30);
+    menu.open(0);
+    offer(menu, key(cellui::Key::Down));
+    CHECK(menu.wheel(false));
+    CHECK(menu.selectedItem() == 0);
+    root.refresh();
+    const bool scrolled = b.toPlainText().find("One") == std::string::npos;
+    CHECK(scrolled == (screen_rows == 4));
+  }
+}
+
 TEST(menubar_section_grows_out_of_its_name_and_shrinks_back_into_it) {
   StyleProvider styles;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   auto plane = root.createChild();
   MenuBar menu(*plane);
   menu.setSections(sections());

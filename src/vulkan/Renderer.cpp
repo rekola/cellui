@@ -1,6 +1,7 @@
 #include "Renderer.h"
 
 #include "RunAtlas.h"
+#include "Output.h"
 
 #include "bloom_composite.frag.h"
 #include "bloom_extract.frag.h"
@@ -14,6 +15,7 @@
 #include "pictures.frag.h"
 #include "pictures.vert.h"
 #include "output.frag.h"
+#include "output_hdr10.frag.h"
 #include "runs.frag.h"
 #include "runs.vert.h"
 #include "shadow.frag.h"
@@ -186,6 +188,8 @@ void backgrounds(const CellBuffer & frame, const FrameParams & params, bool tran
 struct Renderer::Impl {
   const Device * device = nullptr;
   RendererOptions options;
+  Timestamps scene_timing;
+  std::optional<double> last_scene_gpu_ms;
   Pipeline cells;
   Pipeline glyphs;
   SamplerSets sets;
@@ -260,7 +264,7 @@ struct Renderer::Impl {
   SamplerSets blur_sets;
   VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
   cellui::vulkan::Image scratch;
-  Pipeline output;
+  Pipeline output, hdr10_output;
   SamplerSets output_sets;
   VkDescriptorSet output_set = VK_NULL_HANDLE;
   Pipeline blend;
@@ -618,9 +622,69 @@ bool Renderer::toSdr(Image & scene, Image & out, std::string * error) {
       error);
 }
 
+Image Renderer::makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const {
+  if (!width || !height) {
+    if (error) *error = "an empty HDR10 target";
+    return {};
+  }
+  return Image::create(*impl_->device, {width, height, VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT}, error);
+}
+
+bool Renderer::prepareHdr10(std::string * error) {
+  Impl & s = *impl_;
+  // An optional pipeline: a device that cannot render to a packed HDR format can still render SDR.
+  if (!s.hdr10_output) {
+    PipelineDesc desc;
+    desc.vert = blur_vert_spv;
+    desc.vert_bytes = sizeof blur_vert_spv;
+    desc.frag = output_hdr10_frag_spv;
+    desc.frag_bytes = sizeof output_hdr10_frag_spv;
+    desc.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    desc.push_bytes = sizeof(float) * 6;
+    desc.set_layout = s.output_sets.layout();
+    desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+    s.hdr10_output = Pipeline::create(*s.device, desc, error);
+    if (!s.hdr10_output) return false;
+  }
+  return true;
+}
+
+bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error) {
+  Impl & s = *impl_;
+  if (!scene || !out || scene.format() != kTargetFormat || out.format() != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+      !validPqParameters(reference_white_nits, headroom)) {
+    if (error) *error = "invalid HDR10 scene, output or luminance parameters";
+    return false;
+  }
+  if (!prepareHdr10(error)) return false;
+  const float push[] = {background.r(), background.g(), background.b(), 1,
+                        reference_white_nits, std::min(headroom, 10000.0f / reference_white_nits)};
+  s.output_sets.write(s.output_set, 0, scene, s.sampler);
+  return s.device->submitAndWait(
+      [&](VkCommandBuffer commands) {
+        scene.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        out.beginRendering(commands, false);
+        s.hdr10_output.bind(commands);
+        s.hdr10_output.bindSet(commands, s.output_set);
+        s.hdr10_output.push(commands, push, sizeof push);
+        vkCmdDraw(commands, 4, 1, 0, 0);
+        Image::endRendering(commands);
+      },
+      error);
+}
+
+bool Renderer::enableCostTiming() {
+  if (!impl_->scene_timing) impl_->scene_timing = Timestamps::create(*impl_->device, 2, nullptr);
+  return static_cast<bool>(impl_->scene_timing);
+}
+
+std::optional<double> Renderer::lastSceneGpuMs() const { return impl_->last_scene_gpu_ms; }
+
 bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
                       Image & target, std::string * error) {
   Impl & s = *impl_;
+  s.last_scene_gpu_ms.reset();
   if (target.width() != static_cast<uint32_t>(frame.cols() * params.cell_w) || target.height() != static_cast<uint32_t>(frame.rows() * params.cell_h)) {
     if (error) *error = "the target is not the size of the frame";
     return false;
@@ -727,7 +791,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     size_t first, last;  // the areas of this height: [first, last) of `info.elevations`
   };
   struct AreaOps {
-    std::array<float, 4> rect{};
+    std::array<float, 4> rect{};  // the part in view: it casts the shadow and is drawn again
     float radius = 0.0f;
     int32_t shadow = -1;  // its two shadow instances (ambient, key), or none
     int32_t ears = -1;    // its four ear instances, or none
@@ -745,6 +809,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   auto rectOf = [&](const ElevatedArea & a) {
     return std::array<float, 4>{static_cast<float>((a.col - a.shift_col) * params.cell_w), static_cast<float>((a.row - a.shift_row) * params.cell_h),
                                 static_cast<float>(a.cols * params.cell_w), static_cast<float>(a.rows * params.cell_h)};
+  };
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return std::array<float, 4>{static_cast<float>(v[1] * params.cell_w), static_cast<float>(v[0] * params.cell_h), static_cast<float>(v[3] * params.cell_w),
+                                static_cast<float>(v[2] * params.cell_h)};
   };
   auto shape = [&](const std::array<float, 4> & region, const std::array<float, 4> & outline, float radius, float kind, float width, const Color & colour,
                    float alpha) {
@@ -771,7 +840,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     for (size_t k = i; k < end; k++) {
       const ElevatedArea & a = areas[k];
       AreaOps & op = ops[k];
-      op.rect = rectOf(a);
+      op.rect = visibleOf(a);
       const std::array<float, 4> & r = op.rect;
       op.radius = std::clamp(static_cast<float>(a.radius * params.display_scale), 0.0f, 0.5f * std::min(r[2], r[3]));
       if (a.scrim) continue;
@@ -807,8 +876,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       }
       if (a.shadow && a.border_px <= 0) {
         op.edges = static_cast<int32_t>(shape_quads.size());
-        shape(r, r, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
-        shape(r, r, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
+        // The outline's own edges, drawn where it is in view, not ones along the line where the view cuts it.
+        const std::array<float, 4> whole = rectOf(a);
+        shape(r, whole, op.radius, 2.0f, 1.0f, Color::linear(1, 1, 1), highlight_alpha);
+        shape(r, whole, op.radius, 3.0f, 1.0f, Color::linear(0, 0, 0), linearBlack(edge_alpha));
       }
     }
     i = end;
@@ -1021,6 +1092,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
 
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
+        if (s.scene_timing) {
+          s.scene_timing.reset(commands);
+          s.scene_timing.write(commands, 0, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+        }
         // What a blend reads must be in its layout whether or not the shader gets to it.
         if (any_blend) s.plane_layer.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         target.beginRendering(commands, true);
@@ -1294,8 +1369,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdDraw(commands, 4, 1, 0, 0);
         }
         Image::endRendering(commands);
+        if (s.scene_timing) s.scene_timing.write(commands, 1);
       },
       error);
+  double gpu_ms = 0;
+  if (ok && s.scene_timing && s.scene_timing.elapsedMs(0, 1, gpu_ms)) s.last_scene_gpu_ms = gpu_ms;
   s.dropUnused();
   return ok;
 }

@@ -1,22 +1,30 @@
 #include "Backend.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace cellui::vulkan {
 
 std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error) {
   std::unique_ptr<Backend> backend(new Backend);
   backend->host_ = std::move(host);
+  if (!backend->host_->surface()) backend->link_ = LinkMonitor{};
   backend->device_ = Device::create(allow_cpu, error, backend->host_->surface());
   if (!backend->device_) return nullptr;
-  if (!backend->host_->attach(*backend->device_, error)) return nullptr;
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
+  if (!backend->host_->attach(*backend->device_, *backend->renderer_, error)) return nullptr;
+  if (backend->host_->surface()) backend->renderer_->enableCostTiming();
   Backend * self = backend.get();
   backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
+    if (auto feedback = self->host_->presentationTiming())
+      self->gate_.observePresentation(feedback->presented, feedback->physical_period);
     const FrameGate::TimePoint now = FrameGate::Clock::now();
     self->gate_.run(now);
     self->retryShow(now);
   });
   backend->refresh();
+  backend->host_->takeOutputChanged();  // the initial profile is already reported
   return backend;
 }
 
@@ -28,6 +36,12 @@ Backend::~Backend() {
 // What the host says now: the size of a cell, the colours, the display's own features.
 void Backend::refresh() {
   const HostMetrics m = host_->metrics();
+  if (host_->surface()) {
+    const double hz = host_->refreshHz();
+    link_.setDescription(refreshRateText(hz, false));
+    link_.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
+    gate_.setCadence(link_.status().cadence);
+  }
   params_.cell_w = m.cell_w;
   params_.cell_h = m.cell_h;
   params_.default_fg = m.default_fg;
@@ -45,6 +59,7 @@ void Backend::refresh() {
   display_.cell_borders = true;
   display_.proportional_text = true;
   display_.frosted_popups = true;
+  display_.caps_lock_key = true;
   display_.keymap_profile = KeymapProfile::DESKTOP;
   display_.escape_as_meta = false;
   display_.key_release = true;
@@ -55,14 +70,35 @@ void Backend::refresh() {
 
 std::vector<BackendEvent> Backend::poll() {
   std::vector<BackendEvent> events = host_->poll();
+  Host::OutputReady output = Host::OutputReady::READY;
+  if (!dead_) {
+    std::string why;
+    output = host_->updateOutput(&why);
+    if (output == Host::OutputReady::FAILED || output == Host::OutputReady::LOST) {
+      error_ = std::move(why);
+      fail(output == Host::OutputReady::LOST);
+    }
+  }
+  auto addDisplay = [&] {
+    if (std::none_of(events.begin(), events.end(), [](const BackendEvent & e) { return e.type == BackendEvent::Type::DISPLAY; }))
+      events.push_back(BackendEvent::makeDisplay());
+  };
+  if (host_->takeOutputChanged()) addDisplay();
   for (const BackendEvent & event : events) {
+    if (event.type == BackendEvent::Type::DISPLAY) gate_.resetPhase();
     if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) refresh();
   }
   // A window that was resized, restored or exposed shows the last scene again at once; the application's next
   // frame, if the grid changed, replaces it.
-  if (host_->takeRepaint() && scene_ && !dead_) {
+  if (host_->takeRepaint() && scene_ && !dead_ && output == Host::OutputReady::READY) {
     retries_ = 0;
-    showScene();
+    gate_.resetPhase();
+    submitScene();
+  }
+  // Acquiring the retained frame may itself have installed a different output.
+  if (host_->takeOutputChanged()) {
+    addDisplay();
+    refresh();
   }
   return events;
 }
@@ -76,7 +112,7 @@ std::optional<Backend::TimePoint> Backend::nextDeadline() const {
 void Backend::retryShow(FrameGate::TimePoint now) {
   if (!retry_at_ || now < *retry_at_ || !scene_ || dead_) return;
   retry_at_.reset();
-  showScene();
+  submitScene();
 }
 
 // Says a failure once however often it recurs; a run of them is more than the screen can be expected to recover from.
@@ -93,10 +129,24 @@ void Backend::fail(bool fatal) {
   failure_handler_(error_, fatal);
 }
 
+// Retained-scene repaints and retries cannot bypass the refresh bound.
+bool Backend::submitScene() {
+  const auto now = FrameGate::Clock::now();
+  if (!gate_.canSubmit(now)) {
+    // Retry at the hard gate's actual next deadline, rather than spin.
+    const auto due = gate_.nextSubmissionTime().value_or(now);
+    if (!retry_at_ || *retry_at_ < due) retry_at_ = due;
+    return false;
+  }
+  gate_.submitted(now);
+  return showScene();
+}
+
 bool Backend::showScene() {
   bool retry = false;
   switch (host_->show(*renderer_, scene_, &error_, &retry)) {
     case Host::Shown::SHOWN:
+      error_.clear();
       failures_ = 0;
       retries_ = 0;
       retry_at_.reset();
@@ -118,6 +168,7 @@ bool Backend::showScene() {
 }
 
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
+  const auto prep = std::exchange(next_preparation_ms_, std::nullopt);
   error_.clear();
   retries_ = 0;  // a new frame has its own tries
   retry_at_.reset();
@@ -140,7 +191,18 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
     fail(false);
     return;
   }
+  // Only the frame built in this gate dispatch uses its target. Retries
+  // and explicit repaint of the old scene must never wait for it.
+  host_->setPresentationTarget(gate_.presentationTarget());
+  const auto scene_gpu_ms = renderer_->lastSceneGpuMs();
   if (showScene()) frames_++;
+  host_->setPresentationTarget(std::nullopt);
+  // The scene query ends before any swapchain acquisition/present, and
+  // preparation stopped before render submission. Never time showScene().
+  if (prep) {
+    link_.observeRenderingCost(FrameGate::Clock::now(), {*prep, scene_gpu_ms});
+    gate_.setCadence(link_.status().cadence);
+  }
 }
 
 double Backend::textWidth(const std::string & text, const TextFace & face) const {

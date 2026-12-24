@@ -1,6 +1,7 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Table.h>
 #include <cellui/TagBar.h>
 
@@ -32,8 +33,8 @@ struct Quotes : TableModel {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
-  BufferPlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  SurfacePlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   std::shared_ptr<Quotes> model = std::make_shared<Quotes>();
   Fixture() {
@@ -209,7 +210,7 @@ TEST(table_sorts_by_the_models_numbers_not_its_rounded_text) {
 TEST(tagbar_click_and_arrows_choose) {
   StyleProvider styles;
   CellBuffer buffer(2, 40);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   TagBar bar(root);
   bar.resize(1, 40);
   bar.setTags({"Commodities", "Nasdaq Helsinki", "FX"});
@@ -233,7 +234,7 @@ TEST(tagbar_click_and_arrows_choose) {
 TEST(tagbar_puts_the_tags_that_do_not_fit_on_the_next_line) {
   StyleProvider styles;
   CellBuffer buffer(4, 20);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   TagBar bar(root);
   bar.setTags({"aaaa", "bbbb", "cccc", "dddd"});  // six columns each, five between
   bar.resize(2, 20);
@@ -283,8 +284,8 @@ TEST(trace_cursor_is_a_hairline_through_the_whole_height) {
 TEST(trace_in_cells_shows_no_cursor) {
   StyleProvider styles;
   CellBuffer plain_buffer(4, 20), marked_buffer(4, 20);
-  BufferPlane plain(plain_buffer, styles), marked(marked_buffer, styles);
-  auto charts = cellCharts();
+  SurfacePlane plain(plain_buffer, styles), marked(marked_buffer, styles);
+  auto charts = cellui::term::cellCharts();
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};
   const std::vector<float> values{1, 2, 3, 2, 1, 2, 3, 4};
   charts->drawTrace(plain, 0, 0, 4, 20, values, look, 0, 4);
@@ -300,8 +301,8 @@ TEST(trace_in_cells_shows_no_cursor) {
 TEST(trace_in_cells_keeps_the_light_past_white_for_the_terminals_tone_map) {
   StyleProvider styles;
   CellBuffer buffer(2, 10);
-  BufferPlane root(buffer, styles);
-  auto charts = cellCharts();
+  SurfacePlane root(buffer, styles);
+  auto charts = cellui::term::cellCharts();
   const std::vector<float> values{1, 2, 3, 4, 5};
   const std::vector<float> bright(values.size(), 1.0f), dim(values.size(), 0.0f);
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};
@@ -322,8 +323,8 @@ TEST(trace_in_cells_keeps_the_light_past_white_for_the_terminals_tone_map) {
 TEST(trace_in_cells_lights_a_high_line_past_white_when_the_light_is_its_height) {
   StyleProvider styles;
   CellBuffer buffer(2, 10);
-  BufferPlane root(buffer, styles);
-  auto charts = cellCharts();
+  SurfacePlane root(buffer, styles);
+  auto charts = cellui::term::cellCharts();
   const std::vector<float> values{1, 2, 3, 4, 5};
   TraceLook look{Color(10, 10, 10), Color(60, 180, 80), std::nullopt};  // no light series at all
   auto strongest = [&] {
@@ -484,9 +485,9 @@ TEST(table_text_is_laid_out_by_the_display_when_it_can_and_aligned_in_cells_when
 TEST(table_cells_are_text_runs_of_their_column_alignment_on_a_display_with_proportional_text) {
   StyleProvider styles;
   CellBuffer buffer(8, 30);
-  BufferPlane root(buffer, styles);
+  SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
-  std::unique_ptr<Charts> charts = cellCharts();
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table(root, *charts);
   table.setColumns({{"Name", 10, Align::LEFT, true, false}, {"Price", 8, Align::RIGHT, true, false}});
   table.resize(4, 30);
@@ -505,8 +506,8 @@ namespace {
 struct SmoothFixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
-  BufferPlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  SurfacePlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   SmoothFixture(bool smooth) {
     root.setSmoothScroll(smooth);
@@ -535,6 +536,24 @@ TEST(table_eases_to_a_new_scroll_position_where_the_display_scrolls_smoothly) {
   CHECK(!f.table.animating());
   CHECK(f.table.scrollPosition() == 1.0);
   f.root.refresh();  // and it draws without trouble in each state
+}
+
+TEST(table_reduced_motion_finishes_a_scroll_and_only_resumes_animation_when_enabled) {
+  SmoothFixture f(true);
+  f.wheelDown();
+  CHECK(f.table.tick(0.03));
+  CHECK(f.table.scrollPosition() > 0.0 && f.table.scrollPosition() < 1.0);
+  f.styles.reduced_motion = true;
+  f.table.post(StylesChanged{});
+  CHECK(!f.table.animating());
+  CHECK(f.table.scrollPosition() == 1.0);
+  CHECK(f.root.smoothScroll());  // the display can still place fractional cells
+  f.wheelDown();
+  CHECK(f.table.scrollPosition() == 2.0 && !f.table.animating());
+  f.styles.reduced_motion = false;
+  f.table.post(StylesChanged{});
+  f.table.post(Wheel{0, 0, 3, 3, 0, 1, {}});
+  CHECK(f.table.animating() && f.table.scrollPosition() == 2.0);
 }
 
 TEST(table_jumps_where_the_display_does_not_scroll_smoothly_and_with_taller_rows) {
@@ -580,8 +599,8 @@ struct IconModel : Quotes {
 struct IconFixture {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
-  BufferPlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  SurfacePlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   IconFixture(bool pictures) {
     if (pictures) root.setCellPixelSize(16, 8);
@@ -604,8 +623,8 @@ struct SymbolModel : Quotes {
 TEST(table_icon_symbol_has_the_colour_the_model_says_and_the_text_colour_otherwise) {
   StyleProvider styles;
   CellBuffer buffer{8, 30};
-  BufferPlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  SurfacePlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   Table table{root, *charts};
   table.setColumns({{.title = "", .width = 2, .sortable = false, .icon = true, .icon_fallback = true}, {.title = "Name", .width = 10}, {.title = "Price", .width = 8}});
   table.resize(6, 30);

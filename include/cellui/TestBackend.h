@@ -30,6 +30,7 @@ class TestBackend : public Backend {
 
   // Backend.
   const DisplayInfo & display() const override { return display_; }
+  std::unique_ptr<Charts> createCharts() const override;
   int rows() const override { return rows_; }
   int cols() const override { return cols_; }
   EventLoop & eventLoop() override { return loop_; }
@@ -49,6 +50,7 @@ class TestBackend : public Backend {
   // Frames are handed out at the start of the next loop turn, with no
   // minimum interval.
   void requestFrame() override { gate_.request(); }
+  void requestAutonomousFrame() override { gate_.requestAutonomous(); }
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
   // No frame sooner than this after the last (a pacer's rate); a frame held back starts in the first turn after.
   void setMinFrameInterval(std::chrono::microseconds interval) { gate_.setMinInterval(interval); }
@@ -57,9 +59,10 @@ class TestBackend : public Backend {
   void emulateBackdrops(bool on) { emulate_backdrops_ = on; }
   LinkStatus linkStatus() const override { return link_.status(); }
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
-  void setLinkPin(std::optional<LinkClass> pin) override { link_.pin(pin); }
+  void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
+  void setCadencePin(std::optional<CadenceDivisor> pin) override { link_.pinCadence(pin); gate_.setCadence(link_.status().cadence); }
   // The link is this from now on; the handler is told if its class changed.
-  void setLinkStatus(const LinkStatus & status) { link_.set(status); }
+  void setLinkStatus(const LinkStatus & status) { link_.set(status); gate_.setCadence(status.cadence); }
   void setNativeSelection(bool on) override { native_selection_ = on; }
   void setClipboardText(const std::string & text) override { clipboard_ = text; }
   const std::string & clipboardText() const { return clipboard_; }
@@ -111,7 +114,7 @@ class TestBackend : public Backend {
  private:
   PlatformEventLoop loop_;
   FrameGate gate_;
-  LinkMonitor link_;
+  LinkMonitor link_{{}, graphicalCadence()};
   Connection frames_hook_;
   DisplayInfo display_;
   int rows_, cols_;

@@ -109,6 +109,15 @@ class FormModal : public ModalDialog {
   // Whether every field is right and the check of the fields together passes.
   bool valid() const;
 
+  // A Dialog named by its title (its description the error line, else the summary), with a part for each field, id "f<n>": a
+  // TextInput (text, number, date; its value the text, or the number where it is one; invalid while wrong; SetValue and
+  // Focus), a SpinButton (choice, spinner; the option as its value; SetValue names an option), a CheckBox (Toggle,
+  // SetValue). Then "ok" and "cancel" buttons: Press on OK is Enter, so it does not accept while something is wrong (it is
+  // Unavailable then, and the error shows), Press on Cancel is Escape.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   void layout(Plane & screen, int rows, int cols) override;
   void keyDown(const KeyDown & e) override;

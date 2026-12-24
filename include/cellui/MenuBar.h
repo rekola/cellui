@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cellui/Viewport.h>
 #include <cellui/Color.h>
 #include <cellui/Grow.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/Semantics.h>
 
 #include <chrono>
 #include <memory>
@@ -24,23 +26,25 @@ namespace cellui {
 //
 //   - Alt+<mnemonic>, or a click on a section's name, opens it; a click on
 //     the open one closes it.
-//   - While one is open: Left/Right move between sections, Up/Down and the
-//     wheel between items (both wrap, skipping separators and disabled
-//     items), Escape closes, Enter or a click on an item activates it.
+//   - While one is open: Left/Right move between sections, Up/Down between
+//     items (both wrap, skipping separators and disabled items), Escape
+//     closes, Enter or a click on an item activates it.
+//   - A section taller than the parent scrolls, by the wheel or to keep the
+//     highlight in view. The wheel never moves the highlight.
 //
 // A section opens out of its name in the header, downward, and closes back into it; tick() moves that along (the owner
-// calls it each frame while animating() and asks for the next), by whole cells where the display shows no part of one.
-// Switching from one open section to another does not animate, and nothing does under reduced motion.
+// calls it each frame while animating() and asks for the next), by whole cells on every display. Switching from one open
+// section to another does not animate, and nothing does under reduced motion.
 //
-// It knows nothing of commands: takeActivated() says which item was
-// activated, and the owner runs whatever that item means.
+// An item with a command shows its effective shortcut and invokes the command after closing the menu.
+// Items without a command are reported by takeActivated().
 class MenuBar {
  public:
   struct Item {
     std::string label;     // empty with `separator`
     bool separator = false;
     bool enabled = true;
-    std::string shortcut;  // shown against the panel's right edge, apart from the label, so they line up
+    Command command{};  // application command, or empty for an index-only item
   };
   struct Section {
     std::string name;
@@ -55,8 +59,8 @@ class MenuBar {
     Color selected_fg = Color(0, 0, 0), selected_bg = Color(255, 255, 255);
   };
 
-  explicit MenuBar(Plane & plane) : plane_(plane) { }
-  MenuBar(Plane & plane, Colors colors) : plane_(plane), colors_(colors) { }
+  explicit MenuBar(Plane & plane) : plane_(plane), context_(plane.uiContext()) { }
+  MenuBar(Plane & plane, Colors colors) : plane_(plane), context_(plane.uiContext()), colors_(colors) { }
 
   // Replaces the sections; nothing stays open.
   void setSections(std::vector<Section> sections);
@@ -71,7 +75,7 @@ class MenuBar {
   // Whether the event was the menu's.
   bool mouseUp(int screen_y, int screen_x);
   bool keyDown(const KeyDown & e);
-  // The wheel steps the highlight of an open section.
+  // The wheel scrolls an open section that does not fit; it is taken whenever one is open.
   bool wheel(bool up);
 
   void open(int section);
@@ -80,7 +84,7 @@ class MenuBar {
   int openSection() const { return open_; }
   // The highlighted item of the open section, -1 if none.
   int selectedItem() const { return open_ >= 0 ? selected_ : -1; }
-  // The (section, item) the last offerInput() activated; cleared by the read.
+  // The (section, item) of the last activation without a command name; cleared by the read.
   std::optional<std::pair<int, int>> takeActivated();
 
   // Whether a section is still opening or closing, so another frame is due.
@@ -89,26 +93,35 @@ class MenuBar {
   void tick(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
   void setGrowDuration(std::chrono::milliseconds duration) { grow_duration_ = duration; }
 
+  // For the widget that owns the bar to hand on as its semantic parts: a Menu for each section (named by it, expanded while it
+  // is open; Expand opens it, Collapse closes it) with a MenuItem for each item that is not a separator (selected at the
+  // highlight, none of its actions where it is disabled; Select moves the highlight of the open section, Press chooses it as
+  // Enter does, the command or the takeActivated() index following). Ids are "s<section>" and "s<section>/<item>".
+  std::vector<SemanticPart> semanticParts() const;
+  ActionResult performPart(const std::string & id, const ActionRequest & request);
+
   // Where each section's name starts on the header row.
   int sectionColumn(int section) const;
 
  private:
   // A section opening or, once it is closed, still shrinking into its name.
   enum class Grow { NONE, OPENING, CLOSING };
+  void startGrow(Grow direction);
   bool selectable(int section, int item) const;
+  void activate(int section, int item);
   void step(int delta);
   void stepSection(int delta);
-  int boxColumn(int section) const;
-  int bodyWidth(int section) const;
-  void startGrow(Grow direction);
+  void select(int item);
 
   Plane & plane_;
+  std::shared_ptr<UiContext> context_;
   std::unique_ptr<Plane> panel_;  // the open section's
   Colors colors_;
   std::vector<Section> sections_;
   int cols_ = 0;
   int open_ = -1;
   int selected_ = -1;
+  ScrollAxis list_;  // the open section's
   std::optional<std::pair<int, int>> activated_;
   Grow grow_ = Grow::NONE;
   int growing_section_ = -1;

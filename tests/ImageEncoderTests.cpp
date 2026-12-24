@@ -7,7 +7,7 @@
 #include <functional>
 #include <set>
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/HdrBloom.h>
 #include <cellui/term/FrameEncoder.h>
 #include <cellui/term/ImageEncoder.h>
@@ -59,7 +59,7 @@ TEST(sixel_encoding) {
 TEST(images_compose_into_marked_cells) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);
@@ -83,7 +83,7 @@ TEST(images_compose_into_marked_cells) {
 TEST(kitty_images_send_only_changes_and_crop_around_covers) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);
@@ -119,7 +119,7 @@ TEST(kitty_images_send_only_changes_and_crop_around_covers) {
 TEST(sixel_images_redraw_on_change_and_avoid_the_last_row) {
   StyleProvider styles;
   CellBuffer b(3, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(3, 2);
@@ -138,7 +138,7 @@ TEST(sixel_images_redraw_on_change_and_avoid_the_last_row) {
 TEST(sixel_images_that_change_send_only_the_cells_that_differ) {
   StyleProvider styles;
   CellBuffer b(5, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(4, 6);
@@ -243,7 +243,7 @@ TEST(png_encoding_round_trips) {
 TEST(iterm2_images_send_a_png_per_visible_rectangle) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);
@@ -270,7 +270,7 @@ TEST(iterm2_images_send_a_png_per_visible_rectangle) {
 TEST(kitty_a_scrolled_image_is_placed_again_and_not_sent) {
   StyleProvider styles;
   CellBuffer b(6, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   ImageEncoder enc(profile(PixelProtocol::KITTY));
   root.drawImageAt(1, 1, solid(2, 6, Image::pack(10, 20, 30)), 2, 6);
@@ -446,7 +446,7 @@ TEST(ordered_dithering_follows_the_screen) {
 TEST(sixel_images_send_each_visible_rectangle_and_not_the_box_around_them) {
   StyleProvider styles;
   CellBuffer b(4, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(4, 6);
@@ -509,7 +509,7 @@ std::string kittyPayload(const std::string & s) {
 TEST(kitty_uploads_are_deflated_and_a_refusal_turns_it_off) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);
@@ -601,17 +601,17 @@ TEST(a_palette_png_of_more_colours_than_the_limit_has_no_more_than_the_limit) {
   }
 }
 
-TEST(the_picture_quality_follows_the_link_class) {
-  CHECK(pictureQualityFor(LinkClass::FULL) == PictureQuality::FULL && pictureQualityFor(LinkClass::HZ_30) == PictureQuality::FULL);
-  CHECK(pictureQualityFor(LinkClass::HZ_15) == PictureQuality::REDUCED);
-  CHECK(pictureQualityFor(LinkClass::HZ_5) == PictureQuality::LOW && pictureQualityFor(LinkClass::HZ_1) == PictureQuality::LOW);
+TEST(the_picture_quality_follows_the_quality_level) {
+  CHECK(pictureQualityFor(QualityLevel::FULL) == PictureQuality::FULL && pictureQualityFor(QualityLevel::ECONOMY) == PictureQuality::FULL);
+  CHECK(pictureQualityFor(QualityLevel::REDUCED) == PictureQuality::REDUCED);
+  CHECK(pictureQualityFor(QualityLevel::LOW) == PictureQuality::LOW && pictureQualityFor(QualityLevel::MINIMAL) == PictureQuality::LOW);
   CHECK(pictureColours(PictureQuality::FULL) == 0 && pictureColours(PictureQuality::REDUCED) == 64 && pictureColours(PictureQuality::LOW) == 16);
 }
 
 TEST(kitty_sends_a_palette_png_at_reduced_quality_and_falls_back_when_the_terminal_refuses) {
   StyleProvider styles;
   CellBuffer b(22, 90);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(20, 80);
@@ -650,7 +650,7 @@ TEST(kitty_sends_a_palette_png_at_reduced_quality_and_falls_back_when_the_termin
 TEST(a_small_picture_is_sent_in_the_smaller_of_its_palette_png_and_its_pixels) {
   StyleProvider styles;
   CellBuffer b(4, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 4);
@@ -667,7 +667,7 @@ TEST(a_small_picture_is_sent_in_the_smaller_of_its_palette_png_and_its_pixels) {
 TEST(reduced_quality_makes_iterm2_and_sixel_pictures_smaller_with_fewer_colours) {
   StyleProvider styles;
   CellBuffer b(4, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 12);
@@ -823,7 +823,7 @@ std::vector<uint32_t> flat(int w, int h, uint8_t v) { return solid(w, h, Image::
 TEST(kitty_uploads_a_shared_picture_once_and_places_it_wherever_it_shows) {
   StyleProvider styles;
   CellBuffer b(4, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto left = root.createChild(), right = root.createChild();
   left->resize(2, 6);
@@ -865,7 +865,7 @@ TEST(kitty_uploads_a_shared_picture_once_and_places_it_wherever_it_shows) {
 TEST(a_shared_picture_is_freed_when_its_last_placement_goes) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto plane = root.createChild();
   plane->resize(2, 8);
@@ -896,7 +896,7 @@ TEST(a_shared_picture_is_freed_when_its_last_placement_goes) {
 TEST(shared_pictures_nothing_shows_are_freed_oldest_first_past_the_budget) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto plane = root.createChild();
   plane->resize(2, 8);
@@ -916,7 +916,7 @@ TEST(shared_pictures_nothing_shows_are_freed_oldest_first_past_the_budget) {
 TEST(a_place_that_changes_between_a_shared_picture_and_its_own_frees_only_what_is_its_own) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto plane = root.createChild();
   plane->resize(2, 8);
@@ -937,7 +937,7 @@ TEST(a_place_that_changes_between_a_shared_picture_and_its_own_frees_only_what_i
 TEST(the_shared_picture_registry_is_bounded_and_the_places_keep_what_they_show) {
   StyleProvider styles;
   CellBuffer b(2, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto plane = root.createChild();
   plane->resize(1, 4);
@@ -1424,7 +1424,7 @@ TEST(overpaint_draws_a_band_of_more_than_127_registers_as_it_is) {
 TEST(kitty_frame_edit_sends_only_the_changed_rectangle) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(2, 3);
@@ -1473,7 +1473,7 @@ TEST(kitty_frame_edit_sends_only_the_changed_rectangle) {
 TEST(kitty_frame_edit_chunks_all_name_the_frame_action) {
   StyleProvider styles;
   CellBuffer b(10, 50);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto chart = root.createChild();
   chart->resize(10, 50);
@@ -1501,7 +1501,7 @@ TEST(kitty_frame_edit_chunks_all_name_the_frame_action) {
 TEST(kitty_a_placement_answered_enoent_sends_the_picture_again) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(6, 2);
   auto plane = root.createChild();
   plane->resize(2, 2);
@@ -1522,7 +1522,7 @@ namespace {
 struct FloatPicture {
   StyleProvider styles;
   CellBuffer b{3, 4};
-  BufferPlane root{b, styles};
+  SurfacePlane root{b, styles};
   std::vector<ImagePlacement> images;
   FloatPicture(int w, int h, const std::function<void(int, int, float *)> & colour) {
     root.setCellPixelSize(6, 2);
@@ -1632,4 +1632,18 @@ TEST(flatten_hdr_without_quantising_hands_sixel_the_floats_of_stage_a_and_no_pix
   next.version = 1;
   next.hdr[(5u * 48u + 5u) * 4] = 9.0f;
   CHECK(flattenHdr(next, 20, &state, false).encoded == flattenEncoded(next, 20));
+}
+
+TEST(kitty_border_with_a_radius_draws_a_corner_cell_as_one_picture_with_its_transparency) {
+  CellBuffer b(4, 8);
+  ImageEncoder enc(profile(PixelProtocol::KITTY));
+  CellBorder corner = border(1, 2, EDGE_TOP | EDGE_LEFT);
+  corner.radius = 2;
+  std::string first = enc.encode(b, {}, false, { corner });
+  CHECK(uploads(first) == 1);
+  CHECK(placements(first) == 1);
+  CHECK(count(first, "a=t,f=32,") == 1);
+  CHECK(enc.encode(b, {}, false, { corner }).empty());
+  std::string gone = enc.encode(b, {}, false, {});
+  CHECK(removals(gone) == 1);
 }

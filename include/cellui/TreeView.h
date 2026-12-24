@@ -25,7 +25,8 @@
 // person made them while the rows change under it. A row's index is its place in the rows shown; sourceIndex() says
 // which of the rows given it is.
 //
-// Keys: Up and Down move the cursor, PageUp and PageDown a page; Left closes an open heading, else goes up to the
+// Keys (keyDown(); Tree binds them as commands): Up and Down move the cursor, PageUp and PageDown a page, Home and
+// End go to the first and last row; Left closes an open heading, else goes up to the
 // heading the row is under; Right opens a closed heading, else goes down into an open one; Enter toggles a
 // heading, and on any other row says `activated`. The wheel scrolls the view and never the cursor (Shift or a
 // sideways wheel scrolls sideways, for a name wider than the tree). A press on a row is shown pressed until the
@@ -84,10 +85,27 @@ class TreeView {
   bool render(const StyleProvider & styles, bool focused);
   // Draws again at the next render().
   void invalidate() { dirty_ = true; }
+  // The row at the top of the view, between whole rows while it eases.
+  double scrollPosition() const { return viewport_.rows.shown(); }
   // The view or the cursor is still moving, so another frame is due.
   bool animating() const;
 
   // --- Input.
+  // The moves a key makes, for an owner that binds its own keys. Each does nothing on an empty tree.
+  void previous() { moveCursorBy(-1); }
+  void next() { moveCursorBy(1); }
+  void pageUp() { moveCursorBy(-cursorRows()); }
+  void pageDown() { moveCursorBy(cursorRows()); }
+  void first();
+  void last();
+  // Closes an open heading, else goes up to the one the row is under.
+  void closeOrUp();
+  // Opens a closed heading, else goes down into an open one.
+  void openOrIn();
+  // Toggles a heading; on any other row says `activated`.
+  void toggleOrActivate();
+  // The plain arrows, Page Up/Down, Home/End and Enter as those moves, for an owner of a bare TreeView; a stroke with
+  // Ctrl, Alt or Meta held is not its own. Tree has named commands instead.
   bool keyDown(const KeyDown & e);
   bool wheel(const Wheel & e);
   // The shown row at a screen position, or -1 (outside the tree, or below the last row).
@@ -136,6 +154,7 @@ class TreeView {
   double cursor_y_ = 0;  // the cursor's row in the view, a whole number except while it eases
   bool snap_cursor_ = false;
   std::chrono::steady_clock::time_point last_tick_ = std::chrono::steady_clock::now();
+  bool was_idle_ = true;  // nothing moved at the last render, so the time since is not time spent moving
 
   // What the last draw showed.
   bool dirty_ = true;

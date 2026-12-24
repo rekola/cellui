@@ -45,7 +45,7 @@ TextField::Drawn TextField::draw(Plane & plane, int row, int col, int width, con
     else plane.setBgDefault();
     plane.setUnderline(false);
   }
-  return Drawn{std::move(v.text), v.cursor_column};
+  return Drawn{std::move(v.text), v.cursor_column, v.selection_begin, v.selection_end};
 }
 
 std::string TextField::cellUnder(const Drawn & drawn) {

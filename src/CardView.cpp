@@ -234,7 +234,7 @@ bool CardView::keyDown(const KeyDown & e) {
 bool CardView::wheel(const Wheel & e) {
   viewport_.setExtent(content_rows_, 0, area_rows_, 0);
   const int direction = e.dy > 0 ? -1 : 1;
-  viewport_.wheel(direction, false, wheel_acceleration_.step(kWheelRows));
+  viewport_.wheel(direction, false, wheel_acceleration_.step(kWheelRows, plane_->uiNow()));
   dirty_ = true;
   return true;
 }
@@ -307,9 +307,12 @@ bool CardView::release(int screen_y, int screen_x) {
 }
 
 bool CardView::render(const StyleProvider & styles, bool focused) {
-  viewport_.setSmooth(plane_->smoothScroll());
+  const bool smooth = plane_->smoothScroll() && !styles.reducedMotion();
+  if (viewport_.rows.smooth() != smooth) dirty_ = true;
+  viewport_.setSmooth(smooth);
   viewport_.setExtent(content_rows_, 0, area_rows_, 0);
-  const auto now = std::chrono::steady_clock::now();
+  const auto now = plane_->uiNow();
+  if (last_tick_ == std::chrono::steady_clock::time_point{}) last_tick_ = now;
   const double seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   viewport_.tick(seconds);
   last_tick_ = now;

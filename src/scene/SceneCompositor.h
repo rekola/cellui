@@ -3,11 +3,13 @@
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBorder.h>
 #include <cellui/CellBuffer.h>
-#include <cellui/PlaneInfo.h>
+#include <cellui/scene/VisualTypes.h>
 #include <cellui/scene/Scene.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -15,10 +17,7 @@ namespace cellui::scene {
 
 // A frame composed from a scene: what the plane compositor makes from a plane tree, except the pictures.
 struct SceneFrame {
-  struct Hit {
-    int row = 0, col = 0, rows = 0, cols = 0;
-    uint64_t tag = 0;  // the node's owner tag
-  };
+  using Hit = HitArea;
   CellBuffer cells{0, 0};
   std::vector<TextRun> text_runs;
   std::vector<BackdropLayer> layers;
@@ -26,6 +25,7 @@ struct SceneFrame {
   std::vector<CursorArea> mouse_cursors;
   std::vector<CellBorder> borders;
   std::vector<Hit> hits;
+  std::optional<Caret> caret;  // topmost visible, in display cells
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
   std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)
@@ -71,12 +71,24 @@ class SceneCompositor {
   void collect(const View & view, std::vector<Paint> & paints, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float base) const;
   void composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height);
   void collectLifts(const CellBuffer & cells, size_t layer, int row = 0, int col = 0, float base = 0.0f, double shift_row = 0.0, double shift_col = 0.0,
-                    int max_rows = -1, int max_cols = -1);
+                    const std::optional<std::array<int, 4>> & scroll_clip = std::nullopt);
   void coverBorders(int row, int col);
+  // The pictures of the hatched cells of a view, one for each run of unwritten cells in a row.
+  void hatchPictures(const View & view, std::vector<Shown> & out);
+  std::shared_ptr<const Image> hatchImage(const Hatch & hatch, int cells, int phase, bool left, bool right, bool top, bool bottom, double radius);
+  void addPlaneBorder(const View & view, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
+  // The hatch pictures of the last frame and of this one: a picture that stays keeps its version.
+  using HatchKey = std::array<int64_t, 12>;
+  std::map<HatchKey, std::shared_ptr<const Image>> hatch_images_, hatch_used_;
   void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
-  int frameRun(const View & view, std::vector<int> & map, int mark);
+  int frameRun(const View & view, std::vector<int> & map, int mark, int row = 0, int col = 0);
   static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }
 
+  // Only offscreen lift metadata, never an expanded display buffer.
+  struct Lift { float height; bool joined, shadow; };
+  std::map<std::pair<int, int>, Lift> outside_lifts_;
+  int outline_r0_ = 0, outline_c0_ = 0, outline_r1_ = 0, outline_c1_ = 0;
+  void extendLifts(std::vector<ElevatedArea> & areas, const CellBuffer & visible);
   Display display_;
   SceneFrame frame_;
 };

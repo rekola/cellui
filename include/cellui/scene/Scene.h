@@ -1,17 +1,18 @@
 #pragma once
 
 // A scene tree that any thread may change and none can break: nodes are changed by commands in transactions, which
-// one compositor applies whole and in order; callers hold handles, never pointers into the tree, and read only
+// one compositor applies in order, rejecting invalid operations; callers hold handles, never pointers into the tree, and read only
 // immutable snapshots.
 
+#include <cellui/Grow.h>
+#include <cellui/Hatch.h>
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
-#include <cellui/FrameRequest.h>
-#include <cellui/Grow.h>
+#include <cellui/FrameRequester.h>
 #include <cellui/Image.h>
 #include <cellui/SlotGeometry.h>
 #include <cellui/MouseCursor.h>
-#include <cellui/PlaneInfo.h>
+#include <cellui/scene/VisualTypes.h>
 
 #include <atomic>
 #include <cstdint>
@@ -69,7 +70,9 @@ struct Effects {
   float elevation = 0;  // height above the parent
   double corner_radius_px = 0;
   std::optional<Border> border;
+  std::optional<Hatch> hatch;  // lines over the cells nothing was written to
   bool casts_shadow = true;
+  bool inset_shadow = false;
   bool covers_borders = true;
   bool elevation_area = true;
   bool scrim = false;
@@ -83,6 +86,11 @@ struct Effects {
   bool see_through = false;     // has cells with no background of their own (text over glass)
   std::string label;             // a name for logs and elevated areas
   std::optional<PicturePlacement> picture;  // set: the node is a picture on its parent's plane
+  // A writer thread publishes this node's content (cells), as it does a slot's picture: the frame that composes it
+  // consumes it, and it has an area wherever it has cells to draw in, pictures or not.
+  bool writer = false;
+  // Producer slot key (zero for a writer without a slot); unrelated to the widget owner tag.
+  uint64_t writer_key = 0;
 };
 
 struct Scroll {
@@ -98,8 +106,9 @@ struct Caret {
 };
 
 // A grid of resolved cells and the proportional text runs they are marked with, as one immutable value. It can only
-// be made through make(), which gives it a valid shape whatever it is given: a size that does not fit is padded
-// with blank cells or cut, a run mark that names no run is cleared.
+// be made through make(): negative dimensions become zero, missing cells are padded with blanks, extra cells
+// are cut, and a run mark that names no run is cleared. Dimensions and total cells above CellBuffer::kMaxCells
+// throw std::length_error before allocating grid cells.
 class CellGrid {
  public:
   static std::shared_ptr<const CellGrid> make(int rows, int cols, std::vector<CellBuffer::Cell> cells, std::vector<TextRun> runs = {});
@@ -233,7 +242,7 @@ struct Op {
   Size size;
   bool flag = false;    // SHOW
   int order = 0;
-  uint64_t tag = 0;
+  uint64_t tag = 0;  // opaque owner tag, zero for an unowned node
   Effects effects;
   Scroll scroll;
   std::optional<Caret> caret;
@@ -245,7 +254,8 @@ struct Op {
   std::shared_ptr<detail::NodeState> parent_state;
 };
 
-// The changes of one thread, applied together: all, in order, between two frames or none.
+// The changes of one thread, applied in order without interleaving another commit. Invalid operations are
+// dropped individually; a commit is not rolled back.
 struct Commit {
   uint64_t sequence = 0;
   bool strict = false;
@@ -310,7 +320,7 @@ struct NodeInfo {
   bool shown = true;
   bool allowed = false;  // shown and every ancestor is
   int order = 0;
-  uint64_t tag = 0;
+  uint64_t tag = 0;  // opaque owner tag, zero for an unowned node
   Effects effects;
   Scroll scroll;
   std::optional<Caret> caret;
@@ -318,7 +328,8 @@ struct NodeInfo {
 };
 
 // Marks the transactions begun on this thread, while it lives, strict: an operation of one that is dropped is a bug
-// in the caller, and calls the scene's failure handler, which aborts unless a test has set another.
+// in the caller, and calls the scene's failure handler, which aborts unless another handler is installed.
+// If the handler returns, the remaining operations are applied; earlier operations are not rolled back.
 class StrictScope {
  public:
   StrictScope();

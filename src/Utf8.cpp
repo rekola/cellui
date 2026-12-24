@@ -2,17 +2,7 @@
 
 #include <cstdint>
 
-// Two backends give the same three primitives (the end of the grapheme
-// cluster at a position, the columns of a cluster, the columns of a string):
-// libunistring, or utf8proc (CELLUI_UNICODE in CMakeLists.txt, which sets
-// CELLUI_UTF8PROC).
-#ifdef CELLUI_UTF8PROC
 #include <utf8proc.h>
-#else
-#include <unigbrk.h>
-#include <uniwidth.h>
-#include <unistring/localcharset.h>
-#endif
 
 namespace cellui::utf8 {
 
@@ -21,8 +11,6 @@ namespace {
 const uint8_t * asBytes(const std::string & text) {
   return reinterpret_cast<const uint8_t *>(text.data());
 }
-
-#ifdef CELLUI_UTF8PROC
 
 // The columns of one codepoint: 0 for a control or combining one, 2 for a
 // wide one.
@@ -51,49 +39,25 @@ const uint8_t * clusterEnd(const uint8_t * p, const uint8_t * end) {
   return q;
 }
 
-// The columns of the cluster [p, q): its codepoints' widths added, as
-// libunistring's u8_width does, so a base with a combining mark is the
-// base's.
+// The columns of the cluster [p, q): its codepoints' widths added, so a
+// base with a combining mark is the base's.
 int clusterWidth(const uint8_t * p, const uint8_t * q) {
   int w = 0;
   while (p < q) {
     utf8proc_int32_t cp = 0;
     utf8proc_ssize_t n = utf8proc_iterate(p, q - p, &cp);
-    if (n < 0) return 0;  // not text: as libunistring, no width at all
+    if (n < 0) return 0;  // not text: no width at all
     w += codepointWidth(cp);
     p += n;
   }
   return w;
 }
 
-#else
-
-const uint8_t * clusterEnd(const uint8_t * p, const uint8_t * end) {
-  return u8_grapheme_next(p, end);
-}
-
-int clusterWidth(const uint8_t * p, const uint8_t * q) {
-  int w = u8_width(p, static_cast<size_t>(q - p), locale_charset());
-  return w < 0 ? 0 : w;
-}
-
-#endif
-
 }  // namespace
-
-bool
-followsUax29Clusters() {
-#ifdef CELLUI_UTF8PROC
-  return true;
-#else
-  return false;
-#endif
-}
 
 int
 displayWidth(const std::string & text) {
   if (text.empty()) return 0;
-#ifdef CELLUI_UTF8PROC
   const uint8_t * start = asBytes(text);
   const uint8_t * end = start + text.size();
   int w = 0;
@@ -104,10 +68,6 @@ displayWidth(const std::string & text) {
     p = q;
   }
   return w;
-#else
-  int w = u8_strwidth(reinterpret_cast<const uint8_t *>(text.c_str()), locale_charset());
-  return w < 0 ? 0 : w;
-#endif
 }
 
 std::string

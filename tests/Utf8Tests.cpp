@@ -85,13 +85,8 @@ TEST(utf8_truncate_never_splits_base_char_from_combining_accent) {
 // Two REGIONAL INDICATOR SYMBOL codepoints (U+1F1EB U+1F1EE, "FI" -> the
 // Finland flag) are supposed to merge into a single grapheme cluster under
 // UAX #29's regional-indicator pairing rule (GB12/13) - but that rule needs
-// to count how many regional indicators appeared in an unbroken run, which
-// libunistring's pairwise uc_is_grapheme_break()-based u8_grapheme_next()
-// has no state for (verified directly against the library: it reports a
-// boundary between the two codepoints, unlike utf8proc's *stateful*
-// grapheme-break function, which does merge them). Each codepoint still
-// stays intact as its own cluster/codepoint though - this only asserts
-// that narrower, still-true guarantee, not full UAX #29 compliance.
+// to count how many regional indicators appeared in an unbroken run.
+// A cut never falls inside either codepoint.
 // "ab"(2) + flag(8, two 4-byte codepoints) + "cd"(2) = 12 bytes.
 TEST(utf8_truncate_never_splits_a_single_regional_indicator_codepoint) {
   const std::string text = "ab" "\U0001F1EB\U0001F1EE" "cd";
@@ -106,12 +101,7 @@ TEST(utf8_truncate_never_splits_a_single_regional_indicator_codepoint) {
 
 // U+1F600 GRINNING FACE + ZERO WIDTH JOINER (U+200D) + U+1F600 again is
 // supposed to form one grapheme cluster under UAX #29's emoji-ZWJ-sequence
-// rule (GB11) - libunistring gets the *first* half right (ZWJ always
-// attaches to the preceding character, its ordinary Extend rule, GB9) but
-// doesn't implement GB11's lookback ("continue into the following character
-// too, if the one before the ZWJ was Extended_Pictographic"), so the second
-// emoji ends up in its own cluster (verified directly; utf8proc's stateful
-// grapheme-break function merges the whole sequence into one cluster).
+// rule (GB11), which needs a lookback past the ZWJ.
 // "ab"(2) + emoji(4) + ZWJ(3) + emoji(4) + "cd"(2) = 15 bytes.
 TEST(utf8_truncate_never_splits_the_emoji_plus_zwj_cluster_or_the_trailing_codepoint) {
   const std::string text = "ab" "\U0001F600\u200D\U0001F600" "cd";
@@ -124,11 +114,9 @@ TEST(utf8_truncate_never_splits_the_emoji_plus_zwj_cluster_or_the_trailing_codep
   }
 }
 
-// Where the backend follows UAX #29 in full (utf8proc), a flag and an emoji
-// ZWJ sequence are each one cluster, so a cut never falls inside them and a
-// cluster list has them whole.
-TEST(utf8_stateful_backend_keeps_flags_and_zwj_sequences_whole) {
-  if (!utf8::followsUax29Clusters()) return;
+// A flag and an emoji ZWJ sequence are each one cluster, so a cluster list
+// has them whole.
+TEST(utf8_keeps_flags_and_zwj_sequences_whole) {
   const std::string flag = "\U0001F1EB\U0001F1EE";
   const std::string family = "\U0001F600\u200D\U0001F600";
   auto c = utf8::clusters("a" + flag + family + "b");

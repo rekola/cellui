@@ -1,6 +1,8 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
+
+#include <cellui/FrameGate.h>
 #include <format>
 #include <cctype>
 
@@ -11,6 +13,8 @@
 
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
+
+#include <hb.h>
 
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -26,6 +30,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace cellui::gtk {
 
@@ -146,7 +151,8 @@ struct Window::Impl {
   // Frame pacing: the handler runs in a tick callback, which is on the view
   // only while a frame is wanted.
   FrameHandler frame_handler;
-  bool frame_dirty = false;
+  NativeFrameGate frame_gate;
+  GdkMonitor * cadence_monitor = nullptr;
   // Ticks since one asked for another; the tick callback goes on for a few so
   // that a stream of requests (the scopes' results, between two ticks) finds
   // it still there, instead of adding it again each frame and paying the frame
@@ -158,21 +164,25 @@ struct Window::Impl {
   guint tick_id = 0;
   static gboolean onTick(GtkWidget *, GdkFrameClock * clock, gpointer data);
   void noteTick(GdkFrameClock * clock, bool drew);
+  void refreshCadence(GdkFrameClock * clock);
   // The frame clock's paint phase, which holds the snapshot and GSK's rendering of it: FrameStats::paint_ms_*.
   bool paint_watched = false;
   gint64 paint_start_us = 0;
   void watchPaint(GdkFrameClock * clock);
-  // The link: the frame rate the window keeps up with, against the rate its display refreshes at.
-  // A window that draws nothing reads nothing, and its class holds.
-  LinkMonitor link;
+  // Presentation information and diagnostic frame-clock readings, not quality evidence.
+  LinkMonitor link{{}, graphicalCadence()};
+  // Match a submitted cell frame to its snapshot. Repaints of an old frame
+  // and coalesced-away submissions do not manufacture resource readings.
+  std::optional<double> next_preparation_ms, queued_preparation_ms;
+  std::optional<std::pair<Clock::time_point, RenderingCostSample>> completed_cost;
   FrameRateMeter frame_rate;
   bool last_tick_drew = false;
   gint64 last_tick_us = 0;
   // The frame clock's running time at the last reading, in microseconds.
   int64_t link_last_reading_us = 0;
-  // The monitor's refresh rate in Hz, 0 when it is not known.
-  double monitorHz() const;
-  static std::string vsyncText(double hz);
+  // The current monitor, even while the frame clock is idle.
+  GdkMonitor * monitorAtWindow() const;
+  void watchMonitor(GdkMonitor * monitor);
   GtkWidget * window = nullptr;
   GtkWidget * view = nullptr;
   std::unique_ptr<CellRasterizer> rasterizer;
@@ -218,11 +228,12 @@ struct Window::Impl {
     int align;
     std::vector<uint32_t> emphasis_colors;
     bool emphasis_bold;
+    std::vector<std::pair<int, int>> italic_ranges;
     bool operator<(const RunKey & o) const {
       return std::tie(text, color, emphasis_color, weight, w, h, emphasis, italic, underline, ellipsis, has_emphasis_color, single_row, align,
-                      emphasis_colors, emphasis_bold) <
+                      emphasis_colors, emphasis_bold, italic_ranges) <
              std::tie(o.text, o.color, o.emphasis_color, o.weight, o.w, o.h, o.emphasis, o.italic, o.underline, o.ellipsis, o.has_emphasis_color,
-                      o.single_row, o.align, o.emphasis_colors, o.emphasis_bold);
+                      o.single_row, o.align, o.emphasis_colors, o.emphasis_bold, o.italic_ranges);
     }
   };
   std::map<RunKey, GskRenderNode *> run_nodes, run_nodes_old;
@@ -234,6 +245,10 @@ struct Window::Impl {
   DisplayInfo display_info;
   int rows = 0, cols = 0;
   int cell_h = 0, cell_w = 0;
+  // The cell font's own ascent and descent in pixels, not whole ones, where its baseline lies in a cell,
+  // and the height Pango gives a line of it (Pango units).
+  double font_ascent = 0, font_descent = 0;
+  int cell_baseline = 0, font_line_height = 0;
 
   int input_fd = -1, wake_fd = -1;
   std::deque<BackendEvent> queue;
@@ -305,16 +320,39 @@ struct Window::Impl {
   };
   std::map<const Image *, ImageTexture> image_textures;
   std::vector<Painted> painted;
-  // What is composed up to a layer with a backdrop (the stack, blurred and dimmed), kept as a texture once it has
-  // been the same for two frames: a dialog scrolling moves only the layer above it, so the blur is not made again
-  // each frame. `key` is a print of everything the stack is made of.
+  // Only the covered rectangle is frozen at a reduced temporal budget. Unlike
+  // a live stack key, this key deliberately does not depend on the scene below.
+  struct FrozenBackdropKey {
+    uint64_t source_scene, source_node;
+    int width, height, cell_w, cell_h, scale_factor;
+    double display_scale;
+    Color fg, bg;
+    int row, col, rows, cols;
+    Backdrop effect;
+    bool operator==(const FrozenBackdropKey &) const = default;
+  };
+  // The full live stack is keyed by its contents and kept as a texture
+  // when stable. A frozen backdrop instead holds only the affected region.
   struct StackCache {
     uint64_t key = 0;
     int same = 0;
     GdkTexture * texture = nullptr;
-    void release() {
+    std::optional<FrozenBackdropKey> frozen_key;
+    GdkTexture * frozen = nullptr;
+    void releaseLive() {
       if (texture) g_object_unref(texture);
       texture = nullptr;
+      key = 0;
+      same = 0;
+    }
+    void releaseFrozen() {
+      if (frozen) g_object_unref(frozen);
+      frozen = nullptr;
+      frozen_key.reset();
+    }
+    void release() {
+      releaseLive();
+      releaseFrozen();
     }
   };
   std::vector<StackCache> stack_cache;
@@ -332,6 +370,7 @@ struct Window::Impl {
   int last_row = -1, last_col = -1;
   // The pointer's position in cells, with the fraction.
   float last_fy = -1, last_fx = -1;
+  bool pointer_position_valid = false;
   double scroll_x = 0, scroll_y = 0;
 
   void signal(int fd) {
@@ -482,19 +521,56 @@ static void cellui_view_init(CelluiView * self) {
 
 namespace cellui::gtk {
 
-double Window::Impl::monitorHz() const {
-  GdkMonitor * monitor = nullptr;
+GdkMonitor * Window::Impl::monitorAtWindow() const {
   if (window) {
-    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(window))) monitor = gdk_display_get_monitor_at_surface(gtk_widget_get_display(window), surface);
+    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(window)))
+      return gdk_display_get_monitor_at_surface(gtk_widget_get_display(window), surface);
   }
-  int milli_hz = monitor ? gdk_monitor_get_refresh_rate(monitor) : 0;
-  return milli_hz > 0 ? milli_hz / 1000.0 : 0.0;
+  return nullptr;
 }
 
-std::string Window::Impl::vsyncText(double hz) {
-  if (hz <= 0) return "vsync unknown";
-  if (std::fabs(hz - std::round(hz)) < 0.05) return std::format("{} Hz vsync", std::lround(hz));
-  return std::format("{:.2f} Hz vsync", hz);
+void Window::Impl::watchMonitor(GdkMonitor * monitor) {
+  if (monitor == cadence_monitor) return;
+  if (cadence_monitor) {
+    g_signal_handlers_disconnect_by_data(cadence_monitor, this);
+    g_object_unref(cadence_monitor);
+  }
+  cadence_monitor = monitor;
+  frame_gate.resetPhase();
+  if (cadence_monitor) {
+    g_object_ref(cadence_monitor);
+    g_signal_connect(cadence_monitor, "notify::refresh-rate", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer data) {
+      auto * self = static_cast<Impl *>(data);
+      self->refreshCadence(gtk_widget_get_frame_clock(self->view));
+    }), this);
+  }
+}
+
+void Window::Impl::refreshCadence(GdkFrameClock * clock) {
+  watchMonitor(monitorAtWindow());
+  const int milli_hz = cadence_monitor ? gdk_monitor_get_refresh_rate(cadence_monitor) : 0;
+  double hz = milli_hz > 0 ? milli_hz / 1000.0 : 0.0;
+  RefreshSource source = hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN;
+  if (source == RefreshSource::UNKNOWN && clock) {
+    gint64 refresh_us = 0;
+    gdk_frame_clock_get_refresh_info(clock, gdk_frame_clock_get_frame_time(clock), &refresh_us, nullptr);
+    if (refresh_us > 0) {
+      hz = 1e6 / static_cast<double>(refresh_us);
+      source = RefreshSource::ESTIMATED;
+    }
+  }
+  const auto & cadence = link.status().cadence;
+  // Do not turn tiny fluctuations of the clock-period estimate into mode changes.
+  if (source == cadence.refresh_source && cadence.refresh_hz &&
+      (hz == *cadence.refresh_hz || (source == RefreshSource::ESTIMATED && std::abs(hz / *cadence.refresh_hz - 1) < 0.001))) return;
+  if (source == RefreshSource::UNKNOWN && cadence.refresh_source == RefreshSource::UNKNOWN) return;
+  frame_rate = FrameRateMeter{};
+  link_last_reading_us = 0;
+  last_tick_us = 0;
+  last_tick_drew = false;
+  link.setDescription(refreshRateText(hz, source == RefreshSource::ESTIMATED));
+  link.setGraphicalRefresh(hz, source);
+  frame_gate.setCadence(link.status().cadence);
 }
 
 void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {
@@ -504,24 +580,15 @@ void Window::Impl::noteTick(GdkFrameClock * clock, bool drew) {
   last_tick_drew = drew;
   last_tick_us = time;
   frame_rate.tick(time, drew);
-  // A reading a second of the clock's running time, so a static UI that draws now and then still reads
-  // its frames; the ticks before there are frames to read try again.
+  // A reading a second of running time, diagnostic only.
   int64_t running = frame_rate.runningUs();
   if (running - link_last_reading_us < 1'000'000) return;
   auto fps = frame_rate.rate();
   if (!fps) return;
   link_last_reading_us = running;
-  // The rate the display refreshes at: the monitor's, else the one the frame clock paces to.
-  double hz = monitorHz();
-  if (hz <= 0) {
-    gint64 refresh_us = 0;
-    gdk_frame_clock_get_refresh_info(clock, time, &refresh_us, nullptr);
-    if (refresh_us > 0) hz = 1e6 / static_cast<double>(refresh_us);
-  }
+  const auto & cadence = link.status().cadence;
   stats.link_readings++;
-  updateWindowLink(link, LinkMonitor::TimePoint{} + std::chrono::microseconds(running), fps, hz);
-  // The figure changes with every reading, and an info line shows it: the handler hears of it.
-  link.setDescription(vsyncText(hz) + ", " + std::to_string(static_cast<int>(*fps + 0.5)) + " fps", true);
+  link.setDescription(refreshRateText(cadence.refresh_hz.value_or(0), cadence.refresh_source == RefreshSource::ESTIMATED, fps), true);
 }
 
 void Window::Impl::watchPaint(GdkFrameClock * clock) {
@@ -541,26 +608,40 @@ void Window::Impl::watchPaint(GdkFrameClock * clock) {
 
 gboolean Window::Impl::onTick(GtkWidget *, GdkFrameClock * clock, gpointer data) {
   auto * self = static_cast<Impl *>(data);
+  // Publish outside GTK's snapshot/paint callback: the quality handler may
+  // change widget state. This is the preceding frame's work, not the wait.
+  if (auto cost = std::exchange(self->completed_cost, std::nullopt))
+    self->link.observeRenderingCost(cost->first, cost->second);
   self->watchPaint(clock);
+  self->refreshCadence(clock);
   // A tick that nobody asked for (one of the few that linger) runs nothing.
-  bool wanted = self->frame_dirty;
-  self->frame_dirty = false;
+  self->frame_gate.setCadence(self->link.status().cadence);
+  gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
+  if (GdkFrameTimings * timings = gdk_frame_clock_get_current_timings(clock)) {
+    const gint64 predicted = gdk_frame_timings_get_predicted_presentation_time(timings);
+    if (predicted > 0) frame_time = predicted;
+  }
+  const bool wanted = self->frame_gate.take(frame_time);
   self->in_tick = true;
   self->presented_in_tick = false;
   if (wanted) {
     self->stats.ticks++;
-    if (self->frame_handler) self->frame_handler(gdk_frame_clock_get_frame_time(clock));
+    if (self->frame_handler) self->frame_handler(frame_time);
   }
   self->in_tick = false;
-  bool keep = wanted || self->frame_dirty || ++self->idle_ticks <= kLingerTicks;
-  if (wanted || self->frame_dirty) self->idle_ticks = 0;
+  bool keep = wanted || self->frame_gate.dirty() || ++self->idle_ticks <= kLingerTicks;
+  if (wanted || self->frame_gate.dirty()) self->idle_ticks = 0;
   self->noteTick(clock, self->presented_in_tick);
   // Only a frame the handler presented is drawn; a tick that found nothing
   // new draws nothing.
-  if (self->presented_in_tick) gtk_widget_queue_draw(self->view);
+  if (self->presented_in_tick) {
+    self->frame_gate.presented(frame_time);
+    gtk_widget_queue_draw(self->view);
+  }
   if (keep) return G_SOURCE_CONTINUE;
   self->tick_id = 0;
   self->frame_rate.pause();
+  self->frame_gate.resetPhase();
   return G_SOURCE_REMOVE;
 }
 
@@ -570,10 +651,40 @@ void Window::Impl::measure(const WindowOptions & options) {
   PangoLayout * layout = pango_layout_new(context);
   pango_layout_set_font_description(layout, desc);
   pango_layout_set_text(layout, "M", -1);
+  // A cell is whole pixels and the font's advance is not: the font is sized so that its advance is
+  // exactly the cell's, or a glyph as wide as a cell ends inside a pixel, which shows as a seam.
+  // (Pango rounds the advances it reports unless told not to.)
+  pango_context_set_round_glyph_positions(context, FALSE);
+  pango_layout_context_changed(layout);
+  int size = 0;
+  if (PangoFont * font = pango_context_load_font(context, desc)) {
+    PangoFontDescription * real = pango_font_describe_with_absolute_size(font);
+    size = pango_font_description_get_size(real);
+    pango_font_description_free(real);
+    g_object_unref(font);
+  }
   PangoRectangle logical;
-  pango_layout_get_pixel_extents(layout, nullptr, &logical);
-  cell_w = std::max(logical.width, 4);
-  cell_h = std::max(logical.height, 8);
+  pango_layout_get_extents(layout, nullptr, &logical);
+  cell_w = std::max(static_cast<int>(std::lround(static_cast<double>(logical.width) / PANGO_SCALE)), 4);
+  if (size > 0 && logical.width > 0) {
+    pango_font_description_set_absolute_size(desc, static_cast<double>(size) * cell_w * PANGO_SCALE / logical.width);
+    pango_layout_set_font_description(layout, desc);
+  }
+  pango_layout_get_extents(layout, nullptr, &logical);
+  font_line_height = logical.height;
+  font_ascent = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
+  font_descent = static_cast<double>(logical.height) / PANGO_SCALE - font_ascent;
+  // Pango's ascent and descent are each rounded up; the font's own are not.
+  if (PangoFont * font = pango_context_load_font(context, desc)) {
+    hb_font_extents_t extents;
+    if (hb_font_get_h_extents(pango_font_get_hb_font(font), &extents) && extents.ascender > 0) {
+      font_ascent = static_cast<double>(extents.ascender) / PANGO_SCALE;
+      font_descent = -static_cast<double>(extents.descender) / PANGO_SCALE;
+    }
+    g_object_unref(font);
+  }
+  cell_h = std::max(static_cast<int>(std::lround(font_ascent + font_descent)), 8);
+  cell_baseline = static_cast<int>(std::lround(font_ascent + (cell_h - font_ascent - font_descent) / 2.0));
   const char * family = pango_font_description_get_family(desc);
   rasterizer = canvasRasterizer(family ? family : "monospace");
   text_context = gtk_widget_create_pango_context(view);
@@ -639,6 +750,7 @@ void Window::Impl::measure(const WindowOptions & options) {
   display_info.smooth_scroll = true;
   display_info.proportional_text = true;
   display_info.frosted_popups = true;
+  display_info.caps_lock_key = true;
   display_info.keymap_profile = KeymapProfile::DESKTOP;
   display_info.escape_as_meta = false;
   display_info.key_release = true;
@@ -873,6 +985,13 @@ static GskRenderNode * recolourText(GskRenderNode * node, const GdkRGBA & color)
       gsk_render_node_unref(child);
       return out;
     }
+    case GSK_CLIP_NODE: {
+      GskRenderNode * child = recolourText(gsk_clip_node_get_child(node), color);
+      if (!child) return nullptr;
+      GskRenderNode * out = gsk_clip_node_new(child, gsk_clip_node_get_clip(node));
+      gsk_render_node_unref(child);
+      return out;
+    }
     case GSK_CONTAINER_NODE: {
       std::vector<GskRenderNode *> children;
       bool ok = true;
@@ -892,22 +1011,55 @@ static GskRenderNode * recolourText(GskRenderNode * node, const GdkRGBA & color)
 
 // One glyph in a cell's size, at the cell's corner: shaped by Pango, which
 // finds a font for a character the cell font lacks; one that comes out wider
-// than its cells is shrunk to them.
+// than its cells is shrunk to them. One whose ink is as tall as the font's line is
+// drawn to join the rows above and below, but the cell is that line in whole pixels:
+// it is cut at the cell's edges, and its first and last rows of pixels, which the ink
+// may cover in part, are repeated from just inside. (A scale would blur its sides.)
 GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, const GdkRGBA & color) {
   stats.glyphs_shaped++;
   PangoLayout * layout = pango_layout_new(text_context);
   pango_layout_set_font_description(layout, cellFont(style));
   pango_layout_set_text(layout, text.c_str(), -1);
-  int w = 0, h = 0;
-  pango_layout_get_pixel_size(layout, &w, &h);
+  PangoRectangle ink, logical;
+  pango_layout_get_extents(layout, &ink, &logical);
+  const float w = static_cast<float>(logical.width) / PANGO_SCALE, h = static_cast<float>(logical.height) / PANGO_SCALE;
   int wide = std::max(1, utf8::displayWidth(text));
   GtkSnapshot * snap = gtk_snapshot_new();
-  float scale = w > wide * cell_w ? static_cast<float>(wide * cell_w) / static_cast<float>(w) : 1.0f;
-  float top = std::max(0.0f, (static_cast<float>(cell_h) - static_cast<float>(h) * scale) / 2.0f);
-  graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
-  gtk_snapshot_translate(snap, &at);
-  if (scale < 1.0f) gtk_snapshot_scale(snap, scale, scale);
-  gtk_snapshot_append_layout(snap, layout, &color);
+  const float room = static_cast<float>(wide * cell_w);
+  float scale = w > room + 0.05f ? room / w : 1.0f;
+  float top = std::max(0.0f, (static_cast<float>(cell_h) - h * scale) / 2.0f);
+  const double baseline = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
+  // A line of the cell font itself sits on the cells' baseline; a fallback font's is centred.
+  if (logical.height == font_line_height && scale == 1.0f) top = static_cast<float>(cell_baseline - baseline);
+  const double above = baseline - static_cast<double>(ink.y) / PANGO_SCALE;
+  const double below = static_cast<double>(ink.y + ink.height) / PANGO_SCALE - baseline;
+  const bool joins = scale == 1.0f && above >= font_ascent - 0.05 && below >= font_descent - 0.05;
+  if (joins) {
+    const float h_px = static_cast<float>(cell_h);
+    auto part = [&](float x, float y, float width, float height, float dx, float dy) {
+      graphene_rect_t box = GRAPHENE_RECT_INIT(x, y, width, height);
+      gtk_snapshot_push_clip(snap, &box);
+      gtk_snapshot_save(snap);
+      graphene_point_t at = GRAPHENE_POINT_INIT(dx, top + dy);
+      gtk_snapshot_translate(snap, &at);
+      gtk_snapshot_append_layout(snap, layout, &color);
+      gtk_snapshot_restore(snap);
+      gtk_snapshot_pop(snap);
+    };
+    part(0.0f, 0.0f, room, h_px, 0.0f, 0.0f);
+    part(0.0f, 0.0f, room, 1.0f, 0.0f, -2.0f);
+    part(0.0f, h_px - 1.0f, room, 1.0f, 0.0f, 2.0f);
+    // The same for the side columns of a glyph as wide as its cells: a rasteriser may leave its edge just short.
+    if (ink.x <= 0 && ink.x + ink.width >= wide * cell_w * PANGO_SCALE) {
+      part(0.0f, 0.0f, 1.0f, h_px, -2.0f, 0.0f);
+      part(room - 1.0f, 0.0f, 1.0f, h_px, 2.0f, 0.0f);
+    }
+  } else {
+    graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
+    gtk_snapshot_translate(snap, &at);
+    if (scale < 1.0f) gtk_snapshot_scale(snap, scale, scale);
+    gtk_snapshot_append_layout(snap, layout, &color);
+  }
   GskRenderNode * node = gtk_snapshot_free_to_node(snap);
   g_object_unref(layout);
   return node;
@@ -1265,13 +1417,18 @@ void Window::Impl::appendTextRuns(GtkSnapshot * snap, const CellBuffer & cells) 
     if (static_cast<size_t>(index) > text_runs.size()) continue;
     const TextRun & run = text_runs[static_cast<size_t>(index - 1)];
     for (const MarkedRun & box : list) {
-      GskRenderNode * node = runNode(run, box.rows, box.cols);
+      const bool placed = run.box_cols > 0;
+      GskRenderNode * node = runNode(run, placed ? 1 : box.rows, placed ? run.box_cols : box.cols);
       if (!node) continue;
-      graphene_point_t at = GRAPHENE_POINT_INIT(static_cast<float>(box.col * cell_w), static_cast<float>(box.row * cell_h));
+      graphene_rect_t visible = GRAPHENE_RECT_INIT(static_cast<float>(box.col * cell_w), static_cast<float>(box.row * cell_h),
+                                                  static_cast<float>(box.cols * cell_w), static_cast<float>(box.rows * cell_h));
+      gtk_snapshot_push_clip(snap, &visible);
+      graphene_point_t at = GRAPHENE_POINT_INIT(static_cast<float>((placed ? run.box_col : box.col) * cell_w), static_cast<float>((placed ? run.box_row : box.row) * cell_h));
       gtk_snapshot_save(snap);
       gtk_snapshot_translate(snap, &at);
       gtk_snapshot_append_node(snap, node);
       gtk_snapshot_restore(snap);
+      gtk_snapshot_pop(snap);
     }
   }
 }
@@ -1282,7 +1439,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   const auto rgb = run.fg.value_or(*display_info.default_fg).toSrgb8();
   RunKey key{run.text, static_cast<uint32_t>(rgb[0]) << 16 | static_cast<uint32_t>(rgb[1]) << 8 | rgb[2], 0, run.weight, static_cast<int>(w), static_cast<int>(h),
              run.emphasis, run.italic, run.underline, run.overflow == TextOverflow::ELLIPSIS, run.emphasis_fg.has_value(), box_rows == 1,
-             static_cast<int>(run.align), {}, run.emphasis_bold};
+             static_cast<int>(run.align), {}, run.emphasis_bold, run.italic_ranges};
   for (const Color & c : run.emphasis_colors) {
     const auto e = c.toSrgb8();
     key.emphasis_colors.push_back(static_cast<uint32_t>(e[0]) << 16 | static_cast<uint32_t>(e[1]) << 8 | e[2]);
@@ -1311,7 +1468,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
     pango_layout_set_width(layout, static_cast<int>(w) * PANGO_SCALE);
     pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
   }
-  if (run.underline || !run.emphasis.empty()) {
+  if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty()) {
     PangoAttrList * attrs = pango_attr_list_new();
     if (run.underline) pango_attr_list_insert(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
     // The emphasised parts, by byte, bold and in their colour.
@@ -1328,6 +1485,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
         mark(pango_attr_foreground_new(static_cast<guint16>(e[0] * 257), static_cast<guint16>(e[1] * 257), static_cast<guint16>(e[2] * 257)), from, to);
       }
     }
+    for (const auto & [from, to] : run.italic_ranges) mark(pango_attr_style_new(PANGO_STYLE_ITALIC), from, to);
     pango_layout_set_attributes(layout, attrs);
     pango_attr_list_unref(attrs);
   }
@@ -1415,6 +1573,12 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     return GRAPHENE_RECT_INIT(static_cast<float>((a.col - a.shift_col) * cell_w), static_cast<float>((a.row - a.shift_row) * cell_h), static_cast<float>(a.cols * cell_w),
                               static_cast<float>(a.rows * cell_h));
   };
+  // The part of it in view: what casts the shadow, and all that is drawn of the area itself.
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return GRAPHENE_RECT_INIT(static_cast<float>(v[1] * cell_w), static_cast<float>(v[0] * cell_h), static_cast<float>(v[3] * cell_w),
+                              static_cast<float>(v[2] * cell_h));
+  };
   // An area's corner radius in pixels: its logical one by the display's scale,
   // at most half the shorter side.
   auto radiusOf = [&](const ElevatedArea & a) {
@@ -1493,10 +1657,12 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
     bool any = false;
     for (size_t k = i; k < level_end; k++) {
       if (!elevations[k].shadow) continue;
-      graphene_rect_t rect = rectOf(elevations[k]);
+      graphene_rect_t rect = visibleOf(elevations[k]);
       GskRoundedRect outline;
       gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
-      if (edgeShown(elevations[k])) {
+      // The shadow falls beyond the rectangle, so glass near it covers part of it even where it overlaps the area not at all.
+      const int reach_rows = static_cast<int>(std::ceil((2 * blur + dy) / cell_h)) + 1, reach_cols = static_cast<int>(std::ceil((2 * blur + dx) / cell_w)) + 1;
+      if (edgeShown(elevations[k]) && !areaReachCovered(layers, elevations[k], reach_rows, reach_cols)) {
         gtk_snapshot_append_outset_shadow(snap, &outline, &ambient, 0, 0, 0, ambient_blur);
         gtk_snapshot_append_outset_shadow(snap, &outline, &key, dx, dy, 0, blur);
       } else {
@@ -1536,7 +1702,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       }
       for (size_t j = i; j < elevations.size(); j++) {
         if (!shown(elevations[j]) || elevations[j].scrim) continue;
-        graphene_rect_t above = rectOf(elevations[j]), meet;
+        graphene_rect_t above = visibleOf(elevations[j]), meet;
         if (!graphene_rect_intersection(&above, &reach, &meet)) continue;
         GskRoundedRect shape;
         gsk_rounded_rect_init_from_rect(&shape, &above, radiusOf(elevations[j]));
@@ -1566,7 +1732,11 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
         gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(elevations[k]));
         float widths[4] = { 1, 0, 1, 0 };
         GdkRGBA colors[4] = { highlight, highlight, edge, edge };
+        // The outline's own edges, not ones along the line where the view cuts it.
+        const graphene_rect_t seen = visibleOf(elevations[k]);
+        if (elevations[k].scroll_clip) gtk_snapshot_push_clip(snap, &seen);
         gtk_snapshot_append_border(snap, &outline, widths, colors);
+        if (elevations[k].scroll_clip) gtk_snapshot_pop(snap);
       }
     }
     // A rounded area that casts no shadow (a bordered chart box) still has its corners cut: what lay under them shows, the body is clipped.
@@ -1581,6 +1751,37 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
       gtk_snapshot_pop(snap);
     }
     i = level_end;
+  }
+  // Sunk areas (Plane::setInsetShadow()): a shadow inside the rim, from above, under the borders.
+  for (const ElevatedArea & a : elevations) {
+    if (!a.inset_shadow) continue;
+    graphene_rect_t rect = rectOf(a);
+    GskRoundedRect outline;
+    gsk_rounded_rect_init_from_rect(&outline, &rect, radiusOf(a));
+    const float scale = static_cast<float>(display_info.display_scale);
+    const GdkRGBA shade = { 0.0f, 0.0f, 0.0f, 0.65f };
+    for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, a)) {
+      graphene_rect_t part = GRAPHENE_RECT_INIT(static_cast<float>(piece[1] * cell_w), static_cast<float>(piece[0] * cell_h),
+                                                static_cast<float>(piece[3] * cell_w), static_cast<float>(piece[2] * cell_h));
+      gtk_snapshot_push_clip(snap, &part);
+      gtk_snapshot_append_inset_shadow(snap, &outline, &shade, 0, 3.0f * scale, 0, 5.0f * scale);
+      // Drawn again over the shadow: what is painted over the area, and its cells that stand above it (a cursor).
+      auto again = [&](const graphene_rect_t & over) {
+        gtk_snapshot_push_clip(snap, &over);
+        redraw(a);
+        gtk_snapshot_pop(snap);
+      };
+      for (const std::array<int, 4> & cover : a.covers) {
+        again(GRAPHENE_RECT_INIT(static_cast<float>(cover[1] * cell_w), static_cast<float>(cover[0] * cell_h),
+                                 static_cast<float>(cover[3] * cell_w), static_cast<float>(cover[2] * cell_h)));
+      }
+      for (const ElevatedArea & lifted : elevations) {
+        if (lifted.shadow || lifted.inset_shadow || lifted.border_px > 0 || lifted.elevation <= a.elevation) continue;
+        if (lifted.row < a.row || lifted.col < a.col || lifted.row + lifted.rows > a.row + a.rows || lifted.col + lifted.cols > a.col + a.cols) continue;
+        again(visibleOf(lifted));
+      }
+      gtk_snapshot_pop(snap);
+    }
   }
   // The planes' borders, inside each area's rectangle and rounded like it. They are drawn over what is
   // composed, so one a covered area has (under a backdrop) is left out with it.
@@ -1667,13 +1868,16 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
       std::vector<GskRenderNode *> stacks;
       // The slots paint() will be asked for are all there before any is held, so none moves.
       if (painted.size() < 2 * layers.size() + 2) painted.resize(2 * layers.size() + 2);
-      stack_cache.resize(layers.size());
+      if (stack_cache.size() < layers.size()) stack_cache.resize(layers.size());
       // A print of what a layer's cells show, pictures and runs of text included.
       std::vector<uint64_t> run_prints(text_runs.size());
       for (size_t k = 0; k < text_runs.size(); k++) {
         const TextRun & run = text_runs[k];
         Print p;
         p.add(run.text);
+        p.add(static_cast<uint64_t>(static_cast<uint32_t>(run.box_row)));
+        p.add(static_cast<uint64_t>(static_cast<uint32_t>(run.box_col)));
+        p.add(static_cast<uint64_t>(run.box_cols));
         p.add(run.fg);
         p.add(static_cast<uint64_t>(run.weight) << 2 | static_cast<uint64_t>(run.italic) << 1 | static_cast<uint64_t>(run.underline));
         p.add(static_cast<uint64_t>(run.font) << 16 | static_cast<uint64_t>(run.overflow) << 8 | static_cast<uint64_t>(run.align));
@@ -1681,6 +1885,9 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         p.add(run.emphasis_fg);
         for (const Color & c : run.emphasis_colors) p.add(std::optional<Color>(c));
         p.add(static_cast<uint64_t>(run.emphasis_bold));
+        // Counted, so these ranges are never read as emphasised ones.
+        p.add(static_cast<uint64_t>(run.italic_ranges.size()));
+        for (const auto & [from, to] : run.italic_ranges) p.add(static_cast<uint64_t>(from) << 32 | static_cast<uint32_t>(to));
         run_prints[k] = p.value();
       }
       auto cellsPrint = [&](Print & out, const Painted & pr, const CellBuffer & cells) {
@@ -1721,11 +1928,34 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         last_backdrop = i;
         any_backdrop = true;
       }
+      bool has_frozen_stack = false;
       for (size_t i = 0; i < layers.size(); i++) {
         const BackdropLayer & layer = layers[i];
+        StackCache & kept = stack_cache[i];
+        graphene_rect_t region = GRAPHENE_RECT_INIT(static_cast<float>(layer.col * cell_w), static_cast<float>(layer.row * cell_h),
+                                                    static_cast<float>(layer.cols * cell_w), static_cast<float>(layer.rows * cell_h));
+        graphene_rect_t visible_region;
+        // Pure dimming is cheap and stays live. Cadence alone never freezes an effect.
+        const bool freeze = link.status().quality_level != QualityLevel::FULL && layer.backdrop.blur > 0 &&
+                            layer.source_node && layer.source_scene && graphene_rect_intersection(&region, &all, &visible_region);
+        // A live stack above a frozen region cannot be identified solely by
+        // today's cells. Do not retain it across frames or quality changes.
+        has_frozen_stack = has_frozen_stack || freeze;
+        if (has_frozen_stack || !layer.backdrop.active()) kept.releaseLive();
+        if (freeze) {
+          const FrozenBackdropKey key{layer.source_scene, layer.source_node, width, height, cell_w, cell_h,
+                                      gtk_widget_get_scale_factor(view), display_info.display_scale, fg, bg,
+                                      layer.row, layer.col, layer.rows, layer.cols, layer.backdrop};
+          if (kept.frozen_key != key) {
+            kept.releaseFrozen();
+            kept.frozen_key = key;
+          }
+        } else {
+          kept.releaseFrozen();
+        }
         const Painted & layer_painted = paint(i, layer.cells, i > 0);
         const Painted * scroll_painted = layer.scroll ? &paint(layers.size() + 1 + scrolls++, layer.scroll->cells, true) : nullptr;
-        const bool keepable = any_backdrop && i <= last_backdrop;
+        const bool keepable = !has_frozen_stack && any_backdrop && i <= last_backdrop;
         Print stack_print;
         if (keepable) {
           stack_print.add(chain);
@@ -1756,7 +1986,6 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
           }
         }
         chain = stack_print.value();
-        StackCache & kept = stack_cache[i];
         // A layer over a good part of the screen (a dialog's scrim) is the costly one to blur.
         const bool big = static_cast<long>(layer.rows) * layer.cols * 4 >= static_cast<long>(frame.rows()) * frame.cols();
         if (layer.backdrop.active() && kept.texture && kept.key == chain) {
@@ -1826,6 +2055,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             // below by the band's alpha: a blend node with a part-transparent
             // top darkens instead of mixing.
             tint.alpha = 1.0f;
+            gtk_snapshot_push_clip(s, &shown);
             gtk_snapshot_push_clip(s, &strip);
             gtk_snapshot_push_cross_fade(s, static_cast<double>(band.alpha));
             gtk_snapshot_append_node(s, under);
@@ -1838,6 +2068,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             gtk_snapshot_pop(s);
             appendBandBorder(s, band, content, cell_w, cell_h);
             gtk_snapshot_pop(s);
+            gtk_snapshot_pop(s);
             gsk_render_node_unref(under);
           }
           }
@@ -1846,9 +2077,10 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
 
         s = gtk_snapshot_new();
         gtk_snapshot_append_node(s, composed);
-        graphene_rect_t region = GRAPHENE_RECT_INIT(static_cast<float>(layer.col * cell_w), static_cast<float>(layer.row * cell_h),
-                                                    static_cast<float>(layer.cols * cell_w), static_cast<float>(layer.rows * cell_h));
-        if (layer.backdrop.blur > 0) {
+        if (freeze && kept.frozen) {
+          gtk_snapshot_append_texture(s, kept.frozen, &visible_region);
+          stats.frozen_backdrop_hits++;
+        } else if (layer.backdrop.blur > 0) {
           // A Gaussian whose spread grows with the backdrop's blur, as two
           // passes of half a row per step would (a blur node's radius is
           // twice its spread).
@@ -1883,13 +2115,26 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
           gtk_snapshot_pop(s);
           gtk_snapshot_pop(s);
         }
-        if (layer.backdrop.dim > 0.0f) {
+        if (!(freeze && kept.frozen) && layer.backdrop.dim > 0.0f) {
           GdkRGBA tint = channel(layer.backdrop.tint.value_or(bg), layer.backdrop.dim);
           gtk_snapshot_append_color(s, &tint, &region);
         }
-        gsk_render_node_unref(composed);
         below = gtk_snapshot_free_to_node(s);
-        if (layer.backdrop.active()) {
+        if (freeze) {
+          if (!kept.frozen) {
+            if (GdkTexture * texture = renderTexture(below, visible_region)) {
+              kept.frozen = texture;
+              stats.frozen_backdrops_kept++;
+              // Display the cached region immediately, avoiding a second blur
+              // pass. Content outside the region continues to use the live stack.
+              GtkSnapshot * cached = gtk_snapshot_new();
+              gtk_snapshot_append_node(cached, composed);
+              gtk_snapshot_append_texture(cached, texture, &visible_region);
+              gsk_render_node_unref(below);
+              below = gtk_snapshot_free_to_node(cached);
+            }
+          }
+        } else if (layer.backdrop.active() && !has_frozen_stack) {
           // The same stack twice running is made into a texture, which later frames draw as it is; a big layer is made
           // one at its first frame.
           if (kept.key != chain) {
@@ -1909,6 +2154,7 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
             }
           }
         }
+        gsk_render_node_unref(composed);
         stacks.push_back(below);
       }
       gtk_snapshot_append_node(snap, below);
@@ -1953,6 +2199,8 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
   stats.frames++;
   stats.draw_ms_total += ms;
   stats.draw_ms_max = std::max(stats.draw_ms_max, ms);
+  if (auto prep = std::exchange(queued_preparation_ms, std::nullopt))
+    completed_cost = std::pair{Clock::now(), RenderingCostSample{*prep + ms, std::nullopt}};
 }
 
 Window::Impl::Selection Window::Impl::beginSelection(int row, int col) const {
@@ -2067,7 +2315,9 @@ std::string Window::Impl::rowText(int row, int from, int to) const {
       while (start > 0 && same(start - 1)) start--;
       while (end + 1 < spot.cells->cols() && same(end + 1)) end++;
       const int last = std::min(end, spot.col + (to - col));
-      out += runPiece(text_runs[static_cast<size_t>(cell.text_run - 1)], end - start + 1, spot.col - start, last - start);
+      const TextRun & run = text_runs[static_cast<size_t>(cell.text_run - 1)];
+      const int origin = run.box_cols > 0 ? run.box_col : start;
+      out += runPiece(run, run.box_cols > 0 ? run.box_cols : end - start + 1, spot.col - origin, last - origin);
       col += last - spot.col + 1;
       continue;
     }
@@ -2219,7 +2469,8 @@ void Window::Impl::motionEvent(double x, double y, GdkModifierType state) {
   cellAt(x, y, row, col);
   float fy, fx;
   cellPosition(x, y, fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   // The pointer's place, for the wheel to be sent to.
   last_row = row;
   last_col = col;
@@ -2357,11 +2608,17 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   gtk_widget_add_controller(impl.view, GTK_EVENT_CONTROLLER(click));
 
   GtkEventController * motion = gtk_event_controller_motion_new();
-  g_signal_connect(motion, "motion", G_CALLBACK(+[](GtkEventControllerMotion * controller, gdouble x, gdouble y, gpointer data) {
-                     auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
-                     static_cast<Impl *>(data)->motionEvent(x, y, state);
-                   }),
-                   self);
+  auto pointer_motion = +[](GtkEventControllerMotion * controller, gdouble x, gdouble y, gpointer data) {
+    auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+    static_cast<Impl *>(data)->motionEvent(x, y, state);
+  };
+  g_signal_connect(motion, "enter", G_CALLBACK(pointer_motion), self);
+  g_signal_connect(motion, "motion", G_CALLBACK(pointer_motion), self);
+  g_signal_connect(motion, "leave", G_CALLBACK(+[](GtkEventControllerMotion *, gpointer data) {
+                     auto * window_impl = static_cast<Impl *>(data);
+                     window_impl->pointer_position_valid = false;
+                     window_impl->push(BackendEvent::makePointerLeave());
+                   }), self);
   gtk_widget_add_controller(impl.view, motion);
 
   GtkEventController * scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
@@ -2384,6 +2641,15 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
                    self);
 
   gtk_window_present(GTK_WINDOW(impl.window));
+  if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(impl.window))) {
+    auto changed = +[](GdkSurface *, GdkMonitor *, gpointer data) {
+      auto * state = static_cast<Impl *>(data);
+      state->refreshCadence(gtk_widget_get_frame_clock(state->view));
+    };
+    g_signal_connect(surface, "enter-monitor", G_CALLBACK(changed), self);
+    g_signal_connect(surface, "leave-monitor", G_CALLBACK(changed), self);
+  }
+  impl.refreshCadence(nullptr);
   gtk_widget_grab_focus(impl.view);
   return w;
 }
@@ -2405,6 +2671,11 @@ Window::~Window() {
       std::fclose(out);
     }
   }
+  if (impl_->window) {
+    if (GdkSurface * surface = gtk_native_get_surface(GTK_NATIVE(impl_->window)))
+      g_signal_handlers_disconnect_by_data(surface, impl_.get());
+  }
+  impl_->watchMonitor(nullptr);
   if (impl_->tick_id) gtk_widget_remove_tick_callback(impl_->view, impl_->tick_id);
   if (impl_->view) reinterpret_cast<CelluiView *>(impl_->view)->impl = nullptr;
   if (impl_->window) gtk_window_destroy(GTK_WINDOW(impl_->window));
@@ -2453,6 +2724,8 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
 }
 
 void Window::presentTaking(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, FrameInfo && info) {
+  const auto start = Clock::now();
+  impl_->queued_preparation_ms = std::exchange(impl_->next_preparation_ms, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -2463,6 +2736,7 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   impl_->mouse_cursors = std::move(info.mouse_cursors);
   impl_->updateMouseCursor();
+  if (impl_->queued_preparation_ms) *impl_->queued_preparation_ms += msSince(start);
   // Inside a tick the tick draws; anywhere else the draw is asked for here
   // (GTK folds the requests of one frame into one).
   if (impl_->in_tick) impl_->presented_in_tick = true;
@@ -2470,7 +2744,13 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
 }
 
 void Window::requestFrame() {
-  impl_->frame_dirty = true;
+  impl_->frame_gate.request();
+  impl_->idle_ticks = 0;
+  if (!impl_->tick_id && impl_->view) impl_->tick_id = gtk_widget_add_tick_callback(impl_->view, Impl::onTick, impl_.get(), nullptr);
+}
+
+void Window::requestAutonomousFrame() {
+  impl_->frame_gate.requestAutonomous();
   impl_->idle_ticks = 0;
   if (!impl_->tick_id && impl_->view) impl_->tick_id = gtk_widget_add_tick_callback(impl_->view, Impl::onTick, impl_.get(), nullptr);
 }
@@ -2479,15 +2759,20 @@ void Window::setFrameHandler(FrameHandler handler) { impl_->frame_handler = std:
 
 LinkStatus Window::linkStatus() const {
   LinkStatus status = impl_->link.status();
-  if (status.description.empty()) {
-    // The monitor's rate is known at once; the frame rate follows when the window has run flat out.
-    status.description = Impl::vsyncText(impl_->monitorHz());
-    status.available = status.description != "vsync unknown";
-  }
+  if (status.description.empty()) status.description = refreshRateText(status.cadence.refresh_hz.value_or(0), status.cadence.refresh_source == RefreshSource::ESTIMATED);
   return status;
 }
 void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
-void Window::setLinkPin(std::optional<LinkClass> pin) { impl_->link.pin(pin); }
+void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
+void Window::setQualityPin(std::optional<QualityLevel> pin) {
+  impl_->completed_cost.reset();
+  impl_->queued_preparation_ms.reset();
+  impl_->link.pinQuality(pin);
+}
+void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
+  impl_->link.pinCadence(pin);
+  impl_->frame_gate.setCadence(impl_->link.status().cadence);
+}
 
 double Window::textWidth(const std::string & text, const TextFace & face) const {
   const Impl & i = *impl_;

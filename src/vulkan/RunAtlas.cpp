@@ -91,6 +91,7 @@ std::string keyOf(const TextRun & run, int rows, int cols) {
          std::to_string(cols);
   for (const auto & [from, to] : run.emphasis) key += ',' + std::to_string(from) + '-' + std::to_string(to);
   if (!run.emphasis_bold) key += ",n";
+  for (const auto & [from, to] : run.italic_ranges) key += ",i" + std::to_string(from) + '-' + std::to_string(to);
   return key;
 }
 
@@ -204,28 +205,38 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
     text = text.substr(0, end) + ellipsis;
     cut = true;
   }
-  // The pieces in order: ordinary and emphasised, each drawn after the one before it.
+  // The pieces in order, each of one face and colour, drawn after the one before it: the text cut wherever an
+  // emphasised or an italic part begins or ends.
   struct Piece {
     std::string text;
     bool emphasised;
+    int weight;
+    bool italic;
   };
   std::vector<Piece> pieces;
-  size_t at = 0;
-  auto ranges = run.emphasis;
-  std::sort(ranges.begin(), ranges.end());
-  for (const auto & [from_raw, to_raw] : ranges) {
-    const size_t from = std::min(static_cast<size_t>(std::max(from_raw, 0)), text.size()), to = std::min(static_cast<size_t>(std::max(to_raw, 0)), text.size());
-    if (from < at || to <= from) continue;
-    if (from > at) pieces.push_back({text.substr(at, from - at), false});
-    pieces.push_back({text.substr(from, to - from), true});
-    at = to;
+  auto clamped = [&](int byte) { return std::min(static_cast<size_t>(std::max(byte, 0)), text.size()); };
+  std::vector<size_t> cuts = {0, text.size()};
+  for (const auto * ranges : {&run.emphasis, &run.italic_ranges}) {
+    for (const auto & [from, to] : *ranges) {
+      cuts.push_back(clamped(from));
+      cuts.push_back(clamped(to));
+    }
   }
-  if (at < text.size()) pieces.push_back({text.substr(at), false});
+  std::sort(cuts.begin(), cuts.end());
+  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+  auto within = [&](const std::vector<std::pair<int, int>> & ranges, size_t at) {
+    return std::any_of(ranges.begin(), ranges.end(), [&](const auto & r) { return at >= clamped(r.first) && at < clamped(r.second); });
+  };
+  for (size_t i = 0; i + 1 < cuts.size(); i++) {
+    const bool emphasised = within(run.emphasis, cuts[i]);
+    pieces.push_back({text.substr(cuts[i], cuts[i + 1] - cuts[i]), emphasised, emphasised && run.emphasis_bold ? std::max(run.weight, 700) : run.weight,
+                      run.italic || within(run.italic_ranges, cuts[i])});
+  }
   (void)cut;
   std::vector<double> advances;
   double total = 0.0;
   for (const Piece & p : pieces) {
-    advances.push_back(d.advance(probe, p.text, run.font, p.emphasised ? (run.emphasis_bold ? std::max(run.weight, 700) : run.weight) : run.weight, run.italic));
+    advances.push_back(d.advance(probe, p.text, run.font, p.weight, p.italic));
     total += advances.back();
   }
   const double slack = std::max(0.0, w - total);
@@ -244,7 +255,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   }
   for (size_t i = 0; i < pieces.size(); i++) {
     canvas::Context & ctx = pieces[i].emphasised ? *strong : *plain;
-    d.draw(ctx, pieces[i].text, run.font, pieces[i].emphasised ? (run.emphasis_bold ? std::max(run.weight, 700) : run.weight) : run.weight, run.italic, pen, h / 2.0);
+    d.draw(ctx, pieces[i].text, run.font, pieces[i].weight, pieces[i].italic, pen, h / 2.0);
     pen += advances[i];
   }
   if (run.underline && total > 0.0) {

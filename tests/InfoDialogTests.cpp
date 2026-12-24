@@ -1,14 +1,16 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InfoDialog.h>
+
+#include <algorithm>
 
 using namespace cellui;
 
 TEST(infodialog_draws_a_titled_panel_without_a_border_around_wrapped_markdown) {
   StyleProvider styles;
   CellBuffer b(10, 24);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InfoDialog d;
   CHECK(!d.isOpen());
   d.show(root, "About", "# Hi\n\nSome *words* here", 20, 8);
@@ -29,7 +31,7 @@ TEST(infodialog_draws_a_titled_panel_without_a_border_around_wrapped_markdown) {
 TEST(infodialog_cuts_text_that_does_not_fit_the_rows) {
   StyleProvider styles;
   CellBuffer b(6, 20);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InfoDialog d;
   d.show(root, "T", "one\n\ntwo\n\nthree", 16, 6);
   d.move(0, 0);
@@ -42,7 +44,7 @@ TEST(infodialog_cuts_text_that_does_not_fit_the_rows) {
 TEST(infodialog_bold_and_italic_runs_keep_their_style) {
   StyleProvider styles;
   CellBuffer b(8, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InfoDialog d;
   d.show(root, "T", "plain **bold** and *italic*", 28, 8);
   d.move(0, 0);
@@ -56,7 +58,7 @@ TEST(infodialog_bold_and_italic_runs_keep_their_style) {
 TEST(infodialog_center_and_close) {
   StyleProvider styles;
   CellBuffer b(10, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InfoDialog d;
   d.show(root, "T", "x", 10, 6);
   d.center(10, 30);
@@ -71,7 +73,7 @@ TEST(infodialog_center_and_close) {
 TEST(infodialog_italic_ends_with_its_run) {
   StyleProvider styles;
   CellBuffer b(7, 30);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InfoDialog d;
   d.show(root, "T", "a *b* c", 28, 7);
   root.refresh();
@@ -81,11 +83,35 @@ TEST(infodialog_italic_ends_with_its_run) {
   CHECK(!b.at(3, 6).italic);
 }
 
+TEST(infodialog_sets_each_line_as_one_proportional_run_where_the_display_lays_text_out) {
+  StyleProvider styles;
+  CellBuffer b(9, 30);
+  SurfacePlane root(b, styles);
+  root.setProportionalText(true);
+  root.setTextMeasure([](const std::string & text, const TextFace &) { return static_cast<double>(text.size()) / 2; });
+  InfoDialog d;
+  // 39 letters: two lines in cells, one where a letter is half a cell wide.
+  d.show(root, "T", "plain **bold** and *italic* or **some *both* here**", 28, 9);
+  d.move(0, 0);
+  root.refresh();
+  CHECK(d.rows() == 5);
+  auto runs = root.takeTextRuns();
+  CHECK(runs.size() == 2);
+  for (const TextRun & run : runs) CHECK(run.font == TextFont::PROPORTIONAL);
+  const auto line = std::find_if(runs.begin(), runs.end(), [](const TextRun & r) { return r.text != "T"; });
+  CHECK(line != runs.end());
+  if (line == runs.end()) return;
+  CHECK(line->text == "plain bold and italic or some both here");
+  using Ranges = std::vector<std::pair<int, int>>;
+  CHECK((line->emphasis == Ranges{ { 6, 10 }, { 25, 29 }, { 30, 34 }, { 35, 39 } }));  // the spaces between words are plain
+  CHECK((line->italic_ranges == Ranges{ { 15, 21 }, { 30, 34 } }));
+}
+
 TEST(infodialog_is_glass_where_the_display_blurs_pixels_with_a_border_instead_of_an_edge) {
   for (bool frosted : {true, false}) {
     StyleProvider styles;
     CellBuffer b(10, 24);
-    BufferPlane root(b, styles);
+    SurfacePlane root(b, styles);
     root.setFrostedPopups(frosted);
     InfoDialog d;
     d.show(root, "About", "Some words", 20, 8);

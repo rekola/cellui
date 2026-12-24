@@ -1,8 +1,11 @@
 #include <cellui/Charts.h>
+#include <cellui/Backend.h>
 
 #include <cellui/CellRasterizer.h>
 
 namespace cellui {
+
+std::unique_ptr<Charts> Backend::createCharts() const { return pixelCharts(); }
 
 #ifndef CELLUI_PIXEL_SCOPES
 std::unique_ptr<Charts> pixelCharts() { return nullptr; }

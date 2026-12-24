@@ -174,7 +174,7 @@ def t7(probe):
 # 8. The link's class follows the link: a link that holds frames back is classed by its bandwidth, a
 # link that does not stays at full speed, a pinned class holds, and none of it flaps.
 def t8(probe):
-    cases = [  # (picture, link bandwidth, the class it is, in enum order: 0 full, 1 30, 2 15, 3 5, 4 1)
+    cases = [  # (picture, link bandwidth, the class it is, in enum order: 0 full, 1 economy, 2 reduced, 3 low, 4 minimal)
         ("328x80", 20e6, 0), ("328x80", 450e3, 1), ("232x80", 200e3, 2), ("80x80", 80e3, 3), ("16x16", 30e3, 4)]
     seen = []
     ok = True
@@ -185,7 +185,7 @@ def t8(probe):
         got, changes = int(link.get("class", -1)), int(link.get("changes", 99))
         ok = ok and got == want and changes <= 1
         seen.append("%s: class %d (want %d), %d change%s, \"%s\"" % ("%.3g kB/s" % (bw / 1e3), got, want, changes, "" if changes == 1 else "s", link.get("description", "")))
-    res, log = run(probe, Link(bandwidth=20e6, up_ms=5, down_ms=5), ["--mode", "churn", "--seconds", "8", "--img", "328x80", "--pin", "15"])
+    res, log = run(probe, Link(bandwidth=20e6, up_ms=5, down_ms=5), ["--mode", "churn", "--seconds", "8", "--img", "328x80", "--pin", "reduced"])
     link = log.get("link", {})
     pinned_ok = link.get("class") == "2" and link.get("pinned") == "1"
     # Frames of a kilobyte on a fast, long link: not the link's limit, and no rate shown that is only theirs.
@@ -193,7 +193,7 @@ def t8(probe):
     small = small.get("link", {})
     small_ok = small.get("class") == "0" and small.get("description", "").startswith("not limiting")
     seen.append("16x16 at 5 MB/s, RTT 40 ms: class %s \"%s\"" % (small.get("class"), small.get("description", "")))
-    check("8 link class", ok and pinned_ok and small_ok, "; ".join(seen) + "; pinned at 15 on a 20 MB/s link: class %s pinned %s" % (link.get("class"), link.get("pinned")))
+    check("8 transport quality", ok and pinned_ok and small_ok, "; ".join(seen) + "; pinned at reduced on a 20 MB/s link: class %s pinned %s" % (link.get("class"), link.get("pinned")))
 
 
 # 9. A slow link turns the pictures' colours down: the same churn on a 100 kB/s link sends smaller frames

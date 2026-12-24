@@ -1,9 +1,11 @@
 #include <cellui/MenuBar.h>
 
 #include <cellui/Fade.h>
+#include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace cellui {
 
@@ -20,6 +22,7 @@ int lower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
 void MenuBar::setSections(std::vector<Section> sections) {
   sections_ = std::move(sections);
+  activated_.reset();
   open_ = -1;
   selected_ = -1;
   grow_ = Grow::NONE;
@@ -33,22 +36,6 @@ int MenuBar::sectionColumn(int section) const {
   for (int i = 0; i < section && i < static_cast<int>(sections_.size()); i++) {
     x += utf8::displayWidth(sections_[static_cast<size_t>(i)].name) + 2;
   }
-  return x;
-}
-
-int MenuBar::bodyWidth(int section) const {
-  int label = 0, shortcut = 0;
-  for (const Item & item : sections_[static_cast<size_t>(section)].items) {
-    label = std::max(label, utf8::displayWidth(item.label));
-    shortcut = std::max(shortcut, utf8::displayWidth(item.shortcut));
-  }
-  return shortcut ? label + kGap + shortcut : label;
-}
-
-int MenuBar::boxColumn(int section) const {
-  int x = sectionColumn(section);
-  int width = bodyWidth(section) + 2 * kPad;
-  if (x + width > cols_) x = std::max(0, cols_ - width);
   return x;
 }
 
@@ -104,18 +91,30 @@ void MenuBar::draw() {
   // same whether a child is placed in the parent's coordinates or the
   // screen's.
   const Section & s = sections_[static_cast<size_t>(section)];
-  int body = bodyWidth(section);
+  std::vector<std::string> shortcuts;
+  int label_width = 0, shortcut_width = 0;
+  for (const Item & item : s.items) {
+    shortcuts.push_back(item.separator ? std::string{} : context_->bindingFor(item.command));
+    label_width = std::max(label_width, utf8::displayWidth(item.label));
+    shortcut_width = std::max(shortcut_width, utf8::displayWidth(shortcuts.back()));
+  }
+  int body = shortcut_width ? label_width + kGap + shortcut_width : label_width;
   int width = body + 2 * kPad;
-  int x0 = boxColumn(section);
-  int rows = static_cast<int>(s.items.size());
+  int x0 = std::min(sectionColumn(section), std::max(0, cols_ - width));
+  const int count = static_cast<int>(s.items.size());
+  // What the parent has room for under the header; the row below the items goes first.
+  const int room = plane_.parentDim().first > 0 ? std::max(1, plane_.parentDim().first - 1) : count + 1;
+  const int rows = std::min(count, room);
+  const int height = std::min(rows + 1, room);
+  list_.setExtent(count, rows);
   if (!panel_) {
     panel_ = plane_.createChild();
-    panel_->setName("menu-section");
+    panel_->setDebugLabel("menu-section");
     panel_->setMouseCursor(MouseCursor::POINTER);
     panel_->setElevation(panel_->getStyles().theme.elevation.overlay);
   }
   plane_.placeChild(*panel_, 1, x0);
-  panel_->resize(rows + 1, width);
+  panel_->resize(height, width);
   panel_->erase();
   Plane & panel = *panel_;
   auto panelInk = [&](const Color & fg, const Color & bg) {
@@ -126,9 +125,10 @@ void MenuBar::draw() {
     panel.setBgColor(bg);
   };
   panelInk(colors_.section_fg, colors_.section_bg);
-  for (int y = 0; y <= rows; y++) panel.putstr(y, 0, std::string(static_cast<size_t>(width), ' '));
-  for (int i = 0; i < rows; i++) {
-    int y = 1 + i;
+  for (int y = 0; y < height; y++) panel.putstr(y, 0, std::string(static_cast<size_t>(width), ' '));
+  for (int row = 0; row < rows; row++) {
+    const int i = list_.offset() + row;
+    int y = 1 + row;
     const Item & item = s.items[static_cast<size_t>(i)];
     if (item.separator) {
       std::string rule;
@@ -144,14 +144,20 @@ void MenuBar::draw() {
       panelInk(item.enabled ? colors_.section_fg : colors_.disabled_fg, colors_.section_bg);
     }
     panel.putstr(y - 1, 0, std::string(static_cast<size_t>(width), ' '));
-    const int shortcut = utf8::displayWidth(item.shortcut);
+    const std::string & shortcut_text = shortcuts[static_cast<size_t>(i)];
+    const int shortcut = utf8::displayWidth(shortcut_text);
     panel.putText(y - 1, kPad, shortcut ? body - shortcut - kGap : body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
-    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, item.shortcut, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
+    if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, shortcut_text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
+  }
+  if (rows < count) {
+    panelInk(colors_.section_fg, colors_.section_bg);
+    drawScrollbar(panel, 0, width - 1, rows, count, rows, list_.shown(), colors_.section_bg, colors_.disabled_fg, colors_.section_fg,
+                  panel.frostedPopups());
   }
   // Opening or closing: the panel is cut to a window that runs between its section's name and its whole size.
   if (grow_ != Grow::NONE && section == growing_section_) {
-    const CellRect name{0, sectionColumn(section), 1, std::max(1, utf8::displayWidth(sections_[static_cast<size_t>(section)].name))};
-    const CellRect box{1, x0, rows + 1, width};
+    const CellRect name{0, sectionColumn(section), 1, std::max(1, utf8::displayWidth(s.name))};
+    const CellRect box{1, x0, height, width};
     const GrowFrame frame = growFrame(name, box, Fades::ease(static_cast<float>(progress_)), 0.0, 0.0);
     plane_.placeChild(panel, box.row + frame.shift_row, box.col + frame.shift_col);
     panel.setClipRect(CellRect{frame.window.row - (box.row + frame.shift_row), frame.window.col - (box.col + frame.shift_col), frame.window.rows, frame.window.cols});
@@ -203,6 +209,7 @@ void MenuBar::open(int section) {
   const bool was_open = open_ >= 0;
   open_ = section;
   selected_ = -1;
+  list_ = ScrollAxis();
   // One that was already open stays whole; a section opened from closed grows out of its name.
   if (was_open) {
     grow_ = Grow::NONE;
@@ -234,16 +241,31 @@ void MenuBar::step(int delta) {
   for (int k = 0; k < n; k++) {
     i = ((i + delta) % n + n) % n;
     if (selectable(open_, i)) {
-      selected_ = i;
-      break;
+      select(i);
+      return;
     }
   }
+  draw();
+}
+
+void MenuBar::select(int item) {
+  selected_ = item;
+  list_.reveal(item);
   draw();
 }
 
 void MenuBar::stepSection(int delta) {
   int n = static_cast<int>(sections_.size());
   open(((open_ + delta) % n + n) % n);
+}
+
+void MenuBar::activate(int section, int item) {
+  const Command command = sections_[static_cast<size_t>(section)].items[static_cast<size_t>(item)].command;
+  activated_.reset();
+  if (command.empty()) activated_ = std::pair(section, item);
+  close();
+  // Run only when the menu is closed; the command may replace its sections or destroy the menu.
+  if (!command.empty()) context_->invokeCommand(command);
 }
 
 std::optional<std::pair<int, int>> MenuBar::takeActivated() {
@@ -267,11 +289,12 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
     if (open_ >= 0) close();
     return false;
   }
-  if (open_ >= 0) {
-    int item = y - 1, x0 = boxColumn(open_);
-    if (x >= x0 && x < x0 + bodyWidth(open_) + 2 * kPad && selectable(open_, item)) {
-      activated_ = std::pair(open_, item);
-      close();
+  if (open_ >= 0 && panel_) {
+    auto [panel_y, panel_x] = panel_->screenPosition();
+    const int row = screen_y - panel_y;
+    const int item = list_.offset() + row;
+    if (row >= 0 && row < list_.view() && screen_x >= panel_x && screen_x < panel_x + panel_->getDim().second && selectable(open_, item)) {
+      activate(open_, item);
       return true;
     }
   }
@@ -280,7 +303,10 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
 
 bool MenuBar::wheel(bool up) {
   if (open_ < 0) return false;
-  step(up ? -1 : 1);
+  if (list_.maxOffset() > 0) {
+    list_.scrollBy(up ? -1 : 1);
+    draw();
+  }
   return true;
 }
 
@@ -301,12 +327,66 @@ bool MenuBar::keyDown(const KeyDown & e) {
   else if (id == Key::Down) step(1);
   else if (id == Key::Escape) close();
   else if (id == Key::Enter) {
-    if (selected_ >= 0) activated_ = std::pair(open_, selected_);
-    close();
+    // A highlight scrolled out of view is shown first: what cannot be seen is not chosen.
+    if (selected_ < 0) close();
+    else if (list_.shows(selected_)) activate(open_, selected_);
+    else select(selected_);
   } else {
     return false;
   }
   return true;
+}
+
+}  // namespace cellui
+
+namespace cellui {
+
+std::vector<SemanticPart> MenuBar::semanticParts() const {
+  std::vector<SemanticPart> parts;
+  for (size_t s = 0; s < sections_.size(); s++) {
+    SemanticPart section;
+    section.id = "s" + std::to_string(s);
+    section.role = Role::Menu;
+    section.name = sections_[s].name;
+    const bool open = open_ == static_cast<int>(s);
+    section.state.expanded = open;
+    section.actions = {open ? Action::Collapse : Action::Expand};
+    for (size_t i = 0; i < sections_[s].items.size(); i++) {
+      const Item & item = sections_[s].items[i];
+      if (item.separator) continue;
+      SemanticPart part;
+      part.id = section.id + "/" + std::to_string(i);
+      part.role = Role::MenuItem;
+      part.name = item.label;
+      part.state.enabled = item.enabled;
+      part.state.selected = open && selected_ == static_cast<int>(i);
+      if (!item.command.empty()) part.value = item.command.name;
+      if (item.enabled) part.actions = {Action::Select, Action::Press};
+      section.children.push_back(std::move(part));
+    }
+    parts.push_back(std::move(section));
+  }
+  return parts;
+}
+
+ActionResult MenuBar::performPart(const std::string & id, const ActionRequest & request) {
+  if (id.size() < 2 || id[0] != 's') return ActionResult::Unavailable;
+  const size_t slash = id.find('/');
+  const int section = std::atoi(id.c_str() + 1);
+  if (section < 0 || section >= static_cast<int>(sections_.size())) return ActionResult::Unavailable;
+  if (slash == std::string::npos) {
+    if (request.action == Action::Expand) open(section);
+    else if (request.action == Action::Collapse) close();
+    else return ActionResult::Unsupported;
+    return ActionResult::Applied;
+  }
+  const int item = std::atoi(id.c_str() + slash + 1);
+  if (!selectable(section, item)) return ActionResult::Unavailable;
+  if (request.action != Action::Select && request.action != Action::Press) return ActionResult::Unsupported;
+  if (open_ != section) open(section);
+  select(item);
+  if (request.action == Action::Press) activate(section, item);
+  return ActionResult::Applied;
 }
 
 }  // namespace cellui

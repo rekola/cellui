@@ -15,7 +15,8 @@ struct BackendEvent {
     CLOSE,   // the backend is gone: end of input, hang-up or a closed window
     DISPLAY, // the display's description changed: display() has the new one
     FOCUS,   // the window gained or lost the focus: focused holds which
-    LINE,    // a line of the command prompt (dumb platform): text holds it, without its newline
+    LINE,    // a line of the command prompt (line platform): text holds it, without its newline
+    POINTER_LEAVE, // the pointer left the display; no position is available
   };
 
   Type type = Type::INPUT;
@@ -60,6 +61,11 @@ struct BackendEvent {
     BackendEvent e;
     e.type = Type::LINE;
     e.text = std::move(text);
+    return e;
+  }
+  static BackendEvent makePointerLeave() {
+    BackendEvent e;
+    e.type = Type::POINTER_LEAVE;
     return e;
   }
   static BackendEvent makeClose() {

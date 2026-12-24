@@ -21,6 +21,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   separate_arguments(cellui_warning_flags)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${cellui_warning_flags}>")
   enable_testing()
+  # Compile through ccache where it is installed; -DCMAKE_CXX_COMPILER_LAUNCHER= turns it off.
+  find_program(CCACHE_PROGRAM ccache)
+  if(CCACHE_PROGRAM)
+    foreach(lang C CXX)
+      if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
+      endif()
+    endforeach()
+  endif()
   set(CELLUI_STANDALONE ON)
 endif()
 
@@ -35,52 +44,43 @@ if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
   add_link_options(-fsanitize=thread)
 endif()
 
+# AddressSanitizer and UBSan for cellui's own build (an application sets the flags for the whole build). Cannot be
+# combined with TSan.
+option(CELLUI_ENABLE_SANITIZERS "Build with -fsanitize=address,undefined (standalone only)" OFF)
+if(CELLUI_ENABLE_SANITIZERS AND CELLUI_STANDALONE)
+  if(CELLUI_ENABLE_TSAN)
+    message(FATAL_ERROR "CELLUI_ENABLE_SANITIZERS cannot be combined with CELLUI_ENABLE_TSAN")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 # Tests, the gallery and the tools: on when built on its own, off when an
 # application pulls cellui in (cellui's own CI runs them).
 option(CELLUI_BUILD_TESTS "Build cellui's tests, gallery and tools" ${CELLUI_STANDALONE})
 
 # cellui/Utf8.h's grapheme-cluster-aware width and truncation come from
-# libunistring or from utf8proc (CELLUI_UNICODE=unistring|utf8proc; auto takes
-# libunistring where it is found, else utf8proc). utf8proc is the installed one
-# or, where there is none (MSYS2 has no package), a pinned release built here. No pkg-config file ships
-# with libunistring-dev on Ubuntu.
-set(CELLUI_UNICODE "auto" CACHE STRING "Unicode backend: auto, unistring or utf8proc")
-set_property(CACHE CELLUI_UNICODE PROPERTY STRINGS auto unistring utf8proc)
-if(NOT CELLUI_UNICODE MATCHES "^(auto|unistring|utf8proc)$")
-  message(FATAL_ERROR "CELLUI_UNICODE must be auto, unistring or utf8proc")
-endif()
-set(CELLUI_USE_UTF8PROC OFF)
-if(NOT CELLUI_UNICODE STREQUAL "utf8proc")
-  find_library(UNISTRING_LIBRARY unistring)
-  find_path(UNISTRING_INCLUDE_DIR unigbrk.h)
-endif()
-if(CELLUI_UNICODE STREQUAL "utf8proc" OR (CELLUI_UNICODE STREQUAL "auto" AND NOT (UNISTRING_LIBRARY AND UNISTRING_INCLUDE_DIR)))
-  find_library(UTF8PROC_LIBRARY utf8proc)
-  find_path(UTF8PROC_INCLUDE_DIR utf8proc.h)
-  if(NOT (UTF8PROC_LIBRARY AND UTF8PROC_INCLUDE_DIR))
-    # Not installed (MSYS2 has no package): build a pinned release, static.
-    include(FetchContent)
-    FetchContent_Declare(utf8proc
-      GIT_REPOSITORY https://github.com/JuliaStrings/utf8proc
-      GIT_TAG v2.9.0)
-    set(BUILD_SHARED_LIBS_SAVED "${BUILD_SHARED_LIBS}")
-    set(BUILD_SHARED_LIBS OFF)
-    # Its CMakeLists asks for a minimum CMake that CMake 4 no longer accepts.
-    set(CMAKE_POLICY_VERSION_MINIMUM_SAVED "${CMAKE_POLICY_VERSION_MINIMUM}")
-    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
-    FetchContent_MakeAvailable(utf8proc)
-    set(CMAKE_POLICY_VERSION_MINIMUM "${CMAKE_POLICY_VERSION_MINIMUM_SAVED}")
-    set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVED}")
-    set(CELLUI_UTF8PROC_FETCHED ON)
-  endif()
-  set(CELLUI_USE_UTF8PROC ON)
-elseif(NOT (UNISTRING_LIBRARY AND UNISTRING_INCLUDE_DIR))
-  message(FATAL_ERROR "libunistring not found (install libunistring-dev, or use -DCELLUI_UNICODE=utf8proc)")
-endif()
-if(CELLUI_USE_UTF8PROC)
-  message(STATUS "cellui Unicode backend: utf8proc")
+# utf8proc (MIT): the installed one or, where there is none (MSYS2 has no
+# package), a pinned release built here, static.
+find_library(UTF8PROC_LIBRARY utf8proc)
+find_path(UTF8PROC_INCLUDE_DIR utf8proc.h)
+if(UTF8PROC_LIBRARY AND UTF8PROC_INCLUDE_DIR)
+  message(STATUS "cellui Unicode: installed utf8proc")
 else()
-  message(STATUS "cellui Unicode backend: libunistring")
+  include(FetchContent)
+  FetchContent_Declare(utf8proc
+    GIT_REPOSITORY https://github.com/JuliaStrings/utf8proc
+    GIT_TAG v2.9.0)
+  set(BUILD_SHARED_LIBS_SAVED "${BUILD_SHARED_LIBS}")
+  set(BUILD_SHARED_LIBS OFF)
+  # Its CMakeLists asks for a minimum CMake that CMake 4 no longer accepts.
+  set(CMAKE_POLICY_VERSION_MINIMUM_SAVED "${CMAKE_POLICY_VERSION_MINIMUM}")
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+  FetchContent_MakeAvailable(utf8proc)
+  set(CMAKE_POLICY_VERSION_MINIMUM "${CMAKE_POLICY_VERSION_MINIMUM_SAVED}")
+  set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVED}")
+  set(CELLUI_UTF8PROC_FETCHED ON)
+  message(STATUS "cellui Unicode: fetched utf8proc")
 endif()
 
 # canvas draws the scopes' pixel versions. Its warnings are its own, so it is
@@ -113,70 +113,112 @@ if(NOT TARGET canvas)
   set(CMAKE_CXX_FLAGS "${CANVAS_CXX_FLAGS_SAVED}")
 endif()
 
+# The scene and its compositor can be built and tested without the UI toolkit.
+add_library(cellui_scene STATIC
+  src/scene/Scene.cpp
+  src/ImageVersion.cpp
+  src/CellBuffer.cpp
+  src/BlendMode.cpp
+  src/Color.cpp
+  src/Utf8.cpp
+  src/FrameRequester.cpp)
+add_library(cellui::scene ALIAS cellui_scene)
+target_compile_features(cellui_scene PUBLIC cxx_std_20)
+target_include_directories(cellui_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(cellui_scene SYSTEM PRIVATE ${canvas_SOURCE_DIR}/include)
+target_link_libraries(cellui_scene PRIVATE canvas)
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  target_link_libraries(cellui_scene PUBLIC Threads::Threads)
+endif()
+add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp)
+add_library(cellui::compositor ALIAS cellui_compositor)
+target_link_libraries(cellui_compositor PUBLIC cellui_scene)
+target_include_directories(cellui_compositor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/scene)
+
+# UI-thread widget and surface code that can run against the real scene alone.
+add_library(cellui_widgets STATIC
+  src/Scrim.cpp
+  src/Wakeup.cpp
+  src/EventLoop.cpp
+  src/ModalDialog.cpp
+  src/Widget.cpp
+  src/SurfacePlane.cpp
+  src/SceneMirror.cpp
+  src/StyleProvider.cpp
+  src/Spinner.cpp
+  src/Reader.cpp
+  src/LineEditor.cpp
+  src/TextField.cpp
+  src/LineSyntax.cpp
+  src/KeyStrokeNames.cpp
+  src/TagBar.cpp
+  src/Button.cpp
+  src/DropDown.cpp
+  src/ImageSlot.cpp
+  src/CellSlot.cpp
+  src/ImageScale.cpp
+  src/StyledText.cpp
+  src/Completion.cpp
+)
+target_include_directories(cellui_widgets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(cellui_widgets SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
+target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
+
+# The opt-in test driver (cellui/testing/Driver.h): the real application on a synthetic display, found and operated by
+# role and name. Not part of the library an application ships.
+add_library(cellui_testing STATIC EXCLUDE_FROM_ALL src/testing/Driver.cpp)
+add_library(cellui::testing ALIAS cellui_testing)
+target_link_libraries(cellui_testing PUBLIC cellui)
+
 add_library(cellui STATIC
   src/Application.cpp
   src/BackendChoice.cpp
   src/SystemInfo.cpp
   src/Daemon.cpp
-  src/Completion.cpp
   src/LinePrompt.cpp
-  src/StyledText.cpp
   src/LineShell.cpp
-  src/LineSyntax.cpp
   src/NoScreenBackend.cpp
   src/PlainConsole.cpp
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
-  src/BufferPlane.cpp
+  src/SurfacePresentation.cpp
   
-  src/SceneMirror.cpp
-  src/scene/Scene.cpp
-  src/scene/SceneCompositor.cpp
-  src/CellBuffer.cpp
-  src/BlendMode.cpp
-  src/Color.cpp
-  src/StyleProvider.cpp
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
   src/ScrollBody.cpp
   src/TreeView.cpp
+  src/Cards.cpp
   src/Card.cpp
   src/CardView.cpp
-  src/ModalDialog.cpp
   src/PopupMenu.cpp
   src/CommandPalette.cpp
   src/FuzzyMatch.cpp
-  src/KeyStrokeNames.cpp
   src/Gallery.cpp
   src/InfoDialog.cpp
   src/InfoModal.cpp
   src/ChartModal.cpp
+  src/Graph.cpp
+  src/GraphImage.cpp
+  src/GraphLayout.cpp
   src/FormModal.cpp
-  src/Spinner.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
-  src/EventLoop.cpp
-  src/Wakeup.cpp
   src/FrameRequest.cpp
-  src/ImageSlot.cpp
   src/ThreadPosts.cpp
   src/LinkStatus.cpp
   src/KeyReader.cpp
-  src/LineEditor.cpp
-  src/TextField.cpp
   src/Markdown.cpp
   src/MenuBar.cpp
+  src/MenuBarWidget.cpp
   src/Table.cpp
   src/Tooltip.cpp
   src/TooltipService.cpp
-  src/TagBar.cpp
   src/Charts.cpp
   src/term/CellCharts.cpp
   src/LineChart.cpp
-  src/Scrim.cpp
   src/term/SubcellGlyphs.cpp
-  src/Utf8.cpp
   src/term/BackdropEmulation.cpp
   src/term/Discovery.cpp
   src/term/FrameEncoder.cpp
@@ -184,7 +226,6 @@ add_library(cellui STATIC
   src/term/Deflate.cpp
   src/term/ImageEncoder.cpp
   src/term/PictureSettle.cpp
-  src/ImageScale.cpp
   src/term/KittyImages.cpp
   src/term/InputParser.cpp
   src/term/Sgr.cpp
@@ -232,7 +273,8 @@ if(CELLUI_ENABLE_GTK)
   # when neither exists.
   if(CELLUI_BUILD_TESTS)
     add_executable(cellui_gtk_tests tests/test_main.cpp tests/GtkWindowTests.cpp)
-    target_link_libraries(cellui_gtk_tests PRIVATE cellui)
+    target_compile_definitions(cellui_gtk_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
+    target_link_libraries(cellui_gtk_tests PRIVATE cellui PkgConfig::CELLUI_GTK4)
     if(CELLUI_X11_FOUND)
       target_compile_definitions(cellui_gtk_tests PRIVATE CELLUI_HAS_X11)
     endif()
@@ -243,6 +285,10 @@ if(CELLUI_ENABLE_GTK)
       add_test(NAME cellui_gtk_tests COMMAND cellui_gtk_tests)
     endif()
     set_tests_properties(cellui_gtk_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")
+    if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
+      # GTK, Pango, fontconfig and Mesa are not instrumented either (tools/tsan_gtk.supp).
+      set_tests_properties(cellui_gtk_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan_gtk.supp")
+    endif()
   endif()
 endif()
 # The Vulkan layer (cellui/vulkan/): CELLUI_ENABLE_VULKAN, set by the
@@ -303,7 +349,7 @@ if(CELLUI_ENABLE_VULKAN)
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag output.frag runs.vert runs.frag)
+  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag output.frag output_hdr10.frag runs.vert runs.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
     add_custom_command(OUTPUT ${header}
@@ -334,7 +380,13 @@ if(CELLUI_ENABLE_VULKAN)
     # What the machine's Vulkan offers, for a person to run on real hardware.
     add_executable(cellui_vulkan_probe tools/vulkan_probe.cpp)
     target_link_libraries(cellui_vulkan_probe PRIVATE cellui_vulkan)
-    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp)
+    if(CELLUI_USE_SDL)
+      target_compile_definitions(cellui_vulkan_probe PRIVATE CELLUI_HAS_SDL VK_NO_PROTOTYPES)
+      target_include_directories(cellui_vulkan_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      target_include_directories(cellui_vulkan_probe SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
+    endif()
+    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp)
+    target_compile_definitions(cellui_vulkan_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
     # The tests use the layer below Context.
     target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
@@ -371,7 +423,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/Charset.cpp src/Button.cpp src/Dial.cpp src/DialImage.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
@@ -392,31 +444,59 @@ endif()
 target_compile_definitions(cellui PRIVATE CELLUI_PIXEL_SCOPES)
 # canvas' headers are reached as SYSTEM includes.
 target_include_directories(cellui SYSTEM PUBLIC ${canvas_SOURCE_DIR}/include)
-target_link_libraries(cellui PUBLIC canvas)
+target_link_libraries(cellui PUBLIC cellui_widgets canvas cellui_compositor)
 # The headers use C++20 (std::span): a program that links cellui gets it whatever it sets itself.
 target_compile_features(cellui PUBLIC cxx_std_20)
 target_include_directories(cellui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(cellui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-if(CELLUI_USE_UTF8PROC)
-  target_compile_definitions(cellui PRIVATE CELLUI_UTF8PROC=1)
-  if(CELLUI_UTF8PROC_FETCHED)
-    # The fetched target carries its include directory and UTF8PROC_STATIC.
-    target_link_libraries(cellui PUBLIC utf8proc)
-  else()
-    target_include_directories(cellui PRIVATE ${UTF8PROC_INCLUDE_DIR})
-    target_link_libraries(cellui PUBLIC ${UTF8PROC_LIBRARY})
-    # utf8proc's header declares dllimport symbols unless told it is static.
-    if(WIN32 AND UTF8PROC_LIBRARY MATCHES "\\.a$" AND NOT UTF8PROC_LIBRARY MATCHES "\\.dll\\.a$")
-      target_compile_definitions(cellui PRIVATE UTF8PROC_STATIC=1)
-    endif()
-  endif()
+if(CELLUI_UTF8PROC_FETCHED)
+  # The fetched target carries its include directory and UTF8PROC_STATIC.
+  target_link_libraries(cellui_scene PUBLIC utf8proc)
 else()
-  target_include_directories(cellui PRIVATE ${UNISTRING_INCLUDE_DIR})
-  target_link_libraries(cellui PUBLIC ${UNISTRING_LIBRARY})
+  target_include_directories(cellui_scene PRIVATE ${UTF8PROC_INCLUDE_DIR})
+  target_link_libraries(cellui_scene PUBLIC ${UTF8PROC_LIBRARY})
+  # utf8proc's header declares dllimport symbols unless told it is static.
+  if(WIN32 AND UTF8PROC_LIBRARY MATCHES "\\.a$" AND NOT UTF8PROC_LIBRARY MATCHES "\\.dll\\.a$")
+    target_compile_definitions(cellui_scene PRIVATE UTF8PROC_STATIC=1)
+  endif()
 endif()
 
 if(CELLUI_BUILD_TESTS)
+# Compile the README example itself so it stays usable as the public API evolves.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" cellui_readme)
+string(REPLACE "\r\n" "\n" cellui_readme "${cellui_readme}")
+string(REGEX MATCH "### A small application\n\n```cpp\n([^`]*)```" cellui_die_example "${cellui_readme}")
+if(NOT cellui_die_example)
+  message(FATAL_ERROR "README.md is missing the small application example")
+endif()
+set(cellui_die_source "${CMAKE_MATCH_1}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp" CONTENT "${cellui_die_source}")
+add_executable(cellui_die "${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp")
+target_link_libraries(cellui_die PRIVATE cellui)
+# The same program on a TestBackend (tests/ReadmeDie.h).
+set(cellui_die_tested "${cellui_die_source}")
+foreach(line IN ITEMS "cellui::Application app(argc, argv)" "return app.run()")
+  string(FIND "${cellui_die_source}" "${line}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "the README example no longer has: ${line}")
+  endif()
+endforeach()
+string(REPLACE "cellui::Application app(argc, argv);" "auto owned = testedApplication();\n  cellui::Application &app = *owned;"
+       cellui_die_tested "${cellui_die_tested}")
+string(REPLACE "return app.run();" "return driveDie(app, button);" cellui_die_tested "${cellui_die_tested}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/readme_die_tested.cpp" CONTENT "#include \"ReadmeDie.h\"\n${cellui_die_tested}")
+add_executable(cellui_die_tested "${CMAKE_CURRENT_BINARY_DIR}/readme_die_tested.cpp")
+if(NOT MSVC)
+  target_compile_options(cellui_die_tested PRIVATE -Wno-unused-parameter)
+endif()
+target_include_directories(cellui_die_tested PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(cellui_die_tested PRIVATE cellui)
+add_test(NAME cellui_readme_die_screen COMMAND cellui_die_tested)
+set_tests_properties(cellui_readme_die_screen PROPERTIES TIMEOUT 30)
+
 # Prints the gallery page (every style and widget the library has).
+add_subdirectory(examples)
 add_executable(cellui_gallery gallery/main.cpp)
 target_link_libraries(cellui_gallery PRIVATE cellui)
 if(NOT WIN32)
@@ -440,6 +520,10 @@ if(NOT WIN32)
     add_test(NAME cellui_dumb_platform
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
     set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
+    add_test(NAME cellui_readme_die
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/check_die.py $<TARGET_FILE:cellui_die>
+              ${CMAKE_CURRENT_BINARY_DIR}/readme_die.cpp)
+    set_tests_properties(cellui_readme_die PROPERTIES TIMEOUT 30)
     # Timing-based: parallel load on a busy machine would fail its checks.
     set_tests_properties(cellui_pacing_harness PROPERTIES TIMEOUT 400 RUN_SERIAL TRUE)
     # tools/e2e/ptyscreen.py, the pty screen reader applications' end-to-end
@@ -457,6 +541,18 @@ target_link_libraries(cellui_consumer_smoke PRIVATE cellui)
 
 # The library's own tests: plain functions registered with TEST(), run by
 # tests/test_main.cpp; no framework dependency.
+add_executable(cellui_scene_tests tests/test_main.cpp tests/SceneTests.cpp)
+target_link_libraries(cellui_scene_tests PRIVATE cellui::scene)
+set_target_properties(cellui_scene_tests PROPERTIES CXX_STANDARD 17)
+add_test(NAME cellui_scene_tests COMMAND cellui_scene_tests)
+add_executable(cellui_compositor_tests tests/test_main.cpp tests/SceneCompositorTests.cpp tests/SceneFuzzTests.cpp)
+target_include_directories(cellui_compositor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(cellui_compositor_tests PRIVATE cellui::compositor)
+set_target_properties(cellui_compositor_tests PROPERTIES CXX_STANDARD 17)
+add_test(NAME cellui_compositor_tests COMMAND cellui_compositor_tests)
+add_executable(cellui_widget_tests tests/test_main.cpp tests/SemanticsTests.cpp)
+target_link_libraries(cellui_widget_tests PRIVATE cellui_widgets)
+add_test(NAME cellui_widget_tests COMMAND cellui_widget_tests)
 add_executable(cellui_tests
   tests/test_main.cpp
   tests/BackendChoiceTests.cpp
@@ -468,8 +564,11 @@ add_executable(cellui_tests
   tests/LineSyntaxTests.cpp
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
-  tests/BufferPlaneTests.cpp
+  tests/SurfacePlaneTests.cpp
   tests/SceneMirrorTests.cpp
+  tests/UiClockTests.cpp
+  tests/DriverTests.cpp
+  tests/SceneReplayTests.cpp
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp
@@ -493,6 +592,8 @@ add_executable(cellui_tests
   tests/FramePacerTests.cpp
   tests/DeflateTests.cpp
   tests/LinkStatusTests.cpp
+  tests/RenderingCostTests.cpp
+  tests/FrameGateTests.cpp
   tests/ImageEncoderTests.cpp
   tests/PictureSettleTests.cpp
   tests/GalleryTests.cpp
@@ -503,6 +604,9 @@ add_executable(cellui_tests
   tests/SpinnerTests.cpp
   tests/ButtonTests.cpp
   tests/CheckboxTests.cpp
+  tests/TextInputTests.cpp tests/NumberInputTests.cpp tests/DropDownTests.cpp
+  tests/TreeTests.cpp
+  tests/GraphTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp
@@ -524,12 +628,12 @@ add_executable(cellui_tests
   tests/ApplicationTests.cpp
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
-  tests/SceneTests.cpp
+  tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
-  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp
+  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp
   tests/CanvasThreadsTests.cpp
   tests/StageStatsTests.cpp tests/DialTests.cpp)
@@ -537,21 +641,27 @@ endif()
 if(WIN32)
   target_sources(cellui_tests PRIVATE tests/Win32LoopTests.cpp)
 endif()
-target_link_libraries(cellui_tests PRIVATE cellui)
+target_link_libraries(cellui_tests PRIVATE cellui cellui_testing)
+target_include_directories(cellui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(NOT WIN32 AND NOT APPLE)
   target_link_libraries(cellui_tests PRIVATE PkgConfig::CELLUI_FONTCONFIG)
 endif()
-target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_SCENE_CHECKS CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 add_test(NAME cellui_tests COMMAND cellui_tests)
 if(WIN32)
   # The window tests need a desktop; ctest reports them skipped where there is none.
   add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp)
+  target_compile_definitions(cellui_win32_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
   target_link_libraries(cellui_win32_tests PRIVATE cellui)
   add_test(NAME cellui_win32_tests COMMAND cellui_win32_tests)
   set_tests_properties(cellui_win32_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")
 endif()
 if(CELLUI_ENABLE_TSAN AND CELLUI_STANDALONE)
-  set_tests_properties(cellui_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
+  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests cellui_widget_tests PROPERTIES ENVIRONMENT "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tools/tsan.supp")
+endif()
+if(CELLUI_ENABLE_SANITIZERS AND CELLUI_STANDALONE)
+  # fontconfig and cairo keep caches for the life of the process; leaks inside them are not ours to report.
+  set_tests_properties(cellui_tests cellui_scene_tests cellui_compositor_tests cellui_widget_tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 endif()
 
 # No text-to-float conversion that consults the locale (strtod, atof, scanf %f ...): use std::from_chars.

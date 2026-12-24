@@ -255,7 +255,7 @@ TEST(adler32_and_crc32_agree_with_another_implementation_and_the_portable_code) 
   CHECK(adler32(pattern.data(), pattern.size()) == 0x7ab0989b);
   CHECK(crc32(pattern.data(), pattern.size()) == 0xeb903f59);
   // The wide code and the plain code, over sizes either side of every boundary and unaligned starts.
-  auto noise = random(30000, 3);
+  auto noise = random(30008, 3);  // room for the largest size at the largest offset
   for (size_t size : std::initializer_list<size_t>{0, 1, 15, 16, 17, 63, 64, 65, 100, 5535, 5536, 5537, 5552, 5553, 11072, 29999}) {
     for (size_t offset : std::initializer_list<size_t>{0, 1, 3, 7}) {
       setDeflatePortableOnly(false);

@@ -26,9 +26,11 @@ class StyleProvider {
   // for as long as it likes.
   virtual std::shared_ptr<const StyleProvider> snapshot() const { return std::make_shared<const StyleProvider>(*this); }
 
-  // Motion off: states change at once instead of easing, and what pulses or
-  // flashes holds a steady shade. Not part of a theme; set by the app.
+  // The application's motion preference, independent of the theme and quality.
   bool reduced_motion = false;
+  // States change at once when either the preference or the quality budget
+  // calls for reduced motion.
+  bool reducedMotion() const { return reduced_motion || quality_reduced_motion_; }
 
   StyleProvider() { applyTheme(Theme::dark()); }
   explicit StyleProvider(const Theme & initial) { applyTheme(initial); }
@@ -68,6 +70,7 @@ class StyleProvider {
     menu_section_bg_color = t.menu_section_bg;
     plane_base_bg_color = t.plane_base_bg;
     picker_bg_color = t.picker_bg;
+    error_color = Color(0xf8, 0x51, 0x49);
     picker_fg_color = t.picker_fg;
     tooltip_bg_color = t.tooltip_bg;
     tooltip_fg_color = t.tooltip_fg;
@@ -186,11 +189,17 @@ class StyleProvider {
   // list picker's background and text.
   Color plane_base_bg_color;
   Color picker_bg_color;
+  // What is wrong: a field that cannot be accepted.
+  Color error_color;
   Color picker_fg_color;
   // A tooltip's note, its ink, and its ink for what counts.
   Color tooltip_bg_color;
   Color tooltip_fg_color;
   Color tooltip_emphasis_color;
+
+ private:
+  friend class Application;
+  bool quality_reduced_motion_ = false;
 };
 
 }  // namespace cellui

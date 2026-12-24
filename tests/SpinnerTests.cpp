@@ -3,7 +3,7 @@
 #include "TestFramework.h"
 
 #include <cellui/InputDispatcher.h>
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Spinner.h>
 
 using namespace cellui;
@@ -26,7 +26,7 @@ Input typed(int id) { return Input(id, 0, 0, false, false, false, false, Input::
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{3, 30};
-  BufferPlane root{buffer, styles};
+  SurfacePlane root{buffer, styles};
   int value = 4;
   Spinner spin{root, Spinner::Form::COMPACT, "Octave", 0, 8, [this] { return value; }, [this](int v) { value = v; }, Color("#202020"), Color("#c0c0c0")};
   int minus_x = -1, plus_x = -1, field_x = -1;
@@ -79,13 +79,15 @@ TEST(compact_spinner_slides_when_the_value_changes) {
 
 TEST(spinner_on_a_smooth_display_settles_on_the_new_value) {
   Fixture f;
+  auto clock = std::make_shared<ManualClock>();
+  f.root.uiContext()->setClock(clock);
   f.root.setSmoothScroll(true);
   f.spin.setAnimated(true);
   f.spin.render(f.styles, true);
   f.value = 5;
   CHECK(f.spin.render(f.styles, false));
   CHECK(f.spin.animating());
-  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  clock->advance(std::chrono::milliseconds(250));
   CHECK(f.spin.render(f.styles, false));
   CHECK(!f.spin.animating());
   f.root.refresh();
@@ -101,6 +103,25 @@ TEST(spinner_does_not_slide_with_reduced_motion) {
   CHECK(!f.spin.animating());
   f.root.refresh();
   CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
+}
+
+TEST(spinner_reduced_motion_repaints_a_slide_that_is_already_in_progress) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  f.spin.setAnimated(true);
+  f.spin.render(f.styles, true);
+  f.value = 5;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
+  f.styles.reduced_motion = true;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(!f.spin.animating());
+  f.root.refresh();
+  CHECK(f.buffer.toPlainText() == "\n  Octave ◂ 5 ▸\n");
+  f.styles.reduced_motion = false;
+  f.value = 6;
+  CHECK(f.spin.render(f.styles, false));
+  CHECK(f.spin.animating());
 }
 
 TEST(spinner_arrow_clicks_and_wheel_step_within_the_range) {

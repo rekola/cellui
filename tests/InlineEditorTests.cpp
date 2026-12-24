@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/InlineEditor.h>
 #include <cellui/InputDispatcher.h>
 
@@ -13,7 +13,7 @@ KeyDown key(int id, bool ctrl = false) { return InputDispatcher::keyDownFor(Inpu
 TEST(inlineeditor_opens_paints_its_backdrop_and_asks_for_a_redraw) {
   StyleProvider styles;
   CellBuffer b(2, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InlineEditor editor(root);
   CHECK(!editor.isOpen());
   CHECK(!editor.key(key('a')));
@@ -34,7 +34,7 @@ TEST(inlineeditor_opens_paints_its_backdrop_and_asks_for_a_redraw) {
 TEST(inlineeditor_enter_commits_and_ctrl_g_cancels) {
   StyleProvider styles;
   CellBuffer b(1, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InlineEditor editor(root);
   int commits = 0;
   editor.open({}, [&](std::string) { commits++; });
@@ -51,7 +51,7 @@ TEST(inlineeditor_enter_commits_and_ctrl_g_cancels) {
 TEST(inlineeditor_other_keys_are_taken_while_open) {
   StyleProvider styles;
   CellBuffer b(1, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InlineEditor editor(root);
   editor.open({}, [](std::string) { });
   CHECK(editor.key(key('x')));
@@ -63,7 +63,7 @@ TEST(inlineeditor_other_keys_are_taken_while_open) {
 TEST(inlineeditor_ignores_the_release_of_the_key_that_opened_it) {
   StyleProvider styles;
   CellBuffer b(1, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   InlineEditor editor(root);
   int commits = 0;
   editor.open({}, [&](std::string) { commits++; });

@@ -102,3 +102,63 @@ TEST(a_frame_the_pacer_holds_back_has_a_deadline_the_loop_waits_for) {
   CHECK(f.backend->frameCount() > before);
   CHECK(!f.backend->nextDeadline());
 }
+
+TEST(autonomous_application_requests_wait_for_cadence_but_input_does_not) {
+  Fixture f;
+  LinkStatus status;
+  status.cadence = graphicalCadence(50, RefreshSource::MODE, 50);
+  f.backend->setLinkStatus(status);
+  f.app->requestFrame();
+  f.app->settle();
+
+  // A continuous producer (including a worker) may not defeat the cadence.
+  f.app->requestAutonomousFrame();
+  f.app->frameRequester().request();
+  f.app->settle();
+  const auto due = f.backend->nextDeadline();
+  CHECK(due.has_value());
+  CHECK(due && *due > steady_clock::now());
+  const size_t before = f.backend->frameCount();
+
+  // A key arrives while that autonomous frame is pending. The next frame
+  // includes both updates, without waiting for the scheduled interval.
+  f.backend->pushKey('a');
+  f.app->settle();
+  if (f.backend->frameCount() == before) {
+    const auto urgent = f.backend->nextDeadline();
+    CHECK(urgent.has_value());
+    CHECK(urgent && due && *urgent < *due);
+    if (urgent) std::this_thread::sleep_until(*urgent);
+    f.app->settle();
+  }
+  CHECK(f.backend->frameCount() > before);
+  f.app->requestAutonomousFrame();
+  const auto next = f.backend->nextDeadline();
+  CHECK(next.has_value());
+  CHECK(next && *next > steady_clock::now());
+}
+
+TEST(rendering_cost_is_sampled_only_for_frames_actually_prepared) {
+  struct CostBackend : test::TestBackend {
+    using test::TestBackend::TestBackend;
+    int preparations = 0;
+    double last_ms = -1;
+    void recordFramePreparation(double ms) override { ++preparations; last_ms = ms; }
+  };
+  auto owned = std::make_unique<CostBackend>(6, 30);
+  auto * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  app->requestFrame();
+  app->settle();
+  CHECK(backend->preparations > 0);
+  CHECK(backend->last_ms >= 0);
+  const int count = backend->preparations;
+  app->setFrameHook([] { return false; });
+  app->requestFrame();
+  app->settle();
+  CHECK(backend->preparations == count);
+  app->setFrameHook([] { return true; });
+  app->requestFrame();
+  app->settle();
+  CHECK(backend->preparations > count);
+}

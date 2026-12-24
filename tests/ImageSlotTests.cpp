@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ImageSlot.h>
 #include <cellui/PlatformEventLoop.h>
 
@@ -26,7 +26,7 @@ Picture solid(int width, int height, uint32_t value) {
 struct Screen {
   StyleProvider styles;
   CellBuffer cells{ 12, 30 };
-  BufferPlane root{ cells, styles };
+  SurfacePlane root{ cells, styles };
   Screen() { root.setCellPixelSize(kCellH, kCellW); }
   size_t imageCells() const {
     size_t n = 0;
@@ -236,14 +236,6 @@ TEST(slot_moved_handle_keeps_the_slot_and_a_plane_that_cannot_show_one_closes_it
     void putstr(int, int, const std::string &, const TextFace &) override { }
     std::unique_ptr<Plane> createChild() override { return nullptr; }
     void drawBorder() override { }
-    bool offerKey(const KeyDown &) override { return false; }
-    void showReader(const std::string &, int, int, int, int, const std::string &, std::optional<Color>) override { }
-    std::string closeReader() override { return {}; }
-    bool readerActive() const override { return false; }
-    std::string getReaderContents() const override { return {}; }
-    void setReaderContents(const std::string &) override { }
-    void showReaderIndicator(int, const std::string &) override { }
-    void hideReaderIndicator() override { }
     void refresh() override { }
   };
   Bare bare(s.styles);

@@ -45,7 +45,13 @@ class Window : public Backend {
   int wakeFd() const override { return -1; }
   std::optional<TimePoint> nextDeadline() const override;
   void requestFrame() override;
+  void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
+  void recordFramePreparation(double ms) override;
+  LinkStatus linkStatus() const override;
+  void setLinkHandler(LinkHandler handler) override;
+  void setQualityPin(std::optional<QualityLevel> pin) override;
+  void setCadencePin(std::optional<CadenceDivisor> pin) override;
   std::vector<BackendEvent> poll() override;
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},

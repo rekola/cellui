@@ -1,7 +1,7 @@
 #pragma once
 
 // A host on an SDL3 window: the window, its Vulkan surface and swap chain, and SDL's events turned into the ones
-// the application reads. The scene is mapped to 8-bit sRGB and copied into the swap chain's image.
+// the application reads. The scene is encoded for the installed output profile and copied into the swap chain.
 
 #include "Host.h"
 
@@ -9,6 +9,7 @@
 #include <cellui/PlatformEventLoop.h>
 
 #include <deque>
+#include <iosfwd>
 #include <memory>
 #include <string>
 
@@ -21,8 +22,15 @@ class SdlHost final : public Host {
   ~SdlHost() override;
 
   HostMetrics metrics() const override;
+  bool probeOutput(const Device & device, std::ostream & out, std::string * error) const;
+  double refreshHz() const override;
+  std::optional<PresentationTiming> presentationTiming() override;
+  void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) override;
   const SurfaceProvider * surface() const override;
-  bool attach(Device & device, std::string * error) override;
+  bool attach(Device & device, Renderer & renderer, std::string * error) override;
+  std::optional<HdrInfo> hdr() const override;
+  OutputReady updateOutput(std::string * error) override;
+  bool takeOutputChanged() override;
   void setTextCursor(bool visible, int row, int col) override;
   void setMouseCursors(const std::vector<CursorArea> & areas) override;
   void setClipboardText(const std::string & text) override;
@@ -35,6 +43,8 @@ class SdlHost final : public Host {
     VkResult submit = VK_SUCCESS;
     int out_of_date = 0;
     bool publish = false;
+    bool minimised = false;  // A window with no presentable extent.
+    VkResult present = VK_SUCCESS;  // Status simulated after a real present.
   };
   Faults & faults();
   // How many frames have been handed to the display, for a test.

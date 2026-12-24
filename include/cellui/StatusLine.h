@@ -4,6 +4,7 @@
 #include <cellui/InputEvents.h>
 #include <cellui/StyledText.h>
 #include <cellui/Widget.h>
+#include <cellui/Reader.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -20,7 +21,7 @@ namespace cellui {
 // It has no background of its own, because a display cannot draw the last cell
 // of the last row, so a coloured row would end in a different one.
 //
-// The prompt is Plane::showReader() on the line's own plane; a message set
+// The prompt is Reader::showReader() on the line's own plane; a message set
 // while it is open waits until it closes. Enter submits what is typed, Ctrl-G
 // cancels without running anything, and Tab completes (a set of names, or file
 // paths) with the indicators "[No match]" and "[Sole completion]" after the
@@ -32,6 +33,30 @@ class StatusLine : public Widget {
     getPlane().setBgDefault();
   }
 
+  SemanticInfo semantics() const override {
+    auto info = semanticInfo(isReaderActive() ? Role::TextInput : Role::Status, isReaderActive() ? reader_.prompt() : "");
+    info.value = isReaderActive() ? reader_.getReaderContents() : message_;
+    info.state.read_only = !isReaderActive();
+    if (isReaderActive()) {
+      info.actions.push_back(Action::SetValue);
+      info.actions.push_back(Action::Press);
+    }
+    return info;
+  }
+  ActionResult perform(const ActionRequest & request) override {
+    if (!isReaderActive() || (request.action != Action::SetValue && request.action != Action::Press)) return Widget::perform(request);
+    if (!semanticActionAvailable()) return ActionResult::Unavailable;
+    if (request.action == Action::Press) submitReader();
+    else {
+      auto value = std::get_if<std::string>(&request.argument);
+      if (!value) return ActionResult::InvalidArgument;
+      showIndicator("");
+      reader_.replaceReaderText(*value);
+      semanticsChanged(SemanticChange::Value);
+    }
+    return ActionResult::Applied;
+  }
+
   // The shortcut that opens the command prompt: Meta-x on the terminal keymap
   // (a terminal's ESC then x is folded into one Meta event by KeyReader),
   // Ctrl+Shift+P on the desktop one.
@@ -40,13 +65,15 @@ class StatusLine : public Widget {
     return (e.mods.alt || e.mods.meta) && (e.key == 'x' || e.key == 'X');
   }
 
-  bool isReaderActive() const { return getPlane().readerActive(); }
+  bool isReaderActive() const { return reader_.readerActive(); }
 
   void setMessage(std::string s) {
-    if (getPlane().readerActive()) {
+    if (reader_.readerActive()) {
       pending_message_ = std::move(s);
       pending_line_.reset();
     } else {
+      message_ = s;
+      semanticsChanged(SemanticChange::Value);
       erase();
       putText(0, 0, getDim().second, s, TextStyle{font_, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
     }
@@ -63,11 +90,13 @@ class StatusLine : public Widget {
       setMessage(line.plain());
       return;
     }
-    if (getPlane().readerActive()) {
+    if (reader_.readerActive()) {
       pending_message_ = line.plain();
       pending_line_ = line;
       return;
     }
+    message_ = line.plain();
+    semanticsChanged(SemanticChange::Value);
     erase();
     const auto & styles = getPlane().getStyles();
     std::string text;
@@ -99,7 +128,8 @@ class StatusLine : public Widget {
   void showPrompt(const std::string & prompt, std::function<void(const std::string &)> on_submit, const std::string & initial_text = "") {
     if (before_show_prompt_) before_show_prompt_();
     on_submit_ = std::move(on_submit);
-    getPlane().showReader(prompt, 0, -1, -1, -1, initial_text);
+    reader_.showReader(prompt, 0, -1, -1, -1, initial_text);
+    semanticsChanged(SemanticChange::Properties);
   }
 
   // The prompt with Tab completion against `candidates_for(text)`: every full
@@ -124,16 +154,17 @@ class StatusLine : public Widget {
   void setBeforeShowPromptCallback(std::function<void()> cb) { before_show_prompt_ = std::move(cb); }
 
   // A key's release never submits or edits the prompt.
-  bool keyUp(const KeyUp &) { return getPlane().readerActive(); }
+  bool keyUp(const KeyUp &) { return reader_.readerActive(); }
 
   // Whether the line took the key: all of them while the prompt is open, else
   // only the command prompt shortcut, and that only when it opens something.
   bool keyDown(const KeyDown & e) {
-    if (getPlane().readerActive()) {
+    if (reader_.readerActive()) {
       if (tab_completer_ && e.key == Key::Tab) {
         // A copy: finishing the prompt reassigns tab_completer_ under the call.
         auto completer = tab_completer_;
         completer();
+        semanticsChanged(SemanticChange::Value);
       } else if (e.key == Key::Enter) {
         submitReader();
       } else if (e.mods.ctrl && e.key == 'g') {
@@ -141,7 +172,9 @@ class StatusLine : public Widget {
       } else {
         // Typing on makes an indicator from an earlier Tab stale.
         showIndicator("");
-        return getPlane().offerKey(e);
+        const bool handled = reader_.offerKey(e);
+        if (handled) semanticsChanged(SemanticChange::Value);
+        return handled;
       }
       return true;
     }
@@ -154,7 +187,8 @@ class StatusLine : public Widget {
 
   std::string closeReader() {
     tab_completer_ = nullptr;
-    auto text = getPlane().closeReader();
+    auto text = reader_.closeReader();
+    semanticsChanged(SemanticChange::Properties);
     if (pending_message_.empty()) {
       setMessage("");
     } else if (pending_line_) {
@@ -177,15 +211,16 @@ class StatusLine : public Widget {
   }
 
  private:
+  Reader reader_{getPlane()};
   // Extends the typed text as far as every candidate with that prefix agrees,
   // or flashes "[No match]". A press that makes progress completes silently;
   // "[Sole completion]" shows on a second press, once the text is the one
   // candidate. It never submits by itself.
   void completeAgainstSet(const std::function<std::set<std::string>(const std::string &)> & candidates_for) {
-    auto text = getPlane().getReaderContents();
+    auto text = reader_.getReaderContents();
     const auto found = candidates_for(text);
     const Completion done = completeAmong(text, std::vector<std::string>(found.begin(), found.end()));
-    if (done.text != text) getPlane().setReaderContents(done.text);
+    if (done.text != text) reader_.setReaderContents(done.text);
     showIndicator(done.note);
   }
 
@@ -194,7 +229,7 @@ class StatusLine : public Widget {
   // left out, so "a.xml" is the sole match for "a" next to "a.xml~".
   void completeFilePath() {
     namespace fs = std::filesystem;
-    auto text = getPlane().getReaderContents();
+    auto text = reader_.getReaderContents();
     std::string dir_part, partial;
     if (text.empty() || text.back() == '/') {
       dir_part = text;
@@ -225,7 +260,7 @@ class StatusLine : public Widget {
     }
     auto completed = dir_part + common;
     if (completed.size() > text.size()) {
-      getPlane().setReaderContents(completed);
+      reader_.setReaderContents(completed);
       showIndicator("");
     } else {
       showIndicator(matches.size() == 1 ? "[Sole completion]" : "");
@@ -240,22 +275,22 @@ class StatusLine : public Widget {
   }
 
   // Draws or clears ("" clears) the indicator one column past the typed text,
-  // on a plane of its own (Plane::showReaderIndicator()). Only while a
+  // on a plane of its own (Reader::showReaderIndicator()). Only while a
   // completing prompt is open; clearing when nothing shows does nothing.
   void showIndicator(const std::string & text) {
     if (!tab_completer_ || (text.empty() && !indicator_shown_)) return;
     if (text.empty()) {
-      getPlane().hideReaderIndicator();
+      reader_.hideReaderIndicator();
     } else {
-      auto x = static_cast<int>(getPlane().getReaderContents().size()) + 1;
-      getPlane().showReaderIndicator(x, text);
+      auto x = static_cast<int>(reader_.getReaderContents().size()) + 1;
+      reader_.showReaderIndicator(x, text);
     }
     indicator_shown_ = !text.empty();
   }
 
   bool indicator_shown_ = false;
   TextFont font_ = TextFont::PROPORTIONAL;
-  std::string pending_message_;
+  std::string message_, pending_message_;
   std::optional<StyledLine> pending_line_;
   std::function<void(const std::string &)> on_submit_;
   std::function<void()> before_show_prompt_;

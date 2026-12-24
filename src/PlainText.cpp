@@ -147,7 +147,7 @@ uint32_t decode(std::string_view s, size_t & i) {
     i++;
     return 0xFFFD;
   }
-  uint32_t c = length == 1 ? lead : lead & (0xFF >> (length + 1));
+  uint32_t c = length == 1 ? lead : static_cast<uint32_t>(lead & (0xFF >> (length + 1)));
   for (size_t k = 1; k < length; k++) {
     if ((byte(i + k) & 0xC0) != 0x80) {
       i++;

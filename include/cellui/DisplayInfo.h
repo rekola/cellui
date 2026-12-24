@@ -7,8 +7,8 @@
 
 namespace cellui {
 
-// The primaries of a display: sRGB's, Display-P3's or Rec.2020's.
-enum class Gamut { SRGB, DISPLAY_P3, REC2020 };
+// The reported primaries of a display. UNKNOWN when the host cannot determine them.
+enum class Gamut { SRGB, DISPLAY_P3, REC2020, UNKNOWN };
 
 // What a display that shows HDR says of itself. Luminances are relative to
 // SDR white (1.0 is what a Color of 1 shows), so the application never deals
@@ -44,14 +44,8 @@ struct DisplayInfo {
   // 1 for a 96-dpi display, 2 for a typical HiDPI one; what the application
   // draws in pixels is scaled by it.
   double display_scale = 1.0;
-  // Whether the terminal fallback charts (cellCharts()) can use the finer
-  // sextant glyphs. A display that shows pictures has no use for it.
-  bool sextants = false;
-  // The same for the Unicode 16 octant glyphs (2x4), finer still; no terminal
-  // is assumed to have them, `CELLUI_OCTANTS=1` says one does.
-  bool octants = false;
-  // Unset for a backend with no HDR path at all (the terminal, a window drawn
-  // in sRGB): it clips every colour with Color::toSrgb8(). It changes while
+  // Unset for a backend with no HDR presentation path. Independent of
+  // whether it can consume and tone-map HDR pictures. It changes while
   // the program runs (HDR toggled in the OS, a window moved to another
   // monitor): BackendEvent::Type::DISPLAY says so.
   std::optional<HdrInfo> hdr;
@@ -83,6 +77,8 @@ struct DisplayInfo {
   // checks the flag and offers another way when it is unset.
   // Key releases (KeyUp); otherwise only presses arrive.
   bool key_release = false;
+  // The Caps Lock key as a key (Key::CapsLock); a terminal is told nothing of it, so there a hint names another key.
+  bool caps_lock_key = false;
   // Pointer positions finer than a cell (MouseDown::x and y have fractions).
   bool precise_mouse = false;
   // The pointer moving with no button held (MouseMove, Enter and Leave); a

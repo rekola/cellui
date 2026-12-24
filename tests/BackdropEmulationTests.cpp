@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/term/BackdropEmulation.h>
 
 using namespace cellui;
@@ -12,7 +12,7 @@ int dimmed(int v, float dim) { return Color(v, v, v).blend(dim, Color(0, 0, 0)).
 int dimmedTwice(int v, float dim) { return Color(v, v, v).blend(dim, Color(0, 0, 0)).blend(dim, Color(0, 0, 0)).getRed(); }
 
 // A plane over the whole screen made of nothing but backdrop cells.
-std::unique_ptr<Plane> scrimOver(BufferPlane & root, const Backdrop & backdrop) {
+std::unique_ptr<Plane> scrimOver(SurfacePlane & root, const Backdrop & backdrop) {
   auto scrim = root.createChild();
   auto [rows, cols] = root.getDim();
   scrim->setBackdrop(backdrop);
@@ -22,8 +22,9 @@ std::unique_ptr<Plane> scrimOver(BufferPlane & root, const Backdrop & backdrop) 
 
 // What a terminal shows of a plane tree: `b`, its target, is composed and
 // then has its layers' backdrops applied; `images` are the pictures as shown.
-void show(BufferPlane & root, CellBuffer & b, term::BackdropEmulation & emulation, const DisplayInfo & display,
+void show(SurfacePlane & root, CellBuffer & b, term::BackdropEmulation & emulation, const DisplayInfo & display,
           std::vector<ImagePlacement> & images) {
+  root.composeNextRefresh();  // the emulation writes over the cells below
   root.refresh();
   auto layers = root.takeBackdropLayers();
   images = root.images();
@@ -50,7 +51,7 @@ class CountingRasterizer : public CellRasterizer {
 TEST(backdropemulation_without_layers_leaves_the_frame_alone) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "ab");
   term::BackdropEmulation emulation;
   std::vector<ImagePlacement> images;
@@ -62,7 +63,7 @@ TEST(backdropemulation_without_layers_leaves_the_frame_alone) {
 TEST(backdropemulation_dims_toward_its_tint_and_keeps_the_text) {
   StyleProvider styles;
   CellBuffer b(1, 4);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setFgColor(200, 200, 200);
   root.setBgColor(100, 100, 100);
   root.putstr(0, 0, "ab");
@@ -79,7 +80,7 @@ TEST(backdropemulation_dims_toward_its_tint_and_keeps_the_text) {
 TEST(backdropemulation_blur_spreads_colour_and_leaves_no_glyph) {
   StyleProvider styles;
   CellBuffer b(3, 9);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   DisplayInfo display;
   display.default_fg = Color(255, 255, 255);
   display.default_bg = Color(0, 0, 0);
@@ -105,7 +106,7 @@ TEST(backdropemulation_blur_spreads_colour_and_leaves_no_glyph) {
 TEST(backdropemulation_blur_leaves_no_glyph_wide_ones_included) {
   StyleProvider styles;
   CellBuffer b(2, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "hi");
   root.putstr(1, 0, "◆漢");
   auto scrim = scrimOver(root, Backdrop{1});
@@ -119,7 +120,7 @@ TEST(backdropemulation_blur_leaves_no_glyph_wide_ones_included) {
 TEST(backdropemulation_dim_only_backdrop_keeps_the_glyphs) {
   StyleProvider styles;
   CellBuffer b(1, 6);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "hello");
   auto scrim = scrimOver(root, Backdrop{0, 0.5f});
   term::BackdropEmulation emulation;
@@ -131,7 +132,7 @@ TEST(backdropemulation_dim_only_backdrop_keeps_the_glyphs) {
 TEST(backdropemulation_text_over_a_backdrop_is_sharp_and_planes_above_are_untouched) {
   StyleProvider styles;
   CellBuffer b(1, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.putstr(0, 0, "behind");
   auto scrim = scrimOver(root, Backdrop{1, 0.3f});
   scrim->setFgColor(1, 2, 3);
@@ -152,7 +153,7 @@ TEST(backdropemulation_text_over_a_backdrop_is_sharp_and_planes_above_are_untouc
 TEST(backdropemulation_image_under_a_backdrop_is_filtered_once) {
   StyleProvider styles;
   CellBuffer b(4, 8);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(4, 2);
   DisplayInfo display;
   display.cell_px_height = 4;
@@ -185,7 +186,7 @@ TEST(backdropemulation_image_under_a_backdrop_is_filtered_once) {
 TEST(backdropemulation_pictures_redraw_only_tiles_whose_source_changed) {
   StyleProvider styles;
   CellBuffer b(8, 48);  // two rows of three tiles
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(8, 4);
   DisplayInfo display;
   display.pictures = true;
@@ -238,7 +239,7 @@ TEST(backdropemulation_pictures_redraw_only_tiles_whose_source_changed) {
 TEST(backdropemulation_a_layer_between_two_backdrops_is_dimmed_by_the_upper_one) {
   StyleProvider styles;
   CellBuffer b(1, 12);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setFgColor(200, 200, 200);
   root.putstr(0, 0, "bottom");
   auto first = scrimOver(root, Backdrop{0, 0.5f, Color(0, 0, 0)});
@@ -258,21 +259,21 @@ TEST(backdropemulation_a_layer_between_two_backdrops_is_dimmed_by_the_upper_one)
 
 TEST(backdropemulation_mode_follows_the_link_and_whether_there_are_pictures) {
   using term::BackdropMode;
-  CHECK(term::backdropModeFor(LinkClass::FULL, true) == BackdropMode::LIVE);
-  CHECK(term::backdropModeFor(LinkClass::HZ_30, true) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_30, false) == BackdropMode::LIVE);
-  CHECK(term::backdropModeFor(LinkClass::HZ_15, true) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_15, false) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_5, true) == BackdropMode::CELLS);
-  CHECK(term::backdropModeFor(LinkClass::HZ_5, false) == BackdropMode::STATIC);
-  CHECK(term::backdropModeFor(LinkClass::HZ_1, true) == BackdropMode::FLAT);
-  CHECK(term::backdropModeFor(LinkClass::HZ_1, false) == BackdropMode::FLAT);
+  CHECK(term::backdropModeFor(QualityLevel::FULL, true) == BackdropMode::LIVE);
+  CHECK(term::backdropModeFor(QualityLevel::ECONOMY, true) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::ECONOMY, false) == BackdropMode::LIVE);
+  CHECK(term::backdropModeFor(QualityLevel::REDUCED, true) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::REDUCED, false) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::LOW, true) == BackdropMode::CELLS);
+  CHECK(term::backdropModeFor(QualityLevel::LOW, false) == BackdropMode::STATIC);
+  CHECK(term::backdropModeFor(QualityLevel::MINIMAL, true) == BackdropMode::FLAT);
+  CHECK(term::backdropModeFor(QualityLevel::MINIMAL, false) == BackdropMode::FLAT);
 }
 
 TEST(backdropemulation_static_pictures_keep_the_blur_as_it_was_until_the_backdrop_goes) {
   StyleProvider styles;
   CellBuffer b(8, 48);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(8, 4);
   DisplayInfo display;
   display.pictures = true;
@@ -306,7 +307,7 @@ TEST(backdropemulation_static_pictures_keep_the_blur_as_it_was_until_the_backdro
 TEST(backdropemulation_cells_mode_makes_no_pictures_and_flat_mode_does_not_blur) {
   StyleProvider styles;
   CellBuffer b(8, 48);
-  BufferPlane root(b, styles);
+  SurfacePlane root(b, styles);
   root.setCellPixelSize(8, 4);
   DisplayInfo display;
   display.pictures = true;

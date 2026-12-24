@@ -281,6 +281,26 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
     }
   }
 
+  for (const auto & mark : look.marks) {
+    const float inset = std::min(2.0f, h / 4.0f), edge = mark.radius + 1.5f;
+    const float x = std::clamp(mark.x * w, std::min(edge, w / 2.0f), std::max(w - edge, w / 2.0f));
+    const float y = std::clamp(h - (mark.y * (h - 2.0f * inset) + inset), std::min(edge, h / 2.0f), std::max(h - edge, h / 2.0f));
+    // A rim of the background sets it off from the line it is on.
+    ctx.beginPath().arc(x, y, edge, 0.0, 6.2831853);
+    ctx.fillStyle = toCanvas(look.background);
+    ctx.fill();
+    ctx.beginPath().arc(x, y, mark.radius, 0.0, 6.2831853);
+    ctx.fillStyle = toCanvas(mark.color);
+    ctx.fill();
+    if (mark.label.empty()) continue;
+    ctx.font.family = "sans-serif";
+    ctx.font.size = mark.radius * 1.5f;
+    ctx.textBaseline = canvas::TextBaseline::MIDDLE;
+    ctx.textAlign = canvas::TextAlign::LEFT;
+    ctx.fillStyle = toCanvas(mark.ink);
+    ctx.fillText(mark.label, x - static_cast<float>(ctx.measureText(mark.label).width) / 2.0f, y);
+  }
+
   Picture out = readPicture(drawn, width, height, scale);
   return out.width ? out : blank;
 }

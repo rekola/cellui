@@ -20,13 +20,13 @@ namespace cellui {
 
 // The platform of a terminal that can be addressed but whose program has no screen to lay out: a command line
 // that is edited where it stands, in the terminal's own scrollback, with no alternate screen and no frames
-// (`--ui line`). It is the dumb platform's program (LineShell, the same commands, the same plain output) with
+// (`--ui line`). It is the line platform's program (LineShell, the same commands, the same plain output) with
 // the terminal in raw mode and the editing done here: keys through the terminal's InputParser and KeyReader,
 // so Meta, arrows and paste read as in the full-screen UI, into a LinePrompt. A line the person enters reaches
-// the program as a LINE event, as on the dumb platform.
+// the program as a LINE event, as at the plain prompt.
 //
 // Only a terminal: the line is drawn with cursor movement, so where dumbRule() says the terminal cannot be
-// addressed the dumb platform is the one to use. No Windows version yet.
+// addressed the line platform runs on NoScreenBackend instead, its prompt plain. No Windows version yet.
 class LineBackend : public NoScreenBackend, public LiveLine {
  public:
   // `out` is where the line is drawn and what the program writes to (stdout).

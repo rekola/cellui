@@ -3,7 +3,7 @@
 #include <cellui/CellBorder.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/Image.h>
-#include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 #include <cellui/term/Capabilities.h>
 #include <cellui/term/KittyImages.h>
 
@@ -70,11 +70,11 @@ std::vector<int> fixedTileRegisters(const Image & image, int origin_x, int origi
 // registers). Charts have few colours, so REDUCED is close to lossless for them. Below FULL nothing
 // is dithered but the pictures stretched over their cells (a blurred backdrop, a smooth gradient),
 // which would band: dithering is noise to a chart, and noise costs bytes a slow link has not got.
-enum class PictureQuality { FULL, REDUCED, LOW };
+using cellui::PictureQuality;
 // The palette size at a quality; 0 for FULL (no palette: the pixels as they are).
 int pictureColours(PictureQuality quality);
 // The quality a link class gets: FULL down to 30 Hz, REDUCED at 15 Hz, LOW below.
-PictureQuality pictureQualityFor(LinkClass cls);
+PictureQuality pictureQualityFor(QualityLevel cls);
 
 // The bytes that show a frame's images, by kitty graphics, iTerm2's inline
 // images or Sixel. Only
@@ -218,11 +218,13 @@ class ImageEncoder {
   Sizes sizes_;
   std::map<std::string, PictureStat> picture_stats_;
 
-  // (kitty) The border pictures, one for each edge (CellEdge order) of a colour (0xRRGGBB), uploaded on
-  // first use and never freed or evicted while the application runs (clear() frees them).
-  std::map<uint32_t, std::array<uint32_t, 4>> border_images_;
-  // What is placed: (row, col, edge index, colour) and its placement id.
-  using BorderKey = std::array<uint32_t, 4>;
+  // (kitty) The border pictures of a colour (0xRRGGBB), line width and corner radius: with no corner the four
+  // straight edges (CellEdge order), else the one picture of a whole cell with its corner (`corner` is the
+  // cell's edges). Uploaded on first use and kept while shown.
+  using PictureKey = std::array<uint32_t, 4>;  // colour, width, radius, corner
+  std::map<PictureKey, std::vector<uint32_t>> border_images_;
+  // What is placed: (row, col, piece, then the picture's key) and its placement id.
+  using BorderKey = std::array<uint32_t, 7>;
   std::map<BorderKey, uint32_t> border_placed_;
   uint32_t next_border_place_ = 0;
   // Deletions queued by an error on a border picture, sent with the next frame's borders.

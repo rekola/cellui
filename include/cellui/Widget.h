@@ -9,6 +9,7 @@
 #include <cellui/KeyStrokeNames.h>
 #include <cellui/Keymap.h>
 #include <cellui/Plane.h>
+#include <cellui/Semantics.h>
 
 #include <algorithm>
 #include <cassert>
@@ -25,6 +26,7 @@
 namespace cellui {
 
 class ModalDialog;
+class InputDispatcher;
 
 class Widget;
 
@@ -54,19 +56,7 @@ class Widget {
     table_->widget = this;
     setPlane(parent.createChild());
   }
-  virtual ~Widget() {
-    if (plane_) plane_->setOwner(nullptr);
-    table_->kill();
-    detach();
-    // The children outlive it as roots of their own trees.
-    std::vector<Widget *> orphans = std::move(children_);
-    children_.clear();
-    for (Widget * child : orphans) {
-      child->parent_ = nullptr;
-      child->epoch_++;
-      registerSubtree(*child);
-    }
-  }
+  virtual ~Widget();
 
   // --- The widget tree. Links only: a widget does not own its children, and
   // one that goes away leaves its children as roots of their own trees.
@@ -74,21 +64,26 @@ class Widget {
   const std::vector<Widget *> & children() const { return children_; }
   // Makes this the last child of `parent`, leaving its current parent.
   void attach(Widget & parent) {
+    leaveRootRegistry();
     detach();
     parent_ = &parent;
+    if (!plane_) setUiContext(parent.uiContext());
     parent.children_.push_back(this);
     root().epoch_++;
     registerSubtree(*this);
+    parent.semanticsChanged(SemanticChange::Children);
   }
   void detach() {
     if (!parent_) return;
     Widget & old_root = root();
+    auto * old_parent = parent_;
     auto & siblings = parent_->children_;
     siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
     parent_ = nullptr;
     old_root.epoch_++;
     epoch_++;
     registerSubtree(*this);
+    old_parent->semanticsChanged(SemanticChange::Children);
   }
   Widget & root() {
     Widget * widget = this;
@@ -99,7 +94,7 @@ class Widget {
   // The modal dialog that has the input, kept on the root of the tree
   // (ModalDialog::showModal() sets and clears it). Null when there is none.
   ModalDialog * activeModal() { return root().modal_; }
-  void setActiveModal(ModalDialog * dialog) { root().modal_ = dialog; }
+  void setActiveModal(ModalDialog * dialog);
 
   // The screen cell the pointer last acted on (kept on the root; the application notes each press and release), for
   // a dialog or menu that grows out of the cell that opened it. Only a recent one counts: a dialog opened from the
@@ -176,12 +171,26 @@ class Widget {
   std::weak_ptr<void> life() const { return alive_; }
 
   // Whether the keyboard focus may rest here (InputDispatcher).
-  void setFocusable(bool focusable) { focusable_ = focusable; }
+  void setFocusable(bool focusable) {
+    if (focusable_ == focusable) return;
+    focusable_ = focusable;
+    semanticsChanged(SemanticChange::State);
+  }
   bool focusable() const { return focusable_; }
 
-  // The loop clock the contexts of this tree's events carry; set on the
-  // root. Defaults to seconds on a steady clock.
-  void setEventClock(std::function<double()> clock) { clock_ = std::move(clock); }
+  // An inherited interaction state. Disabling a container also disables its
+  // descendants for hit routing, keyboard traversal and semantic actions.
+  void setEnabled(bool enabled) {
+    if (enabled_ == enabled) return;
+    enabled_ = enabled;
+    semanticsChanged(SemanticChange::State);
+    announceEnabled();
+  }
+  bool enabled() const {
+    for (auto * widget = this; widget; widget = widget->parent_) if (!widget->enabled_) return false;
+    return true;
+  }
+
 
   // Emacs-style named-command dispatch: subclasses populate keymap_/
   // commands_ (typically in their constructor) and call dispatchCommand()
@@ -189,6 +198,17 @@ class Widget {
   // effect. executeCommand() is the public entry point used to invoke a
   // command directly by name (e.g. from an command palette).
   bool executeCommand(std::string_view name) { return commands_.execute(std::string(name)); }
+
+  // Requests an application command by name, through the widget tree or the display UI context.
+  // Unlike executeCommand(), this does not look in the widget's private registry.
+  bool invokeCommand(Command command) {
+    if (command.empty()) return false;
+    auto alive = life();
+    if (post(command) == Handled::yes) return true;
+    if (alive.expired()) return false;
+    auto context = context_;
+    return context && context->invokeCommand(command);
+  }
 
   // Read-only counterpart to executeCommand() - every name in this
   // element's own registry starting with `prefix` (autocomplete support
@@ -223,6 +243,8 @@ class Widget {
     if (plane_) plane_->move(y, x);
     return *this;
   }
+  // Puts the widget at (row, col), row first, in the cells of the plane it was made on. The same as move().
+  Widget & place(int row, int col) { return move(row, col); }
   // See Plane::moveToTop()'s own comment - raises this widget's plane
   // above every sibling under the same parent.
   Widget & moveToTop() {
@@ -241,25 +263,63 @@ class Widget {
     if (plane_) plane_->setElevationArea(area);
     return *this;
   }
-  // The widget's tooltip (Plane::setTooltip()): shown by the application's tooltip service where the pointer rests over the
+  // The widget's tooltip: shown by the application's tooltip service where the pointer rests over the
   // widget or the widget has the focus. Empty is none.
   Widget & setTooltip(std::string text) {
-    if (plane_) plane_->setTooltip(std::move(text));
+    setDescription(std::move(text));
     return *this;
   }
-  const std::string & tooltip() const {
-    static const std::string none;
-    return plane_ ? plane_->tooltip() : none;
+  virtual std::string tooltip() const { return description_; }
+  void setDescription(std::string text) {
+    if (description_ == text) return;
+    description_ = std::move(text);
+    semanticsChanged(SemanticChange::Properties);
   }
-  // Caps Lock is a key of this widget's (Plane::setCapsLockKey()): while it, or a widget inside it, has the focus, a press of
+  void setAccessibleName(std::string name) {
+    if (accessible_name_ == name) return;
+    accessible_name_ = std::move(name);
+    semanticsChanged(SemanticChange::Properties);
+  }
+
+  // UI thread only. Derived controls project their live model and reuse their
+  // ordinary input handlers. The hook is local; no publication/notification yet.
+  virtual SemanticInfo semantics() const;
+  virtual ActionResult perform(const ActionRequest & request);
+  // The parts of a composite control, read from its model when asked (UI thread), and an action on one by its id.
+  // Parts are nested (a row's cells are its children). A control with none says so and answers Unsupported.
+  virtual std::vector<SemanticPart> semanticParts() const { return {}; }
+  virtual ActionResult performPart(const std::string & /*id*/, const ActionRequest & /*request*/) { return ActionResult::Unsupported; }
+
+  // Caps Lock is a key of this widget's: while it, or a widget inside it, has the focus, a press of
   // Caps Lock does not leave the lock on where the display can prevent that.
   Widget & setCapsLockKey(bool key) {
-    if (plane_) plane_->setCapsLockKey(key);
+    caps_lock_key_ = key;
     return *this;
   }
-  bool capsLockKey() const { return plane_ && plane_->capsLockKey(); }
+  bool capsLockKey() const { return caps_lock_key_; }
+  Widget & setName(std::string name) {
+    name_ = std::move(name);
+    return *this;
+  }
+  const std::string & name() const { return name_; }
+  const std::shared_ptr<UiContext> & uiContext() const { return context_; }
+  // The display's UI time (UiClock.h); the real clock for a widget with no context.
+  // A widget with no context of its own reads its tree root's.
+  std::chrono::steady_clock::time_point uiNow() const {
+    if (context_) return context_->now();
+    const Widget * top = this;
+    while (top->parent_) top = top->parent_;
+    return top->context_ ? top->context_->now() : std::chrono::steady_clock::now();
+  }
+  void setUiContext(std::shared_ptr<UiContext> context) {
+    context_ = std::move(context);
+    for (Widget * child : children_) if (!child->plane_) child->setUiContext(context_);
+  }
+
   Widget & setVisible(bool visible) {
     if (plane_) plane_->setVisible(visible);
+    semantic_visible_ = visible;
+    semanticsChanged(SemanticChange::State);
     return *this;
   }
   // Says the application that what this widget shows changed, so a frame is presented: call it after drawing. The
@@ -269,12 +329,12 @@ class Widget {
   // it in the tree. A widget with no plane is never hidden, so a keyboard-only one stays eligible for the focus.
   bool shown() const {
     for (const Widget * widget = this; widget; widget = widget->parent_) {
-      if (widget->plane_ && !widget->plane_->isShown()) return false;
+      if (widget->plane_ ? !widget->plane_->isShown() : !widget->semantic_visible_) return false;
     }
     return true;
   }
   // Whether the focus may rest here and keys go here: focusable and shown.
-  bool canFocus() const { return focusable_ && shown(); }
+  bool canFocus() const { return focusable_ && shown() && enabled(); }
   Widget & resize(int rows, int cols) {
     if (plane_) plane_->resize(rows, cols);
     onResize();
@@ -353,10 +413,16 @@ class Widget {
   }
   
 protected:
+  SemanticInfo semanticInfo(Role role, std::string default_name = {}) const;
+  bool semanticActionAvailable() const;
+  virtual void semanticsChanged(SemanticChange) {}
   void setPlane(std::unique_ptr<Plane> plane) {
-    if (plane_) plane_->setOwner(nullptr);
+    if (plane_) plane_->setOwnerTag(0);
     plane_ = std::move(plane);
-    if (plane_) plane_->setOwner(this);
+    if (plane_) {
+      setUiContext(plane_->uiContext());
+      plane_->setOwnerTag(owner_registration_.tag);
+    }
   }
   Plane & getPlane() { return *plane_; }
   const Plane & getPlane() const { return *plane_; }
@@ -368,6 +434,8 @@ protected:
   // `resize()` is not virtual (it's called through base-typed handles), so
   // this hook exists to still reach subclass-specific behavior on resize.
   virtual void onResize() { }
+  // This widget, or one around it, was enabled or disabled: a widget that looks different when disabled draws again.
+  virtual void enabledChanged() { }
 
 public:
   // How `command` is bound in this widget's keymap on the display's profile
@@ -414,7 +482,7 @@ protected:
     if (pending_prefix_) {
       auto prefix = *pending_prefix_;
       pending_prefix_.reset();
-      if (auto name = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(*name);
+      if (auto command = keymap_.lookupPrefixed(prefix, stroke, profile)) return commands_.execute(*command);
       return true;
     }
     if (keymap_.isPrefix(stroke, profile)) {
@@ -422,12 +490,12 @@ protected:
       return true;
     }
 
-    if (auto name = keymap_.lookup(stroke, profile)) return commands_.execute(*name);
+    if (auto command = keymap_.lookup(stroke, profile)) return commands_.execute(*command);
     return false;
   }
 
   // The profile the display uses; bindings are looked up in it.
-  KeymapProfile keymapProfile() const { return plane_ ? plane_->keymapProfile() : KeymapProfile::TERMINAL; }
+  KeymapProfile keymapProfile() const { return context_ ? context_->keymapProfile() : KeymapProfile::TERMINAL; }
 
   // Call after populating keymap_/commands_ in a subclass constructor to
   // catch a typo'd command name immediately instead of as a silently dead
@@ -444,10 +512,11 @@ protected:
   std::optional<uint64_t> pending_prefix_;
 
   // Lets a widget with planes of its own draw on each through the ordinary
-  // drawing helpers: exchanges the plane the helpers draw on with `other`.
-  void swapPlane(std::unique_ptr<Plane> & other) {
+  // drawing helpers: exchanges the plane the helpers draw on with `other`. The plane swapped in becomes this widget's
+  // (a hit area for it) unless `owned` is false, for a plane that must not take the pointer events over what lies under it.
+  void swapPlane(std::unique_ptr<Plane> & other, bool owned = true) {
     plane_.swap(other);
-    if (plane_) plane_->setOwner(this);
+    if (plane_ && owned) plane_->setOwnerTag(owner_registration_.tag);
   }
 
 private:
@@ -457,6 +526,11 @@ private:
   // when found stale (the widget gone, moved to another tree, or with no
   // handler of that type left); each list is put in tree order only when the
   // tree changed since it last was.
+  void announceEnabled() {
+    enabledChanged();
+    for (Widget * child : children_) child->announceEnabled();
+  }
+
   struct Registry {
     struct Entry {
       std::vector<std::shared_ptr<detail::HandlerTable>> tables;
@@ -517,11 +591,7 @@ private:
     return entry.tables;
   }
 
-  double now() {
-    Widget & top = root();
-    if (top.clock_) return top.clock_();
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
+  double now() { return std::chrono::duration<double>(uiNow().time_since_epoch()).count(); }
 
   Handled dispatchTargeted(TypeKey type, const void * event) {
     // Snapshots, so a handler may add or remove handlers and widgets.
@@ -560,6 +630,23 @@ private:
     return Handled::no;
   }
 
+  // Only UI input routing resolves the number. A registration also unwinds
+  // if a widget constructor throws, before any stale frame can name it.
+  friend class InputDispatcher;
+  struct OwnerRegistration {
+    explicit OwnerRegistration(Widget & widget);
+    ~OwnerRegistration() { reset(); }
+    void reset();
+    uint64_t tag = 0;
+  };
+  static Widget * resolveOwnerTag(uint64_t tag);
+  void leaveRootRegistry();
+  OwnerRegistration owner_registration_{*this};
+  std::shared_ptr<UiContext> context_;
+  std::string name_, accessible_name_, description_;
+  bool semantic_visible_ = true, enabled_ = true;
+  InputDispatcher * dispatcher_ = nullptr;  // enrolled logical roots only
+  bool caps_lock_key_ = false;
   std::unique_ptr<Plane> plane_;
   std::shared_ptr<void> alive_ = std::make_shared<int>(0);
   bool focusable_ = false;
@@ -580,7 +667,6 @@ private:
   std::optional<CellRect> activation_;
   std::chrono::steady_clock::time_point activation_time_;
   std::unique_ptr<Registry> registry_;
-  std::function<double()> clock_;
 };
 
 }  // namespace cellui

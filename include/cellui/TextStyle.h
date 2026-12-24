@@ -58,6 +58,9 @@ struct TextEmphasis {
   Color fg;
   std::vector<Color> colors;
   bool bold = true;
+  // Byte ranges set in italics, in the colour and weight they have anyway; they may overlap `ranges`.
+  std::vector<std::pair<int, int>> italic;
+  bool empty() const { return ranges.empty() && italic.empty(); }
   Color colorOf(size_t range) const { return range < colors.size() ? colors[range] : fg; }
 };
 

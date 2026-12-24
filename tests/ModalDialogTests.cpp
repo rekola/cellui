@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ChoiceModal.h>
 #include <cellui/InfoModal.h>
 #include <cellui/InputDispatcher.h>
@@ -18,7 +18,7 @@ Input key(int id) { return Input(id, 0, 0, false, false, false, false, Input::Ki
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{12, 40};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   Widget root;
   InputDispatcher dispatcher{root};
   PlatformEventLoop loop;
@@ -117,6 +117,23 @@ TEST(modaldialog_is_laid_out_again_when_the_screen_changes_size) {
   CHECK(dialog.sizes.size() >= 2);
   CHECK((dialog.sizes.front() == std::pair<int, int>{12, 40}));
   CHECK((dialog.sizes.back() == std::pair<int, int>{20, 60}));
+}
+
+TEST(modaldialog_relayouts_when_motion_preference_changes) {
+  Fixture f;
+  SizeDialog dialog(f.root, f.screen, f.loop);
+  bool changed = false;
+  auto change = f.loop.onFrame([&] {
+    if (changed) return;
+    changed = true;
+    const auto layouts = dialog.sizes.size();
+    f.styles.reduced_motion = true;
+    f.root.broadcast(StylesChanged{});
+    CHECK(dialog.sizes.size() == layouts + 1);
+  });
+  f.script = {key('x'), key('y')};
+  dialog.showModal();
+  CHECK(changed);
 }
 
 namespace {
@@ -222,13 +239,63 @@ TEST(popupmenu_is_glass_where_the_display_blurs_pixels_and_opaque_elsewhere) {
   CHECK(!terminal.unselected_see_through);
 }
 
+TEST(popup_menu_shows_the_commands_effective_shortcut) {
+  Fixture f;
+  f.screen.uiContext()->setCommandBindingProvider([](const Command & command) {
+    return command == Command{"open"} ? "Ctrl+O" : "";
+  });
+  class LayoutPopup : public PopupMenu {
+   public:
+    using PopupMenu::PopupMenu;
+    using PopupMenu::layout;
+  };
+  LayoutPopup menu(f.root, f.screen, f.loop, std::vector<PopupMenu::Item>{
+    {.label = "Open", .command = Command{"open"}},
+    {.label = "Choice"},
+  });
+  menu.layout(f.screen, 12, 40);
+  f.screen.refresh();
+  CHECK(f.buffer.toPlainText().find("Ctrl+O") != std::string::npos);
+}
+
+TEST(a_card_beside_a_popups_glass_has_its_shadow_under_the_glass_covered_too) {
+  StyleProvider styles;
+  CellBuffer buffer{20, 60};
+  SurfacePlane screen{buffer, styles};
+  screen.setFrostedPopups(true);
+  auto grid = screen.createChild();
+  grid->resize(20, 60);
+  grid->setLift(styles.theme.elevation.card);
+  grid->putstr(2, 2, "clip      ");  // one row above the menu: its shadow falls on the menu's first rows
+  grid->setLift(0);
+  auto menu = screen.createChild();
+  menu->setElevation(styles.theme.elevation.overlay);
+  menu->resize(6, 12);
+  screen.placeChild(*menu, 3, 4);
+  menu->setFrosted(styles.picker_bg_color);
+  for (int i = 0; i < 6; i++) menu->putstr(i, 0, std::string(12, ' '));
+  screen.refresh();
+  const auto layers = screen.takeBackdropLayers();
+  const auto areas = screen.takeElevations();
+  CHECK(!layers.empty());
+  const ElevatedArea * card = nullptr;
+  for (const ElevatedArea & a : areas)
+    if (a.row == 2 && a.col == 2) card = &a;
+  CHECK(card != nullptr);
+  if (!card) return;
+  CHECK(!areaCovered(layers, *card));  // it does not touch the glass...
+  CHECK(!areaEdgeCovered(layers, *card));
+  CHECK(areaReachCovered(layers, *card, 2, 2));  // ...but its shadow does
+  CHECK(!areaReachCovered(layers, *card, 0, 0));
+}
+
 // A dialog that grows out of a cell and shrinks back into it, on a screen that shows motion.
 namespace {
 
 struct GrowFixture {
   StyleProvider styles;
   CellBuffer buffer{12, 40};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   Widget root;
   PlatformEventLoop loop;
   Connection spy;

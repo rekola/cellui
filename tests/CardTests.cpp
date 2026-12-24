@@ -1,6 +1,7 @@
+#include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/CardView.h>
 #include <cellui/Input.h>
 
@@ -30,8 +31,8 @@ std::vector<CardSection> sample() {
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{40, 80};
-  BufferPlane root{buffer, styles};
-  std::unique_ptr<Charts> charts = cellCharts();
+  SurfacePlane root{buffer, styles};
+  std::unique_ptr<Charts> charts = cellui::term::cellCharts();
   CardView view{root, *charts};
   Fixture(int rows = 40, int cols = 80) : buffer(rows, cols), root(buffer, styles) {
     view.setSections(sample());
@@ -150,6 +151,23 @@ TEST(card_view_scrolls_to_a_card_below_the_view_and_the_wheel_does_not_move_the_
   w.dy = 1;
   f.view.wheel(w);
   CHECK(f.view.cursor() == (CardPos{1, 1}));
+}
+
+TEST(card_view_reduced_motion_reveals_the_selected_card_without_easing) {
+  Fixture f(12, 80);
+  f.root.setSmoothScroll(true);
+  f.lines();
+  f.view.setCursor({1, 1});
+  CHECK(f.view.animating());
+  f.styles.reduced_motion = true;
+  auto lines = f.lines();
+  CHECK(!f.view.animating());
+  CHECK(f.view.cursor() == (CardPos{1, 1}));
+  CHECK(contains(lines, 7, "Zeta"));
+  f.styles.reduced_motion = false;
+  f.lines();
+  f.view.setCursor({0, 0});
+  CHECK(f.view.animating());
 }
 
 TEST(card_view_set_sections_says_whether_anything_changed_and_keeps_the_cursor_on_a_card) {

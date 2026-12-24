@@ -10,6 +10,7 @@
 #include <cellui/Widget.h>
 
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace cellui {
 // none), and ending when it calls done(). The application only needs to know
 // that a modal dialog has the input (Widget::activeModal()) so as not to
 // offer it the events itself.
-class ModalDialog {
+class ModalDialog : public SemanticDialog {
  public:
   // `root` is the widget tree the events come through, `screen` the plane the
   // dialog is drawn under, `loop` the one showModal() runs.
@@ -53,8 +54,8 @@ class ModalDialog {
   // Draws it again for the current screen size; the application calls it
   // when the screen is resized.
   void relayout();
-  // Whether it is still moving, so another frame is due.
-  // (a dialog that animates inside itself, a list that scrolls, says so in movesItself()).
+  // Whether it is still moving, so another frame is due (a dialog that animates inside itself, a list that scrolls,
+  // says so in movesItself()).
   bool animating() const { return growing() || movesItself(); }
   // Whether the display's own text selection should work over it, instead of
   // the application getting the pointer.
@@ -76,9 +77,15 @@ class ModalDialog {
   virtual void wheel(const Wheel &) {}
   // Removes the dialog's planes.
   virtual void close() = 0;
+  // Runs after the nested loop, input handlers and dialog planes are gone.
+  virtual void finished(int) {}
   // The point of the dialog (0 to 1 down, 0 to 1 across) that stays at the same point of the growing window: the middle
   // for a dialog, an edge for a menu that hangs from the cell that opened it.
   virtual std::pair<double, double> growAnchor() const { return {0.5, 0.5}; }
+  bool invokeCommand(const Command & command) {
+    return root_.invokeCommand(command) || screen_.uiContext()->invokeCommand(command);
+  }
+
 
  private:
   void connect();
@@ -95,6 +102,7 @@ class ModalDialog {
   EventLoop & loop_;
   Scrim scrim_;
   int result_ = kClosed;
+  std::unique_ptr<Widget> node_;  // its place in the widget tree while it is up (DialogNode)
   std::vector<Connection> connections_;
   std::optional<CellRect> origin_;
   std::chrono::milliseconds grow_duration_ = kGrowDuration;

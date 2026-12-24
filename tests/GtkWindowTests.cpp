@@ -1,7 +1,7 @@
 #include "DisplayRequired.h"
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/Charts.h>
 #include <cellui/Scrim.h>
 #include <cellui/FormModal.h>
@@ -9,6 +9,8 @@
 #include <cellui/InputDispatcher.h>
 #include <cellui/gtk/GlibEventLoop.h>
 #include <cellui/gtk/Window.h>
+
+#include <gtk/gtk.h>
 
 #include <format>
 #include <chrono>
@@ -79,7 +81,7 @@ TEST(gtk_bench_glow) {
     double draw0 = w->stats().draw_ms_total, raster0 = w->stats().raster_ms_total;
     for (int f = 0; f < frames; f++) {
       CellBuffer screen(w->rows(), w->cols());
-      BufferPlane root(screen, styles);
+      SurfacePlane root(screen, styles);
       root.setFgColor(Color::linear(0.25f, 0.25f, 0.25f));
       for (int r = 1; r < w->rows(); r++) root.putstr(r, 0, std::string("00 C-4 28 00 ... ") + std::string(160, '.'));
       for (int t = 0; t < 8; t++) {
@@ -115,7 +117,7 @@ TEST(gtk_window_draws_a_glyph_larger_by_its_cell_zoom) {
   StyleProvider styles;
   auto present = [&](const Color & fg, uint8_t zoom) {
     CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
+    SurfacePlane root(screen, styles);
     root.setFgColor(fg);
     TextFace face;
     face.zoom = zoom;
@@ -144,9 +146,9 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
-  auto present = [&](const std::function<void(BufferPlane &)> & write) {
+  auto present = [&](const std::function<void(SurfacePlane &)> & write) {
     CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
+    SurfacePlane root(screen, styles);
     write(root);
     root.refresh();
     size_t before = w->stats().frames;
@@ -158,11 +160,11 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   TextFace joined = zoomed;
   joined.zoom_joined = true;
   size_t runs = w->stats().zoom_runs, glyphs = w->stats().glyphs_zoomed;
-  present([&](BufferPlane & p) { p.putstr(3, 4, "abc", zoomed); });
+  present([&](SurfacePlane & p) { p.putstr(3, 4, "abc", zoomed); });
   CHECK(w->stats().zoom_runs == runs + 1 && w->stats().glyphs_zoomed == glyphs + 3);
   runs = w->stats().zoom_runs;
   // A note's parts, written one at a time: the first, then two that join it.
-  present([&](BufferPlane & p) {
+  present([&](SurfacePlane & p) {
     p.putstr(3, 4, "C", zoomed);
     p.putstr(3, 5, "d", joined);
     p.putstr(3, 6, "4", joined);
@@ -170,12 +172,33 @@ TEST(gtk_window_zooms_the_cells_of_a_piece_as_one) {
   CHECK(w->stats().zoom_runs == runs + 1);
   runs = w->stats().zoom_runs;
   // Without joining, the same parts are three pieces.
-  present([&](BufferPlane & p) {
+  present([&](SurfacePlane & p) {
     p.putstr(3, 4, "C", zoomed);
     p.putstr(3, 5, "d", zoomed);
     p.putstr(3, 6, "4", zoomed);
   });
   CHECK(w->stats().zoom_runs == runs + 3);
+}
+
+TEST(gtk_chart_renderer_keeps_meter_pictures_at_every_quality) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  StyleProvider styles;
+  CellBuffer b(5, 6);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(w->display().cell_px_height, w->display().cell_px_width);
+  for (auto quality : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED,
+                       QualityLevel::LOW, QualityLevel::MINIMAL, QualityLevel::FULL}) {
+    w->setQualityPin(quality);
+    auto charts = w->createCharts();
+    root.erase();
+    charts->drawSparkline(root, 0, 0, 5, SparklineReading{0.3f, 0.9f},
+                          SparklineLook{styles.window_bg_color, std::nullopt}, 0, 5, 1);
+    root.refresh();
+    CHECK(root.images().size() == 1);
+    CHECK(b.at(1, 0).image != 0);
+  }
+  w->setQualityPin(std::nullopt);
 }
 
 // A picture's light past white is blurred once, into textures the window keeps, not in every frame that shows it:
@@ -184,12 +207,12 @@ TEST(gtk_window_blooms_a_lit_picture_once_however_often_it_is_shown) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
-  auto charts = chartsFor(w->display());
+  auto charts = w->createCharts();
   const std::vector<float> rising = {0.0f, 0.2f, 0.5f, 0.4f, 1.0f};
   const std::vector<float> falling = {1.0f, 0.6f, 0.7f, 0.2f, 0.0f};
   // One root plane for every frame, as an application keeps: it knows a picture it drew before.
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setCellPixelSize(w->display().cell_px_height, w->display().cell_px_width);
   root.setHdrPictures(w->display().hdr_pictures);
   auto drawn = [&](int row, const std::vector<float> & values) {
@@ -217,7 +240,7 @@ TEST(gtk_window_lays_the_frame_out_once_however_many_areas_are_raised) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   for (int i = 0; i < 6; i++) {
     root.setLift(1.0f + static_cast<float>(i % 2), false, true);
     root.putstr(3 + 2 * i, 2, "card");
@@ -252,7 +275,7 @@ TEST(gtk_window_draws_a_presented_frame) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 2, "hello window");
   root.refresh();
   size_t before = w->stats().frames;
@@ -270,7 +293,7 @@ TEST(gtk_window_shows_a_form_modal_which_takes_its_keys_and_accepts) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   Widget widgets;
   InputDispatcher dispatcher(widgets);
   EventLoop & loop = w->eventLoop();
@@ -309,7 +332,7 @@ TEST(gtk_window_renders_in_ticks_only_while_a_frame_is_wanted) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(0, 0, "tick");
   root.refresh();
   int calls = 0, left = 3;
@@ -341,18 +364,18 @@ TEST(gtk_window_renders_in_ticks_only_while_a_frame_is_wanted) {
   w->setFrameHandler(nullptr);
 }
 
-TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a_row) {
+TEST(gtk_window_link_status_has_the_refresh_rate_and_follows_frames_asked_for_in_a_row) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(0, 0, "link");
   root.refresh();
-  // Idle: the class is the default and the description says what the monitor does.
+  // Idle: supported full quality and the monitor's refresh.
   LinkStatus idle = w->linkStatus();
-  CHECK(idle.cls == LinkClass::FULL && !idle.pinned);
-  CHECK(idle.description.find("vsync") != std::string::npos);
+  CHECK(idle.quality_level == QualityLevel::FULL && !idle.quality_pinned);
+  CHECK(idle.description == refreshRateText(idle.cadence.refresh_hz.value_or(0), idle.cadence.refresh_source == RefreshSource::ESTIMATED));
   // Frames asked for one after the other for a while: the rate achieved is read.
   int calls = 0;
   w->setFrameHandler([&](int64_t) {
@@ -363,30 +386,34 @@ TEST(gtk_window_link_status_has_the_vsync_rate_and_follows_frames_asked_for_in_a
   w->requestFrame();
   CHECK(pumpUntil(*w, [&] { return w->linkStatus().description.find("fps") != std::string::npos; }, 4000));
   w->setFrameHandler(nullptr);
+  // Frames drawn over the refresh, where the refresh is known.
   LinkStatus busy = w->linkStatus();
-  CHECK(busy.description.find("vsync") != std::string::npos);
+  CHECK(busy.description.ends_with(" fps"));
+  CHECK(busy.cadence.refresh_hz.value_or(0) <= 0 || busy.description.find(" / ") != std::string::npos);
   CHECK(calls >= 8);
-  // A pin holds, and clears.
+  // Independent pins hold and clear.
   int changes = 0;
   w->setLinkHandler([&](const LinkStatus &) { changes++; });
-  w->setLinkPin(LinkClass::HZ_15);
-  CHECK(w->linkStatus().cls == LinkClass::HZ_15 && w->linkStatus().pinned && changes == 1);
-  w->setLinkPin(std::nullopt);
-  CHECK(!w->linkStatus().pinned);
+  w->setCadencePin(7);
+  CHECK(w->linkStatus().cadence.requested_divisor == 7);
+  CHECK(w->linkStatus().quality_level == QualityLevel::FULL);
+  w->setQualityPin(QualityLevel::REDUCED);
+  CHECK(w->linkStatus().quality_level == QualityLevel::REDUCED && w->linkStatus().quality_pinned && changes == 2);
+  w->setQualityPin(std::nullopt);
+  CHECK(!w->linkStatus().quality_pinned && w->linkStatus().quality_level == QualityLevel::FULL);
+  w->setCadencePin(std::nullopt);
   w->setLinkHandler(nullptr);
-  w->setLinkPin(LinkClass::FULL);
-  w->setLinkPin(std::nullopt);
+  w->setQualityPin(QualityLevel::FULL);
+  w->setQualityPin(std::nullopt);
 }
 
-// An application capping its own rate asks for a frame only every so often, and the window's ticks
-// in between draw nothing; the frames it does draw are still measured, so a class it lowered can be
-// raised again.
+// The diagnostic meter still reads drawn ticks with sparse application demand.
 TEST(gtk_window_link_reads_the_frame_rate_of_an_application_capping_its_rate) {
   gtk::Window * w = theWindow();
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   int drawn = 0;
   w->setFrameHandler([&](int64_t) {
     root.putstr(0, 0, "capped " + std::to_string(drawn++));
@@ -407,6 +434,7 @@ TEST(gtk_window_link_reads_the_frame_rate_of_an_application_capping_its_rate) {
   CHECK(read);
   CHECK(drawn >= 10);
   CHECK(w->linkStatus().description.find("fps") != std::string::npos);
+  CHECK(w->linkStatus().quality_level == QualityLevel::FULL);
 }
 
 TEST(gtk_window_draws_a_frame_over_a_backdrop_layer) {
@@ -414,7 +442,7 @@ TEST(gtk_window_draws_a_frame_over_a_backdrop_layer) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 2, "below the dialog");
   auto scrim = root.createChild();
   scrim->setBackdrop(Backdrop{ 2, 0.3f });
@@ -453,7 +481,7 @@ TEST(gtk_window_scrolls_a_plane_without_rasterizing_it_again) {
   CHECK(w->display().smooth_scroll);
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   root.putstr(0, 0, "the heading");
   auto list = root.createChild();
@@ -502,7 +530,7 @@ TEST(gtk_window_moves_a_band_without_rasterizing) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(5, 20);
@@ -532,7 +560,7 @@ TEST(gtk_window_draws_a_blended_band) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(5, 20);
@@ -560,7 +588,7 @@ TEST(gtk_window_draws_a_band_border) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(5, 20);
@@ -593,7 +621,7 @@ TEST(gtk_window_draws_a_blended_plane) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   auto list = root.createChild();
   list->resize(5, 20);
@@ -827,6 +855,27 @@ TEST(gtk_window_input_from_the_display) {
   }
   CHECK(w->display().precise_mouse && w->display().hover);
 
+  // Move completely outside the view and return to the same cell.
+  // Position the window away from the screen origin first.
+  xdotool("search --name cellui-test windowmove 60 60");
+  const std::string there = "search --name cellui-test mousemove --window %1 " +
+      std::to_string(margin + cw * 7 + cw / 2) + " " + std::to_string(margin + ch * 4 + ch / 2);
+  xdotool(there);
+  pumpUntil(*w, [] { return false; }, 150);
+  w->poll();
+  xdotool("mousemove 0 0");
+  CHECK(pumpUntil(*w, [&] {
+    for (const auto & e : w->poll())
+      if (e.type == BackendEvent::Type::POINTER_LEAVE) return true;
+    return false;
+  }));
+  xdotool(there);
+  CHECK(pumpUntil(*w, [&] {
+    for (const auto & e : w->poll())
+      if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::Motion && e.input.getY() == 4 && e.input.getX() == 7) return true;
+    return false;
+  }));
+
   // A new window size is a resize in cells.
   got.clear();
   xdotool("search --name cellui-test windowsize " + std::to_string(cw * 40 + 2 * margin) + " " + std::to_string(ch * 10 + 2 * margin));
@@ -846,7 +895,7 @@ TEST(gtk_window_shadows_raised_planes_that_nothing_blurs) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 2, "below the popup");
   auto popup = root.createChild();
   popup->resize(3, 10);
@@ -884,7 +933,7 @@ TEST(gtk_window_keeps_the_shadows_of_planes_below_a_scroll_layer) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setSmoothScroll(true);
   auto card = root.createChild();
   card->resize(3, 10);
@@ -916,7 +965,7 @@ TEST(gtk_window_draws_text_runs_in_its_own_face) {
   CHECK(w->display().proportional_text);
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setProportionalText(true);
   root.setBgColor(40, 40, 60);
   root.setFgColor(230, 230, 230);
@@ -937,7 +986,7 @@ TEST(gtk_window_draws_the_emphasised_parts_of_a_text_run) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.setProportionalText(true);
   root.setBgColor(40, 40, 60);
   root.setFgColor(230, 230, 230);
@@ -951,6 +1000,31 @@ TEST(gtk_window_draws_the_emphasised_parts_of_a_text_run) {
   CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
 }
 
+// The same text with a part in italics is another layout, not the plain one found again.
+TEST(gtk_window_lays_a_run_with_an_italic_part_out_apart_from_the_plain_one) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  StyleProvider styles;
+  auto present = [&](const TextEmphasis & emphasis) {
+    CellBuffer screen(w->rows(), w->cols());
+    SurfacePlane root(screen, styles);
+    root.setProportionalText(true);
+    root.putEmphasisedText(1, 2, 20, "slanted in part", TextStyle{}, emphasis);
+    root.refresh();
+    FrameInfo info;
+    info.text_runs = root.takeTextRuns();
+    size_t before = w->stats().frames;
+    w->present(screen, {}, root.images(), &info);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+  };
+  present({});
+  const size_t plain = w->stats().text_runs_laid_out;
+  TextEmphasis italic;
+  italic.italic = { { 0, 7 } };
+  present(italic);
+  CHECK(w->stats().text_runs_laid_out == plain + 1);
+}
+
 // A run of text shown again as it was (a table that redraws, or scrolls by whole rows) is not laid out again; one that
 // differs in its text, its colour or its box is.
 TEST(gtk_window_lays_a_text_run_out_once_however_often_it_is_shown) {
@@ -959,7 +1033,7 @@ TEST(gtk_window_lays_a_text_run_out_once_however_often_it_is_shown) {
   StyleProvider styles;
   auto present = [&](int row, const char * text, const Color & fg, int cols) {
     CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
+    SurfacePlane root(screen, styles);
     root.setProportionalText(true);
     root.setFgColor(fg);
     root.putText(row, 2, cols, text, TextStyle{ TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS });
@@ -990,7 +1064,7 @@ TEST(gtk_window_times_the_paint_of_its_frames) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(2, 2, "paint");
   root.refresh();
   w->present(screen, {}, root.images());
@@ -1005,7 +1079,7 @@ TEST(gtk_window_makes_another_colour_of_a_glyph_without_shaping_it_again) {
   StyleProvider styles;
   auto present = [&](const Color & fg) {
     CellBuffer screen(w->rows(), w->cols());
-    BufferPlane root(screen, styles);
+    SurfacePlane root(screen, styles);
     root.setFgColor(fg);
     root.putstr(3, 4, "Q");
     root.refresh();
@@ -1019,6 +1093,75 @@ TEST(gtk_window_makes_another_colour_of_a_glyph_without_shaping_it_again) {
   present(Color::linear(2.0f, 1.2f, 1.2f));
   present(Color::linear(1.6f, 2.4f, 1.3f));
   CHECK(w->stats().glyphs_shaped == shaped);  // no glyph shaped again, its glow included
+}
+
+// The window's cells as pixels at one pixel to a unit, B, G, R, A.
+static std::vector<uint8_t> windowPixels(int width, int height) {
+  std::vector<uint8_t> out;
+  GListModel * windows = gtk_window_get_toplevels();
+  // The newest window is the one under test.
+  auto * top = static_cast<GtkWidget *>(g_list_model_get_item(windows, g_list_model_get_n_items(windows) - 1));
+  if (!top) return out;
+  GtkWidget * view = nullptr;
+  std::function<void(GtkWidget *)> find = [&](GtkWidget * w) {
+    if (std::string(G_OBJECT_TYPE_NAME(w)) == "CelluiView") view = w;
+    for (GtkWidget * c = gtk_widget_get_first_child(w); c && !view; c = gtk_widget_get_next_sibling(c)) find(c);
+  };
+  find(top);
+  if (view) {
+    GdkPaintable * paintable = gtk_widget_paintable_new(view);
+    GtkSnapshot * snap = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snap, gtk_widget_get_width(view), gtk_widget_get_height(view));
+    if (GskRenderNode * node = gtk_snapshot_free_to_node(snap)) {
+      graphene_rect_t box = GRAPHENE_RECT_INIT(0, 0, static_cast<float>(width), static_cast<float>(height));
+      GdkTexture * texture = gsk_renderer_render_texture(gtk_native_get_renderer(GTK_NATIVE(top)), node, &box);
+      out.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+      gdk_texture_download(texture, out.data(), static_cast<gsize>(width) * 4);
+      g_object_unref(texture);
+      gsk_render_node_unref(node);
+    }
+    g_object_unref(paintable);
+  }
+  g_object_unref(top);
+  return out;
+}
+
+// A character as large as a cell fills it to the pixel: no edge inside a pixel, whatever the size of the font.
+TEST(gtk_window_draws_a_glyph_as_large_as_a_cell_with_sharp_edges) {
+  if (!theWindow()) return;
+  StyleProvider styles;
+  for (const char * font : {"Monospace 9", "Monospace 10", "Monospace 11", "Monospace 12", "Monospace 13", "Monospace 14", "Monospace 17"}) {
+    gtk::WindowOptions options;
+    options.rows = 8, options.cols = 12;
+    options.font = font;
+    auto w = gtk::Window::open(options);
+    CHECK(w != nullptr);
+    if (!w) return;
+    CellBuffer screen(w->rows(), w->cols());
+    SurfacePlane root(screen, styles);
+    root.setFgColor(Color(255, 255, 255));
+    root.setBgColor(Color(0, 0, 0));
+    for (int r = 0; r < screen.rows(); r++) root.putstr(r, 0, std::string(static_cast<size_t>(screen.cols()), ' '));
+    for (int r = 2; r < 5; r++) root.putstr(r, 3, "███");
+    root.refresh();
+    size_t before = w->stats().frames;
+    w->present(screen);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+    const int cell_w = w->display().cell_px_width, cell_h = w->display().cell_px_height;
+    const int width = 9 * cell_w, height = 7 * cell_h;
+    auto pixels = windowPixels(width, height);
+    CHECK(!pixels.empty());
+    if (pixels.empty()) return;
+    int wrong = 0;
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        const bool filled = y >= 2 * cell_h && y < 5 * cell_h && x >= 3 * cell_w && x < 6 * cell_w;
+        if (std::abs(pixels[static_cast<size_t>((y * width + x) * 4)] - (filled ? 255 : 0)) > 1) wrong++;
+      }
+    }
+    if (wrong) std::printf("%s: %d pixels wrong in cells of %d x %d\n", font, wrong, cell_w, cell_h);
+    CHECK(wrong == 0);
+  }
 }
 
 // The text the X clipboard holds, read by another process while the window's loop runs (it owns the selection).
@@ -1045,7 +1188,7 @@ TEST(gtk_window_selects_text_with_the_pointer_and_copies_it_while_the_native_sel
 
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   // The text is in a raised plane, as a dialog's is: a selection begins only on one.
   auto card = root.createChild();
   card->setElevation(styles.theme.elevation.modal);
@@ -1104,7 +1247,7 @@ TEST(gtk_window_keeps_a_selection_inside_the_raised_plane_it_began_in) {
 
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 0, "outside left");
   auto card = root.createChild();
   card->setElevation(styles.theme.elevation.modal);
@@ -1158,9 +1301,10 @@ TEST(gtk_window_measures_text_in_its_proportional_face_in_cells) {
 TEST(gtk_window_keeps_the_blurred_stack_while_only_the_layer_above_changes) {
   gtk::Window * w = theWindow();
   if (!w) return;
+  w->setQualityPin(QualityLevel::FULL);
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 2, "below the dialog");
   auto scrim = root.createChild();
   scrim->setBackdrop(Backdrop{ 2, 0.3f });
@@ -1195,6 +1339,89 @@ TEST(gtk_window_keeps_the_blurred_stack_while_only_the_layer_above_changes) {
   frame("six");
   frame("seven");
   CHECK(w->stats().stack_hits == hits + 2);
+  w->setQualityPin(std::nullopt);
+}
+
+// A partial scrim at reduced quality retains its full-quality effect even
+// while the content beneath it changes; geometry, style and identity do
+// invalidate the cache.
+TEST(gtk_window_freezes_only_blurred_backdrop_regions_at_reduced_quality) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  w->setQualityPin(QualityLevel::ECONOMY);
+  StyleProvider styles;
+  CellBuffer screen(w->rows(), w->cols());
+  SurfacePlane root(screen, styles);
+  auto createScrim = [&](Backdrop effect = Backdrop{2, 0.3f}) {
+    auto scrim = root.createChild();
+    const int rows = w->rows() / 2, cols = w->cols() - 2;
+    scrim->resize(rows, cols);
+    scrim->move(1, 1);
+    scrim->setBackdrop(effect);
+    for (int r = 0; r < rows; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(cols), ' '));
+    return scrim;
+  };
+  auto scrim = createScrim();
+  auto frame = [&](const char * value) {
+    root.putstr(0, 0, value);
+    root.putstr(2, 2, value);
+    root.refresh();
+    FrameInfo info;
+    info.backdrops = root.takeBackdropLayers();
+    size_t before = w->stats().frames;
+    w->present(screen, {}, root.images(), &info);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+  };
+  const size_t kept = w->stats().frozen_backdrops_kept;
+  size_t hits = w->stats().frozen_backdrop_hits;
+  frame("one");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+  frame("two");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+  CHECK(w->stats().frozen_backdrop_hits > hits);
+  w->setQualityPin(QualityLevel::MINIMAL);
+  frame("three");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 1);
+
+  scrim->move(2, 1);
+  frame("four");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 2);
+  root.restyleSlots();
+  frame("five");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 3);
+  scrim.reset();
+  scrim = createScrim();
+  scrim->move(2, 1);
+  frame("six");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 4);
+
+  w->setQualityPin(QualityLevel::FULL);
+  hits = w->stats().frozen_backdrop_hits;
+  frame("seven");
+  frame("eight");
+  CHECK(w->stats().frozen_backdrop_hits == hits);
+  CHECK(w->stats().frozen_backdrops_kept == kept + 4);
+  w->setQualityPin(QualityLevel::ECONOMY);
+  frame("nine");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 5);
+  scrim.reset();
+  frame("ten");
+  scrim = createScrim();
+  frame("eleven");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 6);
+  scrim->setBackdrop(Backdrop{2, 0.5f});
+  auto [rows, cols] = scrim->getDim();
+  for (int r = 0; r < rows; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(cols), ' '));
+  frame("twelve");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 7);
+  scrim.reset();
+  scrim = createScrim(Backdrop{0, 0.3f});
+  hits = w->stats().frozen_backdrop_hits;
+  frame("thirteen");
+  frame("fourteen");
+  CHECK(w->stats().frozen_backdrops_kept == kept + 7);
+  CHECK(w->stats().frozen_backdrop_hits == hits);  // pure dimming stays live
+  w->setQualityPin(std::nullopt);
 }
 
 namespace {
@@ -1219,7 +1446,7 @@ TEST(gtk_window_measures_a_slot_publishing_every_frame_under_a_dialog) {
   if (!w) return;
   StyleProvider styles;
   CellBuffer screen(w->rows(), w->cols());
-  BufferPlane root(screen, styles);
+  SurfacePlane root(screen, styles);
   root.putstr(1, 2, "below the dialog");
   root.setCellPixelSize(w->display().cell_px_height, w->display().cell_px_width);
   ImageSlot slot(root, 2, 2, 5, 18);
@@ -1331,3 +1558,31 @@ TEST(gtk_window_release_caps_lock_turns_the_lock_off_on_x11) {
   CHECK(!got.empty() && got[0].input.getTrueCaseId() == 'a');
 }
 #endif
+
+TEST(gtk_rendering_cost_matches_new_cell_frames_to_snapshot_work) {
+  gtk::Window * w = theWindow();
+  if (!w) return;
+  w->setQualityPin(QualityLevel::FULL);
+  w->setCadencePin(1);
+  StyleProvider styles;
+  CellBuffer screen(w->rows(), w->cols());
+  SurfacePlane root(screen, styles);
+  int prepared = 0;
+  w->setFrameHandler([&](int64_t) {
+    root.putstr(0, 0, std::to_string(++prepared));
+    root.refresh();
+    // Inject known application preparation time; actual snapshot work is
+    // measured separately, never the gap between native ticks.
+    w->recordFramePreparation(3.0);
+    w->present(screen, {}, root.images());
+    if (prepared < 10) w->requestFrame();
+  });
+  w->requestFrame();
+  CHECK(pumpUntil(*w, [&] { return w->linkStatus().costs.has_value(); }, 4000));
+  const auto costs = w->linkStatus().costs;
+  CHECK(costs && costs->ui_p90_ms >= 3.0 && !costs->gpu_p90_ms);
+  CHECK(prepared >= 4);
+  w->setFrameHandler(nullptr);
+  w->setCadencePin(std::nullopt);
+  w->setQualityPin(std::nullopt);
+}

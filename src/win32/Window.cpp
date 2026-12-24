@@ -17,9 +17,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
+#include <vector>
 #include <deque>
 #include <map>
 #include <memory>
+#include <utility>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -154,9 +157,13 @@ int characterFor(WPARAM vk, LPARAM lparam, bool & altgr) {
 struct Window::Impl {
   Window * owner = nullptr;
   Win32EventLoop loop;
-  FrameGate gate{ std::chrono::milliseconds(16) };
+  FrameGate gate;
+  LinkMonitor link{{}, graphicalCadence()};
+  std::optional<double> next_preparation_ms;
   Connection frames_hook;
   HWND hwnd = nullptr;
+  HMONITOR cadence_monitor = nullptr;
+  void refreshCadence(bool force = false);
   HANDLE input_event = nullptr, wake_event = nullptr;
 
   Com<ID2D1Factory> d2d;
@@ -205,6 +212,7 @@ struct Window::Impl {
   int last_row = -1, last_col = -1;
   // The pointer's position in cells, with the fraction.
   float last_fy = -1, last_fx = -1;
+  bool pointer_position_valid = false;
   double wheel_x = 0, wheel_y = 0;
   bool tracking = false;
 
@@ -398,10 +406,10 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
   if (run.underline) layout->SetUnderline(TRUE, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(text.size()) });
   // The emphasised parts (byte ranges of the UTF-8 text, so their places in the UTF-16 one are counted), bold and in
   // their own colour: a brush as the drawing effect of the range.
+  auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
   if (!run.emphasis.empty()) {
     Com<ID2D1SolidColorBrush> emphasis_brush;
     if (run.emphasis_fg) rt_->CreateSolidColorBrush(colorOf(tinted(*run.emphasis_fg, x, y, w, h)), emphasis_brush.put());
-    auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
     for (size_t r = 0; r < run.emphasis.size(); r++) {
       const auto [from, to] = run.emphasis[r];
       UINT32 start = utf16_at(from), end = utf16_at(to);
@@ -413,6 +421,10 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
       if (own) layout->SetDrawingEffect(own.get(), range);
       else if (emphasis_brush) layout->SetDrawingEffect(emphasis_brush.get(), range);
     }
+  }
+  for (const auto & [from, to] : run.italic_ranges) {
+    const UINT32 start = utf16_at(from), end = utf16_at(to);
+    if (end > start) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_RANGE{ start, end - start });
   }
   if (run.align == TextAlign::RIGHT) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
   else if (run.align == TextAlign::CENTER) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -613,6 +625,12 @@ void Window::Impl::drawShadows() {
     float left = static_cast<float>((a.col - a.shift_col) * cell_w), top = static_cast<float>((a.row - a.shift_row) * cell_h);
     return D2D1::RectF(left, top, left + static_cast<float>(a.cols * cell_w), top + static_cast<float>(a.rows * cell_h));
   };
+  // The part of it in view: what casts the shadow, and all that is drawn of the area itself.
+  auto visibleOf = [&](const ElevatedArea & a) {
+    const auto v = visibleOutline(a);
+    return D2D1::RectF(static_cast<float>(v[1] * cell_w), static_cast<float>(v[0] * cell_h), static_cast<float>((v[1] + v[3]) * cell_w),
+                       static_cast<float>((v[0] + v[2]) * cell_h));
+  };
   // An area's corner radius in pixels: its logical one by the display's scale,
   // at most half the shorter side.
   auto radiusOf = [&](const ElevatedArea & a) {
@@ -672,7 +690,7 @@ void Window::Impl::drawShadows() {
       rt_->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.get()), layer.get());
     } else {
       radius = 0.0f;
-      rt_->PushAxisAlignedClip(rectOf(a), D2D1_ANTIALIAS_MODE_ALIASED);
+      rt_->PushAxisAlignedClip(visibleOf(a), D2D1_ANTIALIAS_MODE_ALIASED);
     }
     if (a.layer < layers.size()) {
       rt_->Clear(colorOf(bg));
@@ -696,7 +714,7 @@ void Window::Impl::drawShadows() {
     for (size_t k = i; k < level_end; k++) {
       if (!edgeShown(elevations[k])) continue;              // a later backdrop covers its rim
       if (!elevations[k].shadow) continue;                  // stands above lower shadows, casts none
-      D2D1_RECT_F r = rectOf(elevations[k]);
+      D2D1_RECT_F r = visibleOf(elevations[k]);
       float radius = radiusOf(elevations[k]);
       if (radius > 0.0f) {
         // What shows in the corners the radius cuts away, under the shadow.
@@ -732,11 +750,14 @@ void Window::Impl::drawShadows() {
       for (size_t k = i; k < level_end; k++) {
         if (!edgeShown(elevations[k]) || !elevations[k].shadow) continue;
         D2D1_RECT_F r = rectOf(elevations[k]);
+        // The outline's own edges, not ones along the line where the view cuts it.
+        rt_->PushAxisAlignedClip(visibleOf(elevations[k]), D2D1_ANTIALIAS_MODE_ALIASED);
         brush->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.14f : 0.55f));
         float inset = radiusOf(elevations[k]);
         rt_->FillRectangle(D2D1::RectF(r.left + inset, r.top, r.right - inset, r.top + 1), brush.get());
         brush->SetColor(D2D1::ColorF(0, 0, 0, dark ? 0.3f : 0.1f));
         rt_->FillRectangle(D2D1::RectF(r.left + inset, r.bottom - 1, r.right - inset, r.bottom), brush.get());
+        rt_->PopAxisAlignedClip();
       }
     }
     i = level_end;
@@ -981,7 +1002,8 @@ void Window::Impl::mouseMove(LPARAM lparam) {
   cellAt(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), row, col);
   float fy, fx;
   cellPosition(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   last_row = row;
   last_col = col;
   last_fy = fy;
@@ -1035,6 +1057,53 @@ void Window::Impl::updateCursor() {
   }
 }
 
+// DisplayConfig's active desktop paths carry rational refresh values. Match
+// the source GDI device name to the monitor containing this window. Mirrored
+// sources may have several targets; use the slowest valid path.
+static double monitorRefreshHz(HMONITOR monitor) {
+  MONITORINFOEXW mi{};
+  mi.cbSize = sizeof(mi);
+  if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&mi))) return 0;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    UINT32 path_count = 0, mode_count = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS) return 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+    const LONG result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr);
+    if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+    if (result != ERROR_SUCCESS) return 0;
+    double hz = 0;
+    for (UINT32 i = 0; i < path_count; ++i) {
+      const auto & path = paths[i];
+      DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
+      name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+      name.header.size = sizeof(name);
+      name.header.adapterId = path.sourceInfo.adapterId;
+      name.header.id = path.sourceInfo.id;
+      if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+          std::wcscmp(mi.szDevice, name.viewGdiDeviceName) != 0) continue;
+      const auto & rate = path.targetInfo.refreshRate;
+      if (rate.Numerator == 0 || rate.Denominator == 0) continue;
+      const double value = static_cast<double>(rate.Numerator) / rate.Denominator;
+      if (hz == 0 || value < hz) hz = value;
+    }
+    return hz;
+  }
+  return 0;
+}
+
+void Window::Impl::refreshCadence(bool force) {
+  if (!hwnd) return;
+  const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  if (!force && monitor == cadence_monitor) return;
+  cadence_monitor = monitor;
+  const double hz = monitorRefreshHz(monitor);
+  link.setDescription(refreshRateText(hz, false));
+  link.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
+  gate.setCadence(link.status().cadence);
+  gate.resetPhase();
+}
+
 LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
   switch (msg) {
     case WM_PAINT: {
@@ -1045,7 +1114,14 @@ LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
       return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_MOVE:
+      refreshCadence();
+      break;
+    case WM_DISPLAYCHANGE:
+      refreshCadence(true);
+      break;
     case WM_SIZE:
+      if (wparam == SIZE_MINIMIZED) gate.resetPhase();
       if (wparam != SIZE_MINIMIZED) resized(LOWORD(lparam), HIWORD(lparam));
       return 0;
     case WM_DPICHANGED: dpiChanged(HIWORD(wparam), reinterpret_cast<const RECT *>(lparam)); return 0;
@@ -1089,7 +1165,11 @@ LRESULT Window::Impl::message(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_RBUTTONDOWN: mouseButton(3, true, lparam); return 0;
     case WM_RBUTTONUP: mouseButton(3, false, lparam); return 0;
     case WM_MOUSEMOVE: mouseMove(lparam); return 0;
-    case WM_MOUSELEAVE: tracking = false; return 0;
+    case WM_MOUSELEAVE:
+      tracking = false;
+      pointer_position_valid = false;
+      push(BackendEvent::makePointerLeave());
+      return 0;
     case WM_MOUSEWHEEL: mouseWheel(false, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_MOUSEHWHEEL: mouseWheel(true, GET_WHEEL_DELTA_WPARAM(wparam), lparam); return 0;
     case WM_SETCURSOR:
@@ -1218,6 +1298,7 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   impl.frame = CellBuffer(impl.rows, impl.cols);
 
   ShowWindow(impl.hwnd, SW_SHOW);
+  impl.refreshCadence(true);
   SetForegroundWindow(impl.hwnd);
   SetFocus(impl.hwnd);
   return w;
@@ -1229,7 +1310,15 @@ Window::Window() : impl_(new Impl) {
 
 std::optional<Backend::TimePoint> Window::nextDeadline() const { return impl_->gate.deadline(); }
 void Window::requestFrame() { impl_->gate.request(); }
+void Window::requestAutonomousFrame() { impl_->gate.requestAutonomous(); }
 void Window::setFrameHandler(FrameHandler handler) { impl_->gate.setHandler(std::move(handler)); }
+LinkStatus Window::linkStatus() const { return impl_->link.status(); }
+void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
+void Window::setQualityPin(std::optional<QualityLevel> pin) { impl_->link.pinQuality(pin); }
+void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
+  impl_->link.pinCadence(pin);
+  impl_->gate.setCadence(impl_->link.status().cadence);
+}
 
 Window::~Window() {
   if (!impl_) return;
@@ -1258,7 +1347,11 @@ std::vector<BackendEvent> Window::poll() {
   return out;
 }
 
+void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
+
 void Window::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
+  const auto start = FrameGate::Clock::now();
+  const auto prep = std::exchange(impl_->next_preparation_ms, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -1268,6 +1361,13 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   if (info) impl_->mouse_cursors = info->mouse_cursors;
   impl_->text_runs = info ? info->text_runs : std::vector<TextRun>();
+  if (prep) {
+    const auto now = FrameGate::Clock::now();
+    // Direct2D EndDraw may wait for GPU/compositor work. Only the known
+    // preparation/copy phase is evidence until finer timing is available.
+    impl_->link.observeRenderingCost(now, {*prep + std::chrono::duration<double, std::milli>(now - start).count(), std::nullopt});
+    impl_->gate.setCadence(impl_->link.status().cadence);
+  }
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
 }
 

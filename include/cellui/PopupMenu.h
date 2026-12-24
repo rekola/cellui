@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cellui/ModalDialog.h>
+#include <cellui/Scrollbar.h>
+#include <cellui/Viewport.h>
 
 #include <memory>
 #include <string>
@@ -13,13 +15,16 @@ namespace cellui {
 // the input while it is up, as a menu of an operating system does: Up and Down (and Ctrl+P, Ctrl+N) move the highlight, past
 // separators and disabled items and round the ends, Home and End go to the first and last, Enter or Space chooses, Escape (or q,
 // Ctrl+G) closes; the pointer highlights the item under it and a click on an item chooses it; a click anywhere else closes it
-// (and goes no further). showModal() returns the index of the item chosen, or kClosed.
+// (and goes no further). The wheel never moves the highlight by itself: a menu taller than the
+// screen scrolls (by the wheel, by its scrollbar, and to keep a highlight moved by key in view), and one that fits ignores it. showModal() invokes a chosen item's named command after the menu has closed, then returns
+// its index (or kClosed if cancelled). Named items show their effective shortcuts; items without a command simply return their index.
 class PopupMenu : public ModalDialog {
  public:
   struct Item {
     std::string label;  // empty with `separator`
     bool separator = false;
     bool enabled = true;
+    Command command{};  // application command, or empty for a choice by index
   };
 
   PopupMenu(Widget & root, Plane & screen, EventLoop & loop, std::vector<Item> items);
@@ -44,6 +49,12 @@ class PopupMenu : public ModalDialog {
   // The highlighted item, -1 for none.
   int selected() const { return selected_; }
 
+  // A Menu with a MenuItem for each item that is not a separator (the highlighted one selected; a disabled one has no
+  // actions). Select moves the highlight, Press chooses, as Enter does. The id is the item's index.
+  SemanticInfo semantics() const override;
+  std::vector<SemanticPart> semanticParts() const override;
+  ActionResult performPart(const std::string & id, const ActionRequest & request) override;
+
  protected:
   bool dimsScreen() const override { return false; }
   // It hangs from the cell it was opened from: the edge nearest that cell stays at it.
@@ -55,6 +66,7 @@ class PopupMenu : public ModalDialog {
   void mouseUp(const MouseUp & e) override;
   void wheel(const Wheel & e) override;
   void close() override { plane_.reset(); }
+  void finished(int result) override;
 
  private:
   void init();
@@ -65,6 +77,9 @@ class PopupMenu : public ModalDialog {
   int indexAt(int row, int col) const;
   bool inside(int row, int col) const { return row >= y_ && row < y_ + rows_ && col >= x_ && col < x_ + width_; }
   void select(int i);
+  // Scrolls the list (a wheel or a scrollbar drag), the highlight following the item that comes under the pointer.
+  void scrollTo(int offset, int row, int col);
+  bool overflows() const { return rows_ < static_cast<int>(items_.size()); }
 
   std::vector<Item> items_;
   int anchor_row_ = -1, anchor_col_ = 0;
@@ -72,6 +87,8 @@ class PopupMenu : public ModalDialog {
   float elevation_ = -1;  // negative: the theme's overlay height
   int x_ = 0, y_ = 0, rows_ = 0, width_ = 0;
   bool pressed_inside_ = false;
+  ScrollAxis list_;
+  ScrollbarDrag drag_;
   std::unique_ptr<Plane> plane_;
 };
 

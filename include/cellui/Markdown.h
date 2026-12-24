@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -44,7 +45,9 @@ using Line = std::vector<Run>;
 // Wraps `doc` to `width` terminal columns: words never break (an
 // over-long one gets a line of its own), a heading is all bold, and blocks
 // are separated by an empty line. A graphical backend wraps by itself and
-// only needs parse().
-std::vector<Line> layout(const Document & doc, int width);
+// only needs parse(). `measure` says how wide a run is in columns, not whole
+// ones where the display sets text in a proportional face; unset, its cells.
+using Measure = std::function<double(const Run &)>;
+std::vector<Line> layout(const Document & doc, int width, const Measure & measure = {});
 
 } // namespace cellui::markdown

@@ -1,5 +1,5 @@
 // A program on cellui with a few commands, for tools/dumb/run_assertions.py to drive through pipes, a pty
-// and signals on the dumb and headless platforms.
+// and signals on the plain line prompt and the headless platform.
 
 #include <cellui/Application.h>
 

@@ -6,8 +6,8 @@ and tests alone (`cmake -B build && ctest --test-dir build`). It knows nothing
 of the application: a ctest (`cellui_includes_nothing_from_src`) fails on any
 include that leaves the repository. Headers are `cellui/X.h`, in `namespace
 cellui`. Tests in `tests/` use a copy of the tiny test framework. cellui owns
-the Unicode (libunistring or utf8proc, `-DCELLUI_UNICODE=`; Windows and Linux
-ARM64 CI use utf8proc, which also keeps flags and emoji ZWJ sequences whole)
+the Unicode (utf8proc, installed or fetched at a pinned release; it keeps
+flags and emoji ZWJ sequences whole)
 and canvas dependencies. macOS needs 26.0 or newer (libc++'s floating-point
 `std::from_chars`).
 
@@ -57,20 +57,21 @@ carries the app's object as an opaque `getAppContext()`.
   the key is pressed: that key is Meta, the deadline counts from the ESC's release, and
   `takeEscapeOnRelease` lets a widget have the take wait for the release too.
 - Theme (`Theme`, `StyleProvider`), `Plane`, `Widget` (`Widget.h`: the plane,
-  drawing, keymap and prefix-key dispatch),
-  `UIMenu`, `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,
+  drawing, keymap and prefix-key dispatch; `swapPlane(other, owned)` lets the helpers draw on a plane of its own, which becomes the widget's hit area unless `owned` is false),
+  `UIMenu` (menus, `PopupMenu` and `MenuBar`: the wheel never moves the highlight by itself; one taller than its room scrolls, one that fits ignores it), `Viewport.h`, `Scrollbar.h` (`drawScrollbar()` and `scrollbarThumb()`: the one scrollbar `Table`,
   `ChoiceDialog` and `CommandPalette` share, `ChoiceList::thumb()` its geometry), the generic widgets (`ChoiceList`/`ChoiceDialog`,
-  `InlineEditor`, `Spinner` (`Spinner.h`: the one spinner, a wheel of ivory, ebony on a light theme, over a number in a range or a list of names; made in a WIDE form (double arrows, neighbours dimmed either side, a slide) or a COMPACT one (a one-cell arrow each side of the value, for a bar), so there is no second spinner to keep alike; both slide to a new value, the slots on a plane of their own shifted by the fraction of a cell where the display scrolls smoothly, by whole cells elsewhere; `FormModal`'s spinner fields are WIDE `Spinner` widgets on its plane, synth's octave control a COMPACT one), `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `Dial`, `Lamp`, `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
+  `InlineEditor`, `Spinner` (`Spinner.h`: the one spinner, a wheel of ivory, ebony on a light theme, over a number in a range or a list of names; made in a WIDE form (double arrows, neighbours dimmed either side, a slide) or a COMPACT one (a one-cell arrow each side of the value, for a bar), so there is no second spinner to keep alike; both slide to a new value, the slots on a plane of their own shifted by the fraction of a cell where the display scrolls smoothly, by whole cells elsewhere; `FormModal`'s spinner fields are WIDE `Spinner` widgets on its plane, synth's octave control a COMPACT one), `Checkbox` (a label and a flag, focusable; Space or Enter toggles), `TextInput` (`TextInput.h`: the one-line input as a focusable widget over `TextField`; Enter says `submitted`, every change `changed`, Escape and Tab are left to the keymap and focus order; a `hint` shows while it is empty and unfocused; under the desktop keymap profile `LineEditor::key(e, DESKTOP)` gives a desktop's keys (Ctrl+A selects all, Shift extends by arrows/Home/End/words, Ctrl+Left/Right/Backspace/Delete by word; the Emacs Ctrl letters are not editing keys) and Ctrl+C/Ctrl+X post `CopyToClipboard` to the root, which `Application` hands to `Backend::setClipboardText()`; a press places the cursor and a drag selects, through `LineEditor::placeCursor()`; a second press on the same column within `kDoubleClickSeconds` selects the word (`selectWordAt()`), and a drag held past either end steps one cluster on for each move and for each `kAutoscrollInterval` of a resting pointer (`extendBy()`; none once the end is reached, so no frames are kept coming); typing, a paste, Backspace and Delete replace or delete a selection under both profiles), `Dial`, the controls of a panel (see "Panel controls"), `Lamp`, `Gauge.h` (`drawPieGauge()`, a fraction as a disc filled clockwise from the top, a shared picture or else the nearest of ○◔◑◕●, and `drawBarGauge()`, a bar, a shared picture filled to the pixel; drawing graphics with block characters is only a terminal's fallback for having no pictures, here eighths of a cell; the exception is a UI laid out in cells, such as synth's pattern editor, which draws its lines with line characters on every display, there being no other way yet), `LineChart` (a curve on a plane of its own over `Charts::drawTrace()`, with a value range: the one line chart, not a second renderer), `HeatmapChart`, `InfoDialog`,
   `CommandPalette` with `FuzzyMatch.h`, `ModalDialog`, `StatusLine`: the bottom row's message
   and its Emacs-style prompt with Tab completion; `Label`: a line of text on a background of its
   own, its colours fixed or theme roles (`&StyleProvider::info_line_fg_color`), drawn again on
-  every change and resize; `Table` with `TableModel`: a click on a heading sorts, no key does; its cursor has two levels (the selected row tinted as a pressed one is, `cursorColumn()`/`cursorButton()` the inverted cell on it; Left/Right move it, Enter says `cell_activated` or clicks the button; a click on a cell that is not a button, released on the row it went down on, says `cell_clicked(row, column)` once the row is selected);
+  every change and resize, and one made with its text is the size of it until `resize()`; `TextInput`, a bordered box with a cell of padding and an inner shadow (`Plane::setInsetShadow()`, drawn by the GTK window only), with its `edited` for what the user changed, and `NumberInput` on it, a finite number read whatever the locale, and `DateInput` (`YYYY-MM-DD`, marked invalid while its text is no date; `TextInput::setInvalid()` draws a field in the error colour); `DropDown`, one of a few options, its list a `PopupMenu` opened through `UiContext::chooseFromMenu()`; a disabled `Button`, `TextInput` or `DropDown` is drawn so (`Widget::enabledChanged()`); `Application::showMessage()` is an `InfoModal`, or a printed line with no screen; `Table` with `TableModel`: a click on a heading sorts, no key does; its cursor has two levels (the selected row tinted as a pressed one is, `cursorColumn()`/`cursorButton()` the inverted cell on it; Left/Right move it, Enter says `cell_activated` or clicks the button; a click on a cell that is not a button, released on the row it went down on, says `cell_clicked(row, column)` once the row is selected);
   `ScrollBody` (the body of a dialog that draws plain lines: smooth scrolling, a draggable scrollbar and the wheel, on a plane of its own over the box; the dialog draws `drawnRows()` lines from `firstLine()` with `putText()` and passes it keys and pointer events; stocks' attribute dialog);
-  `TreeView` (`TreeView.h`: an indented tree of `TreeRow`s given whole with their levels, a chevron ▾/▸ in front of a row that has rows under it, names in the proportional face and headings heavier; not a widget but a part of one, like `ScrollBody`: a plane of its own over the owner's that scrolls by parts of a row, the owner passing it `keyDown()`, `wheel()`, `rowAt()`/`setPressed()`/`click()` and drawing what lies over it (`setBottomInset()` keeps the cursor above rows the owner covers). A heading is named by its path of labels (`setClosedByDefault()` names those that start closed, the person's own opening and closing is kept across `setRows()`); Left closes or goes up to the heading, Right opens or goes in, Enter toggles a heading or says `activated`; `sourceIndex()` maps a shown row to the one given);
+  `Tree` (`Tree.h`: a `TreeView` as a focusable widget with `Widget(ChildOf)`: it takes the keys as named commands in its own keymap (`tree-previous`, `tree-next`, `tree-page-up`, `tree-page-down`, `tree-first`, `tree-last`, `tree-close-or-up`, `tree-open-or-in`, `tree-toggle-or-activate`: arrows, Page Up/Down, Home/End and Enter on both profiles, and C-p, C-n, C-b, C-f, M-v, C-v, M-<, M-> on the terminal one; no bare letter, and a modified arrow is not taken; `bindingFor()` names them), the wheel and the pointer itself, draws on its own size, redraws on focus and style changes and eases on `FrameStarted`; `activated(index)` is Enter on a row with no children; `view()` reaches the rest; an owner that holds the focus itself calls `setFocusable(false)` and passes the keys and the wheel to `keyDown()` (which dispatches those commands)/`wheel()` and `setFocused()` says whether it is drawn focused, the pointer staying the tree's) over `TreeView` (`TreeView.h`: an indented tree of `TreeRow`s given whole with their levels, a chevron ▾/▸ in front of a row that has rows under it, names in the proportional face and headings heavier; not a widget but a part of one, like `ScrollBody`: a plane of its own over the owner's that scrolls by parts of a row, the owner passing it `keyDown()` (the plain keys, none with Ctrl, Alt or Meta held; the moves are public, `previous()`, `next()`, `closeOrUp()` ... `toggleOrActivate()`, for an owner that binds its own), `wheel()`, `rowAt()`/`setPressed()`/`click()` and drawing what lies over it (`setBottomInset()` keeps the cursor above rows the owner covers). A heading is named by its path of labels (`setClosedByDefault()` names those that start closed, the person's own opening and closing is kept across `setRows()`); Left closes or goes up to the heading, Right opens or goes in, Enter toggles a heading or says `activated`; `sourceIndex()` maps a shown row to the one given);
   `FormModal` (a modal form: labelled fields of kind text, number, date or choice (`FieldKind::CHOICE`, `FormField::options`, a drop-down shown with ▾ at the right edge: Space or a click opens its list (a `PopupMenu` under the field, the option held highlighted), Left/Right, Home/End or a first letter change it without; `text()` is the option) or checkbox (`FieldKind::CHECKBOX`: ☑ or ☐ in the field, Space or a click toggles it, `initial` "1" is on and `text()` is "1" or "0") or spinner (`FieldKind::SPINNER`: a WIDE `Spinner` over the same options, a wheel of ivory on one row, seen from its rim: the chosen one in the middle, the neighbours either side dimmed and darker as the surface turns away, a double-width arrow ◁ ▷ at each end, the middle one larger where the display zooms text, and a short slide when the value changes (`animating()`, `setAnimated(false)` for a test); Left/Right, the wheel or a click on an arrow or a neighbour turn it, Home/End or a first letter jump, Up/Down and Tab leave it), each checked as it is typed, an error line, a summary line the program recomputes after every edit through a callback, a check of the fields together, Tab/Shift+Tab between fields then OK and Cancel, Enter accepts, Esc cancels, OK and Cancel by mouse; `showModal()` returns 0 or `kClosed`; `parseFormNumber()`/`parseFormDate()` read the values, a comma is a decimal point; a `PopupMenu` opened from a modal calls `setElevation()` with a height above the modal's, since the overlay height lies below it; cells and text on one plane, so it is the same in a terminal and in the GTK window);
+  `Graph` (`Graph.h`: a graph control with a cursor on one node, over a `GraphModel` (`GraphModel.h`: a `GraphTopology`, a label by index, an optional key and palette colour for each node) placed by a `GraphLayout` (`GraphLayout.h`). A node is an index into flat arrays, never an object, a string, a plane or a semantic part, and no call takes or returns all of them, so the interface holds for a million nodes; the drawing and searching as they are now are for some hundreds (`plans/graph.md` has what replaces them behind the same interface). A topology is immutable and shared: a change is a new one and `modelChanged()`, and items with the same `nodeKey()` keep their places and the cursor; the same topology moves nothing. A layout works in rounds and knows no widget and no thread, `start()` placing what is not placed and `step()` going on until it says it is done: `SpringLayout` is the default, always the same for the same graph, `setLayout()` takes another. The control runs it a few milliseconds a frame; nothing promises that positions are ready when a call returns, `layout_settled` says so. Commands `graph-left/right/up/down` (arrows), `graph-follow-*` (Shift+arrows: along an edge), `graph-previous/next/first/last` (Page Up/Down, Home/End: the model's order, by which every node is reached), `graph-zoom-in/out`, `graph-fit`, `graph-activate`; the wheel pans, Ctrl+wheel zooms at the pointer, a drag pans; the view stays fitted to the graph until the person pans or zooms. Labels are on a child plane over the picture and asked for only where one is about to be written);
   `ChartModal` (a series drawn large over the dimmed screen with no window: only the line through `Charts::drawTrace()` with its value labels, the first and last x label, a title, a cursor with a reading of the value under it (`TraceLook::cursor`: a hairline and a dot in pictures, none in braille cells, where the reading above is all there is of it; in the window the box has rounded corners and a 1 px border in the line's colour, no shadow, a terminal neither; Left/Right, Page Up/Down, Home/End and the pointer move it, Escape, Enter, q, Ctrl+G or a click outside close it); the same in a terminal and in the window; stocks opens it from a click on a trace cell. A series may have places (`ChartData::at`: one number for each value, never decreasing, UTC seconds say) and then the line, the cursor, the pointer and the x labels go by place, not by index: a gap in the data is as wide as the time it spans; `ChartData::domain` is the x at the chart's two edges where the line is not to fill the width (a short history leaves the left blank, as a table's span does), `ChartData::broken` marks the stretches that are not known, drawn dashed and dim, and `ChartData::status` is a quiet line ("Loading history...") under the middle, all there is of a series with no values; `update()` is `setData()` for the same series brought up to date, the cursor staying on its moment. The modal knows nothing of what is a gap: its owner says; a series with none of these is spaced evenly by index as before);
-  `Card` (`Card.h`: what one instrument says in a small box, `kCardRows` high and at least `kCardMinCols` wide: two titles, a line through `Charts::drawTrace()` over two rows, a price and the change in the accent colour; `drawCard()` draws a `CardContent` the owner has formatted, in a `CardState`: selected, pressed, focused, so the card knows nothing of what it stands for; the cards are used wherever a thing is shown as a box and not as a row) and `CardView` (`CardView.h`: a page of `CardSection`s, each a heading (dark text on a bright row across the width, with a quiet note at its right end, and an empty row under it) and its cards in rows as many to a row as the width holds (one column between them), the cards widening to fill it; `CardSection::break_at` starts a second block of cards on a row of its own (winners, then losers); like `TreeView` a part of a widget with a plane of its own that scrolls by parts of a row, and a scrollbar in its last column that does not scroll with it; the owner passes `keyDown()`, `wheel()`, `cardAt()`/`setPressed()`/`click()` and `press()`/`drag()`/`release()` for the bar; arrows move the cursor by card and by row across the sections, Enter and a click say `activated(section, index)`; `setSections()` may be called every frame and says whether anything differed);
-  `Button` (a `ButtonFace` on one row, `clicked`; `ButtonFace::info()` is 🛈 U+1F6C8, and a picture will be one more member of the face);
+  `Cards` (`Cards.h`: a `CardView` as a focusable widget, as `Tree` is for `TreeView`: the keys, the wheel, the pointer and the scrollbar drag are its own, it eases on `FrameStarted`, `activated(section, index)`; an owner that holds the focus itself calls `setFocusable(false)` and passes `keyDown()`/`wheel()`; semantics: a `Role::List` of a `Group` for each section (heading, the note its value) of `Card` parts named by the title, their value the price, with the subtitle and change as `Text` parts, Select and Press by section and place) over `Card` (`Card.h`: what one instrument says in a small box, `kCardRows` high and at least `kCardMinCols` wide: two titles, a line through `Charts::drawTrace()` over two rows, a price and the change in the accent colour; `drawCard()` draws a `CardContent` the owner has formatted, in a `CardState`: selected, pressed, focused, so the card knows nothing of what it stands for; the cards are used wherever a thing is shown as a box and not as a row) and `CardView` (`CardView.h`: a page of `CardSection`s, each a heading (dark text on a bright row across the width, with a quiet note at its right end, and an empty row under it) and its cards in rows as many to a row as the width holds (one column between them), the cards widening to fill it; `CardSection::break_at` starts a second block of cards on a row of its own (winners, then losers); like `TreeView` a part of a widget with a plane of its own that scrolls by parts of a row, and a scrollbar in its last column that does not scroll with it; the owner passes `keyDown()`, `wheel()`, `cardAt()`/`setPressed()`/`click()` and `press()`/`drag()`/`release()` for the bar; arrows move the cursor by card and by row across the sections, Enter and a click say `activated(section, index)`; `setSections()` may be called every frame and says whether anything differed);
+  `Button` (a `ButtonFace` on one row, `clicked`; as large as its face and following it until `resize()`; a face with a letter or digit in it names it and is padded, filled and bordered, the border the accent's with the focus, the fill the highlight only where the display draws no borders; `ButtonFace::info()` is 🛈 U+1F6C8, and a picture will be one more member of the face);
   a buttons column (`TableColumn::buttons`, `ButtonFace`s as wide as they are, the same in every row unless the model's `buttonShown(row, column, button)` says a row lacks one: not drawn, a click there selects the row, the cursor skips it) says `button_clicked(row, column, button)` and leaves the selection alone; `Table::cellAt()` (the model row and column under a screen cell) and `columnSpan()` (where a column is) read its layout, and `cell_hovered(row, column)` says the cell under a resting pointer once for each change ({-1, -1} for none or when it leaves); `Tooltip` is the panel to show for it: on glass under a cell (or over it, where there is no room), taking no input, hidden by its owner, holding any `TooltipContent` (its size in cells, how it paints, whether another is the same) — `TooltipTable` is one: rows of cells, each column as wide as its widest cell and aligned as asked, in the proportional face, the heading rows bold and quiet, a row's ink normal, quiet or the theme's `emphasis` (`Theme::emphasis`, a warm ink for what counts or is marked, darker in the light theme); a picture is another, with `drawSharedImageFitted()`; `Table::scrollToPosition()` puts a view back as it was;
   an icon column (`TableColumn::icon`, `TableModel::icon()`: RGBA pixels under an id) is drawn with `drawSharedImageFitted()`, one picture per id, and takes no room where the display has no pictures;
   `TableModel::rowKey()` (optional: a number that names a row's item) lets a live list keep the selection on its item across `modelChanged()` whatever rows came or went, and clears it (saying so) when the item is gone; without keys the selection is the row number; `selection_changed` says every change of the selected row, a clearing by `modelChanged()` or `setModel()` included;
@@ -78,10 +79,31 @@ carries the app's object as an opaque `getAppContext()`.
   read from its text by default), `Layout.h` (`layoutRows()`/`layoutColumns()`: `LayoutPart`s
   of a fixed size or a share of what is left, with margins across), `Gallery.h`.
 
+## Panel controls
+
+The controls a unit's panel is made of (an effect, an instrument), each a focusable widget with `Widget(ChildOf)`, its accessible
+name, value and actions. Each degrades by itself where the display has no pictures, and what it cannot draw or hold there is in a
+form its Enter opens (`UiContext::askForm()`), so an owner plans nothing for such a display.
+
+- `ValueScale`: ends, taper (linear, logarithmic, square), stops, step and wording of a number; `format()`/`parse()` are its text both ways.
+- `ControlSkin`: the few colours a panel's designer chooses (plate, ink, accent, ...); what is left open is the theme's. One for all
+  the controls of a panel.
+- `ValueControl` is what every control with one number does (drag, wheel, arrows, typing, the default, taking a drag back); `Knob` (small,
+  medium, large; an arc, or a bar of cells), `Fader` (upright or lying, with a level beside it) and `Stepper` (arrows over a scale's
+  stops) are its faces. `changed` is only what the user did; a drag lies between `turn_began` and `turn_ended`, for one step of undo.
+- `ToggleControl`: `PowerButton` (a unit's on/off, the same everywhere) and `LatchButton` (a word that stays lit).
+- `SegmentedControl`: one of a few options in sight, a list where they do not fit. `LevelBar`: a level that is only read.
+- `CurveView`: a curve with handles on two scales (where the display has pictures they are `TraceMark`s in the curve's own picture, else glyphs over it); `PolarPad`: an angle and a distance (or a spread) round the listener; `RangeBar`: two ends
+  of a stretch of a scale. The curve, the marks and the wave are given; what a handle's move means is the owner's.
+- Plain Left and Right are never a control's own (with Shift they may be): they are left for moving between the controls of a panel.
+- `ControlDrawing.h` (private) is the drawing they share. `ControlTests` operates them through the driver; the gallery's "Panel
+  controls" section shows them in cells.
+
 ## Application
 
 `Application` (`cellui/Application.h`) is a program's whole connection to the
-display: `Application::open(argc, argv)` reads `--ui auto|terminal|window|vulkan`
+display: `Application app(argc, argv)` (a failed start is kept in `error()` and said by `run()`, which returns 1; the
+widgets and commands made on it meanwhile work as objects) or `Application::open(argc, argv)` (nullptr instead) reads `--ui auto|terminal|window|vulkan`
 and `--theme`, opens the terminal or the
 window (`auto`: the window where built and a display is there, else the
 terminal), and owns the screen-sized root plane (kept the size of the display;
@@ -91,14 +113,17 @@ valid when the display changes) and the loop (`run()`/`quit()`: `quit()` ends th
 names no platform: it builds widgets on `root()`, attaches them to
 `widgets()`, lays them out from `rows()`/`cols()` and on `resized`, and calls
 `run()` (`quit(status)` is what `run()` returns). It also runs the program's
-commands: `commands()` (`CommandRegistry`, `define(name, description, fn)`; `command(name, description, keys, fn)` defines and binds in one step and returns false, changing nothing, for a name already defined or keys that cannot be bound: unparsable, not one key or a prefix and a key, taken by another command, or both a prefix and a shortcut; `Keymap::canBind()` is that check) and
-`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", "quit")`,
-`bind(KeymapProfile::DESKTOP, "Ctrl+Q", "quit")`; `KeyStroke::parse()` reads both
+commands: `commands()` (`CommandRegistry`, `define(Command{name}, description, fn)`; `command(Command{name}, description, Shortcut{keys}, fn)` (or `Shortcut{.terminal = emacs_keys, .desktop = desktop_keys}` for distinct profiles) defines and binds in one step and returns the `Command` (the name may be given as a plain string), or an empty one, false in a condition, changing nothing, for a name the program already defined or keys that cannot be bound: unparsable, not one key or a prefix and a key, taken by another command, or both a prefix and a shortcut; `Keymap::canBind()` is that check) and
+`keymap()` (`Keymap`, bound as written: `bind("C-x C-c", Command{"quit"})`,
+`bind(KeymapProfile::DESKTOP, "Ctrl+Q", Command{"quit"})`; `KeyStroke::parse()` reads both
 spellings `describe()` writes). A key goes to the focused widget first, then the
 keymap (a root bubble handler; on the terminal keymap Meta is Alt), and Tab or
 Shift+Tab that nothing took moves the focus; the key after a prefix is the
 prefix's whatever has the focus (a root capture handler). `command-palette` is
-defined and bound (M-x, Ctrl+Shift+P); `redraw-screen` (terminal keymap `C-l`, Emacs's) draws the next frame whole, pictures included, for a screen damaged from outside; the open palette takes every key and
+defined and bound (M-x, Ctrl+Shift+P), and so is `quit` (C-x C-c, Ctrl+Q). Built-ins (`CommandRegistry::defineBuiltin()`)
+are replaced by a program's command of the name; quit also by one its `CommandSource` runs, and its keys are
+`Keymap::bindDefault()`s, which any `bind()` of the same keys takes over. Taking the keys does not replace the command: a
+program that asks about unsaved work registers its own `quit`; `redraw-screen` (terminal keymap `C-l`, Emacs's) draws the next frame whole, pictures included, for a screen damaged from outside; the open palette takes every key and
 pointer event and a bare Escape at once, and the chosen command runs once it has
 closed. `message` says "C-x-", "C-x C-z is undefined" and "ESC-" (a bare
 Escape waiting for its key) for the program's echo line. A program whose
@@ -120,48 +145,48 @@ adds its sources to `backend().eventLoop()` before `run()` and sets
 says whether the frame is shown); synth's `InteractiveUI` runs this way, with
 its stderr, MIDI and Launchpad sources and a frame rate of its own.
 
-## Platforms with no screen: dumb, headless, daemon
+## Platforms with no screen: line, headless, daemon
 
-One `Application::open()` for every platform. `dumb` and `headless` run on
-`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the dumb platform, which is compiled there and never run: no Windows test starts it): a `Backend`
+One `Application::open()` for every platform. `headless` and the plain `line` prompt run on
+`NoScreenBackend` (`cellui/NoScreenBackend.h`; on Windows Ctrl-C and Ctrl-Break are its signals, a console handler that synth's Windows CI runs (its headless smoke test is stopped with Ctrl-Break), and a thread reads the lines of the plain prompt, which is compiled there and never run: no Windows test starts it): a `Backend`
 with a 0 by 0 display that shows nothing and is never asked for a frame, so the
-root plane is 0 by 0 and a program's widgets have nothing to lay out on (its
-commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
+root plane is 0 by 0 and a program's widgets have nothing to lay out on (they
+work as objects; its commands are the program there). It reports SIGTERM, SIGINT and SIGHUP as the
 end of the program (`run()` returns 0, cleanly), and with a command channel the
 end of stdin too.
 
 - **Selection** (`selectPlatform()`, `dumbRule()`): an explicit request always
   wins: `--ui` (or `ApplicationOptions::ui`), then `CELLUI_PLATFORM`, same names; `--daemon`
   is a request for headless. `terminal` means the terminal there is, so where `dumbRule()` says
-  it cannot be addressed it is the line prompt (`dumb` stays the way to ask for the line prompt
-  on a terminal that could be addressed). Otherwise a window where built with a display
+  it cannot be addressed it is the line prompt. There is no name for the plain prompt: `line` is
+  plain where the terminal cannot be addressed (`TERM=dumb` to force it). Otherwise a window where built with a display
   (a program started from a desktop launcher has no tty and stays a window),
-  else dumb when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
+  else line when TERM is unset, empty or `dumb`, its terminfo entry (`Terminfo.h`, read here: no
   curses; an entry that is not found says nothing against the terminal) lacks `cup` or says
   `hc`, or stdin or stdout is not a tty; else the terminal. `Application::platform()` says
   which and why (`info` prints it).
-- **line** (`--ui line`, `LineBackend.h`, POSIX only): the dumb platform's program with the line edited where
-  it stands, for a terminal that can be addressed: raw mode (Ctrl-C a key, output left alone), no alternate
+- **line, edited** (`--ui line` on a terminal that can be addressed, `LineBackend.h`, POSIX only): the line edited where
+  it stands: raw mode (Ctrl-C a key, output left alone), no alternate
   screen and no frames, bracketed paste on. Keys go through `term::InputParser` and `KeyReader`, so Meta, arrows
   and paste read as in the full-screen UI, into a `LinePrompt` (`LinePrompt.h`: pure, keys in and a `Screen` out;
   `LineEditor`'s keys, a history, Enter, C-g/C-c clear (a second C-c on an empty line ends), C-d on an empty
   line ends, Up/Down/C-p/C-n the history, Tab completes the command name through `Completion.h` and a second
-  one lists the choices on a row below). It is only ever asked for (`auto` never picks it), and where
-  `dumbRule()` says the terminal cannot be addressed it is the dumb platform. A submitted line is a `LINE` event
-  as on the dumb platform, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set). Any other set the locale names (`localeCharset()`: what follows the dot, `fi_FI.ISO-8859-1`) is read and written through the C library's iconv (`Charset.h`, no library of ours): the bytes from the terminal become UTF-8 before the parser and the keys see them, and every write (the edit line, `PlainConsole`'s encoder) goes back out in the set, what it lacks as its nearest or `?`; a locale that names none is ASCII both ways (typed bytes that are no character are dropped), as the dumb platform's output always is, whatever the locale; `PlainConsole` has a
+  one lists the choices on a row below). It is only ever asked for (`auto` picks `line` only where
+  `dumbRule()` says the terminal cannot be addressed, so never this face of it). A submitted line is a `LINE` event
+  as at the plain prompt, so `LineShell` and the commands are the same; the output is UTF-8 (`toPrintable()`: only what could act as a control sequence goes) wrapped by display width (`wrapDisplay()`; `LineShell::Context::ascii` false) where the locale says UTF-8 (`environmentIsUtf8()`: LC_ALL, LC_CTYPE, LANG, the first set). Any other set the locale names (`localeCharset()`: what follows the dot, `fi_FI.ISO-8859-1`) is read and written through the C library's iconv (`Charset.h`, no library of ours): the bytes from the terminal become UTF-8 before the parser and the keys see them, and every write (the edit line, `PlainConsole`'s encoder) goes back out in the set, what it lacks as its nearest or `?`; a locale that names none is ASCII both ways (typed bytes that are no character are dropped), as the plain prompt's output always is, whatever the locale; `PlainConsole` has a
   `LiveLine` (the backend) that takes the edit line off the screen around whatever is written and draws it
-  again, so a message from another thread never lands in the middle of what is being typed. The dumb platform
-  needs none of this and stays the one for teleprinters and pipes.
+  again, so a message from another thread never lands in the middle of what is being typed. The plain prompt
+  needs none of this and is the one for teleprinters and pipes.
 - **Shared by the screens and the line**: `Completion.h` (`completeName()`/`completeAmong()`: the Tab rule, used by
   the palette, the status line and `LinePrompt`) and `LineSyntax.h` (`analyzeLine()`: a command line read into
   roles, `lineLook()`: how a role is drawn from the theme). The grammar is the programs' common one and grows
   in `analyzeLine()`; `TextField::setHighlighter()` draws a field through it, which nothing sets yet. None of it
-  is needed by the dumb platform.
+  is needed by the plain prompt.
 - **Styled output** (`StyledText.h`, `term/Sgr.h`): a line is a `StyledLine` of `StyledSpan`s, each a text with a `TextRole` (plain,
   strong, quiet, emphasis) and an optional colour of its own. `flowColumns(cells, width, columns, gap, ellipsis)` sets cells in
   columns column by column, as `ls` does (a column under 16 wide means fewer columns, down to one; a cell too long is cut with the ellipsis).
   `wrapStyled()` sets a line in rows of a width (at its newlines and where a row is full, each span keeping its look) and `putStyledLine()` writes one in cells on a widget, each span in its colour or its role's. `StatusLine::setMessage(StyledLine)` shows a message with styling as one text with a colour for each styled span (`TextEmphasis::colors`, in the proportional face where the display lays text out, else in cells); one with none is the plain message. `Application::printLines()` is how a program says such lines: the line platform renders them as SGR (`renderSgr()`, depth from
-  `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the dumb platform, pipes and
+  `colorDepthFromEnvironment()`: CELLUI_COLORS, COLORTERM, TERM, from the theme's roles); the plain prompt, pipes and
   headless get the plain text, so a program never asks which. `alignColumns(rows, width, gap, ellipsis, right)` sets rows of cells as a
   table (each column as wide as its widest cell, a column may be set against its right edge, the last takes the rest of the line and is cut): `help` is one, the
   names strong in one column and what they do quiet in the other (`help NAME` is the full text).
@@ -170,7 +195,7 @@ end of stdin too.
 - **daemon** (`--daemon`, `--log-file`, `--pid-file`, `Daemon.h`): headless, detached
   (fork and setsid before anything else exists, so call `open()` first thing); the launcher
   exits 0 once `run()` is about to wait, 1 if startup failed. Not on Windows (no daemons there).
-- **dumb**: stdin stays in the terminal's cooked mode (no line editing of ours, so
+- **line, plain** (a terminal that cannot be addressed, a pipe, Windows): stdin stays in the terminal's cooked mode (no line editing of ours, so
   erase and kill work on any teleprinter and `stty olcuc` makes upper-case-only ones
   work); each line is a `BackendEvent::LINE` and goes to `LineShell`
   (`cellui/LineShell.h`: pure, a line in and plain text out, so a socket could feed it
@@ -191,7 +216,7 @@ end of stdin too.
   a bare newline, a notification never in the middle of the prompt's line. A command that said nothing says
   `ok`.
 - Tests: `tools/dumb_probe.cpp` and `tools/dumb/run_assertions.py` (ctest
-  `cellui_dumb_platform`: pipes, a pty, signals, a daemon); unit tests in
+  `cellui_dumb_platform`: the plain prompt through pipes, a pty, signals, a daemon); unit tests in
   `LineShellTests`, `PlainTextTests`, `TerminfoTests`, `BackendChoiceTests`.
 
 ## Events and input dispatch
@@ -201,7 +226,7 @@ end of stdin too.
   bubble) and `postToRoot()` (tree-order dispatch through a per-root
   registry; it stops at the first `Handled::yes`) and `broadcast()` (the same
   order, but every handler hears it whatever the others return: `Resize`,
-  `StylesChanged` and `Invalidated` are notices and go this way, so no widget
+  `StylesChanged`, `Invalidated` and `FrameStarted{seconds}` (broadcast before each frame is composed, for a widget that eases: it moves on, draws and `invalidate()`s while still moving) are notices and go this way, so no widget
   can swallow them). `InputEvents.h` has `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`,
   `Wheel`, `Enter`, `Leave`, `FocusIn`, `Resize`, ... as plain structs; a
   widget takes input as these (`on<KeyDown>()` etc.) or as plain values from
@@ -213,7 +238,7 @@ end of stdin too.
   `ModalDialog` lays itself out again on it (a dialog that wraps its text wraps
   it for the new width), so a program need not know which dialog is up.
 - `InputDispatcher.h`: keys go to the focused widget (one that is hidden, in a hidden container or plane, or no longer focusable is not one: `Widget::shown()`/`canFocus()`; the focus is cleared with a `FocusOut`, keys go to the root and Tab skips it; a widget with no plane is never hidden, so a keyboard-only widget stays eligible); pointer events to the
-  topmost widget in `BufferPlane::takeHitAreas()`, with a grab from press to
+  topmost widget in `SurfacePlane::takeHitAreas()`, with a grab from press to
   release, `Enter`/`Leave` from successive hit tests, and focus traversal.
   The root (the app's `InteractiveUI`) feeds it each frame's hit areas, sees
   every pointer event first. A drag is a `MouseMove` with the held buttons
@@ -255,10 +280,53 @@ end of stdin too.
 - Enrolling a child is one step: `Widget(ChildOf)` (a widget as the first argument: `Button b(app->screen(), "OK")`,
   also `Checkbox`, `Label` and `Table`) makes the plane on the parent's plane and attaches to the parent, so the child is drawn, hit, focused and asks
   for frames; it only enrolls (the child is the caller's, and leaves the tree when destroyed). `Application::screen()` is a display-sized
-  widget to put children in. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
+  widget to put children in (0 by 0 with no screen, where its children never appear); `Widget::place(row, col)` puts one there. `Widget(Plane &)` plus `attach()` stays for a child whose drawing and event parents differ (overlays, layout helpers).
 - A test or a host with its own loop steps the application through the same path `run()` uses: `Application::step()` (one turn that
   waits for nothing) and `settle()` (turns until one has nothing to do and presents no frame): push a click on `TestBackend`, `settle()`,
   read the whole frame. Direct `Widget::post()` tests stay for capture and bubble order.
+- The UI clock (`UiClock.h`): the one time UI-thread code reads, `UiContext::clock()` (`now()`; `Application::now()`/`setClock()`,
+  `Plane::uiNow()`, `Widget::uiNow()`, which a widget with no context of its own takes from its root's). It is the system clock
+  until another is set; `ManualClock` moves only on `advance()`/`set()`. Animations and their ticks (`Spinner`, `Tree`, `CardView`,
+  `ChoiceDialog`, `ScrollBody`, `Table`'s wheel pace, `Fades`, `WheelAcceleration`: no default `now`), tooltip delays, the escape
+  deadline, the prompt's quiet time and the loop clock an event's context carries all read it, and with a `ManualClock` a frame
+  eases by the time the clock moved (`FrameStarted`), not by the backend's frame times. Not UI time: the backend's pacing and
+  deadlines, frame preparation measurements, audio time, wall-clock timestamps (`print()`'s) and an `Input`'s own timestamp (when
+  the display saw it). A program on a `ManualClock` is stepped (`step()`/`settle()`): `run()` sleeps by real time for what the
+  clock says is due.
+- The test driver (`cellui/testing/Driver.h`, target `cellui::testing`, opt-in: built for `cellui_tests` and linked by a program's tests, never by
+  the program): the real application on a synthetic display with a `ManualClock`, operated by what controls mean. `find(Role, name, within)`
+  gives a `Target`, a value (sibling indices, role, name) that every use resolves afresh, so a control that went or was renamed reads as
+  `Role::None` and acts as `Unavailable`; zero or several matches give an invalid Target and `error()` says why. `read()` is `semantics()`,
+  `act()`/`press()` are `perform()` (the accessibility route), `type()`, `key()` and `sendKeys()` go through the display as a person's input
+  does (the focused widget and the keymap), `command()` runs a command by name, `advance()` moves the clock, `settle()` is bounded, `nextTurn()`
+  runs a script in the next turn of whichever loop is running (a modal's nested loop included), and `frameText()`/`resize()` are the visual
+  extension. No widget pointer, plane or cell is part of it; `app()` is for building the program's UI as production does.
+- Semantic parts: a composite control describes its model's items as `SemanticPart`s (`Widget::semanticParts()`, read from the model when
+  asked, never kept; nested, so a row's cells are its children; `performPart(id, request)` acts on one by its id, which stays the same while
+  the item is in the model: a `TableModel::rowKey()` where it has one, else the place, a tree item's path of labels). `Table` is a `Role::Table`
+  with a `ColumnHeader` for each column (Press sorts; its value says ascending or descending), a `Row` for each row in the order shown (named by
+  the first text column; Select, Press = select and `activated`) and a `Cell` for each column of a row (the model's `number()` or its text).
+  `Tree` is a `Role::Tree` of `TreeItem`s nested as the rows are (selected at the cursor, expanded for a heading; Select, Press, Expand, Collapse;
+  an item under a closed heading is not there). The driver reaches them with `parts()`/`findPart()`, and a part's `Target` carries the id, so a
+  row that has gone reads as `Role::None`. `Graph` is a `Role::Graph` whose value is the number of nodes, with one part, the `GraphNode` under the
+  cursor (its value the number of edges; Select, Press): the others are not listed, and `performPart()` takes any node's id ("k" and its key, or
+  "n" and its index). A Graph, Table or Tree is a user-operated control and needs `setAccessibleName()`.
+- Dialogs are not widgets (a modal is made on the stack for a nested loop, the command palette is the application's), so they are
+  `SemanticDialog`s: `semantics()`, `semanticParts()`, `performPart()` as a Widget has them. `ModalDialog` and `CommandPalette` are one, and
+  while one is up a `DialogNode` (`DialogNode.h`: a widget with no plane, a child of the root, made and dropped by the dialog; the palette's is
+  made when it first opens and says nothing while it is closed) puts it in the widget tree, so the driver finds it like any control
+  (`find(Role::Dialog, title)`; `modal()` is the innermost one). Only the dialog that has the input acts: an outer one (a form under its
+  choice's menu) reads as disabled and its actions are `Unavailable` until the inner one ends. `ChoiceModal` is a `Role::Dialog` named by its title with a
+  `ListItem` for each entry (selected at the highlight, checked where in use; Select moves, Press chooses); `PopupMenu` a `Role::Menu` of
+  `MenuItem`s (a disabled one has no actions); the palette a Dialog with a `TextInput` part (SetValue edits the query) and a `ListItem` for
+  each command shown (Press chooses and the application runs it). `MenuBar` is a part like `TreeView`: `MenuBarWidget` (`MenuBarWidget.h`) is the widget for it (a plane across the top of its parent; the keys, click and wheel taken by root capture handlers, so it needs no focus; `activated(section, item)` for an item with no command), a `Role::Menu` whose parts are `MenuBar::semanticParts()`/`performPart()`: a `Menu` for each section (Expand opens, Collapse closes) with `MenuItem` children. A bar with no focus has no action of its own, so it needs no accessible name; its sections have theirs.
+  `FormModal` is a Dialog named by its title (its description the error line, else the summary) with a part for each field (`f<n>`: a
+  `TextInput` for text, number and date, its value the number where it is one and `invalid` while wrong; a `SpinButton` for choice and
+  spinner, SetValue naming an option; a `CheckBox`, Toggle) and `ok`/`cancel` buttons; Press on OK is Enter, so it is `Unavailable` and shows the
+  error while something is wrong.
+  `InfoModal` is a Dialog whose value is its Markdown source, with a `close` button; `ChartModal` a Dialog named by its title (its description
+  the status line) with a `Cursor` spin button (a `RangeValue` over the values; SetValue moves it), a `Reading` text (what the cursor is
+  on) and `close`; the line itself is a picture and has no parts.
 - `ThreadPosts.h`: `ThreadInbox` lets other threads post events to the root,
   dispatched on the UI thread at the start of every loop turn and in the
   turn a post woke; `addRing()` adds a `RealtimeRing` for a producer that
@@ -269,7 +337,7 @@ end of stdin too.
 
 ## Planes, scrolling, bands, elevation
 
-- `BufferPlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
+- `SurfacePlane`/`CellBuffer`: a plane keeps its own cells; drawing, moving,
   raising and hiding work on the plane, and `refresh()` composes the tree
   into a cell grid. The composing is the scene compositor's (see "The scene"): the root plane brings its scene up to the planes, which it reads and writes nothing to, and keeps the frame's layers, areas, hit areas, pictures and text runs that `take*()` hand out (`FrameState`). A plane's elevation (`Plane::setElevation()`) adds to its
   parent's; the tree is drawn lowest first, equal heights in tree order, so a
@@ -301,6 +369,9 @@ end of stdin too.
   window draws translated from a texture of its own. A plane shifted by part
   of a cell keeps its pictures, proportional text and raised-cell shadows
   (`ElevatedArea::shift_row`/`shift_col`) in the GTK and Win32 windows.
+  A raised area of such a plane keeps its whole outline with the plane's view beside it (`ElevatedArea::scroll_clip`,
+  unshifted, set at rest too): every window draws its cells and edges only in view and casts the shadow from the part
+  in view (`visibleOutline()`), which may fall outside it (a `DragGhost`'s does); one wholly out of view is not reported.
 - `Plane::setBand()` puts a translucent strip at a fractional row over a
   plane, unshifted (a playhead, a cursor row). A `Band` can have an inside
   border (`border_px`, rounded by `border_radius`; `bandBorder()` gives the
@@ -383,13 +454,20 @@ end of stdin too.
   with a GSK border over what is composed, except where a plane painted after it
   shows content (`ElevatedArea::covers`: the cells that are not blank, or all of
   a raised plane's overlap), where the composed cells are drawn again over it. A
-  terminal, kitty included, shows no border for a plane: it would lie over planes
-  stacked above it, which only a `Band`'s border is meant to do (the cell edges
-  of `FrameInfo::borders` are the band's alone).
+  display that draws by whole cells and has pictures has no such overlay: there `SceneCompositor` puts the
+  plane's rim cells into `FrameInfo::borders` (with the line's width and corner radius), which a plane painted
+  later takes away cell by cell, and kitty draws them as pictures over the cells (alpha is not used). Sixel
+  and iTerm2 show no border.
+- `Plane::setHatch()` (`Hatch.h`: line and background colour, spacing, width) puts diagonal lines in the
+  cells nothing was written to; a written cell, a text's spaces included, is left alone. `SceneCompositor`
+  makes them as ordinary pictures, one for each run of unwritten cells in a row, placed from the plane's own
+  corner so the lines meet, with no lines past a rounded corner (the pictures stay opaque), and cached by what they look like (a picture keeps its
+  version, so it is not sent again). So every display with pictures shows it, Sixel included, and one
+  without shows the background.
 - Backdrops are the backend's to apply: `refresh()` sets what is composed
   below each one aside as a `BackdropLayer` (cells, blur, dim, tint,
   rectangle; `FrameInfo::backdrops`, bottom first) and leaves the frame with
-  only what is above, so no backend's work shows in `BufferPlane`. Each
+  only what is above, so no backend's work shows in `SurfacePlane`. Each
   layer holds a whole frame of cells (a screen of scrolled planes has one per
   plane), so they are moved, never copied: set aside by a swap, and handed to
   a backend with `Backend::presentTaking()`, which takes the `FrameInfo` (the
@@ -399,9 +477,9 @@ end of stdin too.
 
 A tree any thread may change and none can break, which the plane tree is moving onto (design: `plans/concurrent-scene-proposal.md`). `makeScene()` gives the application's `Owner`; a thread holds `Node` handles (a small shared state block, the scene weakly, never a pointer into the tree) and begins a `Transaction` from one (`Node::begin()`: it can name only nodes of that scene). `commit()` takes a sequence number and appends in one critical section; the owner's `drain()` applies commits in order, each whole, at the start of every loop turn whether or not a frame is shown. An operation on a dead, not-yet-created, foreign or root node, a cycle, a parent that is gone, or a create past `max_nodes` is dropped and counted (`Owner::counters()`), and from a `StrictScope` thread fails loudly through `setFailureHandler()`. Content is one immutable value (`CellGrid::make()` can only make a well-formed one, or a picture). `Publisher` is the writer's handle: `publish()` is refused at the call when not ready, gone, hidden or paused and raises `unconsumed` at once, `wanted()` reads only the state block, and `Owner::consume()` (a frame took the content) lowers it unless more was published meanwhile; pure-content commits coalesce in the queue. `display()` is only on `Owner::begin()`'s transaction. Snapshots are made again only when something in them changes.
 
-**The frame is composed from the scene** (`BufferPlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. At each `refresh()` what changed in the planes (structure, place, size, shown, sibling order, effects, scroll, cells and text runs, the display's colours and cell size) is committed as one transaction and drained (`CellBuffer::changed()` says whether a plane's cells were written since the last look, so an unchanged plane is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. The planes are still what code draws on: folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
+**The frame is composed from the scene** (`SurfacePlane::refresh()`, `src/SceneMirror.cpp`): the root plane keeps a scene that mirrors its tree. A plane's node is made with the plane (destroyed with it) and its place, size, shown and effects (elevation, border, shadow, scrim, band, blend, pointer shape, base colour, name, whether a widget owns it) and its scroll and place among its siblings (`moveToTop()`) reach the node when set (`SurfacePlane::sceneNode()`). At each `refresh()` what else changed (the cells, text runs and pictures of the planes written to since the last refresh, which the root keeps a list of (`SurfacePlane::touched()`; check mode catches a writer that forgets it), and the display's colours and cell size, which looks at every plane again) is committed as one transaction and drained (`CellBuffer::changed()` says whether a listed plane's cells were written, so an unchanged one is not compared), then `scene::SceneCompositor` (`src/scene/SceneCompositor.cpp`) composes the frame from the scene's nodes alone: cells, text runs, backdrop and scroll layers, raised areas, pointer shapes, band borders, hit areas (by owner tag: the plane) and pictures, which the root plane then hands out through `take*()`. A picture, a plane's own or an image slot's, is a node under its plane (`Effects::picture`: key, shared key, row clip, cells it may cover; content an `Image`), drawn with its parent's cells and under its other children, in the scrolled branch too. An image slot is such a node (`PicturePlacement::slot`, made by `SceneMirror::attachSlot()`, whose content a writer publishes through its `Publisher`): the compositor reads its picture like any other, the frame then `consume()`s every slot node it composed (which is what lets the writer draw again), and a slot under an active backdrop is paused if it asked for that. What the mirror last sent of a plane (its grid, its pictures' nodes) is the plane's own (`SurfacePlane::scene_state_`, a `PlaneMirror`), so it goes with the plane and nothing of the mirror is keyed by an address: a plane made at a dead one's address finds nothing of it. The one address left is the plane's owner tag (hit areas), which is not the mirror's. A refresh after which nothing has been applied to the scene since the last frame composes nothing: the cells are still in the root's buffer and the rest of the frame (layers, areas, hit areas, text runs) is the last one's, handed out again (`SurfacePlane::sceneReuses()`; `composeNextRefresh()` for a caller that wrote over the cells it was given). An idle frame costs microseconds, not the composition (about a millisecond for 40 planes at 200x60). The planes are still what code draws on: they keep the pen and the buffer, and a plane written to is published at the next refresh (content is a whole immutable grid, so it is not sent at every write). Folding the rest onto nodes needs the scene to be the tree, not a mirror of it.
 
-Check mode (`BufferPlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
+Check mode (`SurfacePlane::enableSceneChecks()`; on for every root in `cellui_tests`, or with `CELLUI_SCENE_CHECKS=1`; off otherwise) compares the scene with the planes after each update: tag, parent, place, size, shown, order, scroll, effects, cells and pictures. A difference prints and aborts (`setSceneCheckFailure()` for a test). The plane compositor that this scene compositor was first checked against, frame by frame, is gone.
 
 ## Drawing from other threads: frame requests and image slots
 
@@ -422,7 +500,7 @@ finished picture, and ask for a frame.
   until the writer's next one. The style is `StyleProvider::snapshot()` (a copy of the same derived type; a provider
   holds plain values, computes nothing lazily and caches nothing, since a copy is read from another thread for good);
   the live provider is changed in place on the UI thread, so a program that changes what a writer reads says
-  `Application::stylesChanged()` (`applyTheme()` does) and `BufferPlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
+  `Application::stylesChanged()` (`applyTheme()` does) and `SurfacePlane::restyleSlots()` makes a new snapshot and sends it with the display, which gives every
   node of the scene a new generation (a slot made later has the current one from the start); `publish(Picture)` swaps a complete picture in (a commit to the scene's queue, coalesced),
   asks for a frame, and is refused when the slot is closed or not allowed. Not allowed drops the
   picture, so allowing again shows nothing until the next publish. The compositor places the latest picture once a
@@ -433,6 +511,7 @@ finished picture, and ask for a frame.
   publish is refused (not allowed, by contrast, clears); `setPauseUnderBackdrop(true)` has `refresh()` pause the slot
   for as long as an active backdrop lies over its picture (a dialog's blur: the GTK window remakes its kept stack for
   every new picture under one). The plane closes its slots when it goes; a writer that sees `open()` false stops.
+- `CellSlot` (`CellSlot.h`) is the same for cells: a plain node (`Effects::writer`) under the plane's, whose content is a `CellGrid` that a writer thread publishes through `CellSlotWriter` (`wanted()`, `snapshot()` with the size in cells, `publish(grid)`), taken by the frame that composes it (its tag is its key). It has an area wherever it has cells, pictures or not, so it works on a display with no pictures (the text meter); cells the grid leaves blank show the plane's own.
 - A writer draws with canvas on its own thread (a context per thread, `nativeLinearContext()`), counts its
   time under `Stage::WRITER_RENDER` (`StageStats::markWriterThread()`, so `PICTURE_RENDER` stays the UI frame's),
   and takes image versions from `nextImageVersion()` (atomic; the only counter). Placement keys and the root's shared
@@ -467,10 +546,11 @@ finished picture, and ask for a frame.
   for pictures. `Table` sets its headings and cells this way (`setFont()` for the
   cells' own face), so a window shows them proportional, numbers right-aligned.
   `Plane::putEmphasisedText()` is `putText()` with byte ranges bold in a colour of their own
-  (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour and `bold` false leaves the weight alone; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
+  (`TextEmphasis`: the matched letters of a search; `colors` gives each range its own colour, `bold` false leaves the weight alone and `italic` is ranges of its own set in italics; the Vulkan window draws only the first colour): a `TextRun` carries them as Pango attributes in the GTK
   window and as a bold weight and a brush on the range of the DirectWrite layout in the Win32 one (built with
   mingw in CI; no test draws it), and cells do it where text is cells; so
-  `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too.
+  `CommandPalette` and `ChoiceDialog` set their lists in the proportional face too, and `InfoDialog` its Markdown (each line one
+  text, wrapped by `Plane::textWidth()` through `markdown::layout()`'s `measure`).
   The wheel scrolls a `ChoiceList` without moving its selection (`scroll()` detaches the window until the selection
   moves, so the selection may be out of view); a press on an entry draws it pressed (`setPressed()`, following the
   pointer) and the release over it chooses it (`CommandPalette`/`ChoiceDialog` `press()`, `drag()`, `click()`).
@@ -488,7 +568,7 @@ finished picture, and ask for a frame.
   terminal with OSC 22, which is why it asks for any-motion mouse reporting).
   A popup sets `DEFAULT` so its area isn't taken for what lies below.
 - A tooltip is a declared property, not behaviour in a widget: `Widget::setTooltip(text)` (`Plane::setTooltip()`, kept
-  on the `BufferPlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
+  on the `SurfacePlane` next to the pointer shape, UI thread only; never in `FrameInfo`/`PlaneInfo`, which backends
   read). `Application::tooltips()` is the one `TooltipService` (`TooltipService.h`) that shows it: it finds the widget
   under the pointer in the dispatcher's hit areas, waits `kHoverDelay` (500 ms, restarted by every move) and opens a
   `Tooltip` plane (`TooltipTable` of the text's lines, in the theme's own tooltip colours: `tooltip_bg`/`tooltip_fg`/`tooltip_emphasis`, a light blue with dark ink and a dark rust emphasis in every theme but the terminal palette's, apart from the surfaces and the spinner's ivory) under the pointer, over a modal too (`Tooltip::setElevation()`),
@@ -503,13 +583,19 @@ finished picture, and ask for a frame.
   it off for a slow link, and then only the focus tooltip shows. A program that has its own loop calls
   `tooltips().tick()` and waits for `due()`.
 - The time axis of a trace is in `TraceLook`, not a second renderer (`at`, `domain`, `broken`; `timed()`): `trace_image::sampleTrace()` samples the trace at one column per pixel column (the picture) or per dot column (braille), the one place that maps a value to a column, so the two versions agree; `placeOf()` is where along the box a value is (the cursor). A trace with none of the three is `resample()` as before, so the table, cards and `LineChart` are unchanged. Columns outside the line (before the first value, after the last) are blank; a `broken` stretch has no fill, is dashed and dimmer (`kDashedLine`; in cells two dot columns on and two off, the cell in the dim colour) and a lone dot where it ends at the last value. `PixelCharts`' picture print includes all three (as doubles: seconds do not fit a float).
-- Charts (`cellui/Charts.h`, `chartsFor(display)` picks the display's): the
-  application asks `Charts` for a trace (the one line chart: `TraceLook` has an optional value `range` and a `cursor`; `LineChart` and `ChartModal` draw through it), a heatmap, a sparkline or a
+- Charts (`cellui/Charts.h`, `Backend::createCharts()` supplies the display's): the
+  application asks `Charts` for a trace (the one line chart: `TraceLook` has an optional value `range` and a `cursor`; `LineChart` and `ChartModal` draw through it), a heatmap, a sparkline, a graph (`drawGraph()`: `GraphImage.h`, lines and discs; in cells braille lines with a glyph for each node) or a
   waveform row and the display draws it as it can. Cell versions
-  (`term/CellCharts.h`: sparkline bars in octants (`DisplayInfo::octants`, Unicode 16, claimed only by `CELLUI_OCTANTS=1`), else sextants, else braille, with `SparklineLook::label` written over the bottom row in a background averaging the bars under it, as the heatmap's labels are; quadrant/sextant heatmap and waveform;
+  (`term/CellCharts.h`: sparkline bars in octants (`term::Capabilities::octants`, Unicode 16, claimed only by `CELLUI_OCTANTS=1`), else sextants, else braille, with `SparklineLook::label` written over the bottom row in a background averaging the bars under it, as the heatmap's labels are; quadrant/sextant heatmap and waveform;
   glyph tables in `term/SubcellGlyphs.h`, `GlyphMeter.h`) are drawn by hand,
   never through canvas, and nothing outside `cellui/term/` knows those
-  glyphs. Pixel versions are images drawn with canvas (`TraceImage.h`,
+  glyphs. `Application::charts()` forwards to the active backend renderer;
+  background producers obtain an independently owned renderer with
+  `Backend::createCharts()`. Only the terminal renderer chooses its
+  alternate representation when picture geometry is unavailable.
+  The graphical renderer never substitutes a terminal representation.
+  `Charts::sparklineSteps()` and `traceSteps()` report the drawable
+  resolution without exposing representation details. Pixel versions are images drawn with canvas (`TraceImage.h`,
   `SparklineImage.h`; `src/PixelCharts.cpp` in the app); the heatmap's grid is enlarged by
   `scaleImageNearest()` (`ImageScale.h`: each cell a block of one colour, no canvas; the terminal's stretched
   pictures use `scaleImage()`, bilinear, from the same header).
@@ -538,7 +624,7 @@ finished picture, and ask for a frame.
 
 `cellui::Backend` (`cellui/Backend.h`) is all the app needs of a display:
 `DisplayInfo` (cell size in pixels, whether pictures can be shown, default
-colours, display scale, sextants, `hdr`, size, keymap profile, escape-as-meta,
+colours, display scale, `hdr`, size, keymap profile, escape-as-meta,
 smooth scroll, proportional text), `BackendEvent`s (`cellui/BackendEvent.h`:
 input, resize, paste, close, display changed, focus), a frame to show, and
 `setNativeSelection()` (the user selects text with the mouse instead of the
@@ -557,9 +643,9 @@ serves the terminal and `TestBackend`; `GlibEventLoop` the GTK window;
 
 A backend that can fail while it runs (the Vulkan window whose frames stop reaching the screen) says so through `Backend::setFailureHandler()`: each distinct message once, `fatal` when it cannot go on; `Application` prints it on stderr and ends with status 1 when fatal (a failure of a named `--ui vulkan` start is `Application::open()`'s error).
 
-`--ui auto|terminal|window|vulkan|dumb|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
-GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the dumb
-platform where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
+`--ui auto|terminal|window|vulkan|line|headless` (`vulkan` only where built, a window of the system's SDL3 (`src/vulkan/SdlHost.cpp`, Linux, `CELLUI_ENABLE_SDL` AUTO/ON/OFF, found with `find_package(SDL3)`; never built from source; Linux CI runs on Ubuntu 26.04, whose `libsdl3-dev` it installs) on a Vulkan device, plans/cellui-vulkan-backend.md; `auto` does not pick it yet, `BackendEnvironment::auto_vulkan`): `auto` tries the window when built with
+GTK and a display is there (`WAYLAND_DISPLAY` or `DISPLAY`), else the terminal, or the line
+prompt where the terminal cannot be addressed (see "Platforms with no screen"); a named backend that cannot
 start is an error; the choice is made once (`cellui/BackendChoice.h`).
 `CELLUI_WINDOW_STATS=<file>` appends a line at
 exit (`Window` closing): frames, late ticks, the snapshot's time, the whole paint's (`FrameStats::paint_ms_*`, from the frame clock's
@@ -575,7 +661,7 @@ runs and glyphs laid out.
   diff as escape sequences; colour depth NONE/8/16/256/24-bit, found from `TERM` or `CELLUI_COLORS`; at 16 and 8 colours a colour equal to the terminal's own text or background is sent as the default, and with no colour a background far from the terminal's own is reverse video and a quiet grey text is dim; a foreground lit past white, a channel above `kLitBold`, is written bold
   for as long as it is lit: a terminal's
   way of brighter, so an app never asks a weight for a flash), `ImageEncoder` (kitty graphics, iTerm2 inline
-  images, Sixel; a float picture reaches Sixel as stage A's encoded floats (`Image::encoded`, no pixels, no stage B dither) and `snapEncodedToSixelLevels()` snaps them straight to the 101 levels with the same ordered dither at the picture's screen position, before the palette is made, so the exact-colour check runs on the snapped pixels; a Sixel image gets its own palette, the picture's exact colours when they fit the registers or their median cut (colours first put on the 101 levels a Sixel colour definition has, so two the terminal cannot tell apart are one register), one Sixel per visible rectangle, and only the changed rows of cells when that is smaller; a picture stretched over its cells (a blurred backdrop) at full quality is instead drawn in one custom palette of 64 registers for the whole backdrop (`makeGridPalette()`, every register on the terminal's 101 levels; fewer where the terminal has fewer), each pixel mixing at most two registers by an ordered dither (`mixPick()`, `Dither::top2`) and the passes of a band overpainting each other (`Dither::overpaint`); `CELLUI_BLUR_NOTOP2` keeps all 16 candidates, `CELLUI_BLUR_NOSHARED` makes a palette for each tile; `PictureQuality` follows the link class (`pictureQualityFor()`): FULL to 30 Hz, REDUCED (64 colours) at 15 Hz, LOW (16) below, as a palette PNG for kitty and iTerm2 (quantised RGB where a terminal refuses the PNG) and fewer Sixel registers, undithered unless the picture is stretched over its cells (a blurred backdrop); kitty uploads, edits and PNGs deflated by the in-tree
+  images, Sixel; a float picture reaches Sixel as stage A's encoded floats (`Image::encoded`, no pixels, no stage B dither) and `snapEncodedToSixelLevels()` snaps them straight to the 101 levels with the same ordered dither at the picture's screen position, before the palette is made, so the exact-colour check runs on the snapped pixels; a Sixel image gets its own palette, the picture's exact colours when they fit the registers or their median cut (colours first put on the 101 levels a Sixel colour definition has, so two the terminal cannot tell apart are one register), one Sixel per visible rectangle, and only the changed rows of cells when that is smaller; a picture stretched over its cells (a blurred backdrop) at full quality is instead drawn in one custom palette of 64 registers for the whole backdrop (`makeGridPalette()`, every register on the terminal's 101 levels; fewer where the terminal has fewer), each pixel mixing at most two registers by an ordered dither (`mixPick()`, `Dither::top2`) and the passes of a band overpainting each other (`Dither::overpaint`); `CELLUI_BLUR_NOTOP2` keeps all 16 candidates, `CELLUI_BLUR_NOSHARED` makes a palette for each tile; `PictureQuality` follows the terminal's measured transport quality (`pictureQualityFor()`): FULL at FULL/ECONOMY, REDUCED (64 colours) at REDUCED, LOW (16) at LOW/MINIMAL, as a palette PNG for kitty and iTerm2 (quantised RGB where a terminal refuses the PNG) and fewer Sixel registers, undithered unless the picture is stretched over its cells (a blurred backdrop); kitty uploads, edits and PNGs deflated by the in-tree
   `term/Deflate.h`, raw fallback when it saves under 10 % or the terminal
   refuses), `TerminalSession` (tty, modes, signals, restoration). `TermEvent`s
   stay inside `term/`; `Capabilities` (image protocol, kitty keyboard, query
@@ -602,30 +688,47 @@ runs and glyphs laid out.
   at B so a slow link keeps working) so a terminal that answers in 0.2 ms cannot grade small frames) can lower the estimate or back it off; an app-limited one can only raise
   it. `--pacer-log FILE` writes a line per frame; `tools/pacing/real_terminals.py`
   runs the app in VTE, gnome-terminal, kitty and xterm on a virtual display.
-- `Backend::linkStatus()` (`cellui/LinkStatus.h`): a `LinkClass` (`FULL`,
-  `HZ_30`, `HZ_15`, `HZ_5`, `HZ_1`) from a `LinkClassifier` (down after 2 s, up
-  one class after 15 s with a 1.5x margin; pinnable with `--link-class` or
-  `set-link-class`) plus a description the backend writes. The terminal
-  classifies only on seconds the link held frames back
-  (`FramePacer::linkBound()`, which needs the gap the estimate asks for to be
-  `link_bound_margin` times the floor between frames: small frames settle at the
-  floor rate whatever the link could take), since otherwise the estimate only
-  says what the app sent; with the link not limiting the description is a
-  rough `~rate` and the round trip, or just `not limiting` when the estimate is
-  near the floor rate of the last frame (`PacerStats::floor_rate`). A window
-  classifies on the frame rate it keeps up with (`FrameRateMeter`: each frame
-  drawn lasts until the frame clock's next tick, drawn or not, so an app capping
-  its own rate is still measured) as a share of its refresh rate capped at 60 Hz
-  (`linkClassForFrameRate()`: a 30 Hz monitor at 30 fps is FULL); FULL needs no
-  up margin. The meter and the classifier run on the clock's running time (the
-  pauses of a static UI left out, and the frame drawn on the first tick after a
-  pause not measured, being mostly the clock starting up), a reading a second of
-  it when there are frames to read; with too little drawn there is no reading and
-  the class and its trend hold. Its description is `60 Hz vsync, 58 fps`, which
-  the handler is told of (`setDescription(..., true)`) so an info line keeps up.
-  `InfoLine` shows `Link: ...` (`n/a` until available). The app chooses what to draw by
-  link class (synth's `PerformanceProfile.h`). `tools/pacing/run_assertions.py`
-  (ctest `cellui_pacing_harness`) runs `cellui_pacing_probe` on a shaped pty.
+- `Backend::linkStatus()` (`cellui/LinkStatus.h`) separately reports
+  `CadenceBudget` (graphical positive integer divisor, fractional refresh and
+  reference, unknown/estimated provenance; absent divisor on terminals).
+  The effective reference divisor rounds up to an integer physical swap
+  interval: 30 Hz with reference 60 and requested 3 resolves to divisor 4,
+  every second physical refresh. Native scheduling must select whole
+  refresh opportunities and allow urgent input at the next available one.
+  Also reports
+  `QualityLevel` (`FULL`, `ECONOMY`, `REDUCED`, `LOW`, `MINIMAL`).
+  `Backend::renderingBudget()` exposes `cadence` and `quality` separately:
+  no visual profile depends on a refresh or divisor. GTK reads the monitor
+  rate or a frame-clock estimate; the `FrameRateMeter` is diagnostic only,
+  never a CPU/GPU service-cost estimate. GTK selects native frame-clock
+  opportunities with `NativeFrameGate`; Win32 reads the rational active
+  DisplayConfig path, SDL/Vulkan the current display mode. Their shared
+  `FrameGate` uses fractional deadlines; Vulkan uses actual presentation
+  feedback and earliest targets when `VK_GOOGLE_display_timing` is supported.
+  Timer-only paths are estimated, not physical-vblank measurements.
+  `requestAutonomousFrame()` (including worker frame requests) obeys cadence;
+  `requestFrame()` bypasses cadence but not physical backpressure.
+  The terminal's `QualityClassifier`
+  keeps the existing bandwidth thresholds and hysteresis (2 s down, 15 s up,
+  1.5x recovery margin) and no-fence fallback; the `FramePacer` independently
+  handles byte/credit timing. `setQualityPin()` and `setCadencePin()` are
+  independent; basic hover and tooltips are capability-driven, not quality
+  switches. Physical-display validation and fuller resource evidence remain
+  follow-ups (see `plans/relative-frame-cadence.md` and `docs/adaptation.md`).
+  Graphical `LinkMonitor::observeRenderingCost()` consumes demanded-frame
+  preparation and optional Vulkan scene GPU measurements, never frame-clock
+  FPS or present waits. With the default independent 20 ms service target
+  and 70% utilization ceiling, it adjusts whole physical cadence intervals
+  first and then trials quality changes across progressively stronger service
+  cost boundaries (20, 30, 50, 80 ms by default). Recovery uses each
+  boundary's margin. Graphical budgets keep full spatial fidelity, suggest
+  cached full-quality backdrops and decorative/chart update intervals, snap
+  scrolling from LOW and pause optional previews only at MINIMAL. Terminal
+  colour and backdrop compromises are selected inside terminal rendering.
+  GTK pairs preparation with snapshot work; Win32 has preparation evidence only. No timing samples
+  are invented for idle frames; terminal classification remains separate.
+  `tools/pacing/run_assertions.py` (ctest `cellui_pacing_harness`) runs
+  `cellui_pacing_probe` on a shaped pty.
 - `tools/e2e/ptyscreen.py`: runs a terminal program under a pty and reads its
   screen through `pyte`, answering the start-up queries (cursor position, pixel
   geometry, kitty keyboard, colours) a plain pty never does, so an application's
@@ -636,7 +739,7 @@ runs and glyphs laid out.
   `pyte`) checks the replies.
 - Sixel pictures are hidden while they scroll (`PictureSettle`, in `TerminalSession::sendFrame()`, so no widget
   knows): Sixel resends a whole picture on every move, which costs the encoder and the terminal as well as the
-  link, so this is done whatever the link class. A single move (a step, a page jump) hides nothing. A second
+  link, so this is done whatever the quality level. A single move (a step, a page jump) hides nothing. A second
   move within `kMaxMoveGap` (600 ms: a terminal slow at Sixel spaces its frames more than 250 ms apart) of
   the previous one starts a run, and then the pictures that moved, and
   those that appear during the run, are left out of the frame with their cells unmarked (a cell under a picture keeps
@@ -646,7 +749,7 @@ runs and glyphs laid out.
   The run ends after the last move once the quiet time has passed, `kSettleDelay` (250 ms) or one and a half
   times the gap between the last two moves if that is longer: `nextDeadline()` and `pumpFrame()` send the kept frame, which
   has every picture, again. A shared picture of kind `icon*` is sent at the terminal's full register count
-  whatever the link class: it is only ever sent once it has settled.
+  whatever the quality level: it is only ever sent once it has settled.
 - The terminal cannot blur: `term::BackdropEmulation` averages cells over
   their neighbours with glyphs faded out, or with pictures draws, blurs and
   stretches the cells in 4x16-cell tiles redrawn only when changed. The link
@@ -662,7 +765,9 @@ Pango glyph nodes (one per glyph, colour and face; a glyph in a face is shaped o
 another colour of it is built from the same glyphs, `recolourText()`; a
 cell at a time so glyphs sit on the grid; a glyph the system monospace font
 lacks, such as 31/53-EDO accidentals, comes from another font shrunk to its
-cell), and pictures as `GdkTexture`s uploaded only when new or re-versioned
+cell; the cell is whole pixels, so the font is sized for its advance to be exactly the cell's width, and a glyph
+as tall as the font's line is cut at the cell's edges with its first and last pixel rows filled, so that one that
+fills its cell has sharp edges and no seam (the first and last pixel columns are filled the same way where it is as wide as its cells); `measure()`, `layoutGlyph()`), and pictures as `GdkTexture`s uploaded only when new or re-versioned
 and laid over the backgrounds — so a chart changing every frame redoes no
 text. The app's descriptors are GSources on GTK's main context; events wait
 behind an eventfd that is `inputFd()`. Keys are taken in the capture phase
@@ -711,9 +816,10 @@ brightest: what is near a bright line reaches full strength, so the line looks w
 carries, as an overexposed filament does. The glow has a clip of its own, wider than the picture's cells: a
 lamp at the picture's edge glows past it. A frame without light past white costs only the first texture.
 **The window's bloom is still in encoded space**, unlike the terminal's (`HdrBloom.h`: linear light, added, then mapped): its glow layer is sRGB-encoded bytes, blurred and screened (`GSK_BLEND_MODE_SCREEN`) over the encoded picture with its own constants (`kPictureCore*`/`kPictureHalo*`, read only by `Window.cpp`; the CPU path's are `kCpuBloom`, so changing one leaves the other alone), so the same picture looks different there and in a terminal, and its halo (drawn by GSK) is not dithered. A linear glow texture with the sRGB curve applied after the blur needs GTK 4.20's component transfer, which the 4.10 minimum rules out; this is deferred until the GSK renderer is replaced.
-Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
+`DisplayInfo::caps_lock_key` (the GTK and Vulkan windows; `Plane::displayReportsCapsLock()`) says the display delivers Caps Lock, so a hint names it there and another key elsewhere. Caps Lock as a key (`Widget::setCapsLockKey()`, `Plane::setCapsLockKey()`: a declared property like the pointer's shape): the key
 is reported as `Key::CapsLock` whatever the widget says; after a press `Application` has the backend turn the lock off
-(`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key. The GTK window does that on X11 (with
+(`Backend::releaseCapsLock()`) when the focused widget, or one around it, takes the key and no palette or modal dialog is open
+(they take the key, and what is typed there is text). The GTK window does that on X11 (with
 Xlib found at configure time, `CELLUI_HAS_X11`) through XKB (`src/gtk/X11CapsLock.cpp`, its own file because Xlib's macros
 collide with the key names), so the lock never stays on. The server toggles the lock before the key reaches the window, so the
 LED may flicker; Wayland lets a client do nothing about the lock, and a terminal gets no key for it, so there the lock toggles
@@ -759,11 +865,27 @@ large again offscreen. It draws cells itself, so `canvasRasterizer()` is null
 there. It lets go of held keys and buttons on focus loss and makes a face per
 other font weight on demand.
 
+## macOS
+
+Built natively (`ci-macos-arm64.yml`, `macos-26`, Apple clang, Homebrew's
+utf8proc, canvas on Quartz 2D) and `ctest` runs there. There is no macOS
+window backend (no Cocoa), so only the terminal backend (`term/`), the
+no-screen platforms and `TestBackend` exist. What a log of the job shows:
+`cellui_tests` (the unit suite, drawing through Quartz 2D; the checks tied to Cairo's pixels or to
+fontconfig in `CanvasRasterizerTests` and `DeflateTests` are `#ifdef`'d out),
+`cellui_pacing_harness` and `cellui_dumb_platform` (pty and signal tests, POSIX)
+run and pass; `cellui_no_locale_numbers` and `cellui_includes_nothing_from_src`
+too. `cellui_ptyscreen` needs `pyte`, which the job installs in a venv, and
+`CELLUI_REQUIRE_PYTE` makes a missing one a failure, not a skip. Not run: the
+GTK, Vulkan and Win32 tests (not built there), a Cocoa window (none), the
+kitty/sixel pictures on a real terminal, and a utf8proc fetched and built
+rather than installed (the job installs Homebrew's).
+
 ## `TestBackend` and the gallery
 
 `TestBackend` (`cellui/TestBackend.h`) has no tty or window: input is pushed
 by the test and each presented frame is kept to read (`text()`, `frame()`
-cells and styles, `info()` with the plane tree from `BufferPlane::describe()`
+cells and styles, `info()` with the plane tree from `SurfacePlane::describe()`
 and the focus name, `cursor()`, `images()`, `setHdr()`, `sdrFrame()`,
 `emulateBackdrops(true)` to show backdrops as a terminal does). It is named
 for the test, not the terminal, so any backend's tests can use it. The

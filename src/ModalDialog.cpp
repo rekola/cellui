@@ -1,5 +1,6 @@
 #include <cellui/ModalDialog.h>
 
+#include <cellui/DialogNode.h>
 #include <cellui/Fade.h>
 #include <cellui/InputEvents.h>
 
@@ -39,11 +40,16 @@ void ModalDialog::connect() {
     relayout();
     return Handled::no;
   }));
+  connections_.push_back(root_.on<StylesChanged>([this](const StylesChanged &, EventContext &) {
+    relayout();
+    return Handled::no;
+  }));
 }
 
 int ModalDialog::showModal() {
   ModalDialog * previous = root_.activeModal();
   root_.setActiveModal(this);
+  node_ = std::make_unique<DialogNode>(root_, *this, [this] { return root_.activeModal() == this; });
   result_ = kClosed;
   connect();
   if (!origin_) origin_ = root_.recentActivation();
@@ -67,13 +73,16 @@ int ModalDialog::showModal() {
   loop_.run(this);
   frame.disconnect();
   connections_.clear();
+  node_.reset();
   shifted_.clear();
   state_ = GrowState::STATIC;
   root_.setActiveModal(previous);
   scrim_.close();
   close();
   root_.invalidate();
-  return result_;
+  const int result = result_;
+  finished(result);
+  return result;
 }
 
 void ModalDialog::done(int result) {

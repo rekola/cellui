@@ -1,6 +1,6 @@
 #include "TestFramework.h"
 
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/FormModal.h>
 #include <cellui/InputDispatcher.h>
 #include <cellui/PlatformEventLoop.h>
@@ -17,7 +17,7 @@ Input mouse(int row, int col, Input::Kind kind) { return Input(Key::Button1, row
 struct Fixture {
   StyleProvider styles;
   CellBuffer buffer{24, 70};
-  BufferPlane screen{buffer, styles};
+  SurfacePlane screen{buffer, styles};
   Widget root;
   InputDispatcher dispatcher{root};
   PlatformEventLoop loop;

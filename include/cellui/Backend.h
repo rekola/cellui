@@ -7,6 +7,7 @@
 #include <cellui/Image.h>
 #include <cellui/LinkStatus.h>
 #include <cellui/PlaneInfo.h>
+#include <cellui/RenderingBudget.h>
 #include <cellui/TextStyle.h>
 #include <cellui/Utf8.h>
 
@@ -18,6 +19,8 @@
 #include <vector>
 
 namespace cellui {
+
+class Charts;
 
 // What an application needs of the thing it is shown on: the display and its
 // size, the events that come from it, and somewhere to put a frame.
@@ -31,6 +34,9 @@ class Backend {
   virtual ~Backend() = default;
 
   virtual const DisplayInfo & display() const = 0;
+  // Create a renderer owned by the caller (the default is graphical). Separate instances may be used on
+  // a worker thread with private planes; never share a mutable renderer across threads.
+  virtual std::unique_ptr<Charts> createCharts() const;
   virtual int rows() const = 0;
   virtual int cols() const = 0;
 
@@ -46,6 +52,12 @@ class Backend {
   virtual std::optional<TimePoint> nextDeadline() const = 0;
   // Every event available now, without blocking.
   virtual std::vector<BackendEvent> poll() = 0;
+
+  // Immediately before present(): time spent preparing this frame on the
+  // UI thread (application hook, widget rendering and composition). Native
+  // backends may combine it with matching renderer measurements, but never
+  // measure the wall interval between frame callbacks as rendering cost.
+  virtual void recordFramePreparation(double /*ms*/) { }
 
   // Shows a frame. `info` has the backdrops' layers, which the backend
   // applies; its planes and focus are given only when wantsFrameInfo() says
@@ -66,20 +78,28 @@ class Backend {
   // the frame starts make one frame), and the backend calls the handler when
   // it is time to render the *current* state, on the UI thread, with a time
   // in microseconds: the frame clock's presentation time in a window, the
-  // monotonic clock in a terminal. The handler asks again to go on animating.
+  // monotonic clock in a terminal. The handler requests an autonomous frame
+  // to continue animating. Input/essential requests bypass autonomous skips.
   // Frames are coalesced, never queued. UI thread only.
   using FrameHandler = std::function<void(int64_t frame_time_us)>;
   virtual void requestFrame() = 0;
+  // Optional work, coalesced with explicit requests. On graphical hosts
+  // it is paced by the physical swap interval; terminals keep their pacer.
+  virtual void requestAutonomousFrame() { requestFrame(); }
   virtual void setFrameHandler(FrameHandler handler) = 0;
-  // What the link to the display sustains (LinkStatus.h): a class, and the backend's own words for it.
-  // A backend that cannot tell says FULL with no description.
+  // Presentation cadence, independent quality and the backend's diagnostics.
   virtual LinkStatus linkStatus() const { return {}; }
-  // `handler` is called on the UI thread when the class (or the pin) changes, not for every new
-  // reading.
+  // Cadence and visual quality are independent policies from the status snapshot.
+  RenderingBudget renderingBudget() const {
+    const auto status = linkStatus();
+    return {status.cadence, qualityBudgetFor(status.quality_level, status.cadence.kind)};
+  }
+  // The handler is called on the UI thread when cadence, quality or pins change.
   using LinkHandler = std::function<void(const LinkStatus &)>;
   virtual void setLinkHandler(LinkHandler) { }
-  // The class is this whatever is measured; empty to measure again.
-  virtual void setLinkPin(std::optional<LinkClass>) { }
+  // Independent quality and cadence pins; empty returns to automatic policy.
+  virtual void setQualityPin(std::optional<QualityLevel>) { }
+  virtual void setCadencePin(std::optional<CadenceDivisor>) { }
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }

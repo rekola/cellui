@@ -1,4 +1,7 @@
 #include "SdlHost.h"
+#include "Output.h"
+
+#include <cellui/CadenceBudget.h>
 
 #include <utility>
 
@@ -9,9 +12,14 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <atomic>
 #include <chrono>
+#include <ctime>
+#include <limits>
+#include <ostream>
 #include <set>
 #include <thread>
 
@@ -87,6 +95,73 @@ int displayFd(SDL_Window * window) {
   return -1;
 }
 
+VkResult queryOutputSupport(const Device & device, VkImageUsageFlags usage, OutputSupport & out, std::string * error) {
+  out = {};
+  out.extended_colorspaces = device.hasExtendedColorSpaces();
+  out.surface_usage = usage;
+  auto features = [&](VkFormat format) {
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(device.physical(), format, &properties);
+    return properties.optimalTilingFeatures;
+  };
+  out.sdr_source_features = features(VK_FORMAT_R8G8B8A8_UNORM);
+  std::vector<VkSurfaceFormatKHR> formats;
+  VkResult r = VK_INCOMPLETE;
+  for (int attempt = 0; attempt < 4 && r == VK_INCOMPLETE; ++attempt) {
+    uint32_t count = 0;
+    r = vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical(), device.surface(), &count, nullptr);
+    if (r != VK_SUCCESS) continue;
+    formats.resize(count);
+    if (count) r = vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical(), device.surface(), &count, formats.data());
+    formats.resize(count);
+  }
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
+    return r;
+  }
+  auto add = [&](VkSurfaceFormatKHR pair) {
+    VkFormatFeatureFlags flags = features(pair.format);
+    if (pair.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+      VkImageFormatProperties properties{};
+      const VkResult result = vkGetPhysicalDeviceImageFormatProperties(device.physical(), pair.format, VK_IMAGE_TYPE_2D,
+          VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &properties);
+      if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
+        flags &= ~static_cast<VkFormatFeatureFlags>(VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
+      else if (result != VK_SUCCESS) {
+        if (error) *error = failure("vkGetPhysicalDeviceImageFormatProperties", result);
+        return result;
+      }
+    }
+    out.pairs.push_back({pair, flags});
+    return VK_SUCCESS;
+  };
+  for (VkSurfaceFormatKHR pair : formats) {
+    if (pair.format != VK_FORMAT_UNDEFINED) {
+      if (const VkResult result = add(pair); result != VK_SUCCESS) return result;
+    } else if (pair.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+      add({VK_FORMAT_B8G8R8A8_UNORM, pair.colorSpace});
+      add({VK_FORMAT_R8G8B8A8_UNORM, pair.colorSpace});
+    }
+  }
+  return VK_SUCCESS;
+}
+
+HdrObservation observeHdr(SDL_Window * window, bool preview = false) {
+  const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+  return {SDL_GetBooleanProperty(props, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false),
+          SDL_GetFloatProperty(props, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 0),
+          SDL_GetFloatProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 0),
+          preview ? 203.0f : 0.0f};
+}
+
+// The PQ source white is a Wayland preview assumption, not a measured panel
+// value. Do not opt other WSI paths into that convention.
+bool hdrPreviewRequested() {
+  const char * mode = std::getenv("CELLUI_VULKAN_HDR");
+  const char * driver = SDL_GetCurrentVideoDriver();
+  return mode && std::strcmp(mode, "preview") == 0 && driver && std::strcmp(driver, "wayland") == 0;
+}
+
 }  // namespace
 
 // SDL and its window, which outlive the host: the Vulkan surface is destroyed with the device, after the host has gone.
@@ -113,6 +188,7 @@ struct SdlHost::Impl {
   std::set<SDL_Scancode> held;
   double scroll_x = 0, scroll_y = 0;
   float last_fy = 0, last_fx = 0;
+  bool pointer_position_valid = false;
   int last_row = 0, last_col = 0;
 
   // The pointer's shape: what the frame asked for over each place, and the system cursors made for them.
@@ -127,12 +203,19 @@ struct SdlHost::Impl {
 
   // Presenting.
   Device * device = nullptr;
+  Renderer * renderer = nullptr;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-  VkFormat swap_format = VK_FORMAT_UNDEFINED;
+  OutputState output;
+  bool hdr_preview = false;
+  std::string output_notice;
   VkExtent2D extent{};
   std::vector<VkImage> swap_images;
-  bool dirty = true;
-  // Frames in flight: each owns what the GPU is still using for it (the 8-bit picture, a command buffer, the
+  bool dirty = true, recheck_output = true;
+  uint32_t next_present_id = 1, latest_present_id = 0, observed_present_id = 0;
+  std::optional<std::chrono::steady_clock::time_point> presentation_target;
+  // Survives swapchain recreation: a new surface is not a new refresh opportunity.
+  std::optional<std::chrono::steady_clock::time_point> last_present_call;
+  // Frames in flight: each owns what the GPU is still using for it (the encoded picture, a command buffer, the
   // semaphore the acquire signals, the fence that says the work is done), and the CPU waits for a slot only
   // when it comes round again.
   static constexpr size_t kSlots = 2;
@@ -142,7 +225,7 @@ struct SdlHost::Impl {
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkFence done = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
-    Image sdr;
+    Image encoded;
   };
   std::array<Slot, kSlots> slots;
   size_t next_slot = 0;
@@ -164,9 +247,11 @@ struct SdlHost::Impl {
   void motion(const SDL_MouseMotionEvent & e);
   void wheel(const SDL_MouseWheelEvent & e);
   void cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const;
-  // A swap chain is published only with its per-image semaphores; MINIMISED is a window with no pixels yet.
-  enum class Swap { READY, MINIMISED, FAILED };
-  Swap makeSwapchain(std::string * error);
+  // A swap chain is published only with its per-image semaphores and the HDR targets, if needed.
+  OutputReady makeSwapchain(std::string * error);
+  void publishOutput(std::optional<OutputProfile> profile);
+  OutputReady outputFailure(const char * what, VkResult result, std::string * error);
+  void logOutput(const OutputChoice & choice);
   void dropSwapchain();
   void destroyFinished();
   // After a submit that failed once the acquire had handed the slot an image: takes the acquire's signal back and
@@ -332,7 +417,8 @@ void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
   int row, col;
   float fy, fx;
   cellPosition(e.x, e.y, row, col, fy, fx);
-  if (fy == last_fy && fx == last_fx) return;
+  if (pointer_position_valid && fy == last_fy && fx == last_fx) return;
+  pointer_position_valid = true;
   last_row = row;
   last_col = col;
   last_fy = fy;
@@ -368,11 +454,15 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
   switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
-    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_EXPOSED: repaint = true; break;
     case SDL_EVENT_WINDOW_RESTORED:
-    case SDL_EVENT_WINDOW_SHOWN: repaint = true; break;
+    case SDL_EVENT_WINDOW_SHOWN: recheck_output = true; repaint = true; break;
+    case SDL_EVENT_WINDOW_MINIMIZED: recheck_output = true; repaint = false; break;
+    case SDL_EVENT_WINDOW_HDR_STATE_CHANGED:
+      if (event.window.windowID == SDL_GetWindowID(window)) recheck_output = true;
+      break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
-      dirty = true;
+      recheck_output = true;
       repaint = true;
       const int rows = m.rows, cols = m.cols;
       setSize(event.window.data1, event.window.data2);
@@ -381,11 +471,20 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     }
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
+      recheck_output = true;
+      latest_present_id = observed_present_id = 0;
       measure();
       push(BackendEvent::makeDisplay());
       push(BackendEvent::makeResize(m.rows, m.cols));
       break;
     }
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+      if (event.display.displayID == SDL_GetDisplayForWindow(window)) {
+        recheck_output = true;
+        latest_present_id = observed_present_id = 0;
+        push(BackendEvent::makeDisplay());
+      }
+      break;
     case SDL_EVENT_SYSTEM_THEME_CHANGED: measure(); push(BackendEvent::makeDisplay()); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: push(BackendEvent::makeFocus(true)); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -397,6 +496,17 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     case SDL_EVENT_KEY_UP: key(event.key); break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: button(event.button); break;
+    case SDL_EVENT_WINDOW_MOUSE_ENTER:
+      if (SDL_GetMouseFocus() == window) {
+        SDL_MouseMotionEvent entered{};
+        SDL_GetMouseState(&entered.x, &entered.y);
+        motion(entered);
+      }
+      break;
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+      pointer_position_valid = false;
+      push(BackendEvent::makePointerLeave());
+      break;
     case SDL_EVENT_MOUSE_MOTION: motion(event.motion); break;
     case SDL_EVENT_MOUSE_WHEEL: wheel(event.wheel); break;
     default: break;
@@ -406,6 +516,7 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
 // ---------------------------------------------------------------- the swap chain
 
 void SdlHost::Impl::dropSwapchain() {
+  latest_present_id = observed_present_id = 0;
   if (!device || !swapchain) return;
   vkDeviceWaitIdle(device->vk());
   destroyFinished();
@@ -442,54 +553,91 @@ bool SdlHost::Impl::recoverSlot(Slot & slot) {
   return false;
 }
 
-SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
-  VkSurfaceCapabilitiesKHR caps;
-  VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
-  if (r != VK_SUCCESS) {
-    if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
-    return Swap::FAILED;
+void SdlHost::Impl::publishOutput(std::optional<OutputProfile> profile) {
+  if (output.install(profile)) owner->wake_.signal();
+}
+
+Host::OutputReady SdlHost::Impl::outputFailure(const char * what, VkResult result, std::string * error) {
+  dirty = true;
+  if (error && what) *error = failure(what, result);
+  if (result == VK_ERROR_DEVICE_LOST || result == VK_ERROR_SURFACE_LOST_KHR) {
+    publishOutput(std::nullopt);
+    return OutputReady::LOST;
   }
+  return OutputReady::FAILED;
+}
+
+void SdlHost::Impl::logOutput(const OutputChoice & choice) {
+  if (!hdr_preview) return;
+  std::string message = choice.reason;
+  if (choice.profile && choice.profile->encoding == OutputEncoding::HDR10_PQ)
+    message = "HDR10 PQ, signal white " + std::to_string(choice.profile->reference_white_nits) +
+              " nits, headroom " + std::to_string(choice.profile->headroom);
+  else if (choice.profile) message = "SDR: " + message;
+  if (message != output_notice) {
+    output_notice = message;
+    std::fprintf(stderr, "cellui Vulkan output: %s\n", message.c_str());
+  }
+}
+
+Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
+  recheck_output = false;
+  VkSurfaceCapabilitiesKHR caps{};
+  VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
+  if (r != VK_SUCCESS) return outputFailure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r, error);
+
   int pw = 0, ph = 0;
   SDL_GetWindowSizeInPixels(window, &pw, &ph);
   VkExtent2D want = caps.currentExtent;
-  if (want.width == 0xFFFFFFFFu) {
-    if (pw <= 0 || ph <= 0) want = {0, 0};
-    else {
-      want.width = std::clamp(static_cast<uint32_t>(pw), caps.minImageExtent.width, caps.maxImageExtent.width);
-      want.height = std::clamp(static_cast<uint32_t>(ph), caps.minImageExtent.height, caps.maxImageExtent.height);
-    }
+  if (faults.minimised || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || pw <= 0 || ph <= 0) want = {0, 0};
+  else if (want.width == 0xFFFFFFFFu) {
+    want.width = std::clamp(static_cast<uint32_t>(pw), caps.minImageExtent.width, caps.maxImageExtent.width);
+    want.height = std::clamp(static_cast<uint32_t>(ph), caps.minImageExtent.height, caps.maxImageExtent.height);
   }
   if (want.width == 0 || want.height == 0) {
-    // Minimised: nothing to show into until the window has a size. A state, not a failure, so it stays dirty.
     dropSwapchain();
+    publishOutput(std::nullopt);
     extent = want;
-    return Swap::MINIMISED;
+    dirty = true;
+    return OutputReady::SKIPPED;
   }
-  if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-    if (error) *error = "the window's surface cannot be copied into";
-    return Swap::FAILED;
+
+  OutputSupport support;
+  r = queryOutputSupport(*device, caps.supportedUsageFlags, support, error);
+  if (r != VK_SUCCESS) return outputFailure(nullptr, r, error);
+  const HdrObservation hdr = observeHdr(window, hdr_preview);
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+  OutputChoice choice = output.select(support, hdr, hdr_preview, display);
+  if (!choice.profile) {
+    if (error) *error = choice.reason;
+    dropSwapchain();
+    publishOutput(std::nullopt);
+    dirty = true;
+    return OutputReady::FAILED;
   }
-  uint32_t count = 0;
-  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, nullptr);
-  std::vector<VkSurfaceFormatKHR> formats(count);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(device->physical(), device->surface(), &count, formats.data());
-  // The output stage has encoded the colours already, so a format that encodes again would wash them out.
-  VkSurfaceFormatKHR chosen{};
-  bool found = false;
-  for (VkFormat wanted : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
-    for (const VkSurfaceFormatKHR & f : formats) {
-      if (f.format == wanted && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        chosen = f;
-        found = true;
-        break;
-      }
+
+  // A change of luminance parameters does not require a different swapchain.
+  if (!dirty && swapchain && output.installed() && output.installed()->sameSurface(*choice.profile) &&
+      extent.width == want.width && extent.height == want.height) {
+    publishOutput(choice.profile);
+    logOutput(choice);
+    return OutputReady::READY;
+  }
+
+  // Keep the old targets alive until the old swapchain is retired and the
+  // queue is idle. Allocate new HDR targets before installing the profile.
+  std::array<Image, kSlots> targets;
+  if (choice.profile->encoding == OutputEncoding::HDR10_PQ) {
+    if (!renderer->prepareHdr10(error)) { dirty = true; return OutputReady::FAILED; }
+    for (size_t i = 0; i < slots.size(); ++i) {
+      const auto & image = slots[i].encoded;
+      if (image && image.format() == choice.profile->surface_format.format &&
+          image.width() == want.width && image.height() == want.height) continue;
+      targets[i] = renderer->makeHdr10Target(want.width, want.height, error);
+      if (!targets[i]) { dirty = true; return OutputReady::FAILED; }
     }
-    if (found) break;
   }
-  if (!found) {
-    if (error) *error = "the window's surface has no 8-bit format for sRGB";
-    return Swap::FAILED;
-  }
+
   VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(alpha))) alpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
   VkSwapchainCreateInfoKHR info{};
@@ -497,8 +645,6 @@ SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
   info.surface = device->surface();
   info.minImageCount = std::max(caps.minImageCount + 1, 3u);
   if (caps.maxImageCount) info.minImageCount = std::min(info.minImageCount, caps.maxImageCount);
-  info.imageFormat = chosen.format;
-  info.imageColorSpace = chosen.colorSpace;
   info.imageExtent = want;
   info.imageArrayLayers = 1;
   info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -507,20 +653,43 @@ SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
   info.compositeAlpha = alpha;
   info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
   info.clipped = VK_TRUE;
-  info.oldSwapchain = swapchain;
+
+  auto create = [&](const OutputProfile & profile, VkSwapchainKHR & made) {
+    info.imageFormat = profile.surface_format.format;
+    info.imageColorSpace = profile.surface_format.colorSpace;
+    info.oldSwapchain = swapchain;
+    const VkResult result = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
+    // Vulkan retires the old swapchain even if creation fails.
+    dropSwapchain();
+    return result;
+  };
   VkSwapchainKHR made = VK_NULL_HANDLE;
-  r = vkCreateSwapchainKHR(device->vk(), &info, nullptr, &made);
-  // The old one is retired by the call, made or not: it and what hangs on it go.
-  dropSwapchain();
-  if (r != VK_SUCCESS) {
-    if (error) *error = failure("vkCreateSwapchainKHR", r);
-    return Swap::FAILED;
+  r = create(*choice.profile, made);
+  if (choice.profile->encoding == OutputEncoding::HDR10_PQ && hdrNegotiationRejected(r)) {
+    output.rejectHdr();
+    const auto rejected = r;
+    choice = output.select(support, hdr, hdr_preview, display);
+    if (!choice.profile) {
+      publishOutput(std::nullopt);
+      dirty = true;
+      if (error) *error = failure("vkCreateSwapchainKHR (HDR10)", rejected) + "; " + choice.reason;
+      return OutputReady::FAILED;
+    }
+    // A single attempt with the SDR pair, without the retired old chain.
+    made = VK_NULL_HANDLE;
+    r = create(*choice.profile, made);
   }
+  if (r != VK_SUCCESS) {
+    publishOutput(std::nullopt);
+    return outputFailure("vkCreateSwapchainKHR", r, error);
+  }
+
   // The new one is published only whole: its images and a semaphore for each.
   uint32_t n = 0;
   r = vkGetSwapchainImagesKHR(device->vk(), made, &n, nullptr);
   std::vector<VkImage> images(n);
   if (r == VK_SUCCESS) r = vkGetSwapchainImagesKHR(device->vk(), made, &n, images.data());
+  images.resize(n);
   std::vector<VkSemaphore> semaphores;
   if (r == VK_SUCCESS) {
     VkSemaphoreCreateInfo semaphore{};
@@ -538,16 +707,24 @@ SdlHost::Impl::Swap SdlHost::Impl::makeSwapchain(std::string * error) {
   if (r != VK_SUCCESS || n == 0) {
     for (VkSemaphore semaphore : semaphores) vkDestroySemaphore(device->vk(), semaphore, nullptr);
     vkDestroySwapchainKHR(device->vk(), made, nullptr);
-    if (error) *error = r != VK_SUCCESS ? failure("the swap chain's images", r) : std::string("the swap chain has no images");
-    return Swap::FAILED;
+    publishOutput(std::nullopt);
+    if (r != VK_SUCCESS) return outputFailure("the swap chain's images", r, error);
+    if (error) *error = "the swap chain has no images";
+    dirty = true;
+    return OutputReady::FAILED;
+  }
+  if (choice.profile->encoding == OutputEncoding::HDR10_PQ) {
+    for (size_t i = 0; i < slots.size(); ++i)
+      if (targets[i]) slots[i].encoded = std::move(targets[i]);
   }
   swapchain = made;
-  swap_format = chosen.format;
   extent = want;
   swap_images = std::move(images);
   finished = std::move(semaphores);
   dirty = false;
-  return Swap::READY;
+  publishOutput(choice.profile);
+  logOutput(choice);
+  return OutputReady::READY;
 }
 
 // ------------------------------------------------------------------------ SdlHost
@@ -560,7 +737,7 @@ SdlHost::~SdlHost() {
   if (impl_->device) {
     impl_->device->waitIdle(nullptr);
     for (Impl::Slot & slot : impl_->slots) {
-      slot.sdr = Image();
+      slot.encoded = Image();
       if (slot.acquired) vkDestroySemaphore(impl_->device->vk(), slot.acquired, nullptr);
       if (slot.done) vkDestroyFence(impl_->device->vk(), slot.done, nullptr);
       if (slot.commands) vkFreeCommandBuffers(impl_->device->vk(), impl_->device->commandPool(), 1, &slot.commands);
@@ -588,6 +765,7 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
     if (error) *error = std::string("SDL cannot open a window: ") + SDL_GetError();
     return nullptr;
   }
+  s.hdr_preview = hdrPreviewRequested();
   s.measure();
   s.display_fd = displayFd(s.window);
   if (s.display_fd < 0) {
@@ -621,12 +799,104 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   return host;
 }
 
+bool SdlHost::probeOutput(const Device & device, std::ostream & out, std::string * error) const {
+  SDL_PumpEvents();
+  VkSurfaceCapabilitiesKHR caps{};
+  const VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical(), device.surface(), &caps);
+  if (r != VK_SUCCESS) {
+    if (error) *error = failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    return false;
+  }
+  OutputSupport support;
+  if (queryOutputSupport(device, caps.supportedUsageFlags, support, error) != VK_SUCCESS) return false;
+  const HdrObservation hdr = observeHdr(impl_->window, impl_->hdr_preview);
+  const char * driver = SDL_GetCurrentVideoDriver();
+  out << "SDL " << SDL_GetVersion() << ", video driver " << (driver ? driver : "unknown") << '\n'
+      << "device: " << device.info().name << ", extended colour spaces enabled: " << support.extended_colorspaces << '\n'
+      << "HDR metadata advertised: " << device.info().hdr_metadata << '\n'
+      << "window HDR: " << hdr.enabled << ", SDR white scale: " << hdr.white_scale << ", headroom: " << hdr.headroom << '\n'
+      << "surface usage: " << support.surface_usage << ", SDR source features: " << support.sdr_source_features << '\n';
+  for (const SurfacePair & pair : support.pairs)
+    out << "format " << static_cast<int>(pair.format.format) << ", colour space " << static_cast<int>(pair.format.colorSpace) << ", features " << pair.features << '\n';
+  auto printChoice = [&](const char * label, const OutputChoice & choice) {
+    out << label << ": ";
+    if (choice.profile)
+      out << (choice.profile->encoding == OutputEncoding::HDR10_PQ ? "HDR10" : "SDR") << " (format "
+          << static_cast<int>(choice.profile->surface_format.format) << ", colour space " << static_cast<int>(choice.profile->surface_format.colorSpace) << ") ";
+    out << choice.reason << '\n';
+  };
+  const OutputChoice active = chooseOutput(support, hdr, impl_->hdr_preview);
+  printChoice("selected", active);
+  if (impl_->device) {
+    if (impl_->output.installed()) printChoice("installed", {impl_->output.installed(), impl_->output_notice});
+    else out << "installed: none\n";
+  }
+  // A diagnostic only: a PQ source white must be verified before presentation.
+  HdrObservation candidate = hdr;
+  candidate.pq_reference_white_nits = 203;
+  printChoice("candidate IF PQ reference white is verified as 203 nits", chooseOutput(support, candidate, true));
+  if (!active.profile && error) *error = active.reason;
+  return active.profile.has_value();
+}
+
 HostMetrics SdlHost::metrics() const { return impl_->m; }
+
+double SdlHost::refreshHz() const {
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(impl_->window);
+  const SDL_DisplayMode * mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+  if (!mode) return 0;
+  if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
+    return static_cast<double>(mode->refresh_rate_numerator) / mode->refresh_rate_denominator;
+  return mode->refresh_rate > 0 ? mode->refresh_rate : 0;
+}
+
+namespace {
+
+// VK_GOOGLE_display_timing uses CLOCK_MONOTONIC on Linux. Translate
+// relative to a nearby steady_clock sample, not by assuming equal epochs.
+uint64_t monotonicNs() {
+  timespec ts{};
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(ts.tv_nsec);
+}
+
+}  // namespace
+
+std::optional<Host::PresentationTiming> SdlHost::presentationTiming() {
+  Impl & s = *impl_;
+  if (!s.device || !s.device->hasDisplayTiming() || !s.swapchain ||
+      !s.latest_present_id || s.latest_present_id == s.observed_present_id) return std::nullopt;
+  uint32_t count = 0;
+  if (vkGetPastPresentationTimingGOOGLE(s.device->vk(), s.swapchain, &count, nullptr) != VK_SUCCESS || !count) return std::nullopt;
+  std::vector<VkPastPresentationTimingGOOGLE> timings(count);
+  const VkResult result = vkGetPastPresentationTimingGOOGLE(s.device->vk(), s.swapchain, &count, timings.data());
+  if (result != VK_SUCCESS && result != VK_INCOMPLETE) return std::nullopt;
+  for (uint32_t i = 0; i < count; ++i) {
+    const auto & timing = timings[i];
+    if (timing.presentID != s.latest_present_id || !timing.actualPresentTime) continue;
+    s.observed_present_id = timing.presentID;
+    VkRefreshCycleDurationGOOGLE duration{};
+    if (vkGetRefreshCycleDurationGOOGLE(s.device->vk(), s.swapchain, &duration) != VK_SUCCESS ||
+        !duration.refreshDuration || duration.refreshDuration > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+      return std::nullopt;
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t ns = monotonicNs();
+    if (!ns || ns < timing.actualPresentTime || ns - timing.actualPresentTime > 5'000'000'000ULL) return std::nullopt;
+    const auto ago = std::chrono::nanoseconds(static_cast<int64_t>(ns - timing.actualPresentTime));
+    return PresentationTiming{now - ago, std::chrono::nanoseconds(static_cast<int64_t>(duration.refreshDuration))};
+  }
+  return std::nullopt;
+}
+
+void SdlHost::setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) {
+  impl_->presentation_target = target;
+}
 
 const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
 
-bool SdlHost::attach(Device & device, std::string * error) {
+bool SdlHost::attach(Device & device, Renderer & renderer, std::string * error) {
   impl_->device = &device;
+  impl_->renderer = &renderer;
   for (Impl::Slot & slot : impl_->slots) {
     VkSemaphoreCreateInfo semaphore{};
     semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -650,11 +920,29 @@ bool SdlHost::attach(Device & device, std::string * error) {
   // The window has to be able to show a frame before the program is up on it, not when the first one is drawn. A
   // window with no pixels yet (minimised) is a state that passes.
   std::string why;
-  if (impl_->makeSwapchain(&why) == Impl::Swap::FAILED) {
+  const auto status = impl_->makeSwapchain(&why);
+  if (status == OutputReady::FAILED || status == OutputReady::LOST) {
     if (error) *error = "the window cannot show frames: " + why;
     return false;
   }
   return true;
+}
+
+std::optional<HdrInfo> SdlHost::hdr() const { return impl_->output.hdr(); }
+
+bool SdlHost::takeOutputChanged() { return impl_->output.takeChanged(); }
+
+Host::OutputReady SdlHost::updateOutput(std::string * error) {
+  Impl & s = *impl_;
+  if (!s.recheck_output) return OutputReady::READY;
+  const auto previous = s.output.installed();
+  const VkExtent2D old_extent = s.extent;
+  const bool was_dirty = s.dirty;
+  const auto result = s.makeSwapchain(error);
+  if (result == OutputReady::READY &&
+      (was_dirty || previous != s.output.installed() || old_extent.width != s.extent.width || old_extent.height != s.extent.height))
+    s.repaint = true;
+  return result;
 }
 
 void SdlHost::setMouseCursors(const std::vector<CursorArea> & areas) {
@@ -721,20 +1009,39 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
   Impl & s = *impl_;
   Impl::Slot & slot = s.slots[s.next_slot];
   // The slot's last frame has to be over before its picture is drawn again.
-  vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
-  if (!slot.sdr || slot.sdr.width() != scene.width() || slot.sdr.height() != scene.height()) {
-    slot.sdr = renderer.makeSdrTarget(scene, error);
-    if (!slot.sdr) return Shown::FAILED;
+  const VkResult waited = vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
+  if (waited != VK_SUCCESS) {
+    if (error) *error = failure("vkWaitForFences", waited);
+    if (waited == VK_ERROR_DEVICE_LOST) s.publishOutput(std::nullopt);
+    return waited == VK_ERROR_DEVICE_LOST ? Shown::LOST : Shown::FAILED;
   }
-  if (!renderer.toSdr(scene, slot.sdr, error)) return Shown::FAILED;
 
+  std::optional<OutputProfile> encoded_profile;
   bool shown = false;
   for (int attempt = 0; attempt < Impl::kAcquireAttempts; attempt++) {
-    if (s.dirty) {
-      const Impl::Swap made = s.makeSwapchain(error);
-      if (made == Impl::Swap::FAILED) return Shown::FAILED;
-      // Nothing to show into yet: the resize that gives the window pixels says so.
-      if (made == Impl::Swap::MINIMISED) return Shown::SKIPPED;
+    if (s.dirty || s.recheck_output) {
+      const OutputReady made = s.makeSwapchain(error);
+      if (made == OutputReady::FAILED) return Shown::FAILED;
+      if (made == OutputReady::LOST) return Shown::LOST;
+      if (made == OutputReady::SKIPPED) return Shown::SKIPPED;
+    }
+    const OutputProfile & profile = *s.output.installed();
+    const bool native_hdr = profile.encoding == OutputEncoding::HDR10_PQ;
+    const VkFormat format = native_hdr ? profile.surface_format.format : VK_FORMAT_R8G8B8A8_UNORM;
+    const uint32_t width = native_hdr ? s.extent.width : scene.width();
+    const uint32_t height = native_hdr ? s.extent.height : scene.height();
+    if (!slot.encoded || slot.encoded.format() != format || slot.encoded.width() != width || slot.encoded.height() != height) {
+      slot.encoded = native_hdr ? renderer.makeHdr10Target(width, height, error) : renderer.makeSdrTarget(scene, error);
+      if (!slot.encoded) return Shown::FAILED;
+      encoded_profile.reset();
+    }
+    // A recreated swapchain can have replaced the slot target even if the
+    // profile is unchanged. An undefined layout has no encoded pixels.
+    if (encoded_profile != profile || slot.encoded.layout() == VK_IMAGE_LAYOUT_UNDEFINED) {
+      const bool ok = native_hdr ? renderer.toHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, s.m.default_bg, error)
+                                 : renderer.toSdr(scene, slot.encoded, error);
+      if (!ok) return Shown::FAILED;
+      encoded_profile = profile;
     }
     uint32_t index = 0;
     VkResult r;
@@ -750,6 +1057,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     }
     if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST) {
       if (error) *error = failure("vkAcquireNextImageKHR", r);
+      s.publishOutput(std::nullopt);
       return Shown::LOST;
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
@@ -784,31 +1092,43 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       dep.pImageMemoryBarriers = &b;
       vkCmdPipelineBarrier2(commands, &dep);
     };
-    slot.sdr.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    // What the scene does not reach (a window not a whole number of cells) is the background.
-    const auto srgb = bg.toSrgb8();
-    VkClearColorValue clear;
-    clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
-    clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
-    clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
-    clear.float32[3] = 1.0f;
-    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
-    // The blit writes what the clear did.
-    barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    VkImageBlit blit{};
-    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.dstSubresource = blit.srcSubresource;
-    blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-    blit.dstOffsets[1] = blit.srcOffsets[1];
-    vkCmdBlitImage(commands, slot.sdr.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+    if (native_hdr) {
+      // The packed PQ image already includes the margins. Copy exactly the
+      // bits of the negotiated format, with no transfer or gamut conversion.
+      VkImageCopy copy{};
+      copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      copy.dstSubresource = copy.srcSubresource;
+      copy.extent = {s.extent.width, s.extent.height, 1};
+      vkCmdCopyImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    } else {
+      // What the scene does not reach (a window not a whole number of cells) is the background.
+      const auto srgb = bg.toSrgb8();
+      VkClearColorValue clear;
+      clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
+      clear.float32[1] = static_cast<float>(srgb[1]) / 255.0f;
+      clear.float32[2] = static_cast<float>(srgb[2]) / 255.0f;
+      clear.float32[3] = 1.0f;
+      const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      vkCmdClearColorImage(commands, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+      // The blit writes what the clear did.
+      barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+      VkImageBlit blit{};
+      blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+      blit.dstSubresource = blit.srcSubresource;
+      blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+      blit.dstOffsets[1] = blit.srcOffsets[1];
+      vkCmdBlitImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+    }
     barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
     if (const VkResult ended = vkEndCommandBuffer(commands); ended != VK_SUCCESS) {
       if (error) *error = failure("vkEndCommandBuffer", ended);
       const bool recovered = s.recoverSlot(slot);
       s.dirty = true;
-      slot.sdr = Image();
+      slot.encoded = Image();
+      if (!recovered) s.publishOutput(std::nullopt);
       return recovered ? Shown::FAILED : Shown::LOST;
     }
 
@@ -841,7 +1161,8 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       // the image.
       const bool recovered = s.recoverSlot(slot);
       s.dirty = true;
-      slot.sdr = Image();  // the layout it was recorded in never happened
+      slot.encoded = Image();  // the layout it was recorded in never happened
+      if (!recovered || r == VK_ERROR_DEVICE_LOST) s.publishOutput(std::nullopt);
       return recovered && r != VK_ERROR_DEVICE_LOST ? Shown::FAILED : Shown::LOST;
     }
     VkPresentInfoKHR present{};
@@ -851,7 +1172,44 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     present.swapchainCount = 1;
     present.pSwapchains = &s.swapchain;
     present.pImageIndices = &index;
+    // Frame dispatch is paced separately. Rendering and image acquisition can
+    // take different amounts of time, so enforce the physical bound again
+    // here, after preparation, for every actual queue-present call.
+    const auto cadence = graphicalCadence(refreshHz(), RefreshSource::MODE);
+    const auto period = cadence.refresh_hz
+        ? std::chrono::ceil<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1.0 / *cadence.refresh_hz))
+        : cadence.fallback_interval;
+    if (s.last_present_call) {
+      const auto due = *s.last_present_call + period;
+      while (std::chrono::steady_clock::now() < due) std::this_thread::sleep_until(due);
+    }
+    // When the driver exposes native timing, tag all frames for actual
+    // presentation feedback. A future target is only an earliest bound
+    // within the selected physical period; urgent and retry frames have 0.
+    VkPresentTimeGOOGLE timing{};
+    VkPresentTimesInfoGOOGLE times{};
+    if (s.device->hasDisplayTiming()) {
+      timing.presentID = s.next_present_id++;
+      if (s.next_present_id == 0) s.next_present_id = 1;
+      if (s.presentation_target) {
+        const auto now = std::chrono::steady_clock::now();
+        if (*s.presentation_target > now) {
+          const uint64_t ns = monotonicNs();
+          const auto delay = std::chrono::duration_cast<std::chrono::nanoseconds>(*s.presentation_target - now).count();
+          if (ns && delay > 0) timing.desiredPresentTime = ns + static_cast<uint64_t>(delay);
+        }
+      }
+      times.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
+      times.swapchainCount = 1;
+      times.pTimes = &timing;
+      present.pNext = &times;
+    }
+    s.last_present_call = std::chrono::steady_clock::now();
     r = vkQueuePresentKHR(s.device->queue(), &present);
+    // Let the real present consume the semaphore before simulating a status.
+    if (r == VK_SUCCESS && s.faults.present != VK_SUCCESS) r = std::exchange(s.faults.present, VK_SUCCESS);
+    if (s.device->hasDisplayTiming() && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR))
+      s.latest_present_id = timing.presentID;
     s.next_slot = (s.next_slot + 1) % Impl::kSlots;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
       s.dirty = true;
@@ -859,8 +1217,13 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       // The present may or may not have taken the semaphore: a new swap chain starts with new ones.
       s.dirty = true;
       if (error) *error = failure("vkQueuePresentKHR", r);
-      return r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST ? Shown::LOST : Shown::FAILED;
+      if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST) {
+        s.publishOutput(std::nullopt);
+        return Shown::LOST;
+      }
+      return Shown::FAILED;
     }
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) break;
     shown = true;
     s.presented++;
     break;

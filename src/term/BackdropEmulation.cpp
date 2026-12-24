@@ -246,13 +246,13 @@ class BackdropSource {
 
 }  // namespace
 
-BackdropMode backdropModeFor(LinkClass cls, bool pictures) {
+BackdropMode backdropModeFor(QualityLevel cls, bool pictures) {
   switch (cls) {
-    case LinkClass::FULL: return BackdropMode::LIVE;
-    case LinkClass::HZ_30: return pictures ? BackdropMode::STATIC : BackdropMode::LIVE;
-    case LinkClass::HZ_15: return BackdropMode::STATIC;
-    case LinkClass::HZ_5: return pictures ? BackdropMode::CELLS : BackdropMode::STATIC;
-    case LinkClass::HZ_1: return BackdropMode::FLAT;
+    case QualityLevel::FULL: return BackdropMode::LIVE;
+    case QualityLevel::ECONOMY: return pictures ? BackdropMode::STATIC : BackdropMode::LIVE;
+    case QualityLevel::REDUCED: return BackdropMode::STATIC;
+    case QualityLevel::LOW: return pictures ? BackdropMode::CELLS : BackdropMode::STATIC;
+    case QualityLevel::MINIMAL: return BackdropMode::FLAT;
   }
   return BackdropMode::LIVE;
 }

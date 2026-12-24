@@ -7,7 +7,7 @@
 #include <cellui/Plane.h>
 #include <cellui/SparklineImage.h>
 #include <cellui/WaveformImage.h>
-#include <cellui/term/CellCharts.h>
+#include <cellui/Utf8.h>
 
 #include <algorithm>
 #include <functional>
@@ -66,6 +66,10 @@ private:
 
 class PixelCharts : public Charts {
  public:
+  int sparklineSteps(const Plane & plane, int rows) const override {
+    int h = 0, w = 0;
+    return rows * (plane.cellPixelSize(h, w) && h > 0 ? h : 1);
+  }
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
     return std::make_shared<PixelHeatmapChart>(parent, grid_cols, grid_rows);
   }
@@ -74,10 +78,7 @@ class PixelCharts : public Charts {
     int cell_h = 0, cell_w = 0;
     int top = std::max(row, clip_top), bottom = std::min(row + rows, clip_bottom);
     if (rows <= 0 || top >= bottom || readings.empty()) return;
-    if (!plane.cellPixelSize(cell_h, cell_w)) {
-      term::drawCellSparkline(plane, row, col, rows, readings, look, clip_top, clip_bottom);
-      return;
-    }
+    if (!plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
     // Pixels are made lazily: a meter that has never sounded is only its
     // background in text cells. Once it has pixels it keeps them, even at
     // zero.
@@ -85,7 +86,18 @@ class PixelCharts : public Charts {
     if (!drawn_.count(key)) {
       bool silent = std::all_of(readings.begin(), readings.end(), [](const SparklineReading & r) { return r.fraction <= 0.0f && r.peak <= 0.0f; });
       if (silent) {
-        term::drawCellSparkline(plane, row, col, rows, readings, look, clip_top, clip_bottom);
+        // The silent state needs only a background and the optional legend.
+        // Do not allocate a bitmap until the first nonzero reading.
+        plane.setBgColor(look.background);
+        const auto bg = look.background.toSrgb8();
+        uint8_t r, g, b;
+        labelForegroundColor({static_cast<float>(bg[0]), static_cast<float>(bg[1]), static_cast<float>(bg[2])}, r, g, b);
+        plane.setFgColor(r, g, b);
+        const auto label = utf8::clusters(look.label);
+        const int cols = static_cast<int>((readings.size() + 1) / 2);
+        for (int y = top; y < bottom; ++y)
+          for (int c = 0; c < cols; ++c)
+            plane.putstr(y, col + c, y == row + rows - 1 && static_cast<size_t>(c) < label.size() ? label[static_cast<size_t>(c)] : " ");
         return;
       }
       drawn_.insert(key);
@@ -106,10 +118,7 @@ class PixelCharts : public Charts {
   void drawTrace(Plane & plane, int row, int col, int rows, int cols, std::span<const float> values, const TraceLook & look, int clip_top,
                  int clip_bottom, uint64_t id) const override {
     int cell_h = 0, cell_w = 0;
-    if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w)) {
-      term::drawCellTrace(plane, row, col, rows, cols, values, look, clip_top, clip_bottom);
-      return;
-    }
+    if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
     const unsigned width = static_cast<unsigned>(cols * cell_w), height = static_cast<unsigned>(rows * cell_h);
     const float scale = static_cast<float>(plane.displayScale());
     const bool hdr = plane.hdrPictures();
@@ -141,6 +150,15 @@ class PixelCharts : public Charts {
     mix(look.range ? look.range->first : -1.0f);
     mix(look.range ? look.range->second : -2.0f);
     mix(look.cursor ? *look.cursor : -1.0f);
+    for (const auto & mark : look.marks) {
+      for (float v : {mark.x, mark.y, mark.radius}) mix(v);
+      for (const Color * c : {&mark.color, &mark.ink}) {
+        mix(c->r());
+        mix(c->g());
+        mix(c->b());
+      }
+      print = print * 1099511628211ull + std::hash<std::string>()(mark.label);
+    }
     auto key = std::make_pair(&plane, id);
     auto found = traces_.find(key);
     if (found == traces_.end() || found->second.print != print) {
@@ -151,13 +169,17 @@ class PixelCharts : public Charts {
   }
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     int cell_h = 0, cell_w = 0;
-    if (width <= 0 || !plane.cellPixelSize(cell_h, cell_w)) {
-      term::drawCellWaveformRow(plane, row, col, width, slices, look, false);
-      return;
-    }
+    if (width <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
     unsigned pixel_w = static_cast<unsigned>(width * cell_w), pixel_h = static_cast<unsigned>(cell_h);
     drawPictureAt(plane, row, col,
                   waveform_image::renderPicture(slices, look.fg, look.bg, look.guide, pixel_w, pixel_h, static_cast<float>(plane.displayScale()), plane.hdrPictures()));
+  }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override {
+    int cell_h = 0, cell_w = 0;
+    const auto [rows, cols] = plane.getDim();
+    if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
+    const Picture picture = graph_image::renderPicture(graph, look, cols, rows, cell_w, cell_h, static_cast<float>(plane.displayScale()));
+    if (!picture.pixels.empty()) drawPicture(plane, picture);
   }
 
  private:

@@ -1,6 +1,6 @@
 // Times the picture encoder on pictures the library draws itself, and prints a hash of the bytes it
 // makes, so a change that is meant to leave the bytes alone can be shown to. Usage: cellui_sixel_bench [rounds].
-#include <cellui/BufferPlane.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/HeatmapImage.h>
 #include <cellui/Image.h>
 #include <cellui/TraceImage.h>
