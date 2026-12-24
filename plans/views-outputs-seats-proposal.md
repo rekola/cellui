@@ -1,6 +1,6 @@
 # Views, outputs and seats
 
-**Design proposal, for discussion. Nothing here is built.** Third version, after two reviews.
+**Design proposal, for discussion. Nothing here is built.** Fourth version, after three reviews.
 
 How a cellui application fills one large display with several views, takes over several
 displays, and in the end surrounds a person in VR; and which of these to build first.
@@ -20,9 +20,11 @@ says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md)
 | When is a display divided? | When its panes would be large enough both in **cells** (the content fits) and in **millimetres** (it can be read, and one view would waste the width) |
 | When a display is plugged in | The layout is worked out again, and is rebuilt if the new one is better. Views may move |
 | What is a seat? | **A UI thread with its own stack of event loops, its own widget tree and its own outputs.** It is what `Application` is today |
+| Who draws? | **A render thread for each output**, which sleeps until the scene changes. The UI thread sends commits and never waits for a display |
+| Several applications in one VR world | Each stays a process of its own and gets its panels from a **host** process, which has the headset |
 | Where is state? | Shared: in the model. One person's: in their widget tree, where it is now. No widget has to know about seats |
 | Dialogs | Nested loops stay. Each seat has its own stack, so nobody waits for another's dialog |
-| Build first | **Panes in one window, in stocks**, and beside it a test with two seats. Then several monitors, then VR against a simulated runtime |
+| Build first | **Panes in one window, in stocks**, and beside it a test with two seats. Then the render thread, several monitors, VR against a simulated runtime, and the VR host |
 
 ## Terms
 
@@ -34,7 +36,9 @@ says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md)
 | **Primary output** | The one of a seat's outputs that has the status line and the prompt |
 | **Output provider** | What finds outputs, takes them and gives them back: a window system, one terminal, a VR runtime |
 | **Presentation** | The scene of one output in use, with its compositor and its panes |
-| **Seat** | One person's session: thread, loops, widget tree, outputs, and all that they have focused, selected, sorted and filtered |
+| **World** | The space around a person in VR, with the panels of one or more applications |
+| **Host** | The process that has the headset and shows the panels of the applications |
+| **Seat** | One person's session in one application: thread, loops, widget tree, outputs, and all that they have focused, selected, sorted and filtered |
 | **Pointer** | What a mouse or a hand moves |
 | **Cursor** | The current row or cell of a table, a grid or a list. Not the pointer |
 
@@ -156,7 +160,7 @@ What follows:
 | | Now | For a second seat |
 |---|---|---|
 | **stocks** | Done. "Any thread may call anything: writes are serialised, and `snapshot()` never waits for one" (`Store.h`). The browser reads immutable snapshots | The change notice goes to every seat's inbox; the undo history and the wish for histories move out of `Browser` |
-| **synth** | Not done. `Controller` is written for one UI thread; its locks guard only what the audio thread reads | A thread that owns the model, to which seats send edits and from which they read snapshots. A large change, and it has no use yet |
+| **synth** | Half done. The audio thread reads an immutable `PlaybackContent`, which `Song::publishContent()` makes when the outermost `Song::Edit` closes. The UI reads and edits the live `Song` through `Controller`, which is written for one UI thread | One thread owns the model. Seats send it edits and read snapshots, published at the same point as those for the audio thread. A large change (`getSong()` stands in some 240 lines), and probably wanted (step 12) |
 
 The alternative, one UI thread with one tree for everyone and each widget's state divided by seat and by scene, was what the
 first two versions of this document proposed. It would touch every widget in three projects and need dialogs that answer by
@@ -370,13 +374,45 @@ Only what is per *output* moves. The rest stays in `Application`, which is the s
 | `g` in `TerminalSession.cpp`, the saved modes for signal handlers | One terminal in a process, as now. A second needs a list |
 | `gtk_init_check()` and the default main context | See below |
 
-### The toolkit's thread and the seat's
+### Threads
 
-GTK requires "that all GTK API calls are made from the same thread" [17], and `GlibEventLoop` iterates the default context. So
-one seat in a process can have GTK windows with its UI on GTK's thread, as now. A second seat with windows of the same toolkit
-would run its UI on its own thread and commit to scenes that GTK's thread composes. This is the compositor thread of section 5
-of the scene proposal, and is a condition for *that* case only. Two people at one computer with windows of their own have no
-use now, and a person with a headset has an output that GTK knows nothing of.
+Today one thread does everything for a display: it runs the widgets, composes the scene, makes the frame and calls the toolkit. The scene was
+made so that this can be divided, and the scene proposal left the compositor thread as "not planned". It is planned here:
+
+```
+UI thread (one per seat)          render thread (one per output)       platform thread
+  events -> widgets -> commit  ->   woken by the commit                  the toolkit's calls
+                                    takes all commits waiting            window, input, monitors
+                                    composes one frame               ->  shows it
+  events <-  input, size, frame shown  <-------------------------------  input
+```
+
+- **The render thread sleeps until something changes.** A commit wakes it. If ten commits wait, it applies them all and composes once. With
+  nothing changed there is no frame and no tick.
+- **The UI thread never waits for a display**, and a display that hangs holds up neither the UI nor another display.
+- **The platform thread** exists where the toolkit has a rule about threads. GTK wants all calls "from the same thread" in which it was
+  initialized [17]. SDL's `SDL_CreateWindow()` "should only be called on the main thread" [7]. Win32 delivers a window's input to the thread that created it [19].
+  On Vulkan and in a terminal the render thread shows the frame itself. With GTK it can compose the cells, but making GSK nodes and handing them
+  over stays on GTK's thread: so there the UI is freed, and part of the drawing is not.
+- **Two seats with GTK windows** need nothing more: both commit, and one GTK thread shows what the render threads made.
+
+What has to change for it. Each of these is a place where the UI thread uses the display as if it were its own:
+
+| Today | Then |
+|---|---|
+| `Application::presentFrame()` ticks the animations, refreshes the planes, takes the hit areas and presents, in one call | Two halves. *UI*: tick, draw what changed, one commit. *Render*: apply, compose, present |
+| Planes are written at any time and refreshed when a frame is made | **One commit for each turn of the UI loop**, so that a half-changed screen is never composed |
+| `FrameStarted` is sent by the frame being made | The render thread asks for the next tick after a frame was shown, and only while an animation runs. An animation is then one frame behind; scrolling and fading could later move to the render thread, as `Scroll` and `Effects` are properties of a node |
+| Hit areas are taken from the frame just composed | They come back with the frame's sequence number, so that a click is judged by what was on the screen |
+| `textWidth()` asks the backend during layout | Font metrics on the UI thread. With Pango each thread has a font map of its own [20] |
+| `rows()`, `cols()`, `display()`, `linkStatus()`, `fullscreen()` ask the backend | The UI keeps the values from the last event |
+| `SceneMirror` holds the scene's `Owner` and applies its own commits at once (`owner_.drain()` after `commit()`) | The render thread holds the `Owner`, and nobody else applies anything |
+
+The line prompt has no scene, and no render thread. The test driver composes on the calling thread as today, so that tests stay deterministic; the
+threaded arrangement has tests of its own.
+
+This cut is worth more than smooth drawing. When all that passes between the UI and an output is *commits one way and events the other*, the output can be
+on another thread, in another process (the VR host, section 6) or on another machine (section 7) with the same UI code.
 
 ### Focus and the platform's focus
 
@@ -476,8 +512,8 @@ inside a view.
 - Composition is by output and goes over what changed. A cell is 120 bytes (`sizeof(CellBuffer::Cell)` on Linux x86-64,
   compiled for this proposal), so a grid of 384 x 108 is 5 MB, and an output keeps several of them. This is the number to
   measure first on the large display: the frame time with four live views at full size.
-- Several outputs are composed one after the other on the UI thread. The scene was made so that this can move to another
-  thread; several monitors are the first good reason.
+- Composition moves off the UI thread, one thread for each output (section 2). Until then several outputs would be composed one after the
+  other on the UI thread.
 
 **A hidden view** keeps its planes, not shown: it is not drawn, is marked as changed once however much changes, and its slots
 are paused as covered ones are now. It is laid out when it is next shown, since its pane may be another size.
@@ -600,15 +636,46 @@ What can be said without a device:
 - **The pointer** is where a ray from the hand or controller meets a panel. Two hands are two pointers of one seat.
 - **Focus.** The session has input only in the state `FOCUSED`; in `VISIBLE` it is seen and gets none. This is the
   platform's focus of section 2. *(search [15])*
-- **Two people in one world** are two headsets, so two runtimes and, most likely, two processes that share a model. Each is a seat with
-  panels of its own; a panel that both look at is one scene, and what one of them sorts is sorted for both.
+- **Two people in one world** are two headsets, so two runtimes. Each person has a seat with panels of their own; a panel that both look at is
+  one scene, and what one of them sorts is sorted for both.
 - **Without a device** the open runtime Monado has a simulated headset, and a driver that makes a virtual headset and
   controllers moved by keyboard and mouse (`QWERTY_ENABLE=1`). Enough to build and test the provider, the ray and the
   placing of panels, and not to judge legibility or comfort. *(search [16])*
 
+### Several applications in one world
+
+stocks and synth around the same person. They share no cellui scene: each panel has a scene of its own, made by its application. What they share is the
+**world**: the headset, the poses, the rays, which panel has the keyboard, and the 16 layers that a runtime must accept.
+
+It is what a window system does for windows on a desktop, and each application remains as it is: a seat of its own, with its own primary panel, commands
+and dialogs. Something has to play the part of the window system:
+
+| Option | For | Against |
+|---|---|---|
+| **A host process**: it has the OpenXR session; applications connect and ask it for panels | Applications start, stop and crash on their own. One place decides poses and focus. The same cut as the render thread's | A protocol and a program more |
+| One process with both applications linked in | No protocol; two seats on two threads | A crash in one stops the sound of the other. Both must be built with one version of cellui, and synth is pinned to one while stocks follows `main` |
+| Each application with an OpenXR session, combined by the runtime | Nothing to write | Rests on `XR_EXTX_overlay`, an experimental extension. Monado has it; with another runtime a user reports that the second session ends the first. Neither application knows where the other's panels are *(search [21])* |
+| An existing VR desktop, showing the ordinary windows: WayVR is an overlay for Wayland and X11 desktops, Stardust XR a display server for headsets | **Needs nothing from cellui.** Works with any program *(doc [22])* | Flat windows of a size the desktop chooses; no panel for each view, and the application knows nothing of space |
+
+**Recommendation:** the host as the goal. The last option is the thing to try on the day there is a headset, since it shows at once how legible the text is.
+
+How the host works:
+
+- **It is an `OutputProvider` on the application's side**, over a local socket. `makeOutput()` asks for a panel of a size in cells; the host chooses the pose
+  and tells it. In the application's code there is no difference between a monitor, a panel in its own session and a panel in the host.
+- **Commits go over, not pixels.** `scene::Commit` is a list of `Op`, "as plain data", apart from two pointers that are for applying it, and the cells and pictures it refers to are immutable. The host composes and
+  draws at the headset's resolution, and moves the panels at the headset's rate even if the application is slow or hangs. Pictures go through shared memory.
+- **Layout.** The host places the applications as groups, each group's panels side by side in tab order, on a ring. No panel is divided, so the layout manager
+  of section 1 has nothing to do. What the person moves is kept by application and view.
+- **Focus.** The keyboard belongs to the panel last selected with the ray, across applications. An application is told when it gains and loses it, as by a window system.
+- **When an application ends** its panels go. When the host ends the applications have lost their outputs: a local program ends, one started as a server goes on
+  (section 7), and either can be connected to a new host.
+- **It can be built without a headset**: a host that shows the panels in one ordinary window, flat, tests all but the poses.
+
 ## 7. Remote sessions: not planned, not prevented
 
-There is no use for them now. A remote client would be a seat with a provider of its own.
+There is no use for them now. A remote client would be the VR host's protocol over a network, with a screen at the other end in place of a headset. That protocol
+now has a use of its own, so remote sessions come nearer without being a goal: what they would add is a login, encryption, and commits small enough for the line.
 
 **Playing an instrument remotely is not a goal.** The key would have to be heard within some ten milliseconds, there and back. The
 only way around that is to predict what the other player will do, and then each participant hears a different performance. What
@@ -619,8 +686,7 @@ What is kept, because it is cheap to keep and expensive to restore:
 1. pacing, quality, link class and capabilities are per output, as they are per backend now;
 2. a frame holds no pointers into the application and no platform handles;
 3. one output that is slow is simply not drawn, with no queue to grow, and nothing on the UI thread waits for it;
-4. `textWidth()` is a synchronous question to the display now, asked in layout. For a remote window it would be a round trip for
-   each string, so the answer must be able to come from metrics held on this side.
+4. nothing in layout asks the display and waits, `textWidth()` included: a condition of the render thread already.
 
 **The life of the program** depends on how it was started. As a local program it ends with its last output: synth stops playing
 when its window closes. As a server it goes on until told to stop. `Application` has this switch for its one display
@@ -630,8 +696,8 @@ when its window closes. As a server it goes on until told to stop. `Application`
 
 | | Panes on one display | Several monitors | VR | A second seat |
 |---|---|---|---|---|
-| **Use now** | stocks on a 43-inch display; synth on a large one | synth and stocks, four monitors | The goal; no device yet | None |
-| **Needs in cellui** | Views, panes, the layout manager, physical sizes | Several outputs on one loop, a presentation for each, a GTK provider, moving views between scenes | The same, rendering to an image, OpenXR, rays | The process-wide state gone; a compositor thread if both have GTK windows |
+| **Use now** | stocks on a 43-inch display; synth on a large one | synth and stocks, four monitors | The goal; no device yet | None; later probably two people in synth |
+| **Needs in cellui** | Views, panes, the layout manager, physical sizes | Several outputs on one loop, a presentation for each, render threads, a GTK provider, moving views between scenes | The same, rendering to an image, OpenXR, rays; for several applications a host and its protocol | The process-wide state gone; render threads if both have GTK windows |
 | **Needs in the programs** | Contexts of stocks as views; two pattern editors in synth | Nothing more | Nothing more, if it holds that no program knows its outputs | stocks: little. synth: a model with an owner thread |
 | **Proves** | Views; focus over several; loading by union; the layout manager | Outputs, positions, hot-plug, several scenes | Poses, outputs made on demand | Seats |
 | **Risk** | Low. Mostly in the programs | The compositors' behaviour | High; legibility unknown until there is a device | High in synth |
@@ -649,8 +715,8 @@ The order is free, so this was weighed: a second seat first, for instance as a r
 - **What speaks for it**: usually, what is hard to add later should come first. If each widget had to divide its state by seat, that would
   decide it. With a tree and a thread for each seat, widgets do not change, so waiting costs almost nothing.
 - **What speaks against it**: in synth it begins with a model that several threads can use, which is large and shows nothing on the screen.
-  In stocks a second person can run a stocks of their own against the same market-data server. And a remote client needs a protocol
-  besides, which no other step uses.
+  In stocks a second person can run a stocks of their own against the same market-data server. And a remote client needs a protocol, which
+  is the VR host's (step 11) and rests on the render thread's cut (step 8).
 - **What is worth taking early** is the proof. That an `Application` can be a seat is read from the sources and not tried. Two of them on
   two threads over one stocks store, in a test with no display, tries it for the price of three small repairs in cellui. If it fails, it is
   better known before steps 6 and 7 change what `Application` owns. So this is step 2 below, and remote clients are not.
@@ -682,13 +748,18 @@ removed when both have moved.
 | 5 | **synth's views**: two pattern editors, visualization in a view of its own | — | `InteractiveUI.*` divided; `PatternEditor.*` (`setLiveMode()` goes), `UI.*`, the slot sinks, `ScopePanel.h` | — |
 | 6 | **The loop is the application's.** A backend is given it | `EventLoop.h`, `PlatformEventLoop.h`, `Backend.h`, `Application.*`, `term/TerminalSession.*`, `gtk/Window.*`, `gtk/GlibEventLoop.*`, `win32/`, `vulkan/`, `LineBackend.h`, `NoScreenBackend.h`, `TestBackend.h` | `InteractiveUI.cpp`, `WaitSources.h` | `main.cpp`, `Browser.cpp` |
 | 7 | **`Presentation`**, then several. Root plane, hit areas, theme, charts and frame tick for each; a view handed from one to another; the primary output | new `Presentation.*`; `Application.*`, `SurfacePlane.*`, `SceneMirror.*`, `StyleProvider.h`, `InputDispatcher.h`, `ImageSlot.*` | the slot sinks open again after a move | — |
-| 8 | **Output provider**: hot-plug, *all displays*. GTK first, then Win32, SDL. **Several monitors** | new `OutputProvider.h`; `gtk/Window.*`, `win32/`, `vulkan/SdlHost.*` | — | — |
-| 9 | **VR**: Vulkan to an image; an OpenXR provider; rays | `vulkan/`, new `xr/` | — | — |
+| 8 | **Render thread**: UI and output exchange only commits and events | `Application.*`, `Backend.h`, `Presentation.*`, `SceneMirror.*`, `InputDispatcher.h`, `scene/`, `gtk/Window.*`, `vulkan/`, `win32/`, `term/`, a font measure for the UI thread | `InteractiveUI.*`: what it does in frame hooks | — |
+| 9 | **Output provider**: hot-plug, *all displays*. GTK first, then Win32, SDL. **Several monitors** | new `OutputProvider.h`; `gtk/Window.*`, `win32/`, `vulkan/SdlHost.*` | — | — |
+| 10 | **VR, one application**: Vulkan to an image; an OpenXR provider in the process; rays | `vulkan/`, new `xr/` | — | — |
+| 11 | **VR host**: the provider of step 10 in a process of its own; the protocol; stocks and synth in one world | `xr/`, new `host/`; `scene/`, `ImageSlot.*` | an option to connect | an option to connect |
+| 12 | **Two people editing in synth**: a thread that owns the model; the UI reads snapshots | — | `Controller.*`, `model/`, then all that calls `getSong()` | — |
 
-Steps 1, 3 and 4 are the first version. Step 2 depends on nothing and has to be done before 6. Step 5 needs step 1, and is independent of 6 to 8.
+Steps 1, 3 and 4 are the first version. Step 2 depends on nothing and has to be done before 6. Step 5 needs step 1, and is independent of 6 to 9.
+Steps 8 and 9 could be exchanged; in this order the providers for monitors are written once, against the threads they will have. Step 12 needs step 2 only, and
+can be done by parts at any time after it.
 
-**A second seat for people to use is not in the list**, as nothing needs it yet. To keep it possible costs two habits from now on: no new process-wide state
-in cellui, and no new state in synth's `Controller` that says what a *person* looks at.
+Three habits help from now on: no new process-wide state in cellui; no new call in layout or drawing that asks the backend and waits; and in synth no new state in
+`Controller` that says what a *person* looks at, and no new code that keeps a reference into the live song.
 
 ### Order with the semantics and testing work
 
@@ -697,6 +768,7 @@ in cellui, and no new state in synth's `Controller` that says what a *person* lo
   Step 7 here needs a subtree of planes to change scene. If the write-through step is written as "a plane's nodes belong to a scene it
   can be taken out of", this follows; if not, it is undone. It rewrites `SurfacePlane` and `SceneMirror` as step 7 does, so the two
   must not be in work at once.
+- **The render thread comes after the write-through surface.** The mirror applies commits on the UI thread; without a mirror there is less to undo.
 - **`MenuBarWidget`** takes keys through capture handlers on the root. The menu belongs to the application and not to a view, so with
   several views its root is the application's.
 
@@ -718,6 +790,8 @@ In CI, with no display, on `ManualClock` and the real scene.
 | **Wishes not granted** | The provider puts the window elsewhere, or not at all: no view is lost and none is shown twice |
 | **A view changes scene** | An open inline edit survives with its text; the table's top key is on top; no node is left in the old scene; the slot's worker goes on in the new one |
 | **Several outputs** | Each has its own frame tick; one stops taking frames: the other's count is as without it, and on resuming it gets the newest and not the old ones |
+| **Render thread** | Under the thread sanitizer. Many commits before a frame give one frame with the last state. Nothing changed: no frame and no tick. A turn that changes two widgets is never seen half done. An output that hangs: the UI loop goes on turning. A click while a new layout waits to be shown goes to what was on the screen. The final frame equals that of the driver without threads |
+| **Host** | Two applications in two processes and a flat host: each has its panels; one killed, the other goes on; the host killed, a local program ends and a server stays; the keyboard goes to one of them only. A commit written, read and applied gives the same frame |
 | **Dialog, several outputs** | It is on the output with the focus; the others go on updating and refuse clicks |
 | **Primary output** | The status line stays there when the focus goes elsewhere; unplug it and another has it |
 | **No screen** | Build the views with no output: names, values and actions work |
@@ -735,12 +809,14 @@ shares its sort order; spectators are an application's own affair, and cellui ha
 was started; remote playing is not a goal; synth's edit position stays the song's for now; a macOS window is planned, and outside this
 proposal.
 
-**Open**, and none of them stops step 1:
+A pane is at least 350 x 200 mm to begin with; two people will probably edit in synth; drawing belongs on a thread of its own; and one VR world may hold several
+applications.
 
-1. **How large must a pane be?** 350 x 200 mm is a proposal. It gives one pane on a 27-inch monitor. Is that right, or should two fit
-   side by side there (at most 299 mm)?
-2. **Should synth's edits from a second seat ever be possible?** If so, the thread that owns the model is worth having in mind whenever
-   `Controller` is changed.
+**Open**, and neither stops step 1:
+
+1. **Undo with two people in synth.** Does undo take back one's own last edit, or the song's last edit, whoever made it? The first is what people expect, and is much
+   harder when both have edited the same cells. It decides what the thread that owns the model has to keep.
+2. **Is a host process right for the VR world**, that is, should stocks and synth be started and stopped independently of each other? The proposal takes it that they should.
 
 ## Sources
 
@@ -750,7 +826,7 @@ proposal.
 4. Win32, [positioning objects on a multiple display setup](https://learn.microsoft.com/en-us/windows/win32/gdi/positioning-objects-on-a-multiple-display-setup) and [the virtual screen](https://learn.microsoft.com/en-us/windows/win32/gdi/the-virtual-screen)
 5. AppKit, [`NSScreen`](https://developer.apple.com/documentation/appkit/nsscreen), [`screens`](https://developer.apple.com/documentation/appkit/nsscreen/screens), [the change notification](https://developer.apple.com/documentation/appkit/nsapplication/didchangescreenparametersnotification), [`NSEvent`](https://developer.apple.com/documentation/appkit/nsevent), [`setFrame(_:display:)`](https://developer.apple.com/documentation/appkit/nswindow/setframe(_:display:))
 6. AppKit, [`toggleFullScreen(_:)`](https://developer.apple.com/documentation/appkit/nswindow/togglefullscreen(_:))
-7. SDL 3, [`SDL_SetWindowPosition()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowPosition), [`SDL_EventType`](https://wiki.libsdl.org/SDL3/SDL_EventType), [video functions](https://wiki.libsdl.org/SDL3/CategoryVideo), [README-wayland](https://wiki.libsdl.org/SDL3/README-wayland) and [`SDL_SetWindowFullscreen()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowFullscreen)
+7. SDL 3, [`SDL_CreateWindow()`](https://wiki.libsdl.org/SDL3/SDL_CreateWindow), [`SDL_SetWindowPosition()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowPosition), [`SDL_EventType`](https://wiki.libsdl.org/SDL3/SDL_EventType), [video functions](https://wiki.libsdl.org/SDL3/CategoryVideo), [README-wayland](https://wiki.libsdl.org/SDL3/README-wayland) and [`SDL_SetWindowFullscreen()`](https://wiki.libsdl.org/SDL3/SDL_SetWindowFullscreen)
 8. GDK 4, [`GdkMonitor`](https://docs.gtk.org/gdk4/class.Monitor.html), [`gdk_monitor_get_width_mm()`](https://docs.gtk.org/gdk4/method.Monitor.get_width_mm.html), [`gdk_display_get_monitors()`](https://docs.gtk.org/gdk4/method.Display.get_monitors.html), [`GdkSeat`](https://docs.gtk.org/gdk4/class.Seat.html), [`gdk_event_get_seat()`](https://docs.gtk.org/gdk4/method.Event.get_seat.html)
 9. The RandR protocol, `randrproto.txt`, from [xorgproto](https://gitlab.freedesktop.org/xorg/proto/xorgproto)
 10. Win32, [`WM_DISPLAYCHANGE`](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-displaychange)
@@ -762,3 +838,7 @@ proposal.
 16. [Monado](https://monado.freedesktop.org/), and [developing with it](https://monado.freedesktop.org/developing-with-monado.html)
 17. GTK 4, [questions about GTK](https://docs.gtk.org/gtk4/question_index.html)
 18. Win32, [`GetDeviceCaps()`](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getdevicecaps) and [`GetDpiForMonitor()`](https://learn.microsoft.com/en-us/windows/win32/api/shellscalingapi/nf-shellscalingapi-getdpiformonitor)
+19. Win32, [messages and message queues](https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues)
+20. PangoCairo, [the default font map](https://docs.gtk.org/PangoCairo/type_func.FontMap.get_default.html)
+21. Collabora, [multi-application support in Monado](https://www.collabora.com/news-and-blog/news-and-events/monado-multi-application-support-with-xr-extx-overlay.html), and a Khronos forum thread on [simultaneous applications](https://community.khronos.org/t/better-support-for-mutliple-simultaneous-applications/108932)
+22. [WayVR](https://github.com/wayvr-org/wayvr) and the [Stardust XR server](https://github.com/StardustXR/server)
