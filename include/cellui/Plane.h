@@ -118,6 +118,8 @@ class Plane {
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }
   // This plane's top-left corner on the screen: its own position plus its parents'.
   virtual std::pair<int, int> screenPosition() const { return getPosition(); }
+  // The size of the plane this one was made on, {0, 0} where there is none.
+  virtual std::pair<int, int> parentDim() const { return {0, 0}; }
   // Puts `child`, a plane made from this one (createChild()), at (row, col) in this plane's own cells.
   void placeChild(Plane & child, int row, int col) const { child.move(row, col); }
   // Whether the display draws a band's border (DisplayInfo::cell_borders): the application tints where not.

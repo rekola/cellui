@@ -192,3 +192,22 @@ TEST(menubar_describes_its_sections_and_acts_on_them_by_id) {
   CHECK(menu.takeActivated() == std::optional(std::pair(0, 2)));
   CHECK(menu.performPart("s9", ActionRequest{Action::Expand}) == ActionResult::Unavailable);
 }
+
+TEST(menubar_wheel_leaves_the_highlight_and_scrolls_only_an_overflowing_section) {
+  StyleProvider styles;
+  for (const int screen_rows : {8, 4}) {
+    CellBuffer b(screen_rows, 30);
+    SurfacePlane root(b, styles);
+    auto plane = root.createChild();
+    MenuBar menu(*plane);
+    menu.setSections({{"File", 'f', {{"One"}, {"Two"}, {"Three"}, {"Four"}, {"Five"}}}});
+    menu.layout(30);
+    menu.open(0);
+    offer(menu, key(cellui::Key::Down));
+    CHECK(menu.wheel(false));
+    CHECK(menu.selectedItem() == 0);
+    root.refresh();
+    const bool scrolled = b.toPlainText().find("One") == std::string::npos;
+    CHECK(scrolled == (screen_rows == 4));
+  }
+}
