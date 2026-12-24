@@ -45,18 +45,19 @@ void Fader::draw(const ControlLook & look) {
   }
   drawCaption(look, 0, 0, cols);
   if (length > 0) {
-    static constexpr const char * kEighths[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    static constexpr const char * kEighths[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", " "};
     const int col = std::max(0, cols / 2 - 1);
     const int fill = static_cast<int>(std::lround(at * static_cast<float>(length * 8)));
     const int level = level_ < 0.0f ? 0 : static_cast<int>(std::lround(std::min(level_, 1.0f) * static_cast<float>(length * 8)));
     for (int i = 0; i < length; i++) {
       const int row = from + length - 1 - i;
       const char * part = kEighths[std::clamp(fill - i * 8, 0, 8)];
-      setBgColor(look.track);
+      setBgColor(fill >= (i + 1) * 8 ? look.accent : look.track); // a full cell is its background: no seams between glyphs
       setFgColor(look.accent);
       putstr(row, col, part);
       if (col + 1 < cols) putstr(row, col + 1, part);
       if (level_ < 0.0f || col + 3 >= cols) continue;
+      setBgColor(level >= (i + 1) * 8 ? look.ink : look.track);
       setFgColor(look.ink);
       putstr(row, col + 3, kEighths[std::clamp(level - i * 8, 0, 8)]);
     }

@@ -17,8 +17,8 @@ constexpr double kStart = 0.75 * kPi, kSweep = 1.5 * kPi;
 void paintKnob(canvas::Context & ctx, const ControlLook & look, float w, float h, float at, float origin, bool lit, float scale) {
   const float unit = std::max(1.0f, scale);
   const float cx = w / 2.0f;
-  // The arc is open at the bottom, so the knob can be larger than half the height and sit a little lower.
-  const float outer = std::max(4.0f, std::min(w / 2.0f - unit, h / (1.0f + 0.7071f) - unit));
+  // The arc is open at the bottom, so what the height has to hold is the arc above and only the cap below.
+  const float outer = std::max(4.0f, std::min(w / 2.0f - unit, (h - unit) / (1.0f + 0.87f)));
   const float cy = outer + unit;
   const float ring = std::max(2.0f * unit, outer * 0.13f);
   const double angle = kStart + kSweep * static_cast<double>(at), zero = kStart + kSweep * static_cast<double>(origin);

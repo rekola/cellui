@@ -50,7 +50,7 @@ void disc(canvas::Context & ctx, const Color & color, float x, float y, float ra
 }
 
 void drawSpan(Plane & plane, int row, int col, int cols, float from, float to, const Color & fill, const Color & track) {
-  static constexpr const char * kEighths[] = {" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"};
+  static constexpr const char * kEighths[] = {" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"};
   if (cols <= 0) return;
   if (from > to) std::swap(from, to);
   auto steps = [cols](float at) { return static_cast<int>(std::lround(std::clamp(at, 0.0f, 1.0f) * static_cast<float>(cols * 8))); };
@@ -58,14 +58,18 @@ void drawSpan(Plane & plane, int row, int col, int cols, float from, float to, c
   for (int i = 0; i < cols; i++) {
     const int begin = std::clamp(first - i * 8, 0, 8), end = std::clamp(last - i * 8, 0, 8);
     // A cell has two colours: one that both begins and ends in it is drawn from its left edge.
-    if (begin > 0 && end == 8) {
+    if (end <= begin || (begin == 0 && end == 8)) {
+      // One colour is a background, so no seams show between glyphs.
+      plane.setBgColor(end <= begin ? track : fill);
+      plane.putstr(row, col + i, " ");
+    } else if (begin > 0 && end == 8) {
       plane.setFgColor(track);
       plane.setBgColor(fill);
       plane.putstr(row, col + i, kEighths[begin]);
     } else {
       plane.setFgColor(fill);
       plane.setBgColor(track);
-      plane.putstr(row, col + i, kEighths[end > begin ? end : 0]);
+      plane.putstr(row, col + i, kEighths[end]);
     }
   }
 }
