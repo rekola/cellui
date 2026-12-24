@@ -93,7 +93,7 @@ form its Enter opens (`UiContext::askForm()`), so an owner plans nothing for suc
   stops) are its faces. `changed` is only what the user did; a drag lies between `turn_began` and `turn_ended`, for one step of undo.
 - `ToggleControl`: `PowerButton` (a unit's on/off, the same everywhere) and `LatchButton` (a word that stays lit).
 - `SegmentedControl`: one of a few options in sight, a list where they do not fit. `LevelBar`: a level that is only read.
-- `CurveView`: a curve with handles on two scales; `PolarPad`: an angle and a distance (or a spread) round the listener; `RangeBar`: two ends
+- `CurveView`: a curve with handles on two scales (where the display has pictures they are `TraceMark`s in the curve's own picture, else glyphs over it); `PolarPad`: an angle and a distance (or a spread) round the listener; `RangeBar`: two ends
   of a stretch of a scale. The curve, the marks and the wave are given; what a handle's move means is the owner's.
 - Plain Left and Right are never a control's own (with Shift they may be): they are left for moving between the controls of a panel.
 - `ControlDrawing.h` (private) is the drawing they share. `ControlTests` operates them through the driver; the gallery's "Panel

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,15 @@ namespace cellui {
 // This is the one line chart: a table's cell, a meter's curve and a chart of its own all draw through Charts::drawTrace().
 enum class LightFrom { SERIES, HEIGHT };
 
+// A round mark over a trace, in the picture itself: a handle of a curve. Places are fractions of the box, `y` up.
+struct TraceMark {
+  float x = 0.0f, y = 0.0f;
+  float radius = 4.0f;  // logical pixels
+  Color color;
+  std::string label;  // written inside it
+  Color ink;
+};
+
 struct TraceLook {
   Color background;
   Color line;
@@ -66,6 +76,8 @@ struct TraceLook {
   // and without the fill under it: a gap in the data that the line only crosses to join its two sides, never a trend. Not one for each value:
   // none is. A dashed stretch that ends at the last value leaves a dot there, the lone point it is.
   std::span<const uint8_t> broken = {};
+  // Marks over the line, the last on top, kept whole inside the box. Pictures only: in cells they are the caller's to draw.
+  std::span<const TraceMark> marks = {};
   // Whether the trace is laid out on a time axis or has stretches marked: the renderers then use sampleTrace() and not resample().
   bool timed() const { return !at.empty() || domain || !broken.empty(); }
 };

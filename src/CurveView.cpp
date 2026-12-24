@@ -288,6 +288,16 @@ ActionResult CurveView::performPart(const std::string & id, const ActionRequest 
   return ActionResult::Unavailable;
 }
 
+// What a handle is filled with, and what is written on it.
+std::pair<Color, Color> CurveView::handleColors(const ControlLook & look, int handle) const {
+  auto & h = handles_[static_cast<size_t>(handle)];
+  const bool lit = handle == selected_;
+  if (lit && focused_ && enabled()) return {look.focus, look.focus_ink};
+  if (h.label.empty()) return {h.off ? look.screen_ink : look.accent, look.screen};
+  if (h.off) return {look.screen.blend(0.25f, look.screen_ink), look.screen_ink};
+  return lit ? std::pair{look.accent, look.screen} : std::pair{look.screen.blend(0.45f, look.accent), look.ink};
+}
+
 void CurveView::render() {
   if (!hasPlane()) return;
   const auto [rows, cols] = getDim();
@@ -298,6 +308,20 @@ void CurveView::render() {
   erase();
   fill();
   const int plot = plotRows();
+  // Where the display draws pictures the handles are part of the curve's.
+  int cell_h = 0, cell_w = 0;
+  const bool picture = !curve_.empty() && plot > 0 && getPlane().cellPixelSize(cell_h, cell_w);
+  std::vector<TraceMark> marks;
+  if (picture) {
+    const float cell = static_cast<float>(cell_h) / std::max(1.0f, static_cast<float>(getPlane().displayScale()));
+    for (int i = 0; i < static_cast<int>(handles_.size()); i++) {
+      auto & h = handles_[static_cast<size_t>(i)];
+      const auto [color, ink] = handleColors(look, i);
+      const float radius = cell * (h.label.empty() ? 0.24f : 0.42f) * (i == selected_ ? 1.15f : 1.0f);
+      marks.push_back({x_.fraction(h.x_from + h.x), y_.fraction(h.y), radius, color, h.label, ink});
+    }
+    if (hasHandle(selected_)) std::rotate(marks.begin() + selected_, marks.begin() + selected_ + 1, marks.end());
+  }
   if (!curve_.empty() && plot > 0) {
     TraceLook trace;
     trace.background = look.screen;
@@ -308,6 +332,7 @@ void CurveView::render() {
     trace.line_width = 2.0f;
     const std::vector<float> light(curve_.size(), 1.0f);
     trace.light = light;
+    trace.marks = marks;
     charts_.drawTrace(getPlane(), 0, 0, plot, cols, curve_, trace, 0, plot, 1);
   }
   if (plot < rows) {
@@ -322,6 +347,12 @@ void CurveView::render() {
       free = col + width + 1;
     }
   }
+  if (picture) {
+    markers_.clear();
+    getPlane().setCornerRadius(3.0);
+    invalidate();
+    return;
+  }
   while (markers_.size() < handles_.size()) markers_.push_back(getPlane().createChild());
   markers_.resize(handles_.size());
   for (size_t i = 0; i < handles_.size(); i++) {
@@ -334,16 +365,10 @@ void CurveView::render() {
     placeChild(marker, std::clamp(static_cast<int>((1.0f - y_.fraction(h.y)) * static_cast<float>(plot)), 0, std::max(0, plot - 1)),
                std::clamp(static_cast<int>(x_.fraction(h.x_from + h.x) * static_cast<float>(cols)) - (width - 1) / 2, 0, std::max(0, cols - width)));
     marker.erase();
-    if (lit && focused_ && enabled()) {
-      marker.setBgColor(look.focus);
-      marker.setFgColor(look.focus_ink);
-    } else if (h.label.empty()) {
-      marker.setBgColor(look.screen);
-      marker.setFgColor(h.off ? look.screen_ink : look.accent);
-    } else {
-      marker.setBgColor(h.off ? look.screen.blend(0.25f, look.screen_ink) : lit ? look.accent : look.screen.blend(0.45f, look.accent));
-      marker.setFgColor(h.off ? look.screen_ink : lit ? look.screen : look.ink);
-    }
+    const auto [color, ink] = handleColors(look, static_cast<int>(i));
+    const bool dot = h.label.empty() && !(lit && focused_ && enabled());
+    marker.setBgColor(dot ? look.screen : color);
+    marker.setFgColor(dot ? color : ink);
     marker.putstr(0, 0, text);
     if (lit) marker.moveToTop();
   }

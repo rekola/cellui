@@ -69,6 +69,7 @@ class CurveView : public Widget {
  private:
   void init(std::string name);
   int plotRows() const;
+  std::pair<Color, Color> handleColors(const ControlLook & look, int handle) const;
   void choose(int handle);
   void move(int handle, float x, float y);
   void openForm();

@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include <cellui/CurveView.h>
+#include <cellui/TraceImage.h>
 #include <cellui/Fader.h>
 #include <cellui/Knob.h>
 #include <cellui/LevelBar.h>
@@ -294,6 +295,22 @@ TEST(curve_view_moves_the_handle_that_is_dragged) {
   CHECK(driver.act(driver.findPart(target, Role::SpinButton, "1 Gain"), Action::SetValue, 6.0) == ActionResult::Applied);
   CHECK_NEAR(view.handles()[0].y, 6.0f, 1e-5f);
   CHECK(driver.parts(target).size() == 5);
+}
+
+TEST(a_trace_draws_its_marks_into_the_picture) {
+  const std::vector<float> flat(32, 0.0f);
+  TraceLook look;
+  look.background = Color(0, 0, 0);
+  look.line = Color(0, 0, 255);
+  look.range = std::pair{0.0f, 1.0f};
+  const auto plain = trace_image::render(flat, look, 80, 40);
+  const std::vector<TraceMark> marks{{0.5f, 0.5f, 6.0f, Color(255, 0, 0), "", Color(255, 255, 255)}, {1.0f, 1.0f, 6.0f, Color(255, 0, 0), "", Color(255, 255, 255)}};
+  look.marks = marks;
+  const auto marked = trace_image::render(flat, look, 80, 40);
+  CHECK(plain.size() == marked.size() && marked.size() == 80 * 40);
+  CHECK(plain[20 * 80 + 40] != marked[20 * 80 + 40]);
+  CHECK(plain[20 * 80 + 20] == marked[20 * 80 + 20]);  // nothing cleared round it
+  CHECK(marked[7 * 80 + 72] == marked[20 * 80 + 40]);  // one in a corner is whole
 }
 
 TEST(curve_view_enter_asks_for_its_values) {

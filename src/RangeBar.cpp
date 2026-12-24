@@ -186,10 +186,13 @@ void RangeBar::render() {
     charts_.drawTrace(getPlane(), 0, 0, bar, cols, wave_, trace, 0, bar, 1);
   }
   const bool lit = focused_ && enabled();
-  control_drawing::drawSpan(getPlane(), bar, 0, cols, scale_.fraction(low_), scale_.fraction(high_), lit ? look.focus : look.accent, look.screen.blend(0.2f, look.screen_ink));
-  setBgColor(look.screen);
   // An end is there to be seen even where the two meet.
-  if (cellOf(high_) - cellOf(low_) < 0.5f) {
+  int cell_h = 0, cell_w = 0;
+  const bool meet = cellOf(high_) - cellOf(low_) < 0.5f, picture = getPlane().cellPixelSize(cell_h, cell_w);
+  const float grow = meet && picture ? 0.15f / static_cast<float>(cols) : 0.0f;
+  control_drawing::drawSpan(getPlane(), bar, 0, cols, scale_.fraction(low_) - grow, scale_.fraction(high_) + grow, lit ? look.focus : look.accent, look.screen.blend(0.2f, look.screen_ink));
+  setBgColor(look.screen);
+  if (meet && !picture) {
     setFgColor(lit ? look.focus : look.accent);
     putstr(bar, std::clamp(static_cast<int>(cellOf(low_)), 0, cols - 1), "┃");
   }
