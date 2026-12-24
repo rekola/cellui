@@ -1,6 +1,6 @@
 # Views, outputs and seats
 
-**Design proposal, for discussion. Nothing here is built.** Fourth version, after three reviews.
+**Design proposal, for discussion. Nothing here is built.** Fifth version, after four reviews.
 
 How a cellui application fills one large display with several views, takes over several
 displays, and in the end surrounds a person in VR; and which of these to build first.
@@ -20,7 +20,7 @@ says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md)
 | When is a display divided? | When its panes would be large enough both in **cells** (the content fits) and in **millimetres** (it can be read, and one view would waste the width) |
 | When a display is plugged in | The layout is worked out again, and is rebuilt if the new one is better. Views may move |
 | What is a seat? | **A UI thread with its own stack of event loops, its own widget tree and its own outputs.** It is what `Application` is today |
-| Who draws? | **A render thread for each output**, which sleeps until the scene changes. The UI thread sends commits and never waits for a display |
+| Who draws? | **A render thread**, which sleeps until the scene changes. With GTK it is GTK's own thread, elsewhere there is one for each output. The UI thread sends commits and never waits for a display |
 | Several applications in one VR world | Each stays a process of its own and gets its panels from a **host** process, which has the headset |
 | Where is state? | Shared: in the model. One person's: in their widget tree, where it is now. No widget has to know about seats |
 | Dialogs | Nested loops stay. Each seat has its own stack, so nobody waits for another's dialog |
@@ -380,21 +380,30 @@ Today one thread does everything for a display: it runs the widgets, composes th
 made so that this can be divided, and the scene proposal left the compositor thread as "not planned". It is planned here:
 
 ```
-UI thread (one per seat)          render thread (one per output)       platform thread
-  events -> widgets -> commit  ->   woken by the commit                  the toolkit's calls
-                                    takes all commits waiting            window, input, monitors
-                                    composes one frame               ->  shows it
-  events <-  input, size, frame shown  <-------------------------------  input
+UI thread (one per seat)          render thread
+  events -> widgets -> commit  ->   woken by the commit
+                                    takes all commits waiting
+                                    composes one frame and shows it
+  events <-  input, size, frame shown
 ```
 
 - **The render thread sleeps until something changes.** A commit wakes it. If ten commits wait, it applies them all and composes once. With
   nothing changed there is no frame and no tick.
-- **The UI thread never waits for a display**, and a display that hangs holds up neither the UI nor another display.
-- **The platform thread** exists where the toolkit has a rule about threads. GTK wants all calls "from the same thread" in which it was
-  initialized [17]. SDL's `SDL_CreateWindow()` "should only be called on the main thread" [7]. Win32 delivers a window's input to the thread that created it [19].
-  On Vulkan and in a terminal the render thread shows the frame itself. With GTK it can compose the cells, but making GSK nodes and handing them
-  over stays on GTK's thread: so there the UI is freed, and part of the drawing is not.
-- **Two seats with GTK windows** need nothing more: both commit, and one GTK thread shows what the render threads made.
+- **The UI thread never waits for a display.**
+- **The render thread is the thread that owns the toolkit**, where a toolkit has a rule about that:
+
+| Platform | Render thread |
+|---|---|
+| GTK | One, GTK's own, for all windows: all calls must come "from the same thread" in which it was initialized [17]. It composes the scenes, makes the GSK nodes and gets the input |
+| Win32 | One for each window is possible: a window's input goes to the thread that created it [19] |
+| SDL | One: `SDL_CreateWindow()` "should only be called on the main thread" [7]. The program's `main()` is on that thread, so the UI has to be started on another |
+| Terminal, OpenXR | One for each terminal or session |
+
+- **With GTK, what matters is that the UI leaves GTK's thread.** To compose on a thread between the two was considered. It would take the cells off GTK's
+  thread and leave the GSK nodes there, for one more handover in each frame. It is worth adding only if composing is measured to be a large part of a frame,
+  and it can be added later without a change to the UI. The price of one thread is that all GTK windows share it, so a slow one can delay the others, but not
+  the UI.
+- **Two seats with GTK windows** need nothing more: both commit, and GTK's thread shows both.
 
 What has to change for it. Each of these is a place where the UI thread uses the display as if it were its own:
 
@@ -512,7 +521,7 @@ inside a view.
 - Composition is by output and goes over what changed. A cell is 120 bytes (`sizeof(CellBuffer::Cell)` on Linux x86-64,
   compiled for this proposal), so a grid of 384 x 108 is 5 MB, and an output keeps several of them. This is the number to
   measure first on the large display: the frame time with four live views at full size.
-- Composition moves off the UI thread, one thread for each output (section 2). Until then several outputs would be composed one after the
+- Composition moves off the UI thread (section 2). Until then several outputs would be composed one after the
   other on the UI thread.
 
 **A hidden view** keeps its planes, not shown: it is not drawn, is marked as changed once however much changes, and its slots
@@ -790,7 +799,7 @@ In CI, with no display, on `ManualClock` and the real scene.
 | **Wishes not granted** | The provider puts the window elsewhere, or not at all: no view is lost and none is shown twice |
 | **A view changes scene** | An open inline edit survives with its text; the table's top key is on top; no node is left in the old scene; the slot's worker goes on in the new one |
 | **Several outputs** | Each has its own frame tick; one stops taking frames: the other's count is as without it, and on resuming it gets the newest and not the old ones |
-| **Render thread** | Under the thread sanitizer. Many commits before a frame give one frame with the last state. Nothing changed: no frame and no tick. A turn that changes two widgets is never seen half done. An output that hangs: the UI loop goes on turning. A click while a new layout waits to be shown goes to what was on the screen. The final frame equals that of the driver without threads |
+| **Render thread** | Under the thread sanitizer. Many commits before a frame give one frame with the last state. Nothing changed: no frame and no tick. A turn that changes two widgets is never seen half done. A render thread that hangs: the UI loop goes on turning. A click while a new layout waits to be shown goes to what was on the screen. The final frame equals that of the driver without threads |
 | **Host** | Two applications in two processes and a flat host: each has its panels; one killed, the other goes on; the host killed, a local program ends and a server stays; the keyboard goes to one of them only. A commit written, read and applied gives the same frame |
 | **Dialog, several outputs** | It is on the output with the focus; the others go on updating and refuse clicks |
 | **Primary output** | The status line stays there when the focus goes elsewhere; unplug it and another has it |
@@ -810,13 +819,12 @@ was started; remote playing is not a goal; synth's edit position stays the song'
 proposal.
 
 A pane is at least 350 x 200 mm to begin with; two people will probably edit in synth; drawing belongs on a thread of its own; and one VR world may hold several
-applications.
+applications, probably started and stopped independently, hence the host process.
 
-**Open**, and neither stops step 1:
+**Open**, and it does not stop step 1:
 
 1. **Undo with two people in synth.** Does undo take back one's own last edit, or the song's last edit, whoever made it? The first is what people expect, and is much
-   harder when both have edited the same cells. It decides what the thread that owns the model has to keep.
-2. **Is a host process right for the VR world**, that is, should stocks and synth be started and stopped independently of each other? The proposal takes it that they should.
+   harder when both have edited the same cells. It decides what the thread that owns the model has to keep, so it has to be answered before step 12 and not earlier.
 
 ## Sources
 
