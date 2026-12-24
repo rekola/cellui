@@ -14,6 +14,8 @@
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
 
+#include <hb.h>
+
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -243,6 +245,10 @@ struct Window::Impl {
   DisplayInfo display_info;
   int rows = 0, cols = 0;
   int cell_h = 0, cell_w = 0;
+  // The cell font's own ascent and descent in pixels, not whole ones, where its baseline lies in a cell,
+  // and the height Pango gives a line of it (Pango units).
+  double font_ascent = 0, font_descent = 0;
+  int cell_baseline = 0, font_line_height = 0;
 
   int input_fd = -1, wake_fd = -1;
   std::deque<BackendEvent> queue;
@@ -645,10 +651,40 @@ void Window::Impl::measure(const WindowOptions & options) {
   PangoLayout * layout = pango_layout_new(context);
   pango_layout_set_font_description(layout, desc);
   pango_layout_set_text(layout, "M", -1);
+  // A cell is whole pixels and the font's advance is not: the font is sized so that its advance is
+  // exactly the cell's, or a glyph as wide as a cell ends inside a pixel, which shows as a seam.
+  // (Pango rounds the advances it reports unless told not to.)
+  pango_context_set_round_glyph_positions(context, FALSE);
+  pango_layout_context_changed(layout);
+  int size = 0;
+  if (PangoFont * font = pango_context_load_font(context, desc)) {
+    PangoFontDescription * real = pango_font_describe_with_absolute_size(font);
+    size = pango_font_description_get_size(real);
+    pango_font_description_free(real);
+    g_object_unref(font);
+  }
   PangoRectangle logical;
-  pango_layout_get_pixel_extents(layout, nullptr, &logical);
-  cell_w = std::max(logical.width, 4);
-  cell_h = std::max(logical.height, 8);
+  pango_layout_get_extents(layout, nullptr, &logical);
+  cell_w = std::max(static_cast<int>(std::lround(static_cast<double>(logical.width) / PANGO_SCALE)), 4);
+  if (size > 0 && logical.width > 0) {
+    pango_font_description_set_absolute_size(desc, static_cast<double>(size) * cell_w * PANGO_SCALE / logical.width);
+    pango_layout_set_font_description(layout, desc);
+  }
+  pango_layout_get_extents(layout, nullptr, &logical);
+  font_line_height = logical.height;
+  font_ascent = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
+  font_descent = static_cast<double>(logical.height) / PANGO_SCALE - font_ascent;
+  // Pango's ascent and descent are each rounded up; the font's own are not.
+  if (PangoFont * font = pango_context_load_font(context, desc)) {
+    hb_font_extents_t extents;
+    if (hb_font_get_h_extents(pango_font_get_hb_font(font), &extents) && extents.ascender > 0) {
+      font_ascent = static_cast<double>(extents.ascender) / PANGO_SCALE;
+      font_descent = -static_cast<double>(extents.descender) / PANGO_SCALE;
+    }
+    g_object_unref(font);
+  }
+  cell_h = std::max(static_cast<int>(std::lround(font_ascent + font_descent)), 8);
+  cell_baseline = static_cast<int>(std::lround(font_ascent + (cell_h - font_ascent - font_descent) / 2.0));
   const char * family = pango_font_description_get_family(desc);
   rasterizer = canvasRasterizer(family ? family : "monospace");
   text_context = gtk_widget_create_pango_context(view);
@@ -949,6 +985,13 @@ static GskRenderNode * recolourText(GskRenderNode * node, const GdkRGBA & color)
       gsk_render_node_unref(child);
       return out;
     }
+    case GSK_CLIP_NODE: {
+      GskRenderNode * child = recolourText(gsk_clip_node_get_child(node), color);
+      if (!child) return nullptr;
+      GskRenderNode * out = gsk_clip_node_new(child, gsk_clip_node_get_clip(node));
+      gsk_render_node_unref(child);
+      return out;
+    }
     case GSK_CONTAINER_NODE: {
       std::vector<GskRenderNode *> children;
       bool ok = true;
@@ -968,22 +1011,50 @@ static GskRenderNode * recolourText(GskRenderNode * node, const GdkRGBA & color)
 
 // One glyph in a cell's size, at the cell's corner: shaped by Pango, which
 // finds a font for a character the cell font lacks; one that comes out wider
-// than its cells is shrunk to them.
+// than its cells is shrunk to them. One whose ink is as tall as the font's line is
+// drawn to join the rows above and below, but the cell is that line in whole pixels:
+// it is cut at the cell's edges, and its first and last rows of pixels, which the ink
+// may cover in part, are repeated from just inside. (A scale would blur its sides.)
 GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, const GdkRGBA & color) {
   stats.glyphs_shaped++;
   PangoLayout * layout = pango_layout_new(text_context);
   pango_layout_set_font_description(layout, cellFont(style));
   pango_layout_set_text(layout, text.c_str(), -1);
-  int w = 0, h = 0;
-  pango_layout_get_pixel_size(layout, &w, &h);
+  PangoRectangle ink, logical;
+  pango_layout_get_extents(layout, &ink, &logical);
+  const float w = static_cast<float>(logical.width) / PANGO_SCALE, h = static_cast<float>(logical.height) / PANGO_SCALE;
   int wide = std::max(1, utf8::displayWidth(text));
   GtkSnapshot * snap = gtk_snapshot_new();
-  float scale = w > wide * cell_w ? static_cast<float>(wide * cell_w) / static_cast<float>(w) : 1.0f;
-  float top = std::max(0.0f, (static_cast<float>(cell_h) - static_cast<float>(h) * scale) / 2.0f);
-  graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
-  gtk_snapshot_translate(snap, &at);
-  if (scale < 1.0f) gtk_snapshot_scale(snap, scale, scale);
-  gtk_snapshot_append_layout(snap, layout, &color);
+  const float room = static_cast<float>(wide * cell_w);
+  float scale = w > room + 0.05f ? room / w : 1.0f;
+  float top = std::max(0.0f, (static_cast<float>(cell_h) - h * scale) / 2.0f);
+  const double baseline = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
+  // A line of the cell font itself sits on the cells' baseline; a fallback font's is centred.
+  if (logical.height == font_line_height && scale == 1.0f) top = static_cast<float>(cell_baseline - baseline);
+  const double above = baseline - static_cast<double>(ink.y) / PANGO_SCALE;
+  const double below = static_cast<double>(ink.y + ink.height) / PANGO_SCALE - baseline;
+  const bool joins = scale == 1.0f && above >= font_ascent - 0.05 && below >= font_descent - 0.05;
+  if (joins) {
+    const float h_px = static_cast<float>(cell_h);
+    auto part = [&](float y, float height, float shift) {
+      graphene_rect_t box = GRAPHENE_RECT_INIT(0.0f, y, room, height);
+      gtk_snapshot_push_clip(snap, &box);
+      gtk_snapshot_save(snap);
+      graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top + shift);
+      gtk_snapshot_translate(snap, &at);
+      gtk_snapshot_append_layout(snap, layout, &color);
+      gtk_snapshot_restore(snap);
+      gtk_snapshot_pop(snap);
+    };
+    part(0.0f, h_px, 0.0f);
+    part(0.0f, 1.0f, -2.0f);
+    part(h_px - 1.0f, 1.0f, 2.0f);
+  } else {
+    graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
+    gtk_snapshot_translate(snap, &at);
+    if (scale < 1.0f) gtk_snapshot_scale(snap, scale, scale);
+    gtk_snapshot_append_layout(snap, layout, &color);
+  }
   GskRenderNode * node = gtk_snapshot_free_to_node(snap);
   g_object_unref(layout);
   return node;
