@@ -1,5 +1,6 @@
 #include <cellui/Gallery.h>
 
+#include <cellui/Gauge.h>
 #include <cellui/Lamp.h>
 
 #include <cellui/ChoiceList.h>
@@ -258,6 +259,11 @@ Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> ren
     // A lamp, off and lit, to the right of them.
     drawLamp(plane, page.row(), 50, false, plane.getStyles().window_bg_color, 0, plane.getDim().first);
     drawLamp(plane, page.row(), 53, true, plane.getStyles().window_bg_color, 0, plane.getDim().first);
+    // Under them the gauges: a pie at each quarter, and a bar.
+    const auto & s = plane.getStyles();
+    const GaugeLook gauge{s.level_active_color, s.window_bg_color.blend(0.3f, s.window_fg_color), s.window_bg_color};
+    for (int i = 0; i <= 4; i++) drawPieGauge(plane, page.row() + 2, 50 + 3 * i, static_cast<float>(i) / 4.0f, gauge);
+    drawBarGauge(plane, page.row() + 4, 50, 14, 0.4f, gauge);
   }
   page.skip(5);
 
