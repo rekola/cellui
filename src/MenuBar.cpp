@@ -1,5 +1,6 @@
 #include <cellui/MenuBar.h>
 
+#include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
 
 #include <algorithm>
@@ -94,7 +95,12 @@ void MenuBar::draw() {
   int body = shortcut_width ? label_width + kGap + shortcut_width : label_width;
   int width = body + 2 * kPad;
   int x0 = std::min(sectionColumn(open_), std::max(0, cols_ - width));
-  int rows = static_cast<int>(s.items.size());
+  const int count = static_cast<int>(s.items.size());
+  // What the parent has room for under the header; the row below the items goes first.
+  const int room = plane_.parentDim().first > 0 ? std::max(1, plane_.parentDim().first - 1) : count + 1;
+  const int rows = std::min(count, room);
+  const int height = std::min(rows + 1, room);
+  list_.setExtent(count, rows);
   if (!panel_) {
     panel_ = plane_.createChild();
     panel_->setDebugLabel("menu-section");
@@ -102,7 +108,7 @@ void MenuBar::draw() {
     panel_->setElevation(panel_->getStyles().theme.elevation.overlay);
   }
   plane_.placeChild(*panel_, 1, x0);
-  panel_->resize(rows + 1, width);
+  panel_->resize(height, width);
   panel_->erase();
   Plane & panel = *panel_;
   auto panelInk = [&](const Color & fg, const Color & bg) {
@@ -113,9 +119,10 @@ void MenuBar::draw() {
     panel.setBgColor(bg);
   };
   panelInk(colors_.section_fg, colors_.section_bg);
-  for (int y = 0; y <= rows; y++) panel.putstr(y, 0, std::string(static_cast<size_t>(width), ' '));
-  for (int i = 0; i < rows; i++) {
-    int y = 1 + i;
+  for (int y = 0; y < height; y++) panel.putstr(y, 0, std::string(static_cast<size_t>(width), ' '));
+  for (int row = 0; row < rows; row++) {
+    const int i = list_.offset() + row;
+    int y = 1 + row;
     const Item & item = s.items[static_cast<size_t>(i)];
     if (item.separator) {
       std::string rule;
@@ -136,6 +143,11 @@ void MenuBar::draw() {
     panel.putText(y - 1, kPad, shortcut ? body - shortcut - kGap : body, item.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
     if (shortcut) panel.putText(y - 1, kPad + body - shortcut, shortcut, shortcut_text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::RIGHT});
   }
+  if (rows < count) {
+    panelInk(colors_.section_fg, colors_.section_bg);
+    drawScrollbar(panel, 0, width - 1, rows, count, rows, list_.shown(), colors_.section_bg, colors_.disabled_fg, colors_.section_fg,
+                  panel.frostedPopups());
+  }
 }
 
 bool MenuBar::selectable(int section, int item) const {
@@ -148,6 +160,7 @@ void MenuBar::open(int section) {
   if (section < 0 || section >= static_cast<int>(sections_.size())) return;
   open_ = section;
   selected_ = -1;
+  list_ = ScrollAxis();
   draw();
 }
 
@@ -164,10 +177,16 @@ void MenuBar::step(int delta) {
   for (int k = 0; k < n; k++) {
     i = ((i + delta) % n + n) % n;
     if (selectable(open_, i)) {
-      selected_ = i;
-      break;
+      select(i);
+      return;
     }
   }
+  draw();
+}
+
+void MenuBar::select(int item) {
+  selected_ = item;
+  list_.reveal(item);
   draw();
 }
 
@@ -208,8 +227,9 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
   }
   if (open_ >= 0 && panel_) {
     auto [panel_y, panel_x] = panel_->screenPosition();
-    int item = screen_y - panel_y;
-    if (screen_x >= panel_x && screen_x < panel_x + panel_->getDim().second && selectable(open_, item)) {
+    const int row = screen_y - panel_y;
+    const int item = list_.offset() + row;
+    if (row >= 0 && row < list_.view() && screen_x >= panel_x && screen_x < panel_x + panel_->getDim().second && selectable(open_, item)) {
       activate(open_, item);
       return true;
     }
@@ -219,7 +239,10 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
 
 bool MenuBar::wheel(bool up) {
   if (open_ < 0) return false;
-  step(up ? -1 : 1);
+  if (list_.maxOffset() > 0) {
+    list_.scrollBy(up ? -1 : 1);
+    draw();
+  }
   return true;
 }
 
@@ -240,8 +263,10 @@ bool MenuBar::keyDown(const KeyDown & e) {
   else if (id == Key::Down) step(1);
   else if (id == Key::Escape) close();
   else if (id == Key::Enter) {
-    if (selected_ >= 0) activate(open_, selected_);
-    else close();
+    // A highlight scrolled out of view is shown first: what cannot be seen is not chosen.
+    if (selected_ < 0) close();
+    else if (list_.shows(selected_)) activate(open_, selected_);
+    else select(selected_);
   } else {
     return false;
   }
@@ -295,9 +320,8 @@ ActionResult MenuBar::performPart(const std::string & id, const ActionRequest & 
   if (!selectable(section, item)) return ActionResult::Unavailable;
   if (request.action != Action::Select && request.action != Action::Press) return ActionResult::Unsupported;
   if (open_ != section) open(section);
-  selected_ = item;
+  select(item);
   if (request.action == Action::Press) activate(section, item);
-  else draw();
   return ActionResult::Applied;
 }
 

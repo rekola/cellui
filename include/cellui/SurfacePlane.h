@@ -268,6 +268,7 @@ class SurfacePlane : public Plane {
   std::optional<std::pair<int, int>> cursorPosition() const;
   // This plane's top-left corner on the screen.
   std::pair<int, int> screenPosition() const override;
+  std::pair<int, int> parentDim() const override { return parent_ ? parent_->getDim() : std::pair<int, int>{0, 0}; }
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 

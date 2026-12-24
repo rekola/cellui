@@ -1036,19 +1036,24 @@ GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, c
   const bool joins = scale == 1.0f && above >= font_ascent - 0.05 && below >= font_descent - 0.05;
   if (joins) {
     const float h_px = static_cast<float>(cell_h);
-    auto part = [&](float y, float height, float shift) {
-      graphene_rect_t box = GRAPHENE_RECT_INIT(0.0f, y, room, height);
+    auto part = [&](float x, float y, float width, float height, float dx, float dy) {
+      graphene_rect_t box = GRAPHENE_RECT_INIT(x, y, width, height);
       gtk_snapshot_push_clip(snap, &box);
       gtk_snapshot_save(snap);
-      graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top + shift);
+      graphene_point_t at = GRAPHENE_POINT_INIT(dx, top + dy);
       gtk_snapshot_translate(snap, &at);
       gtk_snapshot_append_layout(snap, layout, &color);
       gtk_snapshot_restore(snap);
       gtk_snapshot_pop(snap);
     };
-    part(0.0f, h_px, 0.0f);
-    part(0.0f, 1.0f, -2.0f);
-    part(h_px - 1.0f, 1.0f, 2.0f);
+    part(0.0f, 0.0f, room, h_px, 0.0f, 0.0f);
+    part(0.0f, 0.0f, room, 1.0f, 0.0f, -2.0f);
+    part(0.0f, h_px - 1.0f, room, 1.0f, 0.0f, 2.0f);
+    // The same for the side columns of a glyph as wide as its cells: a rasteriser may leave its edge just short.
+    if (ink.x <= 0 && ink.x + ink.width >= wide * cell_w * PANGO_SCALE) {
+      part(0.0f, 0.0f, 1.0f, h_px, -2.0f, 0.0f);
+      part(room - 1.0f, 0.0f, 1.0f, h_px, 2.0f, 0.0f);
+    }
   } else {
     graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
     gtk_snapshot_translate(snap, &at);
