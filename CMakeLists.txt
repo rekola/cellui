@@ -21,6 +21,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   separate_arguments(cellui_warning_flags)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${cellui_warning_flags}>")
   enable_testing()
+  # Compile through ccache where it is installed; -DCMAKE_CXX_COMPILER_LAUNCHER= turns it off.
+  find_program(CCACHE_PROGRAM ccache)
+  if(CCACHE_PROGRAM)
+    foreach(lang C CXX)
+      if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
+      endif()
+    endforeach()
+  endif()
   set(CELLUI_STANDALONE ON)
 endif()
 
@@ -190,6 +199,9 @@ add_library(cellui STATIC
   src/InfoDialog.cpp
   src/InfoModal.cpp
   src/ChartModal.cpp
+  src/Graph.cpp
+  src/GraphImage.cpp
+  src/GraphLayout.cpp
   src/FormModal.cpp
   src/InlineEditor.cpp
   src/EscapeCoalescer.cpp
@@ -594,6 +606,7 @@ add_executable(cellui_tests
   tests/CheckboxTests.cpp
   tests/TextInputTests.cpp tests/NumberInputTests.cpp tests/DropDownTests.cpp
   tests/TreeTests.cpp
+  tests/GraphTests.cpp
   tests/WheelAccelerationTests.cpp
   tests/SubcellGlyphsTests.cpp
   tests/ViewportTests.cpp

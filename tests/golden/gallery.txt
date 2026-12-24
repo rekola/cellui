@@ -112,6 +112,17 @@ Time
 ⣀⣀⣸           ⠉⠉⠓⠒⠒⠲●⠤⠤⠤⠤⠤⠤⣄⣀⣀⣀⣀⣀⣀       ·· ·        1.00 s – 2.50 s
 0              2.5 s           5 s    40° ± 50°
 
+Graph
+
+   ● one                     ⣀⡠● four
+    ⠑⡌⠉⠒⠢⠤⣀⡀           ⣀⡠⠤⠒⠊⠉
+     ⠈⢢    ⠈⠉⠒⠢⠤⣀◉ hub
+       ⠑⢤       ⡔⠉⠒⢄
+         ⠑⡄   ⢀⠎    ⠉⠢⢄           alone ●
+          ⠈⢢ ⡠⠃        ⠑⠢⡀
+            ● two ⠒⠒⠒⠒⠒⠒⠒⠚● three
+
+
 Cell borders
 
  all edges   no left     no right    gap

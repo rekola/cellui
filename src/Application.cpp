@@ -60,6 +60,7 @@ class Application::DisplayCharts : public Charts {
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     inner_->drawWaveformRow(plane, row, col, width, slices, look);
   }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { inner_->drawGraph(plane, graph, look); }
 
  private:
   std::unique_ptr<Charts> inner_;

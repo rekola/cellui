@@ -26,4 +26,8 @@ void drawCellTrace(Plane & plane, int row, int col, int rows, int cols, std::spa
 void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look,
                          bool sextants);
 
+// A graph: its edges in braille dots, its nodes a glyph each over them. A cell has one colour, so it takes that of the
+// strongest edge through it, one of the cursor's before any other.
+void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look);
+
 }  // namespace cellui::term
