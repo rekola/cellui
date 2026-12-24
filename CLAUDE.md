@@ -727,7 +727,9 @@ Pango glyph nodes (one per glyph, colour and face; a glyph in a face is shaped o
 another colour of it is built from the same glyphs, `recolourText()`; a
 cell at a time so glyphs sit on the grid; a glyph the system monospace font
 lacks, such as 31/53-EDO accidentals, comes from another font shrunk to its
-cell), and pictures as `GdkTexture`s uploaded only when new or re-versioned
+cell; the cell is whole pixels, so the font is sized for its advance to be exactly the cell's width, and a glyph
+as tall as the font's line is cut at the cell's edges with its first and last pixel rows filled, so that one that
+fills its cell has sharp edges and no seam; `measure()`, `layoutGlyph()`), and pictures as `GdkTexture`s uploaded only when new or re-versioned
 and laid over the backgrounds — so a chart changing every frame redoes no
 text. The app's descriptors are GSources on GTK's main context; events wait
 behind an eventfd that is `inputFd()`. Keys are taken in the capture phase
