@@ -1,5 +1,6 @@
 #include "NativeContext.h"
 
+#include <algorithm>
 #include <mutex>
 
 #if defined(CANVAS_HAS_QUARTZ)
@@ -80,7 +81,7 @@ LinearContext nativeLinearContext(unsigned width, unsigned height, float display
   return result;
 }
 
-Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, float display_scale) {
+Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, float display_scale, bool keep_alpha) {
   Picture out;
   if (!drawn.context || width == 0 || height == 0) return out;
   canvas::Surface & surface = drawn.context->getDefaultSurface();
@@ -117,8 +118,8 @@ Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, floa
     }
     return out;
   }
-  // The surface holds premultiplied B, G, R, A; everything drawn is opaque, so swapping the
-  // first and third byte gives straight R, G, B, A.
+  // The surface holds premultiplied B, G, R, A. Of what is drawn opaque, swapping the first and third
+  // byte gives straight R, G, B, A; the rest is divided by its alpha.
   out.pixels.resize(static_cast<size_t>(width) * height);
   const unsigned char * src = data.getData();
   const size_t stride = static_cast<size_t>(data.getWidth()) * 4;
@@ -126,7 +127,15 @@ Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, floa
     for (unsigned x = 0; x < width; x++) {
       const unsigned char * p = src + y * stride + static_cast<size_t>(x) * 4;
       uint32_t r = p[bgr ? 2 : 0], g = p[1], b = p[bgr ? 0 : 2];
-      out.pixels[static_cast<size_t>(y) * width + x] = r | (g << 8) | (b << 16) | (0xffu << 24);
+      uint32_t a = 255;
+      if (keep_alpha && p[3] < 255) {
+        a = p[3];
+        auto straight = [a](uint32_t v) { return a ? std::min(255u, (v * 255 + a / 2) / a) : 0u; };
+        r = straight(r);
+        g = straight(g);
+        b = straight(b);
+      }
+      out.pixels[static_cast<size_t>(y) * width + x] = r | (g << 8) | (b << 16) | (a << 24);
     }
   }
   return out;
