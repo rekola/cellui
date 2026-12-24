@@ -1,32 +1,39 @@
 # A graph control
 
 `Graph`: a focusable control for node-link data, as `Table` is for rows. It
-has a cursor, pan and zoom, and works on a million nodes. The layout is an
-interface; a simple one is built in, and ForceAtlas2 is the first to be added
-through it. A proposal, nothing built.
+has a cursor, pan and zoom, and a layout that is an interface: a simple one is
+built in, and ForceAtlas2 can be added through it. A proposal, nothing built.
 
-First use: synth shows the notes of an EDO as a graph (12 to 53 nodes). The
-example here shows Zachary's karate club from a GraphML file. Both are tiny;
-the design is for the large case, so that neither the API nor the threads have
-to change to get there.
+The first version draws small graphs, in the simplest way, on the UI thread. The
+API is the one a million nodes need, so that getting there changes what is
+behind it and no program that uses it.
 
-## Rules
+The first use, and the demo, is in synth: the degrees of a scale and the chord
+movements between them, some tens of nodes. There is no example here.
 
-1. **Nothing is done per node or per edge on the UI thread**, neither for input
-   nor for a frame. That work is on worker threads. The UI thread touches the
-   cursor, its neighbours up to a limit, and the labels in view.
-2. **Nothing holds an object, a string, a plane or a semantic part per node.**
-   The control keeps flat arrays and asks the model for a label when it draws it.
-3. **The semantics are the control and its cursor.** The graph is one control;
-   its only part is the node under the cursor.
-4. **A picture is always bounded in time.** What cannot be drawn in time is
-   drawn as a sample first and completed while nothing changes.
+## What the API settles now
 
-## Measured
+Each of these would break programs if it were added later.
 
-One thread, 4-core cloud machine, 1,000,000 nodes and 5,000,000 edges,
-throwaway code. "Local" edges join nearby nodes, as in a settled layout, except
-about one in eight, which are random; "random" ones all are.
+1. **Nodes are `uint32_t` indices into flat arrays.** No object, string, plane or
+   semantic part per node, and no call that takes or returns a list of all nodes.
+2. **The topology is immutable and shared.** Any thread may read it; a change is
+   a new one.
+3. **Labels are asked for one at a time**, when they are drawn.
+4. **A layout is a class of its own that works in rounds** on an array of
+   positions, can be cancelled, and knows nothing of the widget or of threads.
+5. **Nothing promises that a layout or a picture is ready when a call returns.**
+   `setModel()` returns at once and `layout_settled` says when the layout is done,
+   also in the first version, where that is soon.
+6. **The semantics are the control and its cursor**, never a list of nodes.
+
+How it is drawn, on which thread and with what index is not in the API.
+
+## Why these: measured at a million nodes
+
+One thread, 4-core cloud machine, 1,000,000 nodes and 5,000,000 edges at
+1920x1080, throwaway code. "Local" edges join nearby nodes, as in a settled
+layout, except about one in eight, which are random; "random" ones all are.
 
 | Work | Local | Random |
 |---|---|---|
@@ -34,22 +41,19 @@ about one in eight, which are random; "random" ones all are.
 | Repulsion from the 9 nearest grid cells | 125 ms | 125 ms |
 | Attraction along the edges | 71 ms | 71 ms |
 | Scan of all edges against the view | 76 ms | 115 ms |
-| Edges added into a 1920x1080 density buffer | 2.7 s | 13.7 s |
+| Edges added into a density buffer | 2.7 s | 13.7 s |
 | Edges as canvas strokes (from 20,000) | 42 s | 237 s |
 
-- A layout round is about 0.2 s, so a layout can be watched while it runs. It
-  cannot run on the UI thread.
-- Canvas strokes are for the zoomed-in view only.
-- The density raster is limited by the pixels it touches, not by the number of
-  edges, and is too slow to finish before showing something. Hence rule 4.
-- An index of the edges is not needed at first: a scan is fast enough on a worker.
+So the layout and the drawing leave the UI thread one day, and a picture is then
+shown before it is complete: points 2, 4 and 5. A canvas stroke is 8 to 47 us, so
+drawing directly is right for some hundreds of edges, which is the first version.
 
 ## Data
 
 `GraphTopology` is immutable and shared between threads
 (`std::shared_ptr<const GraphTopology>`): the node count, the edges as pairs of
-`uint32_t`, optional weights, and the adjacency in compressed rows (CSR), built
-once. For the graph above that is about 85 MB.
+`uint32_t`, optional weights (0 to 1, how strong an edge is), and the adjacency in compressed rows (CSR), built
+once. For a million nodes and five million edges that is about 85 MB.
 
 `GraphModel` is what the control shows, asked on the UI thread, like `TableModel`:
 
@@ -61,7 +65,7 @@ class GraphModel {
   virtual std::string label(uint32_t node) const = 0;      // only for labels in view
   virtual std::optional<uint64_t> nodeKey(uint32_t node) const { return std::nullopt; }
   // A palette index for each node, empty for one colour; and the palette. An
-  // immutable array, since the drawing thread reads it.
+  // immutable array, since a drawing thread may read it one day.
   virtual std::shared_ptr<const std::vector<uint8_t>> nodeColors() const { return nullptr; }
   virtual std::vector<Color> palette() const { return {}; }
 };
@@ -69,7 +73,7 @@ class GraphModel {
 
 `modelChanged()` with the same topology redraws and keeps the layout. With a new
 topology, the nodes whose keys are still there keep their positions and the
-cursor its node; the matching is done on the worker.
+cursor its node.
 
 ## Layout interface
 
@@ -84,9 +88,8 @@ class GraphLayout {
 };
 ```
 
-- It knows nothing of the widget, planes or threads. The control calls it on its
-  layout thread and publishes a copy of the positions between rounds, no
-  more often than frames take them.
+- The first version runs rounds on the UI thread, a few milliseconds of them a
+  frame. Later they run on a thread that publishes copies of the positions.
 - A layout that only places nodes (a pitch circle, a lattice of intervals, stored
   coordinates) does it in `start()` and returns false from the first `step()`.
 - `Graph::setLayout(std::unique_ptr<GraphLayout>)`; `stopLayout()` and
@@ -100,48 +103,46 @@ cells of a uniform grid, a crowded cell counting as one mass. A round is O(nodes
 edges), and a cooling schedule ends it. The repulsion is local, so a large
 graph gets its neighbourhoods right but does not unfold as a whole.
 
-**ForceAtlas2** is a separate class and a separate step. Its repulsion is over
+**ForceAtlas2** is a separate class, added when a graph needs it. Its repulsion is over
 the whole graph through a Barnes-Hut tree, O(n log n) a round, which is what
 the built-in one lacks. It needs degrees and weights (both in the topology)
 and state between rounds (its own). Write it from the paper (Jacomy et al., 2014),
 not from Gephi's source, whose licence (GPL/CDDL) is not ours.
 
-## Drawing
+## Drawing: the first version
 
-A drawing thread takes the latest positions, the view and the colours, and
-publishes through what is there already: an `ImageSlot` where the display
-shows pictures, else a `CellSlot`. `wanted()` holds it to one picture for each
-frame taken, and `snapshot()` gives it size, scale and style. The display's
-`Charts` hands out the renderer, so braille stays inside `cellui/term/`.
+The whole graph is drawn whenever something changed, through `Charts`
+(`drawGraph()`), so braille stays inside `cellui/term/`:
 
-- **Overview:** nodes and edges are added into a density buffer, shown on a
-  logarithmic scale. With pictures it is one value a pixel. In cells it is one a
-  braille dot (2x4 a cell), the cell's colour saying how dense it is.
-- **Close up**, when few enough edges are in view: canvas lines and discs, or
-  braille lines and node glyphs.
-- **Progressive:** the edges are drawn in an order shuffled once, so any
-  prefix is a fair sample. The thread draws for one time slice, publishes
-  with the brightness scaled for the share drawn, and goes on. A new view or new
-  positions start it again. Several threads each fill a part of the buffer.
-- **Labels, the cursor and its edges** are on a child plane over the picture,
-  drawn on the UI thread, so moving the cursor does not redraw or resend
-  the picture. A picture hides the text of its own plane. Labels go to the
-  cursor, then its neighbours, then the highest degrees in view, and one that
-  would overlap is left out. The candidates come from the drawing thread.
-  A hub's edges past the limit are drawn by the drawing thread instead.
+- with pictures, canvas lines and discs;
+- in cells, braille lines with a glyph for each node over them.
+
+An edge's weight is its width in a picture and its brightness in cells. The
+cursor's edges are brighter than the others, so what leads on from the cursor
+is read at a glance.
+
+**Labels and the cursor** are on a child plane over the picture, since a picture
+hides the text of its own plane. Labels go to the cursor, then its neighbours,
+then the highest degrees, and one that would overlap is left out.
 
 Zoom moves nodes apart and does not enlarge symbols or text. The view is a
 continuous transform of the control's own (`Viewport` scrolls by whole cells over
 a fixed extent), corrected for cells that are not square.
 
-On a slow terminal link a running layout updates no more often than
-`QualityBudget::chart_update_interval`, and shows only its result where
-`reduced_motion` is set.
+## Drawing: a million nodes, later
+
+Not built until something needs it. It replaces the section above behind the same
+API, and is written down to show that it can:
+
+- A thread draws and publishes through an `ImageSlot`, or a `CellSlot` where there
+  are no pictures.
+- Zoomed out, nodes and edges are added into a density buffer on a logarithmic
+  scale, a value a pixel or a braille dot. Close up it is lines and discs as now.
+- Edges are drawn in an order shuffled once, so any prefix is a fair sample: the
+  thread publishes after a time slice and goes on until the picture is whole.
+- A grid index of the nodes comes with each picture, for finding what is where.
 
 ## Input
-
-Each picture comes with a grid index of the nodes for the same positions, so
-finding a node costs a few grid cells and never a scan.
 
 | Input | Action |
 |---|---|
@@ -154,8 +155,7 @@ finding a node costs a few grid cells and never a scan.
 | Click | The node there; where a cell holds many, the one with the highest degree |
 | Drag | Pan |
 
-The "one cell away" rule keeps an arrow key visible when thousands of nodes share
-a cell. All are named commands (`graph-...`), as in `Tree`. `setCursor(node)`
+All are named commands (`graph-...`), as in `Tree`. `setCursor(node)`
 brings a node into view, which is how a program's own search reaches one.
 Signals: `selection_changed`, `activated`, `node_hovered`.
 
@@ -172,48 +172,38 @@ and every cell. See Follow-ups.
 
 ## Tests
 
-The threads are the control's, not the layout's or the renderer's: a test runs
-both in line (`setThreaded(false)`) and gets the same result every time.
-
 - Layouts, on properties and not coordinates: finite, repeatable, joined nodes
   nearer than others on average, `cancelled` obeyed, kept positions kept.
 - The control, through `Driver`: arrows, edges, order, zoom, click, the cursor
   kept across a new topology.
-- **Scale:** a model of a million nodes that counts its calls. Moving the
-  cursor, panning and reading the semantics ask for no more labels than fit in
-  view, and there is never more than one part.
-- ThreadSanitizer over layout, drawing and closing the control while both run.
+- The API's promises, with a model of 100,000 nodes and no edges in view: moving
+  the cursor and reading the semantics ask for no more labels than fit in view,
+  and there is never more than one part.
 - The gallery entry uses fixed positions, so the golden file holds no layout result.
-- `tools/graph_bench.cpp` makes a graph of a given size and times a round, the
-  first picture, the whole picture and the UI thread's longest turn.
-
-Targets at 1,000,000 nodes and 5,000,000 edges: the control's work in a UI turn
-under 5 ms, a first picture within 100 ms of a pan or zoom. Not yet shown to be
-reachable; step 3 measures them.
 
 ## Steps
 
-1. `GraphTopology`, `GraphLayout`, `SpringLayout`, the grid index, and the benchmark.
-2. Check that a child plane's text shows over an `ImageSlot`'s picture in kitty,
-   Sixel and GTK. `Dial` does this over a small picture. If it does not, the
-   labels are drawn into the picture.
-3. The two renderers, progressive, on a thread; measure against the targets.
-4. `Graph`: cursor, commands, pointer, view, semantics; the scale test.
-5. `examples/graph.cpp` with `examples/data/karate.graphml` (34 nodes, 78 edges,
-   a `club` for each), or a file named on the command line. GraphML is read in
-   the example with pugixml, so the library gets no XML dependency. Nodes, edges
-   and typed attributes are read; nested graphs and hyperedges are refused with a
-   message. `cellui_example()` learns a library, an include and a data path.
-6. synth: the notes of an EDO, after a bump of its cellui pin. Which notes an edge
-   joins (fifths, thirds, a gamut's ratios) and any layout of its own (a pitch
-   circle) are synth's.
-7. ForceAtlas2.
+1. `GraphTopology`, `GraphLayout`, `SpringLayout`.
+2. `Charts::drawGraph()`, pictures and cells. Check first that a child plane's text
+   shows over a picture in kitty, Sixel and GTK, as `Dial` does over a small one;
+   if not, the labels are drawn into the picture.
+3. `Graph`: cursor, commands, pointer, view, semantics.
+4. The demo in synth, after a bump of its cellui pin.
 
-synth needs steps 1 to 4 only.
+Later, when something needs it: ForceAtlas2; the drawing for a million nodes.
+
+## The demo in synth
+
+What it means is synth's: which nodes there are, the strength of an edge and
+any layout of its own (a pitch circle, a lattice of intervals). It needs from
+`Graph` a small topology with weights, labels that are note names, colours by
+role, the cursor set from outside (the chord that sounds), and `activated` (play
+it).
 
 ## Not in the first version
 
-Arrowheads, edge labels, dragging nodes (the layout interface then needs pinned
+Arrowheads (a movement can sound better one way than back, so the demo may
+want them first), edge labels, dragging nodes (the layout interface then needs pinned
 nodes), several selected nodes, collapsed groups, editing, layout on the GPU, and
 changing a large topology in place (a change is a new topology).
 
