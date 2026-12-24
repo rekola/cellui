@@ -446,11 +446,12 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
   label_boxes_.clear();
   labels_->erase();
   if (!model_ || !topology_) return;
-  const auto [rows, cols] = getDim();
+  const auto dim = getDim();
+  const int rows = dim.first, cols = dim.second;
   const StyleProvider & styles = getPlane().getStyles();
   std::vector<bool> taken(static_cast<size_t>(rows) * static_cast<size_t>(cols), false);
-  auto index = [cols = cols](int row, int col) { return static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col); };
-  auto inView = [&, rows = rows, cols = cols](uint32_t node) {
+  auto index = [cols](int row, int col) { return static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col); };
+  auto inView = [&](uint32_t node) {
     const GraphPoint & at = cells[node];
     return at.x >= 0 && at.x < static_cast<float>(cols) && at.y >= 0 && at.y < static_cast<float>(rows);
   };
@@ -467,7 +468,7 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     }
   }
   // Free columns from `col` on, to the right or to the left.
-  auto room = [&, cols = cols](int row, int col, int step) {
+  auto room = [&](int row, int col, int step) {
     int free = 0;
     for (int c = col; c >= 0 && c < cols && free < cols / 2 && !taken[index(row, c)]; c += step) free++;
     return free;
