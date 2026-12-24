@@ -21,6 +21,7 @@ class Fader : public ValueControl {
 
  protected:
   void draw(const ControlLook & look) override;
+  bool drawPicture(const ControlLook & look, int from, int length);
   std::optional<float> fractionAt(float x, float y) const override;
   float dragPerRow() const override;
 

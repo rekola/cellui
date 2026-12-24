@@ -80,3 +80,21 @@ TEST(bar_gauge_fills_from_the_left_in_eighths_of_a_cell) {
   CHECK(bar(1.0f) == "████");
   CHECK(bar(2.0f) == "████");
 }
+
+TEST(bar_gauge_is_one_picture_filled_to_the_pixel_where_the_display_has_pictures) {
+  StyleProvider styles;
+  CellBuffer b(1, 8);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(20, 10);
+  drawBarGauge(root, 0, 1, 4, 0.33f, kLook);
+  root.refresh();
+  CHECK(root.images().size() == 1);
+  for (int c = 0; c < 8; c++) CHECK(b.at(0, c).text.empty() || b.at(0, c).text == " ");  // no block characters
+
+  auto bar = gauge_image::renderBar(13, kLook, 40, 2);
+  CHECK(bar.size() == 80);
+  if (bar.size() != 80) return;
+  for (size_t i = 0; i < bar.size(); i++) CHECK(i % 40 < 13 ? isGreen(bar[i]) : isBlue(bar[i]));
+  auto none = gauge_image::renderBar(-1, kLook, 4, 1), all = gauge_image::renderBar(9, kLook, 4, 1);
+  CHECK(isBlue(none.front()) && isGreen(all.back()));
+}

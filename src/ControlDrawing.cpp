@@ -53,6 +53,26 @@ void drawSpan(Plane & plane, int row, int col, int cols, float from, float to, c
   static constexpr const char * kEighths[] = {" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"};
   if (cols <= 0) return;
   if (from > to) std::swap(from, to);
+  int cell_h = 0, cell_w = 0;
+  if (plane.cellPixelSize(cell_h, cell_w)) {
+    const int width = cols * cell_w;
+    auto pixel = [width](float at) { return static_cast<int>(std::lround(std::clamp(at, 0.0f, 1.0f) * static_cast<float>(width))); };
+    const int begin = pixel(from), end = pixel(to);
+    PictureHash hash;
+    hash.add(static_cast<uint64_t>(begin)).add(static_cast<uint64_t>(end)).add(fill).add(track);
+    plane.drawSharedImageAt(row, col, ImageKey{"span", hash.value()}, width, cell_h, [&] {
+      auto pack = [](const Color & color) {
+        const auto c = color.toSrgb8();
+        return Image::pack(c[0], c[1], c[2]);
+      };
+      const auto w = static_cast<size_t>(width);
+      std::vector<uint32_t> pixels(w * static_cast<size_t>(cell_h), pack(track));
+      for (size_t y = 0; y < static_cast<size_t>(cell_h); y++)
+        std::fill(pixels.begin() + static_cast<std::ptrdiff_t>(y * w) + begin, pixels.begin() + static_cast<std::ptrdiff_t>(y * w) + end, pack(fill));
+      return pixels;
+    });
+    return;
+  }
   auto steps = [cols](float at) { return static_cast<int>(std::lround(std::clamp(at, 0.0f, 1.0f) * static_cast<float>(cols * 8))); };
   const int first = steps(from), last = steps(to);
   for (int i = 0; i < cols; i++) {

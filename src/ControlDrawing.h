@@ -40,7 +40,7 @@ void line(canvas::Context & ctx, const Color & color, float width, float x0, flo
 void arc(canvas::Context & ctx, const Color & color, float width, float x, float y, float radius, double from, double to, float alpha = 1.0f);
 void disc(canvas::Context & ctx, const Color & color, float x, float y, float radius, float alpha = 1.0f);
 
-// A bar from `from` to `to` (0..1) over `cols` cells of a row, in eighths of a cell: characters on every display.
+// A bar from `from` to `to` (0..1) over `cols` cells of a row: a picture where the display has them, else eighths of a cell.
 void drawSpan(Plane & plane, int row, int col, int cols, float from, float to, const Color & fill, const Color & track);
 
 inline constexpr double kPi = 3.14159265358979323846;
