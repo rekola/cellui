@@ -45,6 +45,10 @@ class Graph : public Widget {
   // The model's labels, colours or topology changed. With the same topology() nothing moves.
   void modelChanged();
 
+  // Whether the graph is on a dialog's box and has no background of its own (default no: the window's): the box's glass
+  // shows through where the display has it, elsewhere the box's colour is drawn.
+  void setOverGlass(bool on);
+
   // How nodes are placed: a SpringLayout by default. The new one starts from where the nodes are.
   void setLayout(std::unique_ptr<GraphLayout> layout);
   // Stops the layout where it is, or goes on with it.
@@ -111,6 +115,8 @@ class Graph : public Widget {
   std::string partId(uint32_t node) const;
   std::optional<uint32_t> nodeOf(const std::string & id) const;
   uint32_t nodeCount() const { return topology_ ? topology_->nodeCount() : 0; }
+  // What the graph is drawn on, where that is a colour.
+  Color background() const;
   // Rows for one column of the same length on the screen.
   double rowsPerCol() const;
   // A layout position in this widget's cells, as GraphDrawing has them.
@@ -129,6 +135,7 @@ class Graph : public Widget {
 
   std::optional<uint32_t> cursor_, hovered_;
   bool focused_ = false;
+  bool over_glass_ = false;
 
   // The view: the layout position in the middle, and how many columns one of the layout's units takes.
   double middle_x_ = 0, middle_y_ = 0, zoom_ = 1;

@@ -407,6 +407,17 @@ void Graph::onResize() {
   render();
 }
 
+void Graph::setOverGlass(bool on) {
+  if (over_glass_ == on) return;
+  over_glass_ = on;
+  render();
+}
+
+Color Graph::background() const {
+  const StyleProvider & styles = getPlane().getStyles();
+  return over_glass_ ? styles.picker_bg_color : styles.window_bg_color;
+}
+
 void Graph::render() {
   if (!hasPlane()) return;
   const auto [rows, cols] = getDim();
@@ -429,8 +440,9 @@ void Graph::render() {
     }
   }
   GraphLook look;
-  look.background = styles.window_bg_color;
-  look.edge = styles.window_fg_color.blend(0.35f, styles.window_bg_color);
+  look.background = background();
+  look.transparent = over_glass_ && getPlane().frostedPopups();
+  look.edge = styles.window_fg_color.blend(0.35f, look.background);
   look.cursor_edge = styles.line_high_color;
   look.cursor = focused_ ? styles.highlight_bg_color : styles.window_accent_fg_color;
   erase();
@@ -467,6 +479,12 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
       for (int c = std::max(0, static_cast<int>(at.x - reach_x)); c <= std::min(cols - 1, static_cast<int>(at.x + reach_x)); c++) taken[index(r, c)] = true;
     }
   }
+  auto ink = [&](const Color & color) {
+    if (over_glass_) return labels_->setInkOverGlass(color, background());
+    labels_->clearFrosted();
+    labels_->setFgColor(color);
+    labels_->setBgColor(background());
+  };
   // Free columns from `col` on, to the right or to the left.
   auto room = [&](int row, int col, int step) {
     int free = 0;
@@ -495,16 +513,14 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     const bool to_right = right >= width;
     const int start = to_right ? col + kLabelGap : col - kLabelGap - width + 1;
     // In cells the edges stop a column short of it on either side, or their dots read as part of the text.
-    labels_->setBgColor(styles.window_bg_color);
+    ink(colors[node]);
     for (int c : {start - 1, start + width}) {
       if (!pictures && c >= 0 && c < cols && !taken[index(row, c)]) labels_->putstr(row, c, " ");
     }
     if (on_cursor) {
+      labels_->clearFrosted();
       labels_->setFgColor(focused_ ? styles.highlight_fg_color : styles.window_accent_fg_color);
       labels_->setBgColor(focused_ ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
-    } else {
-      labels_->setFgColor(colors[node]);
-      labels_->setBgColor(styles.window_bg_color);
     }
     TextStyle style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, to_right ? TextAlign::LEFT : TextAlign::RIGHT};
     labels_->putText(row, start, width, label, style);

@@ -246,6 +246,25 @@ TEST(graph_picture_shows_nodes_edges_and_weights) {
   CHECK(channel(100, 70, 1) == 0);    // between them nothing
 }
 
+TEST(graph_picture_over_glass_has_a_hole_wherever_nothing_is_drawn) {
+  auto graph = GraphTopology::make(3, {{0, 1}});
+  // The third node lies on the edge between the others.
+  const std::vector<GraphPoint> at = {{2.5f, 1.5f}, {17.5f, 1.5f}, {10.0f, 1.5f}};
+  const std::vector<Color> colors(3, Color(255, 0, 0));
+  GraphLook look{Color(0, 0, 0), Color(255, 255, 255), Color(0, 0, 255), Color(0, 255, 0)};
+  look.transparent = true;
+  const Picture picture = graph_image::renderPicture({graph.get(), at, colors, std::nullopt}, look, 20, 4, 10, 20, 1.0f);
+  if (picture.pixels.empty()) return;  // no canvas backend for pictures
+  auto pixel = [&](int x, int y) { return picture.pixels[static_cast<size_t>(y * picture.width + x)]; };
+  CHECK(Image::alpha(pixel(100, 70)) == 0);
+  CHECK(Image::alpha(pixel(60, 30)) == 255);                                      // the edge
+  CHECK(Image::alpha(pixel(100, 30)) == 255 && (pixel(100, 30) & 0xffu) > 200u);  // a node, in its colour
+  // Between the edge and the node on it there is a gap.
+  uint32_t least = 255;
+  for (int x = 60; x < 100; x++) least = std::min(least, static_cast<uint32_t>(Image::alpha(pixel(x, 30))));
+  CHECK(least < 128);
+}
+
 // --- The control.
 
 TEST(graph_shows_its_nodes_and_labels) {
@@ -278,6 +297,33 @@ TEST(graph_on_a_display_with_pictures_is_a_picture_with_its_labels_over_it) {
   for (uint32_t node : {0u, 1u}) {
     const auto cell = graph.cellOf(node);
     CHECK(cell && backend->frame().at(cell->first, cell->second).image > 0);
+  }
+}
+
+// On a dialog's box the graph has no background of its own where the box is glass, else the box's colour.
+TEST(graph_over_glass_shows_the_box_it_is_on) {
+  for (bool frosted : {true, false}) {
+    DisplayInfo display;
+    display.pictures = true;
+    display.cell_px_width = 10;
+    display.cell_px_height = 20;
+    display.frosted_popups = frosted;
+    auto owned = std::make_unique<test::TestBackend>(20, 60, display);
+    auto * backend = owned.get();
+    auto app = Application::adopt(std::move(owned));
+    app->styles().picker_bg_color = Color(10, 20, 30);
+    auto model = std::make_shared<Model>();
+    model->graph = GraphTopology::make(2, {{0, 1}});
+    Graph graph(app->screen(), app->charts());
+    graph.setLayout(std::make_unique<FixedLayout>(std::vector<GraphPoint>{{0, 0}, {1, 0}}));
+    graph.resize(20, 60);
+    graph.setOverGlass(true);
+    graph.setModel(model);
+    app->settle();
+    CHECK(backend->images().size() == 1);
+    if (backend->images().empty() || backend->images()[0].image->pixels.empty()) continue;
+    const uint32_t corner = backend->images()[0].image->pixels[0];
+    CHECK(frosted ? Image::alpha(corner) == 0 : corner == Image::pack(10, 20, 30));
   }
 }
 

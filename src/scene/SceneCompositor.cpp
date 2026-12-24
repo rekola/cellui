@@ -373,6 +373,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
             CellBuffer::Cell marked;
             marked.image = placement.index + 1;
             marked.bg = content.cells.at(r, c).bg;
+            marked.see_through = content.cells.at(r, c).see_through;
             marked.lift = content.cells.at(r, c).lift;
             marked.lift_joined = content.cells.at(r, c).lift_joined;
             marked.lift_shadow = content.cells.at(r, c).lift_shadow;
@@ -548,9 +549,10 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     marked.image = placement.index + 1;
     for (int r = r_lo; r < r_hi; r++) {
       for (int c = c_lo; c < c_hi; c++) {
-        // A picture on a lifted cell stands with it, and the cell keeps its background (the band's, the table's)
-        // for where the picture is left out.
+        // A picture on a lifted cell stands with it, and the cell keeps its background (the band's, the table's,
+        // or none over glass) for where the picture is left out or transparent.
         marked.bg = out.at(r, c).bg;
+        marked.see_through = out.at(r, c).see_through;
         marked.lift = out.at(r, c).lift;
         marked.lift_joined = out.at(r, c).lift_joined;
         marked.lift_shadow = out.at(r, c).lift_shadow;

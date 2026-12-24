@@ -25,8 +25,8 @@ struct LinearContext {
 LinearContext nativeLinearContext(unsigned width, unsigned height, float display_scale, bool prefer_float);
 
 // The top-left width x height pixels of what was drawn, as a Picture: floats for a float context, else
-// 8-bit R, G, B, A. Empty (no pixels at all) when the surface is smaller or in a format not expected.
-Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, float display_scale);
+// 8-bit R, G, B, A: opaque, or with the alpha as drawn for `keep_alpha`. Empty (no pixels at all) when the surface is smaller or in a format not expected.
+Picture readPicture(LinearContext & drawn, unsigned width, unsigned height, float display_scale, bool keep_alpha = false);
 
 }  // namespace cellui
 
