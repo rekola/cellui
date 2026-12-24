@@ -129,12 +129,13 @@ TEST(keystroke_parse_reads_both_spellings_back) {
   CHECK(parse("ä") == std::vector<uint64_t>{pack(0xe4, false, false, false, false)});
   CHECK(parse("<") == std::vector<uint64_t>{pack('<', false, false, false, false)});
   CHECK(parse("Q") == std::vector<uint64_t>{pack('Q', false, false, false, false)});  // a bare capital is the character
+  CHECK(parse("CapsLock") == std::vector<uint64_t>{pack(Key::CapsLock, false, false, false, false)});
   CHECK(parse("Hyper+x").empty());
   CHECK(parse("X-y").empty());
   CHECK(parse("Nonesuch").empty());
   CHECK(parse("").empty());
   // describe() reads back as itself.
-  for (const char * keys : {"C-x C-s", "M-w", "C-S-Up", "q", "DEL", "F5"}) CHECK(KeyStroke::describe(parse(keys), KeymapProfile::TERMINAL) == keys);
+  for (const char * keys : {"C-x C-s", "M-w", "C-S-Up", "q", "DEL", "F5", "CapsLock"}) CHECK(KeyStroke::describe(parse(keys), KeymapProfile::TERMINAL) == keys);
   for (const char * keys : {"Ctrl+S", "Ctrl+Shift+Z", "Alt+Enter", "PageDown"}) CHECK(KeyStroke::describe(parse(keys), KeymapProfile::DESKTOP) == keys);
 }
 

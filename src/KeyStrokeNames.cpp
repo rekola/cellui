@@ -26,6 +26,7 @@ std::string keyName(int id, bool emacs, bool upper) {
     case Key::Tab: return emacs ? "TAB" : "Tab";
     case Key::Escape: return emacs ? "ESC" : "Esc";
     case Key::Space: return emacs ? "SPC" : "Space";
+    case Key::CapsLock: return "CapsLock";
   }
   if (id >= Key::F1 && id <= Key::F1 + 11) return "F" + std::to_string(id - Key::F1 + 1);
   if (id >= 0x20 && id < Key::First) {
@@ -79,7 +80,8 @@ int keyId(std::string_view name) {
                 {"Insert", Key::Insert},   {"Delete", Key::Delete}, {"DEL", Key::Backspace},      {"Backspace", Key::Backspace},
                 {"PageUp", Key::PageUp},   {"PageDown", Key::PageDown}, {"Home", Key::Home},      {"End", Key::End},
                 {"RET", Key::Enter},       {"Enter", Key::Enter},   {"TAB", Key::Tab},            {"ESC", Key::Escape},
-                {"Esc", Key::Escape},      {"SPC", Key::Space},     {"Space", Key::Space}};
+                {"Esc", Key::Escape},      {"SPC", Key::Space},     {"Space", Key::Space},
+                {"CapsLock", Key::CapsLock}};
   if (name.size() > 1) {
     for (auto & key : kNames) {
       if (sameText(name, key.name)) return key.id;
