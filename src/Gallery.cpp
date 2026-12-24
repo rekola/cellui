@@ -72,6 +72,33 @@ std::string hex(const Color & c) {
   return buf;
 }
 
+// A graph with a node in the middle, two colours and edges of different strengths, its nodes in fixed places.
+class SampleGraph : public GraphModel {
+ public:
+  static constexpr int kRows = 9, kCols = 44;
+  std::shared_ptr<const GraphTopology> topology() const override { return topology_; }
+  std::string label(uint32_t node) const override {
+    static constexpr const char * kLabels[] = {"hub", "one", "two", "three", "four", "alone"};
+    return kLabels[node];
+  }
+  std::shared_ptr<const std::vector<uint8_t>> nodeColors() const override { return colors_; }
+  std::vector<Paint> palette() const override { return {&StyleProvider::window_fg_color, &StyleProvider::emphasis_color}; }
+
+ private:
+  std::shared_ptr<const GraphTopology> topology_ =
+    GraphTopology::make(6, {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {2, 3}}, {1.0f, 0.7f, 0.4f, 0.1f, 0.5f, 0.5f});
+  std::shared_ptr<const std::vector<uint8_t>> colors_ = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{0, 0, 0, 1, 1, 0});
+};
+
+class SampleLayout : public GraphLayout {
+ public:
+  void start(std::shared_ptr<const GraphTopology>, std::span<GraphPoint> positions) override {
+    static constexpr GraphPoint kAt[] = {{0, 0}, {-3, -1}, {-1, 1.5f}, {2, 1.5f}, {3, -1}, {5, 0.5f}};
+    std::copy_n(kAt, std::min(positions.size(), std::size(kAt)), positions.begin());
+  }
+  bool step(std::span<GraphPoint>, const std::atomic<bool> &) override { return false; }
+};
+
 // Black or white, whichever reads better on `bg`.
 Color readableOn(const Color & bg) {
   return bg.luminance() > 0.26f ? Color(0, 0, 0) : Color(255, 255, 255);
@@ -309,6 +336,18 @@ Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> ren
       col += 10;
     }
     page.skip(1 + Dial::kRows);
+  }
+
+  page.skip();
+  page.heading("Graph");
+  {
+    graph_ = std::make_unique<Graph>(plane, charts);
+    graph_->setLayout(std::make_unique<SampleLayout>());
+    graph_->resize(SampleGraph::kRows, SampleGraph::kCols);
+    graph_->move(page.row(), 0);
+    graph_->setModel(std::make_shared<SampleGraph>());
+    graph_->setCursor(0u);
+    page.skip(SampleGraph::kRows);
   }
 
   page.skip();

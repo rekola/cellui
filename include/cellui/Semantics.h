@@ -11,7 +11,7 @@
 namespace cellui {
 
 // Live UI-thread values, not a second tree or a published snapshot.
-enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList, Table, Row, ColumnHeader, Cell, Tree, TreeItem, Dialog, List, ListItem, Menu, MenuItem, Card };
+enum class Role { None, Group, Button, CheckBox, Text, TextInput, SpinButton, Status, TabList, Table, Row, ColumnHeader, Cell, Tree, TreeItem, Dialog, List, ListItem, Menu, MenuItem, Card, Graph, GraphNode };
 enum class Action { Press, Toggle, Focus, SetValue, Select, Expand, Collapse };
 enum class ActionResult { Applied, Unsupported, Unavailable, InvalidArgument };
 enum class SemanticChange { Properties, Value, State, Focus, Children, Model };

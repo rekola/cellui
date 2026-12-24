@@ -165,6 +165,13 @@ class PixelCharts : public Charts {
     drawPictureAt(plane, row, col,
                   waveform_image::renderPicture(slices, look.fg, look.bg, look.guide, pixel_w, pixel_h, static_cast<float>(plane.displayScale()), plane.hdrPictures()));
   }
+  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override {
+    int cell_h = 0, cell_w = 0;
+    const auto [rows, cols] = plane.getDim();
+    if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
+    const Picture picture = graph_image::renderPicture(graph, look, cols, rows, cell_w, cell_h, static_cast<float>(plane.displayScale()));
+    if (!picture.pixels.empty()) drawPicture(plane, picture);
+  }
 
  private:
   // The meters (plane, id) that have been drawn as pixels.
