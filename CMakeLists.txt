@@ -113,6 +113,12 @@ if(NOT TARGET canvas)
   set(CMAKE_CXX_FLAGS "${CANVAS_CXX_FLAGS_SAVED}")
 endif()
 
+# cellui tells a number from a NaN or an infinity (what a model gives, what is typed), which -ffast-math takes not to occur:
+# an application's own flags come with CMAKE_CXX_FLAGS, and this is after them.
+if(NOT MSVC)
+  add_compile_options(-fno-finite-math-only)
+endif()
+
 # The scene and its compositor can be built and tested without the UI toolkit.
 add_library(cellui_scene STATIC
   src/scene/Scene.cpp

@@ -2,6 +2,8 @@
 
 #include <cellui/Application.h>
 #include <cellui/Graph.h>
+#include <cellui/ModalDialog.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/TestBackend.h>
 
 #include <algorithm>
@@ -576,4 +578,172 @@ TEST(graph_of_many_nodes_asks_for_few_labels_and_lists_one_part) {
   CHECK(many->asked <= 80);
   CHECK(f.graph->semanticParts().size() == 1);
   CHECK(std::get<int64_t>(f.graph->semantics().value) == int64_t{side} * side);
+}
+
+TEST(graph_says_a_click_on_a_node_each_time_and_a_drag_never) {
+  Fixture f;
+  std::vector<uint32_t> clicked;
+  auto c = f.graph->clicked.connect([&](uint32_t node) {
+    CHECK(f.graph->cursor() == node);
+    clicked.push_back(node);
+  });
+  const auto east = *f.graph->cellOf(2);
+  f.click(east);
+  f.click(east);  // the cursor is there already
+  CHECK((clicked == std::vector<uint32_t>{2, 2}));
+  f.click({0, 0});
+  // Away and back to the same cell is a drag.
+  f.backend->pushMouse(east.first, east.second, Key::Button1);
+  f.app->settle();
+  f.backend->pushMotion(east.first, east.second + 3);
+  f.app->settle();  // moves in one turn are one move
+  f.backend->pushMotion(east.first, east.second);
+  f.backend->pushMouse(east.first, east.second, Key::Button1, 0, Input::Kind::RELEASE);
+  f.app->settle();
+  CHECK(clicked.size() == 2);
+}
+
+TEST(graph_a_click_that_moves_the_view_is_still_on_the_node_pressed) {
+  Fixture f;
+  f.graph->zoomBy(1.6);
+  std::vector<uint32_t> clicked;
+  auto c = f.graph->clicked.connect([&](uint32_t node) { clicked.push_back(node); });
+  int clicks = 0;
+  for (int row = 0; row < 20; row++) {
+    for (int col = 0; col < 60; col++) {
+      const auto node = f.graph->nodeAt(row, col);
+      if (!node) continue;
+      f.click({row, col});
+      clicks++;
+      CHECK(!clicked.empty() && clicked.back() == *node && f.graph->cursor() == node);
+    }
+  }
+  CHECK(clicks > 0 && clicked.size() == static_cast<size_t>(clicks));
+}
+
+namespace {
+
+// Spreads the nodes a little more in each frame.
+class GrowingLayout : public GraphLayout {
+ public:
+  void start(std::shared_ptr<const GraphTopology>, std::span<GraphPoint> positions) override {
+    rounds_ = 0;
+    for (size_t i = 0; i < positions.size(); i++) positions[i] = {static_cast<float>(i) + 5.0f, 5.0f};
+  }
+  bool step(std::span<GraphPoint> positions, const std::atomic<bool> &) override {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5); // longer than a frame's share
+    while (std::chrono::steady_clock::now() < until) {
+    }
+    for (GraphPoint & p : positions) p.x *= 1.5f, p.y *= 1.5f;
+    return ++rounds_ < 8;
+  }
+
+ private:
+  int rounds_ = 0;
+};
+
+size_t inView(const Graph & graph, uint32_t nodes) {
+  size_t count = 0;
+  for (uint32_t i = 0; i < nodes; i++) count += graph.cellOf(i) ? size_t{1} : size_t{0};
+  return count;
+}
+
+}  // namespace
+
+TEST(graph_a_key_while_the_layout_runs_leaves_the_view_fitted_whether_or_not_motion_is_shown) {
+  for (bool reduced : {false, true}) {
+    Fixture f;
+    f.app->styles().reduced_motion = reduced;
+    f.graph->setLayout(std::make_unique<GrowingLayout>());
+    for (int i = 0; i < 3; i++) f.app->step();
+    CHECK(f.graph->layoutRunning());
+    f.graph->setCursor(5u);
+    f.app->settle();
+    CHECK(!f.graph->layoutRunning());
+    CHECK(inView(*f.graph, 6) == 6);
+  }
+}
+
+TEST(graph_another_graph_is_in_view_though_the_last_one_was_panned_away) {
+  Fixture f;
+  for (int i = 0; i < 20; i++) f.backend->pushMouse(10, 30, Key::Button5);
+  f.app->settle();
+  CHECK(inView(*f.graph, 6) == 0);
+  auto other = std::make_shared<Model>();
+  other->graph = GraphTopology::make(6, {{0, 1}, {1, 2}});
+  f.graph->setModel(other);
+  f.app->settle();
+  CHECK(inView(*f.graph, 6) == 6);
+}
+
+TEST(graph_has_emacs_movement_keys_on_the_terminal_keymap_only) {
+  Fixture f;
+  struct Move {
+    int key;
+    unsigned mods;
+    uint32_t to;
+  };
+  for (const Move & move : {Move{'b', kModCtrl, 1}, Move{'f', kModCtrl, 2}, Move{'p', kModCtrl, 3}, Move{'n', kModCtrl, 4}, Move{'v', kModCtrl, 1}, Move{'>', kModAlt, 5}}) {
+    for (auto profile : {KeymapProfile::TERMINAL, KeymapProfile::DESKTOP}) {
+      f.app->setKeymapProfile(profile);
+      f.graph->setCursor(0u);
+      f.key(move.key, move.mods);
+      CHECK(f.graph->cursor() == (profile == KeymapProfile::TERMINAL ? move.to : 0u));
+    }
+  }
+  f.app->setKeymapProfile(KeymapProfile::TERMINAL);
+  f.graph->setCursor(4u);
+  f.key('v', kModAlt);
+  CHECK(f.graph->cursor() == 3u);
+  f.key('<', kModAlt);
+  CHECK(f.graph->cursor() == 0u);
+}
+
+TEST(graph_in_a_dialog_is_operated_while_that_dialog_has_the_input) {
+  Fixture f;
+  struct Dialog : ModalDialog {
+    explicit Dialog(Fixture & on) : ModalDialog(on.app->widgets(), on.app->root(), on.backend->eventLoop()), f(on) { }
+    void layout(Plane &, int, int) override { }
+    void close() override { }
+    void keyDown(const KeyDown &) override {
+      const ActionRequest select{Action::Select, {}};
+      outside = f.graph->performPart("n2", select);
+      f.graph->setDialog(this);
+      inside = f.graph->performPart("n2", select);
+      done(0);
+    }
+    Fixture & f;
+    ActionResult outside = ActionResult::Applied, inside = ActionResult::Unavailable;
+  } dialog(f);
+  f.backend->pushKey('x');
+  dialog.showModal();
+  CHECK(dialog.outside == ActionResult::Unavailable);
+  CHECK(dialog.inside == ActionResult::Applied);
+  CHECK(f.graph->cursor() == 2u);
+  // The dialog is away, and the graph a part of it still.
+  CHECK(f.graph->performPart("n3", {Action::Select, {}}) == ActionResult::Unavailable);
+  f.graph->setDialog(nullptr);
+  CHECK(f.graph->performPart("n3", {Action::Select, {}}) == ActionResult::Applied);
+}
+
+TEST(graph_a_label_takes_the_room_the_display_gives_its_text) {
+  StyleProvider styles;
+  CellBuffer buffer(5, 60);
+  SurfacePlane root(buffer, styles);
+  root.setProportionalText(true);
+  root.setTextMeasure([](const std::string & text, const TextFace &) { return static_cast<double>(text.size()) / 2; });
+  test::TestBackend display(5, 60);
+  const auto charts = display.createCharts();
+  Graph graph(root, *charts);
+  graph.setLayout(std::make_unique<FixedLayout>(std::vector<GraphPoint>{{0, 0}}));
+  graph.resize(5, 60);
+  auto model = std::make_shared<Model>();
+  model->graph = GraphTopology::make(1, {});
+  model->labels = {"a label of twenty-six chars"};
+  graph.setModel(model);
+  const auto at = graph.cellOf(0);
+  CHECK(at.has_value());
+  const int cols = (static_cast<int>(model->labels[0].size()) + 1) / 2;
+  CHECK(graph.nodeAt(at->first, at->second + 2 + cols - 1) == 0u);
+  CHECK(!graph.nodeAt(at->first, at->second + 2 + cols).has_value());
 }
