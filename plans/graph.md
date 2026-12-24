@@ -84,7 +84,7 @@ cursor its node.
 class GraphLayout {
  public:
   virtual ~GraphLayout() = default;
-  // `positions` holds where nodes already are; the others are NaN.
+  // `positions` holds where nodes already are; the others are not placed().
   virtual void start(std::shared_ptr<const GraphTopology> graph, std::span<GraphPoint> positions) = 0;
   // One round. False when there is nothing more to do. Returns early when `cancelled`.
   virtual bool step(std::span<GraphPoint> positions, const std::atomic<bool> & cancelled) = 0;

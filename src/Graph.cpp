@@ -229,8 +229,8 @@ GraphPoint Graph::toCells(const GraphPoint & at) const {
 
 void Graph::fitNow() {
   const auto [rows, cols] = getDim();
-  const double inf = std::numeric_limits<double>::infinity();
-  double left = inf, right = -inf, top = inf, bottom = -inf;
+  constexpr double kMost = std::numeric_limits<double>::max(); // not infinity, which -ffast-math takes not to occur
+  double left = kMost, right = -kMost, top = kMost, bottom = -kMost;
   for (const GraphPoint & p : positions_) {
     if (!p.placed()) continue;
     left = std::min(left, static_cast<double>(p.x));
@@ -242,15 +242,15 @@ void Graph::fitNow() {
   middle_x_ = (left + right) / 2;
   middle_y_ = (top + bottom) / 2;
   // The nodes' own length sets the most a graph is enlarged, whatever units the layout has.
-  double zoom = inf;
+  double zoom = kMost;
   if (right > left) zoom = std::min(zoom, std::max(1, cols - 1 - 2 * kMarginCols) / (right - left));
   if (bottom > top) zoom = std::min(zoom, std::max(1, rows - 1 - 2 * kMarginRows) / ((bottom - top) * rowsPerCol()));
   double lengths = 0;
   for (const GraphEdge & e : topology_->edges()) {
     lengths += std::hypot(static_cast<double>(positions_[e.from].x - positions_[e.to].x), static_cast<double>(positions_[e.from].y - positions_[e.to].y));
   }
-  if (lengths > 0 && std::isfinite(lengths)) zoom = std::min(zoom, kMaxFittedCols * static_cast<double>(topology_->edges().size()) / lengths);
-  if (std::isfinite(zoom)) zoom_ = std::clamp(zoom, kMinZoom, kMaxZoom);
+  if (lengths > 0 && lengths < kMost) zoom = std::min(zoom, kMaxFittedCols * static_cast<double>(topology_->edges().size()) / lengths);
+  if (zoom < kMost) zoom_ = std::clamp(zoom, kMinZoom, kMaxZoom);
 }
 
 void Graph::fitView() {
@@ -265,7 +265,7 @@ void Graph::zoomBy(double factor) {
 
 // The place under (row, col) stays there.
 void Graph::zoomAt(double factor, double row, double col) {
-  if (!(factor > 0) || !std::isfinite(factor)) return;
+  if (!(factor > 0 && factor < std::numeric_limits<double>::max())) return;
   const auto [rows, cols] = getDim();
   const double zoom = std::clamp(zoom_ * factor, kMinZoom, kMaxZoom);
   const double aspect = rowsPerCol();
@@ -354,7 +354,7 @@ void Graph::moveCursor(Way way, bool along_edges) {
   if (!cursor_) {
     // The first press puts the cursor on the node nearest the middle of the view.
     std::optional<uint32_t> nearest;
-    double best = std::numeric_limits<double>::infinity();
+    double best = std::numeric_limits<double>::max();
     for (uint32_t i = 0; i < nodeCount(); i++) {
       const double distance = std::hypot(static_cast<double>(positions_[i].x) - middle_x_, static_cast<double>(positions_[i].y) - middle_y_);
       if (distance < best) best = distance, nearest = i;
@@ -364,7 +364,7 @@ void Graph::moveCursor(Way way, bool along_edges) {
   }
   const GraphPoint from = toCells(positions_[*cursor_]);
   std::optional<uint32_t> found;
-  double best = std::numeric_limits<double>::infinity();
+  double best = std::numeric_limits<double>::max();
   auto consider = [&](uint32_t node) {
     if (node == *cursor_ || !positions_[node].placed()) return;
     const GraphPoint at = toCells(positions_[node]);

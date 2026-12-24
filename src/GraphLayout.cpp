@@ -1,6 +1,8 @@
 #include <cellui/GraphLayout.h>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 namespace cellui {
@@ -99,7 +101,7 @@ bool SpringLayout::step(std::span<GraphPoint> positions, const std::atomic<bool>
   for (uint32_t i = 0; i < n; i++) {
     const float fx = force_[i].x - (positions[i].x - mx) * kGravity, fy = force_[i].y - (positions[i].y - my) * kGravity;
     const float length = std::sqrt(fx * fx + fy * fy);
-    if (!(length > 0.0f) || !std::isfinite(length)) continue;
+    if (!(length > 0.0f && length < std::numeric_limits<float>::max())) continue;
     const float moved = std::min(length, reach_);
     positions[i].x += fx / length * moved;
     positions[i].y += fy / length * moved;

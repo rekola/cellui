@@ -113,6 +113,14 @@ struct Fixture {
 
 // --- The topology and the layout.
 
+// The mark of a node without a place is a number: a program built with -ffast-math takes a NaN or an infinity not to occur.
+TEST(graph_point_without_a_place_is_finite) {
+  const GraphPoint nowhere;
+  CHECK(!nowhere.placed());
+  CHECK(std::isfinite(nowhere.x) && std::isfinite(nowhere.y));
+  CHECK((GraphPoint{0.0f, -3.0f}.placed()));
+}
+
 TEST(graph_topology_lists_each_nodes_edges_and_refuses_what_is_not_a_graph) {
   auto graph = GraphTopology::make(4, {{0, 1}, {2, 0}, {3, 3}}, {0.5f, 1.0f, 0.0f});
   CHECK(graph != nullptr);

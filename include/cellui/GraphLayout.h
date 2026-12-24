@@ -13,9 +13,11 @@ namespace cellui {
 
 // Where a node is, in the layout's own units: x to the right, y down, the same length either way.
 struct GraphPoint {
-  float x = std::numeric_limits<float>::quiet_NaN(), y = std::numeric_limits<float>::quiet_NaN();
+  // Not a NaN: a program built with -ffast-math could not tell one from a place.
+  static constexpr float kNowhere = std::numeric_limits<float>::max();
+  float x = kNowhere, y = kNowhere;
   // Whether the node has been put anywhere yet.
-  bool placed() const { return std::isfinite(x) && std::isfinite(y); }
+  bool placed() const { return std::fabs(x) < kNowhere && std::fabs(y) < kNowhere; }
 };
 
 // Places the nodes of a graph, a round at a time: the interface a program adds a layout of its own through
