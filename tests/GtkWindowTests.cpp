@@ -10,6 +10,8 @@
 #include <cellui/gtk/GlibEventLoop.h>
 #include <cellui/gtk/Window.h>
 
+#include <gtk/gtk.h>
+
 #include <format>
 #include <chrono>
 #include <cmath>
@@ -1091,6 +1093,75 @@ TEST(gtk_window_makes_another_colour_of_a_glyph_without_shaping_it_again) {
   present(Color::linear(2.0f, 1.2f, 1.2f));
   present(Color::linear(1.6f, 2.4f, 1.3f));
   CHECK(w->stats().glyphs_shaped == shaped);  // no glyph shaped again, its glow included
+}
+
+// The window's cells as pixels at one pixel to a unit, B, G, R, A.
+static std::vector<uint8_t> windowPixels(int width, int height) {
+  std::vector<uint8_t> out;
+  GListModel * windows = gtk_window_get_toplevels();
+  // The newest window is the one under test.
+  auto * top = static_cast<GtkWidget *>(g_list_model_get_item(windows, g_list_model_get_n_items(windows) - 1));
+  if (!top) return out;
+  GtkWidget * view = nullptr;
+  std::function<void(GtkWidget *)> find = [&](GtkWidget * w) {
+    if (std::string(G_OBJECT_TYPE_NAME(w)) == "CelluiView") view = w;
+    for (GtkWidget * c = gtk_widget_get_first_child(w); c && !view; c = gtk_widget_get_next_sibling(c)) find(c);
+  };
+  find(top);
+  if (view) {
+    GdkPaintable * paintable = gtk_widget_paintable_new(view);
+    GtkSnapshot * snap = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snap, gtk_widget_get_width(view), gtk_widget_get_height(view));
+    if (GskRenderNode * node = gtk_snapshot_free_to_node(snap)) {
+      graphene_rect_t box = GRAPHENE_RECT_INIT(0, 0, static_cast<float>(width), static_cast<float>(height));
+      GdkTexture * texture = gsk_renderer_render_texture(gtk_native_get_renderer(GTK_NATIVE(top)), node, &box);
+      out.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+      gdk_texture_download(texture, out.data(), static_cast<gsize>(width) * 4);
+      g_object_unref(texture);
+      gsk_render_node_unref(node);
+    }
+    g_object_unref(paintable);
+  }
+  g_object_unref(top);
+  return out;
+}
+
+// A character as large as a cell fills it to the pixel: no edge inside a pixel, whatever the size of the font.
+TEST(gtk_window_draws_a_glyph_as_large_as_a_cell_with_sharp_edges) {
+  if (!theWindow()) return;
+  StyleProvider styles;
+  for (const char * font : {"Monospace 9", "Monospace 10", "Monospace 11", "Monospace 12", "Monospace 13", "Monospace 14", "Monospace 17"}) {
+    gtk::WindowOptions options;
+    options.rows = 8, options.cols = 12;
+    options.font = font;
+    auto w = gtk::Window::open(options);
+    CHECK(w != nullptr);
+    if (!w) return;
+    CellBuffer screen(w->rows(), w->cols());
+    SurfacePlane root(screen, styles);
+    root.setFgColor(Color(255, 255, 255));
+    root.setBgColor(Color(0, 0, 0));
+    for (int r = 0; r < screen.rows(); r++) root.putstr(r, 0, std::string(static_cast<size_t>(screen.cols()), ' '));
+    for (int r = 2; r < 5; r++) root.putstr(r, 3, "███");
+    root.refresh();
+    size_t before = w->stats().frames;
+    w->present(screen);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+    const int cell_w = w->display().cell_px_width, cell_h = w->display().cell_px_height;
+    const int width = 9 * cell_w, height = 7 * cell_h;
+    auto pixels = windowPixels(width, height);
+    CHECK(!pixels.empty());
+    if (pixels.empty()) return;
+    int wrong = 0;
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        const bool filled = y >= 2 * cell_h && y < 5 * cell_h && x >= 3 * cell_w && x < 6 * cell_w;
+        if (std::abs(pixels[static_cast<size_t>((y * width + x) * 4)] - (filled ? 255 : 0)) > 1) wrong++;
+      }
+    }
+    if (wrong) std::printf("%s: %d pixels wrong in cells of %d x %d\n", font, wrong, cell_w, cell_h);
+    CHECK(wrong == 0);
+  }
 }
 
 // The text the X clipboard holds, read by another process while the window's loop runs (it owns the selection).

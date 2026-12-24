@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <string>
 
 namespace cellui {
@@ -22,6 +23,17 @@ int stepOf(float fraction, int steps) {
 }
 
 canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
+
+// What a gauge's picture shows, so all that show the same are one picture.
+uint64_t pictureId(int step, const GaugeLook & look) {
+  uint64_t hash = 14695981039346656037ull;
+  auto mix = [&](uint64_t v) { hash = (hash ^ v) * 1099511628211ull; };
+  mix(static_cast<uint64_t>(step));
+  for (const auto & color : {look.fill, look.track, look.background}) {
+    for (auto v : color.toSrgb8()) mix(v);
+  }
+  return hash;
+}
 
 bool inRows(int row, int clip_top, int clip_bottom) { return row >= clip_top && row < clip_bottom; }
 
@@ -48,16 +60,9 @@ void drawPieGauge(Plane & plane, int row, int col, float fraction, const GaugeLo
   const int step = pieGaugeStep(fraction);
   const float scale = static_cast<float>(plane.displayScale());
   const int width = kPieGaugeCols * cell_w, height = cell_h;
-  // Shared by what it shows, so every pie at the same step is one picture.
-  uint64_t hash = 14695981039346656037ull;
-  auto mix = [&](uint64_t v) { hash = (hash ^ v) * 1099511628211ull; };
-  mix(static_cast<uint64_t>(step));
-  for (const auto & color : {look.fill, look.track, look.background}) {
-    for (auto v : color.toSrgb8()) mix(v);
-  }
   bool no_pixels = false;
   plane.drawSharedImageAt(
-    row, col, ImageKey{"pie", hash}, width, height,
+    row, col, ImageKey{"pie", pictureId(step, look)}, width, height,
     [&]() {
       auto pixels = gauge_image::renderPie(static_cast<float>(step) / static_cast<float>(kPieGaugeSteps), look, static_cast<unsigned>(width),
                                            static_cast<unsigned>(height), scale);
@@ -70,6 +75,15 @@ void drawPieGauge(Plane & plane, int row, int col, float fraction, const GaugeLo
 
 void drawBarGauge(Plane & plane, int row, int col, int cols, float fraction, const GaugeLook & look, int clip_top, int clip_bottom) {
   if (cols <= 0 || !inRows(row, clip_top, clip_bottom)) return;
+  int cell_h = 0, cell_w = 0;
+  if (plane.cellPixelSize(cell_h, cell_w)) {
+    const int width = cols * cell_w, filled = stepOf(fraction, width);
+    plane.drawSharedImageAt(
+      row, col, ImageKey{"bar", pictureId(filled, look)}, width, cell_h,
+      [&]() { return gauge_image::renderBar(filled, look, static_cast<unsigned>(width), static_cast<unsigned>(cell_h)); }, clip_top, clip_bottom);
+    return;
+  }
+  // Only a terminal with no pictures draws with block characters.
   static constexpr const char * kEighths[] = {" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"};
   const int step = barGaugeStep(fraction, cols);
   std::string bar;
@@ -80,6 +94,20 @@ void drawBarGauge(Plane & plane, int row, int col, int cols, float fraction, con
 }
 
 namespace gauge_image {
+
+std::vector<uint32_t> renderBar(int filled, const GaugeLook & look, unsigned width, unsigned height) {
+  StageTimer timer(Stage::PICTURE_RENDER);
+  auto pack = [](const Color & color) {
+    const auto c = color.toSrgb8();
+    return Image::pack(c[0], c[1], c[2]);
+  };
+  const size_t w = width;
+  std::vector<uint32_t> pixels(w * height, pack(look.track));
+  const uint32_t fill = pack(look.fill);
+  const auto part = static_cast<std::ptrdiff_t>(std::clamp<int64_t>(filled, 0, width));
+  for (size_t y = 0; y < height; y++) std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(y * w), part, fill);
+  return pixels;
+}
 
 std::vector<uint32_t> renderPie(float fraction, const GaugeLook & look, unsigned width, unsigned height, float scale) {
   StageTimer timer(Stage::PICTURE_RENDER);
