@@ -15,7 +15,7 @@ namespace {
 std::string renderPage(int & rows) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
-  CellBuffer buffer(120, 72);
+  CellBuffer buffer(140, 72);
   SurfacePlane plane(buffer, styles);
   Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();
@@ -55,7 +55,7 @@ TEST(gallery_row_count_matches_the_text) {
 TEST(gallery_ansi_carries_the_theme_colours) {
   Theme theme = Theme::dark();
   StyleProvider styles(theme);
-  CellBuffer buffer(120, 72);
+  CellBuffer buffer(140, 72);
   SurfacePlane plane(buffer, styles);
   Gallery gallery(plane, theme, term::cellCharts());
   plane.refresh();

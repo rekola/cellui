@@ -150,6 +150,15 @@ class PixelCharts : public Charts {
     mix(look.range ? look.range->first : -1.0f);
     mix(look.range ? look.range->second : -2.0f);
     mix(look.cursor ? *look.cursor : -1.0f);
+    for (const auto & mark : look.marks) {
+      for (float v : {mark.x, mark.y, mark.radius}) mix(v);
+      for (const Color * c : {&mark.color, &mark.ink}) {
+        mix(c->r());
+        mix(c->g());
+        mix(c->b());
+      }
+      print = print * 1099511628211ull + std::hash<std::string>()(mark.label);
+    }
     auto key = std::make_pair(&plane, id);
     auto found = traces_.find(key);
     if (found == traces_.end() || found->second.print != print) {

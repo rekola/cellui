@@ -1,5 +1,6 @@
 #include <cellui/Application.h>
 #include <cellui/InfoModal.h>
+#include <cellui/FormModal.h>
 #include <cellui/PopupMenu.h>
 #include <cellui/DialogNode.h>
 #include <cellui/ModalDialog.h>
@@ -378,6 +379,20 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     menu.setSelected(selected);
     menu.setAnchor(row, col);
     return menu.showModal();
+  });
+  uiContext()->setFormAsker([this](const std::string & title, const std::vector<UiContext::FormEntry> & entries) -> std::optional<std::vector<std::string>> {
+    std::vector<FormField> fields;
+    for (auto & entry : entries) {
+      FormField field;
+      field.label = entry.label;
+      field.initial = entry.text;
+      field.required = true;
+      field.check = entry.check;
+      fields.push_back(std::move(field));
+    }
+    FormModal form(widgets(), root(), backend_->eventLoop(), title, std::move(fields));
+    if (form.showModal() != 0) return std::nullopt;
+    return form.texts();
   });
   uiContext()->setCommandTextProvider([this](const Command & command) {
     // A built-in's words give way to the source's, where it has a command of the name.

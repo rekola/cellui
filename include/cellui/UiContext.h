@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <utility>
@@ -49,6 +50,19 @@ class UiContext {
     return chooser ? chooser(options, selected, row, col) : -1;
   }
 
+  // How a widget asks for values it has no room to show or no other way to set: a small form with a field for each, opened
+  // over everything. It returns the texts as accepted, or none when it was cancelled or the display cannot.
+  struct FormEntry {
+    std::string label, text;
+    std::function<std::string(const std::string &)> check;  // what is wrong with a text, empty for nothing
+  };
+  using FormAsker = std::function<std::optional<std::vector<std::string>>(const std::string & title, const std::vector<FormEntry> & entries)>;
+  void setFormAsker(FormAsker asker) { asker_ = std::move(asker); }
+  std::optional<std::vector<std::string>> askForm(const std::string & title, const std::vector<FormEntry> & entries) const {
+    auto asker = asker_;
+    return asker ? asker(title, entries) : std::nullopt;
+  }
+
   void setCommandTextProvider(std::function<CommandText(const Command &)> provider) { command_text_ = std::move(provider); }
   CommandText commandText(const Command & command) const {
     auto provider = command_text_;
@@ -71,6 +85,7 @@ class UiContext {
   std::shared_ptr<UiClock> clock_ = std::make_shared<UiClock>();
   std::function<bool(const Command &)> invoke_;
   MenuChooser chooser_;
+  FormAsker asker_;
   std::function<CommandText(const Command &)> command_text_;
   std::function<std::string(const Command &)> binding_;
 };
