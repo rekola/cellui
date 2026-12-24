@@ -32,6 +32,8 @@ ctest --test-dir build --output-on-failure
 ./build/cellui_gallery --live
 ```
 
+Where `ccache` is installed, the standalone build compiles through it (`-DCMAKE_CXX_COMPILER_LAUNCHER=` turns that off).
+
 The standalone build needs utf8proc (installed, else fetched by CMake); the drawing dependency is fetched by CMake. GTK, Vulkan and SDL3 integrations depend on the platform and installed development packages. To inspect the gallery without a full-screen terminal, use `./build/cellui_gallery --plain`; use `--gtk` if GTK support was built.
 
 ### A small application
