@@ -438,6 +438,10 @@ void press(Application & app, int key, unsigned mods = 0) {
   app.handle(BackendEvent::makeInput(keyInput(key, mods, Input::Kind::PRESS)));
   app.present();
 }
+void press(Application & app, int row, int col, int button) {
+  app.handle(BackendEvent::makeInput(Input(button, row, col, false, false, false, false, Input::Kind::PRESS)));
+  app.present();
+}
 }  // namespace
 
 TEST(application_named_button_uses_the_same_command_as_the_keymap_and_palette) {
@@ -1340,4 +1344,27 @@ TEST(application_a_quit_the_command_source_has_replaces_the_built_in_one) {
   CHECK(asked == 1);
   CHECK(f.app->execute("quit") && asked == 2);
   CHECK(f.app->uiContext()->commandText(Command{"quit"}).description == "Ask first");
+}
+
+TEST(application_popup_menu_wheel_scrolls_only_what_overflows_and_the_highlight_follows_the_pointer) {
+  for (const int rows : {10, 3}) {
+    Fixture f(rows, 40);
+    auto & loop = f.app->backend().eventLoop();
+    PopupMenu menu(f.app->widgets(), f.app->root(), loop, {"One", "Two", "Three", "Four", "Five"});
+    loop.setBefore([] { return 0; });
+    int turn = 0;
+    auto frame = loop.onFrame([&] {
+      // A notch off the menu, then one over its first row: an overflowing menu has by then scrolled two items.
+      if (turn == 0) press(*f.app, rows - 1, 30, Key::Button5);
+      else if (turn == 1) CHECK(menu.selected() == 0);
+      else if (turn == 2) press(*f.app, 0, 2, Key::Button5);
+      else if (turn == 3) {
+        CHECK(menu.selected() == (rows == 3 ? 2 : 0));
+        press(*f.app, Key::Escape);
+      }
+      if (++turn > 50) loop.quit();
+    });
+    CHECK(menu.showModal() == ModalDialog::kClosed);
+    CHECK(turn >= 4);
+  }
 }

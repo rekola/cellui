@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/Viewport.h>
 #include <cellui/Color.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
@@ -23,9 +24,11 @@ namespace cellui {
 //
 //   - Alt+<mnemonic>, or a click on a section's name, opens it; a click on
 //     the open one closes it.
-//   - While one is open: Left/Right move between sections, Up/Down and the
-//     wheel between items (both wrap, skipping separators and disabled
-//     items), Escape closes, Enter or a click on an item activates it.
+//   - While one is open: Left/Right move between sections, Up/Down between
+//     items (both wrap, skipping separators and disabled items), Escape
+//     closes, Enter or a click on an item activates it.
+//   - A section taller than the parent scrolls, by the wheel or to keep the
+//     highlight in view. The wheel never moves the highlight.
 //
 // An item with a command shows its effective shortcut and invokes the command after closing the menu.
 // Items without a command are reported by takeActivated().
@@ -66,7 +69,7 @@ class MenuBar {
   // Whether the event was the menu's.
   bool mouseUp(int screen_y, int screen_x);
   bool keyDown(const KeyDown & e);
-  // The wheel steps the highlight of an open section.
+  // The wheel scrolls an open section that does not fit; it is taken whenever one is open.
   bool wheel(bool up);
 
   void open(int section);
@@ -93,6 +96,7 @@ class MenuBar {
   void activate(int section, int item);
   void step(int delta);
   void stepSection(int delta);
+  void select(int item);
 
   Plane & plane_;
   std::shared_ptr<UiContext> context_;
@@ -102,6 +106,7 @@ class MenuBar {
   int cols_ = 0;
   int open_ = -1;
   int selected_ = -1;
+  ScrollAxis list_;  // the open section's
   std::optional<std::pair<int, int>> activated_;
 };
 
