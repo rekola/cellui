@@ -411,7 +411,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
@@ -620,7 +620,7 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
-  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp
+  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp
   tests/CanvasThreadsTests.cpp
   tests/StageStatsTests.cpp tests/DialTests.cpp)

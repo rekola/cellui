@@ -91,6 +91,27 @@ idle      selected  pressed   off
 │-20│     │-10│     │-6 │     │off│
 ╰─A─╯     ╰─B─╯     ╰─M─╯     ╰─A─╯
 
+Panel controls
+                                                          Return
+ ██▏                  █████▋                   ██▍▌
+  Size     ████▊       Grain                    Tilt        ██
+  30 %       Time      80 %                    -4.0 dB      ██
+             60 %               █████▍                      ██ █
+                                   Drive       ●   ○        ██ █
+                                    45 %                 -6.0 dB
+
+ Tanh   Asym   Soft   Fold     ● Freeze   Reduction ██████████ -6 dB
+
+Time
+◂    0.75    ▸  Gain       ████▌▋    6.0 dB
+
+  ●⣦⡀                                    · ··       ⢀⣤⡀     ⢀⣄   ⣠⣄
+   ⡇⠹⣄⡀                                ··    ··     ⠋ ⠹⡄⣠⠴⠤⠴⠋⠈⣇ ⣰⠃⠘⢦⣠⠤⣄⢀
+  ⢠⠇  ⠙⠦⣄                              ·   ●   ·       ⠉⠁     ⠘⠶⠃     ⠈⠉
+  ⢸     ⠈⠙⠲⠤⣄⣀⡀                        ··    ··     ████▊███████
+⣀⣀⣸           ⠉⠉⠓⠒⠒⠲●⠤⠤⠤⠤⠤⠤⣄⣀⣀⣀⣀⣀⣀       ·· ·        1.00 s – 2.50 s
+0              2.5 s           5 s    40° ± 50°
+
 Cell borders
 
  all edges   no left     no right    gap

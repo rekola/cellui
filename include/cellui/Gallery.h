@@ -35,6 +35,7 @@ class Gallery {
   std::unique_ptr<Charts> charts_;  // what the widgets below draw with: declared first, so it outlives them
   std::shared_ptr<LineChart> spectrum_;
   std::unique_ptr<Spinner> spin_, spin_wide_;
+  std::vector<std::unique_ptr<Widget>> controls_;
   std::vector<std::unique_ptr<Dial>> dials_;
   std::vector<std::unique_ptr<Plane>> border_planes_;
   int rows_ = 0;
