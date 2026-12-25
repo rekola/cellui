@@ -418,6 +418,8 @@ void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & 
   };
   for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) mark(i, "●", graph.colors[i]);
   if (graph.cursor) mark(*graph.cursor, "◉", look.cursor);
+  if (graph.pressed) mark(*graph.pressed, "◉", look.pressed);
+  else if (graph.hovered) mark(*graph.hovered, graph.hovered == graph.cursor ? "◉" : "◎", look.hovered);
 }
 
 namespace {
