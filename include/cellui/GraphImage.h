@@ -19,6 +19,8 @@ struct GraphDrawing {
   std::span<const GraphPoint> positions;
   std::span<const Color> colors;  // each node's
   std::optional<uint32_t> cursor;
+  std::optional<uint32_t> hovered{};  // the node under the pointer
+  std::optional<uint32_t> pressed{};  // the node held down, over `hovered`
 };
 
 struct GraphLook {
@@ -29,6 +31,8 @@ struct GraphLook {
   // The background is left out, for what lies below the plane to show (glass: Plane::frostedPopups()). `background` is then
   // only what a weak edge fades toward.
   bool transparent = false;
+  Color hovered{};  // the mark on the node under the pointer
+  Color pressed{};  // and on one held down
 };
 
 namespace graph_image {

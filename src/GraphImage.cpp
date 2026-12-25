@@ -112,6 +112,17 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     hole(*graph.cursor, radius + px);
     disc(*graph.cursor, radius, graph.colors[*graph.cursor]);
   }
+  // A ring outside the cursor's, so that a node can have both; one held down is filled out to it.
+  if (graph.pressed) {
+    disc(*graph.pressed, radius + 4.0f * px, look.pressed);
+    disc(*graph.pressed, radius - px, graph.colors[*graph.pressed]);
+  } else if (graph.hovered) {
+    const bool on_cursor = graph.hovered == graph.cursor;
+    disc(*graph.hovered, radius + 5.0f * px, look.hovered);
+    if (on_cursor) disc(*graph.hovered, radius + 3.0f * px, look.cursor);
+    hole(*graph.hovered, radius + (on_cursor ? 1.0f : 3.0f) * px);
+    disc(*graph.hovered, radius, graph.colors[*graph.hovered]);
+  }
   return readPicture(drawn, width, height, 1.0f, look.transparent);
 }
 
