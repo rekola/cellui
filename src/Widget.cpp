@@ -74,8 +74,11 @@ SemanticInfo Widget::semantics() const { return semanticInfo(Role::None); }
 
 bool Widget::semanticActionAvailable() const {
   const Widget * top = this;
-  while (top->parent()) top = top->parent();
-  return shown() && enabled() && (!top->dispatcher_ ? !top->modal_ : !top->dispatcher_->activeModal());
+  const ModalDialog * dialog = dialog_;
+  for (; top->parent(); top = top->parent()) {
+    if (!dialog) dialog = top->parent()->dialog_;
+  }
+  return shown() && enabled() && (top->dispatcher_ ? top->dispatcher_->activeModal() : top->modal_) == dialog;
 }
 
 ActionResult Widget::perform(const ActionRequest & request) {

@@ -325,6 +325,7 @@ PacerStats FramePacer::stats(TimePoint now) const {
   size_t biggest = 0;
   for (size_t n : recent_sizes_) biggest = std::max(biggest, n);
   s.floor_rate = static_cast<double>(biggest) / duration<double>(config_.min_frame_interval).count();
+  s.unheld_rate = static_cast<double>(biggest) / duration<double>(std::min(config_.min_frame_interval, config_.sample_floor)).count();
   s.totals = totals_;
   s.frames = frames_;
   s.acks = acks_;

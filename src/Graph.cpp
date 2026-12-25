@@ -1,7 +1,5 @@
 #include <cellui/Graph.h>
 
-#include <cellui/Utf8.h>
-
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -24,6 +22,7 @@ constexpr double kMaxFittedCols = 24;            // between two joined nodes: a 
 
 const char * const kWays[] = {"left", "right", "up", "down"};
 const char * const kArrows[] = {"Left", "Right", "Up", "Down"};
+const char * const kEmacsWays[] = {"C-b", "C-f", "C-p", "C-n"};
 
 }  // namespace
 
@@ -89,10 +88,16 @@ void Graph::init() {
   });
   handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button != 1 || !pressing_) return Handled::no;
-    pressing_ = false;
-    if (!panning_ && pressed_ && nodeAt(e.row, e.col) == pressed_) setCursor(pressed_);
-    panning_ = false;
+    // The node is the one pressed: what lies under the pointer may have moved since, if the layout runs. A pointer that
+    // moved without saying so (not every terminal reports a drag) has to be on it still.
+    const bool stayed = std::fabs(e.x - drag_x_) < 1.0f && std::fabs(e.y - drag_y_) < 1.0f;
+    const auto node = !panning_ && pressed_ && (stayed || nodeAt(e.row, e.col) == pressed_) ? pressed_ : std::nullopt;
+    pressing_ = panning_ = false;
     pressed_.reset();
+    if (node) {
+      setCursor(node);
+      clicked.emit(*node);
+    }
     return Handled::yes;
   });
   handle<Leave>([this](const Leave &, EventContext &) {
@@ -103,21 +108,22 @@ void Graph::init() {
 }
 
 void Graph::defineCommands() {
-  auto define = [this](const std::string & name, const std::string & description, std::initializer_list<const char *> keys, std::function<void()> fn) {
+  auto define = [this](const std::string & name, const std::string & description, std::initializer_list<const char *> keys, std::function<void()> fn, const char * emacs = nullptr) {
     commands_.define(Command{name}, description, std::move(fn));
     for (const char * key : keys) keymap_.bind(key, Command{name});
+    if (emacs) keymap_.bind(KeymapProfile::TERMINAL, emacs, Command{name});
   };
   for (int i = 0; i < 4; i++) {
     const Way way = static_cast<Way>(i);
     const std::string name = kWays[i], shifted = std::string("Shift+") + kArrows[i];
     const std::string toward = i < 2 ? "to the " + name : name;
-    define("graph-" + name, "Move " + toward + " to the nearest node of the graph", {kArrows[i]}, [this, way] { moveCursor(way, false); });
+    define("graph-" + name, "Move " + toward + " to the nearest node of the graph", {kArrows[i]}, [this, way] { moveCursor(way, false); }, kEmacsWays[i]);
     define("graph-follow-" + name, "Follow an edge of the graph " + toward, {shifted.c_str()}, [this, way] { moveCursor(way, true); });
   }
-  define("graph-previous", "Move to the previous node of the graph, in its own order", {"PageUp"}, [this] { stepCursor(-1); });
-  define("graph-next", "Move to the next node of the graph, in its own order", {"PageDown"}, [this] { stepCursor(1); });
-  define("graph-first", "Move to the first node of the graph", {"Home"}, [this] { if (nodeCount()) setCursor(0u); });
-  define("graph-last", "Move to the last node of the graph", {"End"}, [this] { if (nodeCount()) setCursor(nodeCount() - 1); });
+  define("graph-previous", "Move to the previous node of the graph, in its own order", {"PageUp"}, [this] { stepCursor(-1); }, "M-v");
+  define("graph-next", "Move to the next node of the graph, in its own order", {"PageDown"}, [this] { stepCursor(1); }, "C-v");
+  define("graph-first", "Move to the first node of the graph", {"Home"}, [this] { if (nodeCount()) setCursor(0u); }, "M-<");
+  define("graph-last", "Move to the last node of the graph", {"End"}, [this] { if (nodeCount()) setCursor(nodeCount() - 1); }, "M->");
   // '=' is '+' without Shift on many keyboards. A character typed with Shift comes with it held where the display says so,
   // and which of the three need it is the keyboard layout's.
   define("graph-zoom-in", "Show less of the graph, larger", {"+", "=", "Shift++", "Shift+="}, [this] { zoomBy(kZoomStep); });
@@ -171,6 +177,8 @@ void Graph::adopt() {
   std::stable_sort(by_degree_.begin(), by_degree_.end(), [this](uint32_t a, uint32_t b) { return topology_->degree(a) > topology_->degree(b); });
   // The indices are new ones: what named a node of the old graph is forgotten without a word, the cursor's item apart.
   cursor_ = cursor;
+  // With nothing left of what the view was moved to, it would show an arbitrary part of the new graph, or none of it.
+  if (std::none_of(positions_.begin(), positions_.end(), [](const GraphPoint & p) { return p.placed(); })) fitted_ = true;
   pressed_.reset();
   label_boxes_.clear();
   hover(std::nullopt);
@@ -190,7 +198,11 @@ void Graph::startLayout() {
   render();
 }
 
-void Graph::stopLayout() { running_ = false; }
+void Graph::stopLayout() {
+  if (!running_) return;
+  running_ = false;
+  render(); // with reduced motion the places it got to are not shown yet
+}
 
 void Graph::resumeLayout() {
   if (running_ || nodeCount() == 0) return;
@@ -285,6 +297,8 @@ void Graph::panBy(double rows, double cols) {
 
 // Moves the view as little as brings the node inside its margins.
 void Graph::reveal(uint32_t node) {
+  // A fitted view has them all, once it is fitted to where the nodes are now.
+  if (fitted_) return;
   const auto [rows, cols] = getDim();
   if (rows <= 0 || cols <= 0 || !positions_[node].placed()) return;
   const GraphPoint at = toCells(positions_[node]);
@@ -407,6 +421,17 @@ void Graph::onResize() {
   render();
 }
 
+void Graph::setOverGlass(bool on) {
+  if (over_glass_ == on) return;
+  over_glass_ = on;
+  render();
+}
+
+Color Graph::background() const {
+  const StyleProvider & styles = getPlane().getStyles();
+  return over_glass_ ? styles.picker_bg_color : styles.window_bg_color;
+}
+
 void Graph::render() {
   if (!hasPlane()) return;
   const auto [rows, cols] = getDim();
@@ -429,8 +454,9 @@ void Graph::render() {
     }
   }
   GraphLook look;
-  look.background = styles.window_bg_color;
-  look.edge = styles.window_fg_color.blend(0.35f, styles.window_bg_color);
+  look.background = background();
+  look.transparent = over_glass_ && getPlane().frostedPopups();
+  look.edge = styles.window_fg_color.blend(0.35f, look.background);
   look.cursor_edge = styles.line_high_color;
   look.cursor = focused_ ? styles.highlight_bg_color : styles.window_accent_fg_color;
   erase();
@@ -467,6 +493,12 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
       for (int c = std::max(0, static_cast<int>(at.x - reach_x)); c <= std::min(cols - 1, static_cast<int>(at.x + reach_x)); c++) taken[index(r, c)] = true;
     }
   }
+  auto ink = [&](const Color & color) {
+    if (over_glass_) return labels_->setInkOverGlass(color, background());
+    labels_->clearFrosted();
+    labels_->setFgColor(color);
+    labels_->setBgColor(background());
+  };
   // Free columns from `col` on, to the right or to the left.
   auto room = [&](int row, int col, int step) {
     int free = 0;
@@ -485,7 +517,7 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     if (std::max(right, left) < 1) return;
     asked++;
     const std::string label = model_->label(node);
-    int width = utf8::displayWidth(label);
+    int width = static_cast<int>(std::ceil(labels_->textWidth(label, kPlainFace)));
     if (width <= 0) return;
     // Only the cursor's label is cut short: any other that does not fit is left out.
     if (width > std::max(right, left)) {
@@ -495,16 +527,14 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     const bool to_right = right >= width;
     const int start = to_right ? col + kLabelGap : col - kLabelGap - width + 1;
     // In cells the edges stop a column short of it on either side, or their dots read as part of the text.
-    labels_->setBgColor(styles.window_bg_color);
+    ink(colors[node]);
     for (int c : {start - 1, start + width}) {
       if (!pictures && c >= 0 && c < cols && !taken[index(row, c)]) labels_->putstr(row, c, " ");
     }
     if (on_cursor) {
+      labels_->clearFrosted();
       labels_->setFgColor(focused_ ? styles.highlight_fg_color : styles.window_accent_fg_color);
       labels_->setBgColor(focused_ ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
-    } else {
-      labels_->setFgColor(colors[node]);
-      labels_->setBgColor(styles.window_bg_color);
     }
     TextStyle style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, to_right ? TextAlign::LEFT : TextAlign::RIGHT};
     labels_->putText(row, start, width, label, style);

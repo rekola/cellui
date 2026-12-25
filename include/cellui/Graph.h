@@ -22,7 +22,8 @@ namespace cellui {
 // stand out. It takes the keys as named commands (graph-left, graph-right, graph-up, graph-down: the nearest node that way;
 // graph-follow-left ...: the same among the nodes an edge joins to the cursor's; graph-previous, graph-next, graph-first,
 // graph-last: the model's order, by which every node is reached; graph-zoom-in, graph-zoom-out, graph-fit;
-// graph-activate): the arrows, with Shift, Page Up/Down, Home/End, + - 0 and Enter. The wheel pans (Shift: sideways) and with
+// graph-activate): the arrows, with Shift, Page Up/Down, Home/End, + - 0 and Enter, and on the terminal keymap Emacs's
+// movement keys (C-b, C-f, C-p, C-n, M-v, C-v, M-<, M->). The wheel pans (Shift: sideways) and with
 // Ctrl zooms at the pointer; a click on a node, or on its label, puts the cursor there; a drag pans.
 //
 // A node is an index into the model's topology, never an object. The layout runs a little in each frame, so no call here
@@ -39,11 +40,15 @@ class Graph : public Widget {
   ~Graph() override = default;
 
   // The graph to show, in place of the last; null for none. With nodeKey() the items still there keep their places and
-  // the cursor its item, else all is laid out anew and there is no cursor.
+  // the cursor its item, else all is laid out anew, in view, and there is no cursor.
   void setModel(std::shared_ptr<const GraphModel> model);
   const std::shared_ptr<const GraphModel> & model() const { return model_; }
   // The model's labels, colours or topology changed. With the same topology() nothing moves.
   void modelChanged();
+
+  // Whether the graph is on a dialog's box and has no background of its own (default no: the window's): the box's glass
+  // shows through where the display has it, elsewhere the box's colour is drawn.
+  void setOverGlass(bool on);
 
   // How nodes are placed: a SpringLayout by default. The new one starts from where the nodes are.
   void setLayout(std::unique_ptr<GraphLayout> layout);
@@ -71,6 +76,8 @@ class Graph : public Widget {
   Signal<std::optional<uint32_t>> selection_changed;
   // Enter on the cursor's node.
   Signal<uint32_t> activated;
+  // A click on a node or its label: pressed and released there, with no drag between. The cursor is on it already.
+  Signal<uint32_t> clicked;
   // The node under the resting pointer, once for each change; none when it leaves.
   Signal<std::optional<uint32_t>> node_hovered;
   // The layout is done with the present graph (again after each new one).
@@ -111,6 +118,8 @@ class Graph : public Widget {
   std::string partId(uint32_t node) const;
   std::optional<uint32_t> nodeOf(const std::string & id) const;
   uint32_t nodeCount() const { return topology_ ? topology_->nodeCount() : 0; }
+  // What the graph is drawn on, where that is a colour.
+  Color background() const;
   // Rows for one column of the same length on the screen.
   double rowsPerCol() const;
   // A layout position in this widget's cells, as GraphDrawing has them.
@@ -129,6 +138,7 @@ class Graph : public Widget {
 
   std::optional<uint32_t> cursor_, hovered_;
   bool focused_ = false;
+  bool over_glass_ = false;
 
   // The view: the layout position in the middle, and how many columns one of the layout's units takes.
   double middle_x_ = 0, middle_y_ = 0, zoom_ = 1;

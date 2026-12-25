@@ -792,11 +792,11 @@ class Print {
 };
 
 // What a cell's background is drawn as: none (see-through or the window's
-// own), else a colour. A picture sits on the window's background; the second half
+// own), else a colour. A picture sits on the window's background, or on the glass; the second half
 // of a wide character has the colour of the first (a selected row's tint runs under
 // the whole glyph).
 std::optional<Color> backgroundOf(const CellBuffer::Cell & cell, bool transparent, const Color & window_bg) {
-  if (transparent && (CellBuffer::isBlank(cell) || (cell.see_through && cell.image == 0))) return std::nullopt;
+  if (transparent && (CellBuffer::isBlank(cell) || cell.see_through)) return std::nullopt;
   if (cell.image > 0) return window_bg;
   return cell.bg.value_or(window_bg);
 }

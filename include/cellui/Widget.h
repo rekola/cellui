@@ -95,6 +95,9 @@ class Widget {
   // (ModalDialog::showModal() sets and clears it). Null when there is none.
   ModalDialog * activeModal() { return root().modal_; }
   void setActiveModal(ModalDialog * dialog);
+  // Makes this widget and those in it a part of a dialog (null: of none): it can be acted on while that dialog has the
+  // input, as other widgets can while no dialog has. Only compared, never followed.
+  void setDialog(const ModalDialog * dialog) { dialog_ = dialog; }
 
   // --- Posted events (see EventTypes.h). An event is any struct.
 
@@ -651,6 +654,7 @@ private:
   // On a root: bumped whenever its tree changes shape.
   uint64_t epoch_ = 0;
   ModalDialog * modal_ = nullptr;
+  const ModalDialog * dialog_ = nullptr;
   std::unique_ptr<Registry> registry_;
 };
 

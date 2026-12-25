@@ -113,6 +113,10 @@ struct PacerStats {
   // What the largest frame of the last second comes to at the floor between frames: the rate an estimate cannot
   // tell from the application's own when it is near it.
   double floor_rate = 0;
+  // The most such a frame can be timed at when the link did not hold it back: at the floor between frames, or in
+  // the shortest time that makes a sample, which a late wake-up here is enough for. An estimate near it may be the
+  // application's own rate.
+  double unheld_rate = 0;
   size_t frames = 0, acks = 0, backoffs = 0, stalls = 0;
   size_t kitty_errors = 0;
   std::string last_kitty_error;

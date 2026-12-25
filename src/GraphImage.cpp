@@ -50,9 +50,13 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   if (!drawn.context) return {};
   canvas::Context & ctx = *drawn.context;
   const float w = static_cast<float>(width), h = static_cast<float>(height), px = std::max(1.0f, scale);
-  ctx.fillStyle = toCanvas(look.background);
-  ctx.fillRect(0, 0, w, h);
-  if (!graph.topology) return readPicture(drawn, width, height, 1.0f);
+  if (look.transparent) {
+    ctx.clearRect(0, 0, w, h);
+  } else {
+    ctx.fillStyle = toCanvas(look.background);
+    ctx.fillRect(0, 0, w, h);
+  }
+  if (!graph.topology) return readPicture(drawn, width, height, 1.0f, look.transparent);
 
   const auto edges = graph.topology->edges();
   auto stroke = [&](uint32_t index, const Color & color) {
@@ -85,18 +89,30 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     ctx.arc(x, y, r, 0.0, 6.2831853);
     ctx.fill();
   };
+  // The background again within a disc.
+  auto hole = [&](uint32_t node, float r) {
+    if (!look.transparent) return disc(node, r, look.background);
+    const float x = graph.positions[node].x * static_cast<float>(cell_width), y = graph.positions[node].y * static_cast<float>(cell_height);
+    if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0.0, 6.2831853);
+    ctx.clip();
+    ctx.clearRect(x - r - 1.0f, y - r - 1.0f, 2.0f * r + 2.0f, 2.0f * r + 2.0f);
+    ctx.restore();
+  };
   // Each node is set apart from the edges that pass behind it by a rim of the background.
   for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) {
     if (graph.cursor && i == *graph.cursor) continue;
-    disc(i, radius + px, look.background);
+    hole(i, radius + px);
     disc(i, radius, graph.colors[i]);
   }
   if (graph.cursor) {
     disc(*graph.cursor, radius + 3.0f * px, look.cursor);
-    disc(*graph.cursor, radius + px, look.background);
+    hole(*graph.cursor, radius + px);
     disc(*graph.cursor, radius, graph.colors[*graph.cursor]);
   }
-  return readPicture(drawn, width, height, 1.0f);
+  return readPicture(drawn, width, height, 1.0f, look.transparent);
 }
 
 }  // namespace graph_image
