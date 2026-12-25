@@ -399,7 +399,9 @@ void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & 
       }
     }
   }
-  plane.setBgColor(look.background);
+  plane.setSeeThrough(look.transparent);
+  if (look.transparent) plane.setBgDefault();
+  else plane.setBgColor(look.background);
   for (int row = 0; row < rows; row++) {
     for (int col = 0; col < cols; col++) {
       const Dots & cell = cells[static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col)];

@@ -2,9 +2,9 @@
 
 `Graph`: a focusable control for node-link data, as `Table` is for rows. It
 has a cursor, pan and zoom, and a layout that is an interface: a simple one is
-built in, and ForceAtlas2 can be added through it. Steps 1 to 3 below are built
-(`Graph.h`, `GraphModel.h`, `GraphTopology.h`, `GraphLayout.h`, `GraphImage.h`);
-the demo in synth is not.
+built in, and ForceAtlas2 can be added through it. The steps below are built
+(`Graph.h`, `GraphModel.h`, `GraphTopology.h`, `GraphLayout.h`, `GraphImage.h`),
+the demo as synth's chord graph (`ChordGraphDialog`).
 
 The first version draws small graphs, in the simplest way, on the UI thread. The
 API is the one a million nodes need, so that getting there changes what is

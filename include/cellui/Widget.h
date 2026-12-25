@@ -95,6 +95,9 @@ class Widget {
   // (ModalDialog::showModal() sets and clears it). Null when there is none.
   ModalDialog * activeModal() { return root().modal_; }
   void setActiveModal(ModalDialog * dialog);
+  // Makes this widget and those in it a part of a dialog (null: of none): it can be acted on while that dialog has the
+  // input, as other widgets can while no dialog has. Only compared, never followed.
+  void setDialog(const ModalDialog * dialog) { dialog_ = dialog; }
 
   // The screen cell the pointer last acted on (kept on the root; the application notes each press and release), for
   // a dialog or menu that grows out of the cell that opened it. Only a recent one counts: a dialog opened from the
@@ -666,6 +669,7 @@ private:
   ModalDialog * modal_ = nullptr;
   std::optional<CellRect> activation_;
   std::chrono::steady_clock::time_point activation_time_;
+  const ModalDialog * dialog_ = nullptr;
   std::unique_ptr<Registry> registry_;
 };
 

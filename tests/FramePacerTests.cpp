@@ -452,6 +452,21 @@ TEST(pacer_stats_give_the_rate_a_frame_makes_at_the_floor_between_frames) {
   CHECK(std::fabs(p.stats(at(101)).floor_rate - 100000.0) < 1.0);  // 1600 bytes every 16 ms
 }
 
+// A frame the link took at once, whose second reply is read 10 ms late, is a sample of the size of the frame.
+TEST(pacer_one_late_reply_to_a_small_frame_does_not_pass_the_rate_such_frames_can_make) {
+  PacerConfig cfg;
+  FramePacer p(true, cfg);
+  startUp(p, 1100, 40, 1);
+  for (int i = 0; i < 20; i++) {
+    const int start = 100 + i * 60;
+    send(p, 1100, start);
+    ack(p, start + 40, start + 40 + (i == 10 ? 10 : 1));
+  }
+  const PacerStats s = p.stats(at(100 + 20 * 60));
+  CHECK(s.bandwidth > cfg.link_bound_margin * s.floor_rate);  // more than frames every 16 ms make
+  CHECK(s.bandwidth <= cfg.link_bound_margin * s.unheld_rate);
+}
+
 TEST(pacer_a_terminal_answering_in_a_fraction_of_a_millisecond_keeps_its_estimate_while_the_app_is_limited) {
   // D is 0.2 ms, so 0.75*B*D is a few hundred bytes. 5 kB frames, one at a time, each answered 40 ms late (the
   // terminal painting on its own clock): that says nothing about the link, so B must not move.

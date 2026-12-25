@@ -26,6 +26,9 @@ struct GraphLook {
   Color edge;            // an edge at its strongest: a weaker one is thinner in a picture, dimmer in cells
   Color cursor_edge;     // the edges of the node under the cursor, over the others
   Color cursor;          // the mark on that node
+  // The background is left out, for what lies below the plane to show (glass: Plane::frostedPopups()). `background` is then
+  // only what a weak edge fades toward.
+  bool transparent = false;
 };
 
 namespace graph_image {
@@ -41,7 +44,7 @@ inline float nodeRadius(int cell_width, int cell_height) {
   return std::max(2.0f, 0.28f * static_cast<float>(std::min(cell_height, 2 * cell_width)));
 }
 
-// The graph as a picture of `cols` x `rows` cells of cell_width x cell_height pixels, opaque. 8-bit: a graph has no light
+// The graph as a picture of `cols` x `rows` cells of cell_width x cell_height pixels, opaque unless the look is transparent. 8-bit: a graph has no light
 // past white. No pixels where canvas has no backend for them.
 Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale);
 
