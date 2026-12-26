@@ -424,6 +424,17 @@ void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & p
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
+void SurfacePlane::moveImages(int rows, int cols) {
+  if ((rows == 0 && cols == 0) || images_.empty()) return;
+  touched();
+  for (PlacedImage & placed : images_) {
+    placed.row += rows;
+    placed.col += cols;
+    if (placed.clip_top != INT_MIN) placed.clip_top += rows;
+    if (placed.clip_bottom != INT_MAX) placed.clip_bottom += rows;
+  }
+}
+
 void SurfacePlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
   touched();
   // A whole-plane image replaces any others, as drawImage() does.

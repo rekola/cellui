@@ -373,7 +373,8 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
             CellBuffer::Cell marked;
             marked.image = placement.index + 1;
             marked.bg = content.cells.at(r, c).bg;
-            marked.see_through = content.cells.at(r, c).see_through;
+            // Over a cell nothing was written to, a transparent picture shows what lies below the view.
+            marked.see_through = content.cells.at(r, c).see_through || CellBuffer::isBlank(content.cells.at(r, c));
             marked.lift = content.cells.at(r, c).lift;
             marked.lift_joined = content.cells.at(r, c).lift_joined;
             marked.lift_shadow = content.cells.at(r, c).lift_shadow;

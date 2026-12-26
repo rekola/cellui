@@ -218,6 +218,9 @@ class Plane {
     (void)width;
     (void)height;
   }
+  // Moves every picture the plane shows by whole cells, as they are: a view that scrolls over a picture larger than itself
+  // neither draws nor compares it again. What is written in the cells stays.
+  virtual void moveImages(int rows, int cols) { (void)rows; (void)cols; }
   // A picture whose pixels depend only on `key` (the caller promises it), shown from cell (row, col) like
   // drawImageAt(). The plane tree keeps the pictures it has made by key: `render` runs only for a key no
   // plane has made, so a dial on screen costs no rasterising after its first drawing and nothing is
