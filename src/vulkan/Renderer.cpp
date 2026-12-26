@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "BloomReuse.h"
+#include "BlurKernel.h"
 
 #include "RunAtlas.h"
 #include "Output.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <map>
 
@@ -96,15 +98,17 @@ struct ShapeQuad {
 };
 static_assert(sizeof(ShapeQuad) == 64);
 
-// One pass of a blur: along `dir`, taps `step` pixels apart out to three sigma, mirrored at the target's
-// edge, then pulled `dim` of the way to `tint`.
-struct BlurPush {
+// One pass of a blur: along `dir` with precomputed weights, optionally
+// mirrored at the target's edge, then pulled `dim` of the way to `tint`.
+struct alignas(16) BlurPush {
   float target[2];
   float dir[2];
-  float sigma, step, dim, mirror;
   float tint[4];
+  float dim, mirror;
+  BlurKernel kernel;
 };
-static_assert(sizeof(BlurPush) == 48);
+static_assert(offsetof(BlurPush, kernel) == 40);
+static_assert(sizeof(BlurPush) == 112);  // fits the Vulkan minimum of 128 push-constant bytes
 
 // A colour, or the layer drawn on its own, laid over a copy of what is below with `mode`, `alpha` of the way.
 struct BlendPush {
@@ -927,7 +931,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     bool active = false;
     std::array<float, 4> region{};    // in pixels
     std::array<float, 4> reach{};     // the region and what a vertical pass reads above and below it
-    float sigma = 0.0f, step = 1.0f;  // the blur, in pixels
+    BlurKernel kernel;
     float dim = 0.0f;
     std::array<float, 3> tint{};
     int32_t dim_quad = -1;            // a dim with no blur is one quad laid over
@@ -954,9 +958,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     if (b.blur > 0) {
       // A Gaussian whose spread grows with the blur: as two passes of half a row per step would.
       const float half_row = static_cast<float>(std::min(b.blur, Backdrop::kMaxBlur)) * ch / 2.0f;
-      op.sigma = std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f);
-      op.step = std::max(1.0f, op.sigma / 4.0f);
-      const float reach = std::ceil(3.0f * op.sigma);
+      op.kernel = BlurKernel::gaussian(std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f));
+      const float reach = op.kernel.reach();
       const float ry0 = std::max(0.0f, y0 - reach), ry1 = std::min(size[1], y1 + reach);
       op.reach = {x0, ry0, x1 - x0, ry1 - ry0};
     } else {
@@ -1315,8 +1318,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           blur.target[0] = size[0];
           blur.target[1] = size[1];
           blur.mirror = 1.0f;
-          blur.sigma = op.sigma;
-          blur.step = op.step;
+          blur.kernel = op.kernel;
           blur.tint[0] = op.tint[0];
           blur.tint[1] = op.tint[1];
           blur.tint[2] = op.tint[2];
@@ -1465,8 +1467,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             BlurPush blur{};
             blur.target[0] = size[0];
             blur.target[1] = size[1];
-            blur.sigma = sigma;
-            blur.step = std::max(1.0f, sigma / 4.0f);
+            blur.kernel = BlurKernel::gaussian(sigma);
             s.scratch.beginRendering(commands, false);
             s.blur.bind(commands);
             s.blur.bindSet(commands, s.blur_from_excess);

@@ -4,7 +4,9 @@
 #include "Renderer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -877,6 +879,43 @@ TEST(vulkan_render_a_blur_spreads_an_edge_and_leaves_the_far_side_and_the_screen
   CHECK(is(p.at(120, 40), Color::linear(0, 0, 0)));
 }
 
+TEST(vulkan_partial_backdrop_blur_does_not_read_old_scratch_pixels) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.bloom = false;
+  params.cell_w = 8;
+  params.cell_h = 30;  // fractional tap spacing, with an outermost tap beyond three sigma
+  CellBuffer frame(12, 6), below(12, 6);
+  auto fill = [&](Color color) {
+    for (int r = 0; r < below.rows(); r++)
+      for (int c = 0; c < below.cols(); c++) below.put(r, c, cellWithBg(color));
+  };
+  std::string error;
+  Image target = f.renderer->makeTarget(12, 6, params, &error);
+  CHECK(target);
+  if (!target) return;
+  Picture partial, reference;
+  auto draw = [&](int row, int rows, Picture & picture) {
+    cellui::FrameInfo info;
+    info.backdrops.push_back(layerOf(below, cellui::Backdrop{1, 0.0f}, row, 0, rows, 6));
+    return f.renderer->render(frame, params, {}, info, target, &error) && read(f, target, picture);
+  };
+  // Populate the entire scratch with an unmistakably different HDR colour.
+  fill(Color::linear(32, 0, 0));
+  if (!draw(0, 12, partial)) { CHECK(false); return; }
+  fill(Color::linear(0, 0.5f, 0));
+  if (!draw(5, 2, partial) || !draw(0, 12, reference)) { CHECK(false); return; }
+  // The result inside a partial blur must match the same blur of the
+  // whole target, irrespective of the scratch contents left by earlier frames.
+  const size_t first = static_cast<size_t>(5 * params.cell_h) * target.width() * 4;
+  const size_t last = static_cast<size_t>(7 * params.cell_h) * target.width() * 4;
+  CHECK(std::equal(partial.rgba.begin() + static_cast<std::ptrdiff_t>(first),
+                   partial.rgba.begin() + static_cast<std::ptrdiff_t>(last),
+                   reference.rgba.begin() + static_cast<std::ptrdiff_t>(first)));
+  CHECK(is(partial.at(24, 150), Color::linear(0, 0.5f, 0)));
+}
+
 TEST(vulkan_render_a_blur_keeps_light_above_white_and_the_frame_over_it_stays_sharp) {
   Fixture f;
   if (!f) return;
@@ -1337,6 +1376,92 @@ TEST(vulkan_bloom_reuses_only_an_unchanged_light_field) {
   if (!draw()) { CHECK(false); return; }
   CHECK(actual.rgba == fresh.rgba);
   checkCounts(5, 4);
+}
+
+// Opt-in scene-only benchmark; no presentation or timing thresholds.
+// CELLUI_VULKAN_EFFECTS_BENCH=1 cellui_vulkan_tests vulkan_bench_effects
+TEST(vulkan_bench_effects) {
+  if (!std::getenv("CELLUI_VULKAN_EFFECTS_BENCH")) return;
+  Fixture f;
+  if (!f) return;
+  const bool timed = f.renderer->enableCostTiming();
+  constexpr int rows = 40, cols = 128, warmup = 4, samples = 32;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 18;
+  std::string error;
+  Image target = f.renderer->makeTarget(rows, cols, params, &error);
+  CHECK(target);
+  if (!target) return;
+  CellBuffer base(rows, cols);
+  for (int r = 0; r < rows; r++)
+    for (int c = 0; c < cols; c++)
+      base.put(r, c, cellWithBg(Color::linear((r + c) % 2 == 0 ? 0.1f : 0.2f, 0.1f, 0.1f)));
+
+  struct Case {
+    const char * name;
+    bool bloom = false, reuse = false, moving = false, backdrop = false, freeze = false;
+  };
+  auto run = [&](Case scenario) {
+    params.bloom = scenario.bloom;
+    params.reuse_bloom = scenario.reuse;
+    params.freeze_backdrops = scenario.freeze;
+    f.renderer->clearBackdropCache();
+    std::vector<double> wall, gpu;
+    size_t comparisons = 0, bloom_hits = 0, backdrop_hits = 0;
+    for (int n = -warmup; n < samples; n++) {
+      if (n == 0) {
+        comparisons = f.renderer->bloomComparisons();
+        bloom_hits = f.renderer->bloomReuses();
+        backdrop_hits = f.renderer->frozenBackdropHits();
+      }
+      CellBuffer frame = base;
+      // Sparse illuminated strips, plus an unrelated SDR change on every
+      // frame. The moving case changes the extracted light itself.
+      for (int c = 0; c < cols; c++)
+        frame.put(rows - 5 + c % 3, c, cellWithBg(Color::linear(scenario.moving && n % 2 == 0 ? 2.0f : 4.0f, 0.5f, 0.25f)));
+      frame.put(0, 0, cellWithBg(Color::linear(n % 2 == 0 ? 0.25f : 0.5f, 0, 0)));
+      cellui::FrameInfo info;
+      if (scenario.backdrop) {
+        info.backdrops.push_back(layerOf(std::move(frame), cellui::Backdrop{2, 0.25f}, 5, 16, 30, 96));
+        info.backdrops.front().source_scene = 1;
+        info.backdrops.front().source_node = 2;
+        frame = CellBuffer(rows, cols);
+      }
+      const auto begin = std::chrono::steady_clock::now();
+      if (!f.renderer->render(frame, params, {}, info, target, &error)) {
+        CHECK(false);
+        return;
+      }
+      if (n >= 0) {
+        wall.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
+        if (const auto ms = f.renderer->lastSceneGpuMs()) gpu.push_back(*ms * 1000.0);
+      }
+    }
+    auto summary = [](std::vector<double> times) {
+      std::sort(times.begin(), times.end());
+      return std::array<long long, 2>{std::llround(times[times.size() / 2]),
+                                     std::llround(times[(times.size() * 95 + 99) / 100 - 1])};
+    };
+    const auto w = summary(wall);
+    std::printf("BENCH %-25s render p50/p95 %lld/%lld us", scenario.name, w[0], w[1]);
+    if (timed && gpu.size() == wall.size()) {
+      const auto g = summary(gpu);
+      std::printf(", GPU p50/p95 %lld/%lld us", g[0], g[1]);
+    }
+    std::printf(", comparisons %zu, bloom hits %zu, backdrop hits %zu\n",
+                f.renderer->bloomComparisons() - comparisons, f.renderer->bloomReuses() - bloom_hits,
+                f.renderer->frozenBackdropHits() - backdrop_hits);
+  };
+  std::printf("Vulkan effect benchmark: %s, %ux%u pixels, %d measured frames per case\n",
+              f.device->info().name.c_str(), target.width(), target.height(), samples);
+  run({.name = "no bloom"});
+  run({.name = "fixed light/live blur", .bloom = true});
+  run({.name = "fixed light/reuse", .bloom = true, .reuse = true});
+  run({.name = "moving light/live blur", .bloom = true, .moving = true});
+  run({.name = "moving light/reuse", .bloom = true, .reuse = true, .moving = true});
+  run({.name = "live backdrop", .moving = true, .backdrop = true});
+  run({.name = "cached backdrop", .moving = true, .backdrop = true, .freeze = true});
 }
 
 TEST(vulkan_render_nothing_past_white_leaves_the_frame_as_it_was) {
