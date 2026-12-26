@@ -18,6 +18,7 @@ constexpr double kMinZoom = 1e-6, kMaxZoom = 1e6;
 constexpr int kWheelRows = 2, kWheelCols = 4;
 constexpr int kMarginCols = 3, kMarginRows = 1;  // between the outermost nodes and the edge of a fitted view
 constexpr int kLabelGap = 2;                     // columns from a node to the start of its label
+constexpr double kCornerRadius = 6;              // the border's, in 96-dpi pixels
 constexpr double kMaxFittedCols = 24;            // between two joined nodes: a graph of two is not stretched over the screen
 
 const char * const kWays[] = {"left", "right", "up", "down"};
@@ -71,6 +72,11 @@ void Graph::init() {
     pressed_ = nodeAt(e.row, e.col);
     drag_x_ = e.x;
     drag_y_ = e.y;
+    if (pressed_) {
+      const uint32_t node = *pressed_;
+      pressed.emit(node);
+      render();
+    }
     return Handled::yes;
   });
   handle<MouseMove>([this](const MouseMove & e, EventContext &) {
@@ -81,6 +87,7 @@ void Graph::init() {
     // A press that has not left its cell yet may still be a click.
     if (!panning_ && std::fabs(e.x - drag_x_) < 1.0f && std::fabs(e.y - drag_y_) < 1.0f) return Handled::yes;
     panning_ = true;
+    endPress();
     panBy(static_cast<double>(drag_y_ - e.y), static_cast<double>(drag_x_ - e.x));
     drag_x_ = e.x;
     drag_y_ = e.y;
@@ -93,7 +100,8 @@ void Graph::init() {
     const bool stayed = std::fabs(e.x - drag_x_) < 1.0f && std::fabs(e.y - drag_y_) < 1.0f;
     const auto node = !panning_ && pressed_ && (stayed || nodeAt(e.row, e.col) == pressed_) ? pressed_ : std::nullopt;
     pressing_ = panning_ = false;
-    pressed_.reset();
+    endPress();
+    if (hovered_) hover(nodeAt(e.row, e.col));  // a drag did not follow the pointer
     if (node) {
       setCursor(node);
       clicked.emit(*node);
@@ -179,11 +187,13 @@ void Graph::adopt() {
   cursor_ = cursor;
   // With nothing left of what the view was moved to, it would show an arbitrary part of the new graph, or none of it.
   if (std::none_of(positions_.begin(), positions_.end(), [](const GraphPoint & p) { return p.placed(); })) fitted_ = true;
+  const bool held = pressed_.has_value();
   pressed_.reset();
   label_boxes_.clear();
   hover(std::nullopt);
   startLayout();
   semanticsChanged(SemanticChange::Model);
+  if (held) released.emit();
   if (had_cursor && !cursor_) selection_changed.emit(std::nullopt);
 }
 
@@ -408,7 +418,16 @@ void Graph::activate() {
 void Graph::hover(std::optional<uint32_t> node) {
   if (node == hovered_) return;
   hovered_ = node;
+  if (hasPlane()) getPlane().setMouseCursor(node ? MouseCursor::POINTER : MouseCursor::INHERIT);
+  render();
   node_hovered.emit(node);
+}
+
+void Graph::endPress() {
+  if (!pressed_) return;
+  pressed_.reset();
+  render();
+  released.emit();
 }
 
 // --- Drawing.
@@ -459,14 +478,18 @@ void Graph::render() {
   look.edge = styles.window_fg_color.blend(0.35f, look.background);
   look.cursor_edge = styles.line_high_color;
   look.cursor = focused_ ? styles.highlight_bg_color : styles.window_accent_fg_color;
+  look.hovered = styles.window_fg_color;
+  look.pressed = styles.button_pressed_bg_color;
   erase();
-  charts_.drawGraph(getPlane(), GraphDrawing{topology_.get(), cells, colors, cursor_}, look);
+  getPlane().setCornerRadius(kCornerRadius);
+  getPlane().setPanelBorder();
+  charts_.drawGraph(getPlane(), GraphDrawing{topology_.get(), cells, colors, cursor_, hovered_, pressed_}, look);
   drawLabels(cells, colors);
   invalidate();
 }
 
 // The cursor's label, then its neighbours', the strongest edges first, then those of the nodes with the most edges; one
-// that would cover a node or another label is left out. A label is asked of the model only where there is room for one,
+// that would cover a node or another label is left out, until the pointer is on its node. A label is asked of the model only where there is room for one,
 // and only so many times as the view has rows for.
 void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<Color> & colors) {
   label_boxes_.clear();
@@ -531,10 +554,12 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     for (int c : {start - 1, start + width}) {
       if (!pictures && c >= 0 && c < cols && !taken[index(row, c)]) labels_->putstr(row, c, " ");
     }
-    if (on_cursor) {
+    const bool held = pressed_ == node;
+    if (on_cursor || held || hovered_ == node) {
+      const bool cursor_ink = on_cursor && focused_ && !held;
       labels_->clearFrosted();
-      labels_->setFgColor(focused_ ? styles.highlight_fg_color : styles.window_accent_fg_color);
-      labels_->setBgColor(focused_ ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
+      labels_->setFgColor(cursor_ink ? styles.highlight_fg_color : held ? styles.window_fg_color : styles.window_accent_fg_color);
+      labels_->setBgColor(held ? styles.row_pressed_bg_color : cursor_ink ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
     }
     TextStyle style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, to_right ? TextAlign::LEFT : TextAlign::RIGHT};
     labels_->putText(row, start, width, label, style);
@@ -553,6 +578,18 @@ void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<
     if (asked >= most) break;
     place(node);
   }
+  // A node under the pointer that had no room for its label shows it over what is in the way, for as long as it is there.
+  if (!hovered_ || !inView(*hovered_) || std::any_of(label_boxes_.begin(), label_boxes_.end(), [&](const LabelBox & box) { return box.node == *hovered_; })) return;
+  const std::string label = model_->label(*hovered_);
+  const int row = static_cast<int>(cells[*hovered_].y), col = static_cast<int>(cells[*hovered_].x);
+  const int right = cols - col - kLabelGap, left = col - kLabelGap + 1;
+  const int width = std::min(static_cast<int>(std::ceil(labels_->textWidth(label, kPlainFace))), std::max(right, left));
+  if (width <= 0) return;
+  labels_->clearFrosted();
+  labels_->setFgColor(pressed_ == hovered_ ? styles.window_fg_color : styles.window_accent_fg_color);
+  labels_->setBgColor(pressed_ == hovered_ ? styles.row_pressed_bg_color : styles.highlight_unfocused_bg_color);
+  labels_->putText(row, right >= width ? col + kLabelGap : col - kLabelGap - width + 1, width, label,
+                   TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, right >= width ? TextAlign::LEFT : TextAlign::RIGHT});
 }
 
 // --- Semantics.

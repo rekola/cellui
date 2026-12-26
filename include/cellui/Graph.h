@@ -24,7 +24,8 @@ namespace cellui {
 // graph-last: the model's order, by which every node is reached; graph-zoom-in, graph-zoom-out, graph-fit;
 // graph-activate): the arrows, with Shift, Page Up/Down, Home/End, + - 0 and Enter, and on the terminal keymap Emacs's
 // movement keys (C-b, C-f, C-p, C-n, M-v, C-v, M-<, M->). The wheel pans (Shift: sideways) and with
-// Ctrl zooms at the pointer; a click on a node, or on its label, puts the cursor there; a drag pans.
+// Ctrl zooms at the pointer; a click on a node, or on its label, puts the cursor there; a drag pans. The node under the
+// pointer and one held down are marked.
 //
 // A node is an index into the model's topology, never an object. The layout runs a little in each frame, so no call here
 // waits for it: positions are there when `layout_settled` says so. Until the person pans or zooms, the whole graph is kept
@@ -76,6 +77,11 @@ class Graph : public Widget {
   Signal<std::optional<uint32_t>> selection_changed;
   // Enter on the cursor's node.
   Signal<uint32_t> activated;
+  // The left button went down on a node or its label, before anything is drawn for it, so that what answers at once (a sound)
+  // does. The cursor is not moved yet.
+  Signal<uint32_t> pressed;
+  // The end of that press, wherever it ends: the button came up (before `clicked`), it became a drag, or the node has gone.
+  Signal<> released;
   // A click on a node or its label: pressed and released there, with no drag between. The cursor is on it already.
   Signal<uint32_t> clicked;
   // The node under the resting pointer, once for each change; none when it leaves.
@@ -114,6 +120,7 @@ class Graph : public Widget {
   void panBy(double rows, double cols);
   void zoomAt(double factor, double row, double col);
   void hover(std::optional<uint32_t> node);
+  void endPress();
   void fitNow();
   std::string partId(uint32_t node) const;
   std::optional<uint32_t> nodeOf(const std::string & id) const;

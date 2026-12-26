@@ -603,6 +603,76 @@ TEST(graph_says_a_click_on_a_node_each_time_and_a_drag_never) {
   CHECK(clicked.size() == 2);
 }
 
+// What answers a press at once hears it before the button comes up, and hears its end once, however it ends.
+TEST(graph_says_a_press_when_the_button_goes_down_and_its_end_once) {
+  Fixture f;
+  std::vector<uint32_t> pressed;
+  int released = 0;
+  auto p = f.graph->pressed.connect([&](uint32_t node) { pressed.push_back(node); });
+  auto r = f.graph->released.connect([&] { released++; });
+  const auto east = *f.graph->cellOf(2);
+  auto button = [&](std::pair<int, int> at, Input::Kind kind = Input::Kind::PRESS) {
+    f.backend->pushMouse(at.first, at.second, Key::Button1, 0, kind);
+    f.app->settle();
+  };
+  button(east);
+  CHECK((pressed == std::vector<uint32_t>{2}) && released == 0);
+  button(east, Input::Kind::RELEASE);
+  CHECK(released == 1);
+  button({0, 0});  // on nothing
+  button({0, 0}, Input::Kind::RELEASE);
+  CHECK(pressed.size() == 1 && released == 1);
+  button(east);
+  f.backend->pushMotion(east.first, east.second + 4);  // now a drag
+  f.app->settle();
+  CHECK(pressed.size() == 2 && released == 2);
+  button({east.first, east.second + 4}, Input::Kind::RELEASE);
+  CHECK(released == 2);
+  button(*f.graph->cellOf(2));
+  auto other = std::make_shared<Model>();
+  other->graph = GraphTopology::make(1, {});
+  f.graph->setModel(other);
+  CHECK(pressed.size() == 3 && released == 3);
+}
+
+// The node under the pointer and the one held down are drawn unlike the others, and as they were once that is over.
+TEST(graph_marks_the_node_under_the_pointer_and_the_one_held_down) {
+  Fixture f;
+  const auto east = *f.graph->cellOf(2);
+  auto drawn = [&] { return std::pair{f.backend->frame().at(east.first, east.second).text, f.backend->frame().at(east.first, east.second).fg}; };
+  const auto plain = drawn();
+  f.backend->pushMotion(east.first, east.second);
+  f.app->settle();
+  const auto hovered = drawn();
+  CHECK(hovered != plain);
+  f.backend->pushMouse(east.first, east.second, Key::Button1);
+  f.app->settle();
+  const auto held = drawn();
+  CHECK(held != plain && held != hovered);
+  f.backend->pushMotion(east.first, east.second + 4);  // a drag lets it go
+  f.backend->pushMouse(east.first, east.second + 4, Key::Button1, 0, Input::Kind::RELEASE);
+  f.backend->pushMotion(0, 0);
+  f.app->settle();
+  f.graph->fitView();
+  f.app->settle();
+  CHECK(drawn() == plain);
+}
+
+TEST(graph_a_node_with_no_room_for_its_label_shows_it_under_the_pointer) {
+  Fixture f;
+  // North lies between two others a few columns away.
+  f.graph->setLayout(std::make_unique<FixedLayout>(std::vector<GraphPoint>{{0, 0}, {-1, 2}, {1, 2}, {0, 2}, {-9, 0}, {9, 0}}));
+  f.app->settle();
+  CHECK(!f.shows("north"));
+  const auto cell = *f.graph->cellOf(3);
+  f.backend->pushMotion(cell.first, cell.second);
+  f.app->settle();
+  CHECK(f.shows("north"));
+  f.backend->pushMotion(0, 0);
+  f.app->settle();
+  CHECK(!f.shows("north"));
+}
+
 TEST(graph_a_click_that_moves_the_view_is_still_on_the_node_pressed) {
   Fixture f;
   f.graph->zoomBy(1.6);
