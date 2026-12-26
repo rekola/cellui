@@ -35,6 +35,7 @@ struct FrameParams {
   std::string proportional_family = "sans-serif";
   // Light past white blooms (what the terminal does to a float picture, over the whole frame), with this look.
   bool bloom = true;
+  bool reuse_bloom = true;  // exact reuse, independent of quality and cadence
   BloomLook bloom_look = kCpuBloom;
   // Reuse a full-resolution blurred region while its identity and geometry
   // are stable. This is a temporal policy, independent of presentation cadence.
@@ -100,6 +101,9 @@ class Renderer {
   // Cumulative number of full-resolution regions captured and reused.
   size_t frozenBackdropsKept() const;
   size_t frozenBackdropHits() const;
+  // Actual GPU comparisons and frames that skipped both convolutions.
+  size_t bloomComparisons() const;
+  size_t bloomReuses() const;
 
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;

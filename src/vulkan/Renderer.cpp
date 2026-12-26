@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "BloomReuse.h"
 
 #include "RunAtlas.h"
 #include "Output.h"
@@ -288,6 +289,9 @@ struct Renderer::Impl {
   VkDescriptorSet output_set = VK_NULL_HANDLE;
   Pipeline blend;
   Pipeline bloom_extract, bloom_composite;
+  std::unique_ptr<BloomReuse> bloom_reuse;
+  bool bloom_reuse_tried = false;
+  size_t bloom_comparisons = 0, bloom_reuses = 0;
   SamplerSets pair_sets;
   VkDescriptorSet pair_set = VK_NULL_HANDLE, blur_from_excess = VK_NULL_HANDLE;
   cellui::vulkan::Image excess, core_blur, halo_blur;  // the light past white, and its two blurs
@@ -703,6 +707,8 @@ std::optional<double> Renderer::lastSceneGpuMs() const { return impl_->last_scen
 void Renderer::clearBackdropCache() { impl_->frozen_backdrops.clear(); }
 size_t Renderer::frozenBackdropsKept() const { return impl_->frozen_backdrops_kept; }
 size_t Renderer::frozenBackdropHits() const { return impl_->frozen_backdrop_hits; }
+size_t Renderer::bloomComparisons() const { return impl_->bloom_comparisons; }
+size_t Renderer::bloomReuses() const { return impl_->bloom_reuses; }
 
 bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
                       Image & target, std::string * error) {
@@ -1145,9 +1151,14 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     s.blur_sets.write(s.blur_from_target, 0, target, s.linear);
     s.blur_sets.write(s.blur_from_scratch, 0, s.scratch, s.linear);
   }
+  bool compare_bloom = false;
+  const BloomLook & look = params.bloom_look;
+  const float sigma_core = look.core_radius * static_cast<float>(params.cell_h) / 2.0f;
+  const float sigma_halo = look.halo_radius * static_cast<float>(params.cell_h) / 2.0f;
   if (bloom_on) {
     for (Image * image : {&s.excess, &s.core_blur, &s.halo_blur}) {
       if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+      if (s.bloom_reuse) s.bloom_reuse->invalidate();
       ImageDesc desc;
       desc.width = target.width();
       desc.height = target.height();
@@ -1159,6 +1170,23 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     s.blur_sets.write(s.blur_from_excess, 0, s.excess, s.linear);
     s.pair_sets.write(s.pair_set, 0, s.core_blur, s.linear);
     s.pair_sets.write(s.pair_set, 1, s.halo_blur, s.linear);
+    if (params.reuse_bloom) {
+      if (!s.bloom_reuse_tried) {
+        s.bloom_reuse_tried = true;
+        s.bloom_reuse = BloomReuse::create(*s.device);
+      }
+      if (s.bloom_reuse) {
+        // A newly published HDR picture is a useful hint to avoid the
+        // comparison. Only the GPU may conclude that the light is identical.
+        std::vector<uint64_t> hdr_versions;
+        for (const cellui::ImagePlacement & place : images) {
+          if (place.image && place.image->isHdr()) hdr_versions.push_back(place.image->version);
+        }
+        compare_bloom = s.bloom_reuse->prepare(s.excess, s.linear, sigma_core, sigma_halo, hdr_versions);
+      }
+    } else if (s.bloom_reuse) {
+      s.bloom_reuse->invalidate();
+    }
   }
 
   const bool ok = s.device->submitAndWait(
@@ -1419,9 +1447,6 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         }
         if (bloom_on) {
           // The light past white, blurred tight and wide, added back to the scene.
-          const BloomLook & look = params.bloom_look;
-          const float sigma_core = look.core_radius * static_cast<float>(params.cell_h) / 2.0f;
-          const float sigma_halo = look.halo_radius * static_cast<float>(params.cell_h) / 2.0f;
           Image::endRendering(commands);
           target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
           s.excess.beginRendering(commands, false);
@@ -1431,6 +1456,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdDraw(commands, 4, 1, 0, 0);
           Image::endRendering(commands);
           s.excess.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          if (compare_bloom) s.bloom_reuse->compare(commands, target.width(), target.height());
+          auto drawBlur = [&] {
+            if (compare_bloom) s.bloom_reuse->draw(commands);
+            else vkCmdDraw(commands, 4, 1, 0, 0);
+          };
           auto blurInto = [&](Image & out, float sigma) {
             BlurPush blur{};
             blur.target[0] = size[0];
@@ -1442,7 +1472,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             s.blur.bindSet(commands, s.blur_from_excess);
             blur.dir[0] = 1.0f;
             s.blur.push(commands, &blur, sizeof blur);
-            vkCmdDraw(commands, 4, 1, 0, 0);
+            drawBlur();
             Image::endRendering(commands);
             s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             out.beginRendering(commands, false);
@@ -1451,7 +1481,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             blur.dir[0] = 0.0f;
             blur.dir[1] = 1.0f;
             s.blur.push(commands, &blur, sizeof blur);
-            vkCmdDraw(commands, 4, 1, 0, 0);
+            drawBlur();
             Image::endRendering(commands);
             out.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
           };
@@ -1470,6 +1500,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       error);
   double gpu_ms = 0;
   if (ok && s.scene_timing && s.scene_timing.elapsedMs(0, 1, gpu_ms)) s.last_scene_gpu_ms = gpu_ms;
+  if (bloom_on && params.reuse_bloom && s.bloom_reuse) {
+    if (ok && compare_bloom) s.bloom_comparisons++;
+    if (s.bloom_reuse->finish(s.excess, compare_bloom, ok)) s.bloom_reuses++;
+  }
   if (ok) {
     for (const LayerOp & op : layer_ops) {
       if (!op.frozen) continue;
