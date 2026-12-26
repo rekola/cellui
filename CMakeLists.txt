@@ -355,17 +355,22 @@ if(CELLUI_ENABLE_VULKAN)
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag output.frag output_hdr10.frag runs.vert runs.frag)
+  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag bloom_compare.comp output.frag output_hdr10.frag runs.vert runs.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
+    # Fixed compute workgroups need no optional maintenance4 feature.
+    set(shader_env vulkan1.3)
+    if(shader STREQUAL "bloom_compare.comp")
+      set(shader_env vulkan1.1)
+    endif()
     add_custom_command(OUTPUT ${header}
-      COMMAND ${CELLUI_GLSLANG} -V --target-env vulkan1.3 --vn ${shader_var}_spv -o ${header}
+      COMMAND ${CELLUI_GLSLANG} -V --target-env ${shader_env} --vn ${shader_var}_spv -o ${header}
               ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan/shaders/${shader}
       DEPENDS src/vulkan/shaders/${shader}
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/BloomReuse.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
   target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
   # Every Vulkan function comes from volk; VMA asks it for them at run time.

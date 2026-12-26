@@ -1235,6 +1235,110 @@ TEST(vulkan_render_light_past_white_blooms_into_its_neighbours_and_adds_to_them)
   CHECK(lit.at(2, 2)[0] >= 0.0f);
 }
 
+TEST(vulkan_bloom_reuses_only_an_unchanged_light_field) {
+  Fixture f;
+  if (!f) return;
+  uint32_t count = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(f.device->physical(), &count, nullptr);
+  std::vector<VkQueueFamilyProperties> families(count);
+  vkGetPhysicalDeviceQueueFamilyProperties(f.device->physical(), &count, families.data());
+  const bool compute = (families[f.device->queueFamily()].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+
+  FrameParams params;
+  params.cell_w = params.cell_h = 8;
+  CellBuffer frame(5, 5);
+  frame.put(2, 2, cellWithBg(Color::linear(4, 2, 1)));
+  std::vector<cellui::ImagePlacement> images;
+  std::string error;
+  auto reference = Renderer::create(*f.device, &error);
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  Image reference_target = f.renderer->makeTarget(5, 5, params, &error);
+  CHECK(reference && target && reference_target);
+  if (!reference || !target || !reference_target) return;
+  Picture actual, fresh;
+  auto draw = [&] {
+    FrameParams live = params;
+    live.reuse_bloom = false;
+    return f.renderer->render(frame, params, images, target, &error) &&
+           reference->render(frame, live, images, reference_target, &error) &&
+           read(f, target, actual) && read(f, reference_target, fresh);
+  };
+  auto checkCounts = [&](size_t comparisons, size_t reuses) {
+    CHECK(f.renderer->bloomComparisons() == (compute ? comparisons : 0));
+    CHECK(f.renderer->bloomReuses() == (compute ? reuses : 0));
+  };
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(0, 0);
+  const Picture initial = actual;
+
+  // A change elsewhere in the scene does not change the glow.
+  frame.put(0, 0, cellWithBg(Color::linear(0.5f, 0.25f, 0)));
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  CHECK(actual.rgba != initial.rgba);
+  checkCounts(1, 1);
+
+  frame.put(2, 2, cellWithBg(Color::linear(2, 4, 1)));
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(2, 1);
+
+  // The gain is part of the live composite, not the convolution.
+  const Picture previous = actual;
+  params.bloom_look.core_gain *= 0.5f;
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  CHECK(actual.rgba != previous.rgba);
+  checkCounts(3, 2);
+
+  params.bloom_look.core_radius *= 2.0f;
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(3, 2);
+
+  // Newly published HDR images are likely to have different light, so
+  // skip the comparison until their versions are stable.
+  auto makePicture = [](float light) {
+    auto picture = std::make_shared<cellui::Image>();
+    picture->width = picture->height = 8;
+    picture->hdr.resize(8 * 8 * 4);
+    for (size_t i = 0; i < picture->hdr.size(); i += 4) {
+      picture->hdr[i] = light;
+      picture->hdr[i + 3] = 1.0f;
+    }
+    picture->hdr_peak = light;
+    picture->version = cellui::nextImageVersion();
+    return picture;
+  };
+  images = {place(frame, makePicture(3), 1, 1, 8, 8)};
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(3, 2);
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(4, 3);
+  images = {place(frame, makePicture(5), 1, 1, 8, 8)};
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(4, 3);
+
+  // Changing the target extent invalidates the retained images.
+  frame = CellBuffer(5, 6);
+  images.clear();
+  frame.put(2, 2, cellWithBg(Color::linear(4, 2, 1)));
+  target = f.renderer->makeTarget(5, 6, params, &error);
+  reference_target = f.renderer->makeTarget(5, 6, params, &error);
+  CHECK(target && reference_target);
+  if (!target || !reference_target) return;
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(4, 3);
+  if (!draw()) { CHECK(false); return; }
+  CHECK(actual.rgba == fresh.rgba);
+  checkCounts(5, 4);
+}
+
 TEST(vulkan_render_nothing_past_white_leaves_the_frame_as_it_was) {
   Fixture f;
   if (!f) return;
