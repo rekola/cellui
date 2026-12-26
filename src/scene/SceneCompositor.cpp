@@ -276,6 +276,13 @@ void SceneCompositor::collect(const View & view, std::vector<Paint> & paints, in
                         float base) const {
   if (!view.info->shown) return;
   float height = base + view.info->effects.elevation;
+  // A clip rectangle on the view cuts it and everything on it.
+  if (const auto & rect = view.info->effects.clip_rect) {
+    const int top = std::max(clip_row, row + rect->row), left = std::max(clip_col, col + rect->col);
+    const int bottom = std::min(clip_row + clip_rows, row + rect->row + rect->rows), right = std::min(clip_col + clip_cols, col + rect->col + rect->cols);
+    if (top >= bottom || left >= right) return;
+    clip_row = top, clip_col = left, clip_rows = bottom - top, clip_cols = right - left;
+  }
   paints.push_back(Paint{ &view, row, col, clip_row, clip_col, clip_rows, clip_cols, height });
   // Children are clipped to the view's own rectangle.
   int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);

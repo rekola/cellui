@@ -389,6 +389,21 @@ end of stdin too.
   picture). Other displays ignore them. `Plane::setBlend(mode, alpha)` blends a whole plane the
   same way. `Band::lift` raises a band above shadows so a lower area's shadow
   never falls on a cursor or playhead.
+- Growing out of the opener (`Grow.h`, `ModalDialog::setOrigin()`): a dialog or menu that is a `ModalDialog` grows from a rectangle of screen cells
+  (the cell that opened it) to its box in `kGrowDuration` (160 ms) and shrinks back into it when `done()` is called, so a person learns where it
+  lives; `showModal()` returns once it is gone, and a closing dialog takes its input and ignores it. With no `setOrigin()` it takes
+  `Widget::recentActivation()`, the cell `Application` noted at the pointer's last left press or release (within a second; a dialog
+  opened from the keyboard long after just appears; `PopupMenu::setAnchor()` is an origin). `growFrame()` mixes the edges and says
+  how far the box is moved so that the point of it named by `growAnchor()` (the middle; a menu holds the edge nearest its anchor) stays at
+  the same point of the window. The dialog needs to know none of this: `ModalDialog` takes the planes the dialog made on the screen
+  plane (not the scrim, nor those before it) after every `layout()`, moves them together by whole cells and cuts them to the window with
+  `Plane::setClipRect()` (an effect of the scene node: the compositor cuts the node and its children to it, so areas, shadows,
+  backdrops and hit areas follow), and puts them back before the next layout. `animating()` is true while it grows (a program's loop asks
+  for frames by it; `movesItself()` is a dialog's own, a list that scrolls); `reduced_motion` shows and removes it at once. The
+  window is whole cells on every display, a window included: a part of a cell would need a clip rectangle and a shift for the whole
+  subtree in the compositor and both window renderers, which is not done. `MenuBar` grows a section out of its name the same way (downward,
+  the top edge held) with `tick()` and `animating()`, which its owner calls each frame (`UIMenu::tick()`); a move from one open section to
+  another does not animate.
 - `Plane::drawSharedImageAt(row, col, ImageKey{kind, id}, w, h, render)`: a picture
   whose pixels depend only on its key; the root keeps the pictures made by key
   (`render` runs only for a key no plane has made; a new cell size or display

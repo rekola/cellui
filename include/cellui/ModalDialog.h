@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cellui/EventLoop.h>
+#include <cellui/Grow.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
@@ -8,7 +9,9 @@
 #include <cellui/Signal.h>
 #include <cellui/Widget.h>
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace cellui {
@@ -37,11 +40,23 @@ class ModalDialog : public SemanticDialog {
   // Ends showModal() with `result`, after the turn it is called in.
   void done(int result);
 
+  // The rectangle of screen cells it grows out of when it opens and shrinks back into when it closes: the cell that
+  // opened it, so a person learns where it lives. Without one the cell the pointer last acted on is used (Widget::
+  // noteActivation()), and with neither the dialog just appears. It grows by whole cells, so it is the same on every
+  // display. No growth under reduced motion.
+  void setOrigin(const CellRect & origin) { origin_ = origin; }
+  // How long it takes to grow or shrink; zero shows and removes it at once.
+  static constexpr std::chrono::milliseconds kGrowDuration{160};
+  void setGrowDuration(std::chrono::milliseconds duration) { grow_duration_ = duration; }
+  // Whether it is growing or shrinking at this moment.
+  bool growing() const { return state_ == GrowState::OPENING || state_ == GrowState::CLOSING; }
+
   // Draws it again for the current screen size; the application calls it
   // when the screen is resized.
   void relayout();
-  // Whether it is still moving, so another frame is due.
-  virtual bool animating() const { return false; }
+  // Whether it is still moving, so another frame is due (a dialog that animates inside itself, a list that scrolls,
+  // says so in movesItself()).
+  bool animating() const { return growing() || movesItself(); }
   // Whether the display's own text selection should work over it, instead of
   // the application getting the pointer.
   virtual bool wantsNativeSelection() const { return false; }
@@ -49,6 +64,7 @@ class ModalDialog : public SemanticDialog {
   virtual bool dimsScreen() const { return true; }
 
  protected:
+  virtual bool movesItself() const { return false; }
   // (Re)draws the dialog on a screen of `rows` x `cols`, above the scrim.
   virtual void layout(Plane & screen, int rows, int cols) = 0;
   // Take the events; every event is the dialog's, whether it uses it or not.
@@ -63,6 +79,9 @@ class ModalDialog : public SemanticDialog {
   virtual void close() = 0;
   // Runs after the nested loop, input handlers and dialog planes are gone.
   virtual void finished(int) {}
+  // The point of the dialog (0 to 1 down, 0 to 1 across) that stays at the same point of the growing window: the middle
+  // for a dialog, an edge for a menu that hangs from the cell that opened it.
+  virtual std::pair<double, double> growAnchor() const { return {0.5, 0.5}; }
   bool invokeCommand(const Command & command) {
     return root_.invokeCommand(command) || screen_.uiContext()->invokeCommand(command);
   }
@@ -70,6 +89,13 @@ class ModalDialog : public SemanticDialog {
 
  private:
   void connect();
+  template <class E>
+  void take(void (ModalDialog::*handler)(const E &));
+  // Moves the dialog's planes toward the origin and cuts them to the window, as far along as the time says.
+  void applyGrow();
+  void releaseGrow();
+
+  enum class GrowState { STATIC, OPENING, OPEN, CLOSING };
 
   Widget & root_;
   Plane & screen_;
@@ -78,6 +104,13 @@ class ModalDialog : public SemanticDialog {
   int result_ = kClosed;
   std::unique_ptr<Widget> node_;  // its place in the widget tree while it is up (DialogNode)
   std::vector<Connection> connections_;
+  std::optional<CellRect> origin_;
+  std::chrono::milliseconds grow_duration_ = kGrowDuration;
+  GrowState state_ = GrowState::STATIC;
+  double progress_ = 1.0;  // 0: at the origin, 1: whole
+  std::chrono::steady_clock::time_point last_tick_;
+  std::vector<Plane *> before_;  // the screen's planes before the dialog made its own
+  std::vector<std::pair<Plane *, std::pair<int, int>>> shifted_;  // the planes it moved, and by how much
 };
 
 }  // namespace cellui

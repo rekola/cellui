@@ -536,6 +536,7 @@ TEST(application_named_button_reports_unknown_commands_and_survives_destruction_
 
 TEST(application_named_menu_bar_items_invoke_commands_and_unnamed_items_report_choices) {
   Fixture f;
+  f.app->styles().reduced_motion = true;
   auto plane = f.app->root().createChild();
   MenuBar bar(*plane);
   bar.setSections({{"File", 'f', {

@@ -100,6 +100,7 @@ scene::Effects SurfacePlane::effectsNow() const {
   effects.elevation_area = elevation_area_;
   effects.scrim = scrim_;
   if (band_) effects.bands.push_back(*band_);
+  effects.clip_rect = clip_rect_;
   effects.blend = blend_;
   effects.blend_alpha = blend_alpha_;
   effects.mouse_cursor = mouse_cursor_;

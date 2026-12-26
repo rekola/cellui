@@ -4,6 +4,7 @@
 // one compositor applies in order, rejecting invalid operations; callers hold handles, never pointers into the tree, and read only
 // immutable snapshots.
 
+#include <cellui/Grow.h>
 #include <cellui/Hatch.h>
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
@@ -76,6 +77,7 @@ struct Effects {
   bool elevation_area = true;
   bool scrim = false;
   std::vector<Band> bands;
+  std::optional<CellRect> clip_rect;  // only this part of the node and its children shows (node cells)
   BlendMode blend = BlendMode::NORMAL;
   float blend_alpha = 1.0f;
   MouseCursor mouse_cursor = MouseCursor::INHERIT;

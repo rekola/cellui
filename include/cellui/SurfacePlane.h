@@ -152,6 +152,17 @@ class SurfacePlane : public Plane {
     band_.reset();
     effectsChanged();
   }
+  void setClipRect(const CellRect & rect) override {
+    if (clip_rect_ == rect) return;
+    clip_rect_ = rect;
+    effectsChanged();
+  }
+  void clearClipRect() override {
+    if (!clip_rect_) return;
+    clip_rect_.reset();
+    effectsChanged();
+  }
+  std::vector<Plane *> childPlanes() const override { return std::vector<Plane *>(children_.begin(), children_.end()); }
   void setBlend(BlendMode mode, float alpha = 1.0f) override {
     blend_ = mode;
     blend_alpha_ = alpha;
@@ -331,6 +342,7 @@ class SurfacePlane : public Plane {
   // shifted.
   double scroll_rows_ = 0, scroll_cols_ = 0;
   std::optional<Band> band_;
+  std::optional<CellRect> clip_rect_;
   BlendMode blend_ = BlendMode::NORMAL;
   float blend_alpha_ = 1.0f;
   bool blended() const { return blend_ != BlendMode::NORMAL || blend_alpha_ < 1.0f; }

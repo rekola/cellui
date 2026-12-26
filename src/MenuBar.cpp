@@ -1,5 +1,6 @@
 #include <cellui/MenuBar.h>
 
+#include <cellui/Fade.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
 
@@ -24,6 +25,9 @@ void MenuBar::setSections(std::vector<Section> sections) {
   activated_.reset();
   open_ = -1;
   selected_ = -1;
+  grow_ = Grow::NONE;
+  growing_section_ = -1;
+  progress_ = 1.0;
   draw();
 }
 
@@ -74,7 +78,9 @@ void MenuBar::draw() {
     }
     plane_.putEmphasisedText(0, x, utf8::displayWidth(s.name), s.name, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::LEFT}, mnemonic);
   }
-  if (open_ < 0) {
+  // The section that shows: the open one, or the one still shrinking into its name.
+  const int section = open_ >= 0 ? open_ : growing_section_;
+  if (section < 0 || section >= static_cast<int>(sections_.size()) || (open_ < 0 && grow_ != Grow::CLOSING)) {
     panel_.reset();
     return;
   }
@@ -84,7 +90,7 @@ void MenuBar::draw() {
   // plane is at its parent's top-left corner, so the panel's place is the
   // same whether a child is placed in the parent's coordinates or the
   // screen's.
-  const Section & s = sections_[static_cast<size_t>(open_)];
+  const Section & s = sections_[static_cast<size_t>(section)];
   std::vector<std::string> shortcuts;
   int label_width = 0, shortcut_width = 0;
   for (const Item & item : s.items) {
@@ -94,7 +100,7 @@ void MenuBar::draw() {
   }
   int body = shortcut_width ? label_width + kGap + shortcut_width : label_width;
   int width = body + 2 * kPad;
-  int x0 = std::min(sectionColumn(open_), std::max(0, cols_ - width));
+  int x0 = std::min(sectionColumn(section), std::max(0, cols_ - width));
   const int count = static_cast<int>(s.items.size());
   // What the parent has room for under the header; the row below the items goes first.
   const int room = plane_.parentDim().first > 0 ? std::max(1, plane_.parentDim().first - 1) : count + 1;
@@ -131,7 +137,7 @@ void MenuBar::draw() {
       panel.putstr(y - 1, kPad, rule);
       continue;
     }
-    if (i == selected_) {
+    if (open_ >= 0 && i == selected_) {
       // The highlighted item, across the panel.
       panelInk(colors_.selected_fg, colors_.selected_bg);
     } else {
@@ -148,6 +154,48 @@ void MenuBar::draw() {
     drawScrollbar(panel, 0, width - 1, rows, count, rows, list_.shown(), colors_.section_bg, colors_.disabled_fg, colors_.section_fg,
                   panel.frostedPopups());
   }
+  // Opening or closing: the panel is cut to a window that runs between its section's name and its whole size.
+  if (grow_ != Grow::NONE && section == growing_section_) {
+    const CellRect name{0, sectionColumn(section), 1, std::max(1, utf8::displayWidth(s.name))};
+    const CellRect box{1, x0, height, width};
+    const GrowFrame frame = growFrame(name, box, Fades::ease(static_cast<float>(progress_)), 0.0, 0.0);
+    plane_.placeChild(panel, box.row + frame.shift_row, box.col + frame.shift_col);
+    panel.setClipRect(CellRect{frame.window.row - (box.row + frame.shift_row), frame.window.col - (box.col + frame.shift_col), frame.window.rows, frame.window.cols});
+  } else {
+    panel.clearClipRect();
+  }
+}
+
+void MenuBar::startGrow(Grow direction) {
+  if (plane_.getStyles().reduced_motion || grow_duration_.count() <= 0) {
+    grow_ = Grow::NONE;
+    growing_section_ = -1;
+    return;
+  }
+  // A closing one that is opened again turns round from where it is.
+  if (direction == Grow::OPENING) {
+    if (!(grow_ == Grow::CLOSING && growing_section_ == open_)) progress_ = 0.0;
+    growing_section_ = open_;
+  }
+  grow_ = direction;
+  last_tick_ = std::chrono::steady_clock::now();
+}
+
+void MenuBar::tick(std::chrono::steady_clock::time_point now) {
+  if (grow_ == Grow::NONE) return;
+  const double step = std::chrono::duration<double>(now - last_tick_).count() / std::chrono::duration<double>(grow_duration_).count();
+  last_tick_ = now;
+  if (grow_ == Grow::OPENING) {
+    progress_ = std::min(1.0, progress_ + step);
+    if (progress_ >= 1.0) grow_ = Grow::NONE;
+  } else {
+    progress_ = std::max(0.0, progress_ - step);
+    if (progress_ <= 0.0) {
+      grow_ = Grow::NONE;
+      growing_section_ = -1;
+    }
+  }
+  draw();
 }
 
 bool MenuBar::selectable(int section, int item) const {
@@ -158,15 +206,31 @@ bool MenuBar::selectable(int section, int item) const {
 
 void MenuBar::open(int section) {
   if (section < 0 || section >= static_cast<int>(sections_.size())) return;
+  const bool was_open = open_ >= 0;
   open_ = section;
   selected_ = -1;
   list_ = ScrollAxis();
+  // One that was already open stays whole; a section opened from closed grows out of its name.
+  if (was_open) {
+    grow_ = Grow::NONE;
+    growing_section_ = -1;
+    progress_ = 1.0;
+  } else {
+    startGrow(Grow::OPENING);
+  }
   draw();
 }
 
 void MenuBar::close() {
+  const int was = open_;
   open_ = -1;
   selected_ = -1;
+  if (was >= 0) {
+    // It shrinks back from as far as it had grown.
+    if (grow_ == Grow::NONE) progress_ = 1.0;
+    growing_section_ = was;
+    startGrow(Grow::CLOSING);
+  }
   draw();
 }
 

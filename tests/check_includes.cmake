@@ -25,6 +25,7 @@ set(visual_headers
   include/cellui/CellBorder.h
   include/cellui/CellBuffer.h
   include/cellui/Color.h
+  include/cellui/Grow.h
   include/cellui/Hatch.h
   include/cellui/FrameRequester.h
   include/cellui/Image.h

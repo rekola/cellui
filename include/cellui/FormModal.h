@@ -83,7 +83,7 @@ class FormModal : public ModalDialog {
   // tuning chosen in another field).
   void setOptions(size_t field, std::vector<std::string> options);
   // Whether a spinner is still sliding to its new value, so another frame is due.
-  bool animating() const override {
+  bool movesItself() const override {
     for (const auto & spinner : spinners_)
       if (spinner && spinner->animating()) return true;
     return false;

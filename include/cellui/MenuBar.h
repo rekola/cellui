@@ -2,11 +2,13 @@
 
 #include <cellui/Viewport.h>
 #include <cellui/Color.h>
+#include <cellui/Grow.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
 #include <cellui/Semantics.h>
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +31,10 @@ namespace cellui {
 //     closes, Enter or a click on an item activates it.
 //   - A section taller than the parent scrolls, by the wheel or to keep the
 //     highlight in view. The wheel never moves the highlight.
+//
+// A section opens out of its name in the header, downward, and closes back into it; tick() moves that along (the owner
+// calls it each frame while animating() and asks for the next), by whole cells on every display. Switching from one open
+// section to another does not animate, and nothing does under reduced motion.
 //
 // An item with a command shows its effective shortcut and invokes the command after closing the menu.
 // Items without a command are reported by takeActivated().
@@ -81,6 +87,12 @@ class MenuBar {
   // The (section, item) of the last activation without a command name; cleared by the read.
   std::optional<std::pair<int, int>> takeActivated();
 
+  // Whether a section is still opening or closing, so another frame is due.
+  bool animating() const { return grow_ != Grow::NONE; }
+  // Moves the opening or closing along to `now` and draws it.
+  void tick(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+  void setGrowDuration(std::chrono::milliseconds duration) { grow_duration_ = duration; }
+
   // For the widget that owns the bar to hand on as its semantic parts: a Menu for each section (named by it, expanded while it
   // is open; Expand opens it, Collapse closes it) with a MenuItem for each item that is not a separator (selected at the
   // highlight, none of its actions where it is disabled; Select moves the highlight of the open section, Press chooses it as
@@ -92,6 +104,9 @@ class MenuBar {
   int sectionColumn(int section) const;
 
  private:
+  // A section opening or, once it is closed, still shrinking into its name.
+  enum class Grow { NONE, OPENING, CLOSING };
+  void startGrow(Grow direction);
   bool selectable(int section, int item) const;
   void activate(int section, int item);
   void step(int delta);
@@ -108,6 +123,11 @@ class MenuBar {
   int selected_ = -1;
   ScrollAxis list_;  // the open section's
   std::optional<std::pair<int, int>> activated_;
+  Grow grow_ = Grow::NONE;
+  int growing_section_ = -1;
+  double progress_ = 1.0;  // 0: at the name, 1: whole
+  std::chrono::steady_clock::time_point last_tick_;
+  std::chrono::milliseconds grow_duration_{160};
 };
 
 }  // namespace cellui

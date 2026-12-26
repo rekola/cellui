@@ -945,6 +945,8 @@ void Application::offerInput(const Input & in) {
   } else if (id != Key::Resize && in.getKind() != Input::Kind::RELEASE) {
     tooltips_->dismiss();  // a key, a button or the wheel
   }
+  // A dialog or menu a click opens grows out of the cell it was on.
+  if (id == Key::Button1) root_widget_->noteActivation(in.getY(), in.getX());
   dispatchInput(in);
   if (id == Key::CapsLock && in.getKind() != Input::Kind::RELEASE && !palette_.isOpen() && !dispatcher_->activeModal()) {
     // A widget that takes Caps Lock as a key (it or one around the focus) leaves the display's lock off, unless the palette or

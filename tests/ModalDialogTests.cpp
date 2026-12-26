@@ -29,6 +29,7 @@ struct Fixture {
   Connection frame;
 
   Fixture() {
+    styles.reduced_motion = true;  // what a dialog shows, not how it gets there
     loop.setBefore([] { return 0; });
     // A key the widgets would get if a dialog did not take it.
     widget_connection = root.on<KeyDown>([this](const KeyDown &, EventContext &) {
@@ -286,4 +287,153 @@ TEST(a_card_beside_a_popups_glass_has_its_shadow_under_the_glass_covered_too) {
   CHECK(!areaEdgeCovered(layers, *card));
   CHECK(areaReachCovered(layers, *card, 2, 2));  // ...but its shadow does
   CHECK(!areaReachCovered(layers, *card, 0, 0));
+}
+
+// A dialog that grows out of a cell and shrinks back into it, on a screen that shows motion.
+namespace {
+
+struct GrowFixture {
+  StyleProvider styles;
+  CellBuffer buffer{12, 40};
+  SurfacePlane screen{buffer, styles};
+  Widget root;
+  PlatformEventLoop loop;
+  Connection spy;
+
+  GrowFixture() { loop.setBefore([] { return 0; }); }
+
+  // How many cells of the screen show something other than blank, after composing it.
+  int shown() {
+    screen.refresh();
+    int count = 0;
+    for (int r = 0; r < buffer.rows(); r++) {
+      for (int c = 0; c < buffer.cols(); c++) {
+        if (!CellBuffer::isBlank(buffer.at(r, c))) count++;
+      }
+    }
+    return count;
+  }
+};
+
+}  // namespace
+
+TEST(grow_frame_runs_from_the_origin_to_the_box_and_the_box_keeps_its_anchor_in_the_window) {
+  const CellRect origin{2, 30, 1, 1}, box{4, 10, 6, 20};
+  GrowFrame start = growFrame(origin, box, 0.0);
+  CHECK(start.window == origin);
+  // The middle of the moved box is the middle of the window.
+  CHECK(std::abs((box.row + start.shift_row + box.rows / 2) - start.window.row) <= 4);
+  CHECK(start.shift_col > 0);  // the box starts toward the origin, which is to its right
+  GrowFrame end = growFrame(origin, box, 1.0);
+  CHECK(end.window == box && end.shift_row == 0 && end.shift_col == 0);
+  int last = 0;
+  for (double t = 0.0; t <= 1.0; t += 0.1) {
+    GrowFrame f = growFrame(origin, box, t);
+    CHECK(f.window.rows * f.window.cols >= last);  // it only grows
+    last = f.window.rows * f.window.cols;
+  }
+  // A held edge stays where it is: a menu hanging from the cell above it keeps its top at that cell.
+  GrowFrame hung = growFrame(CellRect{3, 5, 1, 1}, CellRect{4, 2, 6, 8}, 0.5, 0.0, 1.0);
+  CHECK(hung.shift_row == hung.window.row - 4);
+}
+
+TEST(plane_clip_rect_shows_only_that_part_of_the_plane_and_the_planes_on_it) {
+  GrowFixture f;
+  auto box = f.screen.createChild();
+  box->resize(4, 10);
+  box->setBgColor(Color(10, 20, 30));
+  for (int r = 0; r < 4; r++) box->putstr(r, 0, std::string(10, 'x'));
+  f.screen.placeChild(*box, 2, 5);
+  auto inner = box->createChild();
+  inner->resize(2, 4);
+  inner->setBgColor(Color(30, 20, 10));
+  for (int r = 0; r < 2; r++) inner->putstr(r, 0, "yyyy");
+  box->placeChild(*inner, 1, 1);
+  CHECK(f.shown() == 40);
+  box->setClipRect(CellRect{1, 2, 2, 3});
+  CHECK(f.shown() == 6);
+  CHECK(f.buffer.at(2, 5).text == " ");   // cut away
+  CHECK(f.buffer.at(3, 7).text == "x" || f.buffer.at(3, 7).text == "y");
+  box->clearClipRect();
+  CHECK(f.shown() == 40);
+  box->setClipRect(CellRect{50, 50, 3, 3});  // outside the plane: nothing of it
+  CHECK(f.shown() == 0);
+}
+
+TEST(modaldialog_grows_out_of_its_origin_and_shrinks_back_into_it) {
+  GrowFixture f;
+  ChoiceModal full(f.root, f.screen, f.loop, "Pick", {"alpha", "beta", "gamma"}, 0);
+  full.setGrowDuration(std::chrono::milliseconds(0));
+  int whole = 0;
+  f.spy = f.loop.onFrame([&] {
+    whole = f.shown();
+    full.done(0);
+  });
+  CHECK(full.showModal() == 0);
+  f.spy.disconnect();
+  CHECK(whole > 30);
+
+  GrowFixture g;
+  ChoiceModal dialog(g.root, g.screen, g.loop, "Pick", {"alpha", "beta", "gamma"}, 0);
+  dialog.setOrigin(CellRect{0, 0, 1, 1});
+  dialog.setGrowDuration(std::chrono::milliseconds(60));
+  std::vector<int> seen;
+  bool asked_to_close = false;
+  g.spy = g.loop.onFrame([&] {
+    seen.push_back(g.shown());
+    if (!asked_to_close && seen.back() >= whole) {
+      asked_to_close = true;
+      dialog.done(1);
+    }
+  });
+  CHECK(dialog.showModal() == 1);
+  g.spy.disconnect();
+  CHECK(seen.size() >= 3);
+  CHECK(seen.front() * 4 < whole);  // it starts as a sliver at the origin
+  CHECK(asked_to_close);            // and reaches its whole size before it is asked to close
+  // Shrinking again after the close was asked for, down to nothing of it: the scrim has gone with it.
+  CHECK(g.root.activeModal() == nullptr);
+  CHECK(g.shown() < whole / 4);
+}
+
+TEST(modaldialog_does_not_grow_under_reduced_motion_or_without_an_origin) {
+  GrowFixture f;
+  f.styles.reduced_motion = true;
+  ChoiceModal reduced(f.root, f.screen, f.loop, "Pick", {"alpha", "beta"}, 0);
+  reduced.setOrigin(CellRect{0, 0, 1, 1});
+  int first = 0;
+  f.spy = f.loop.onFrame([&] {
+    first = f.shown();
+    reduced.done(0);
+  });
+  CHECK(reduced.showModal() == 0);
+  f.spy.disconnect();
+  CHECK(first > 20);
+  GrowFixture g;
+  ChoiceModal plain(g.root, g.screen, g.loop, "Pick", {"alpha", "beta"}, 0);
+  int shown = 0;
+  g.spy = g.loop.onFrame([&] {
+    shown = g.shown();
+    plain.done(0);
+  });
+  CHECK(plain.showModal() == 0);
+  g.spy.disconnect();
+  CHECK(shown == first);
+  CHECK(!plain.growing());
+}
+
+TEST(modaldialog_without_an_origin_grows_out_of_the_cell_the_pointer_last_acted_on) {
+  GrowFixture f;
+  f.root.noteActivation(1, 1);
+  ChoiceModal dialog(f.root, f.screen, f.loop, "Pick", {"alpha", "beta"}, 0);
+  dialog.setGrowDuration(std::chrono::seconds(5));
+  bool grew = false;
+  f.spy = f.loop.onFrame([&] {
+    grew = dialog.growing();
+    dialog.done(0);
+    f.loop.quit();
+  });
+  dialog.showModal();
+  f.spy.disconnect();
+  CHECK(grew);
 }
