@@ -264,6 +264,25 @@ struct Renderer::Impl {
   SamplerSets blur_sets;
   VkDescriptorSet blur_from_target = VK_NULL_HANDLE, blur_from_scratch = VK_NULL_HANDLE;
   cellui::vulkan::Image scratch;
+  struct FrozenBackdropKey {
+    uint64_t source_scene, source_node;
+    uint32_t width, height;
+    int cell_w, cell_h;
+    double display_scale;
+    Color fg, bg;
+    std::string family, proportional_family;
+    int row, col, rows, cols;
+    Backdrop effect;
+    bool operator==(const FrozenBackdropKey &) const = default;
+  };
+  struct FrozenBackdrop {
+    std::optional<FrozenBackdropKey> key;
+    cellui::vulkan::Image image;
+    bool ready = false;
+    bool may_emit = false;  // the retained linear pixels may contain light past white
+  };
+  std::vector<FrozenBackdrop> frozen_backdrops;
+  size_t frozen_backdrops_kept = 0, frozen_backdrop_hits = 0;
   Pipeline output, hdr10_output;
   SamplerSets output_sets;
   VkDescriptorSet output_set = VK_NULL_HANDLE;
@@ -585,7 +604,7 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
   desc.width = static_cast<uint32_t>(cols * params.cell_w);
   desc.height = static_cast<uint32_t>(rows * params.cell_h);
   desc.format = kTargetFormat;
-  desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   return Image::create(*impl_->device, desc, error);
 }
 
@@ -680,6 +699,10 @@ bool Renderer::enableCostTiming() {
 }
 
 std::optional<double> Renderer::lastSceneGpuMs() const { return impl_->last_scene_gpu_ms; }
+
+void Renderer::clearBackdropCache() { impl_->frozen_backdrops.clear(); }
+size_t Renderer::frozenBackdropsKept() const { return impl_->frozen_backdrops_kept; }
+size_t Renderer::frozenBackdropHits() const { return impl_->frozen_backdrop_hits; }
 
 bool Renderer::render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
                       Image & target, std::string * error) {
@@ -902,10 +925,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     float dim = 0.0f;
     std::array<float, 3> tint{};
     int32_t dim_quad = -1;            // a dim with no blur is one quad laid over
+    Impl::FrozenBackdrop * frozen = nullptr;
+    bool reuse = false;
   };
   std::vector<LayerOp> layer_ops(layers.size());
   std::vector<Quad> dim_quads;
-  bool any_blur = false;
   for (size_t k = 0; k < layers.size(); k++) {
     const Backdrop & b = layers[k].backdrop;
     if (!b.active()) continue;
@@ -929,11 +953,55 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       const float reach = std::ceil(3.0f * op.sigma);
       const float ry0 = std::max(0.0f, y0 - reach), ry1 = std::min(size[1], y1 + reach);
       op.reach = {x0, ry0, x1 - x0, ry1 - ry0};
-      any_blur = true;
     } else {
       op.dim_quad = static_cast<int32_t>(dim_quads.size());
       dim_quads.push_back({x0, y0, x1 - x0, y1 - y0, tint.r() * op.dim, tint.g() * op.dim, tint.b() * op.dim, op.dim});
     }
+  }
+  // Keep only the rectangle affected by a blur, in the same format as the
+  // scene. Cache memory is optional: if its limit or allocation fails, blur
+  // live rather than changing the effect or failing the frame.
+  constexpr uint64_t max_cache_bytes = 128ull * 1024 * 1024;
+  uint64_t cache_bytes = 0;
+  bool any_blur = false, capturing_backdrop = false;
+  s.frozen_backdrops.resize(params.freeze_backdrops ? layers.size() : 0);
+  for (size_t k = 0; k < layers.size(); k++) {
+    LayerOp & op = layer_ops[k];
+    const BackdropLayer & layer = layers[k];
+    Impl::FrozenBackdrop * cache = params.freeze_backdrops ? &s.frozen_backdrops[k] : nullptr;
+    const bool blurred = op.active && layer.backdrop.blur > 0;
+    if (cache) {
+      const auto w = static_cast<uint32_t>(op.region[2]), h = static_cast<uint32_t>(op.region[3]);
+      const uint64_t bytes = static_cast<uint64_t>(w) * h * pixelBytes(kTargetFormat);
+      if (blurred && layer.source_node && layer.source_scene && bytes <= max_cache_bytes - cache_bytes) {
+        const Impl::FrozenBackdropKey key{layer.source_scene, layer.source_node, target.width(), target.height(),
+                                          params.cell_w, params.cell_h, params.display_scale, params.default_fg, params.default_bg,
+                                          params.family, params.proportional_family, layer.row, layer.col, layer.rows, layer.cols, layer.backdrop};
+        if (cache->key != key) {
+          *cache = {};
+          cache->key = key;
+        }
+        if (!cache->image) {
+          ImageDesc desc;
+          desc.width = w;
+          desc.height = h;
+          desc.format = kTargetFormat;
+          // An image view requires a view-compatible usage even for a
+          // texture used only for copies.
+          desc.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+          cache->image = Image::create(*s.device, desc, nullptr);
+        }
+        if (cache->image) {
+          cache_bytes += bytes;
+          op.frozen = cache;
+          op.reuse = cache->ready;
+          capturing_backdrop = capturing_backdrop || !op.reuse;
+        }
+      } else {
+        *cache = {};
+      }
+    }
+    any_blur = any_blur || (blurred && !op.reuse);
   }
   // The scrolled planes: where each is, and its band, if any.
   struct BandOp {
@@ -1036,11 +1104,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   Buffer dim_buffer;
   if (!upload(dim_quads.data(), dim_quads.size() * sizeof(Quad), dim_buffer)) return false;
   // Light past white blooms where the frame has any: a cell's colour or a float picture over white.
-  bool bloom_on = false;
-  if (params.bloom) {
+  bool light_possible = false;
+  if (params.bloom || capturing_backdrop) {
     auto over = [](const std::optional<Color> & c) { return c && std::max({c->r(), c->g(), c->b()}) > 1.0f; };
     auto lit = [&](const CellBuffer & cells) {
-      for (int r = 0; r < cells.rows() && !bloom_on; r++) {
+      for (int r = 0; r < cells.rows(); r++) {
         for (int c = 0; c < cells.cols(); c++) {
           const CellBuffer::Cell & cell = cells.at(r, c);
           if (over(cell.fg) || over(cell.bg)) return true;
@@ -1048,19 +1116,22 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       }
       return false;
     };
-    bloom_on = lit(frame);
-    for (const BackdropLayer & layer : layers) {
-      if (!bloom_on) bloom_on = lit(layer.cells);
-      if (!bloom_on && layer.scroll) bloom_on = lit(layer.scroll->cells);
+    light_possible = lit(frame);
+    for (size_t k = 0; k < layers.size() && !light_possible; k++) {
+      const BackdropLayer & layer = layers[k];
+      const LayerOp & op = layer_ops[k];
+      light_possible = (op.reuse && op.frozen->may_emit) || lit(layer.cells) ||
+                       (layer.scroll && lit(layer.scroll->cells));
     }
     for (const TextRun & run : info.text_runs) {
-      if (over(run.fg) || over(run.emphasis_fg)) bloom_on = true;
+      if (over(run.fg) || over(run.emphasis_fg)) light_possible = true;
     }
     for (const cellui::ImagePlacement & place : images) {
-      if (bloom_on) break;
-      if (place.image && place.image->isHdr() && !(place.image->hdr_peak > 0.0f && place.image->hdr_peak <= 1.0f)) bloom_on = true;
+      if (light_possible) break;
+      if (place.image && place.image->isHdr() && !(place.image->hdr_peak > 0.0f && place.image->hdr_peak <= 1.0f)) light_possible = true;
     }
   }
+  const bool bloom_on = params.bloom && light_possible;
   if (any_blur || bloom_on) {
     if (!s.scratch || s.scratch.width() != target.width() || s.scratch.height() != target.height()) {
       ImageDesc desc;
@@ -1181,8 +1252,32 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           bindQuads(s.shapes, shape_buffer, size, sizeof size);
           vkCmdDraw(commands, 4, count, 0, static_cast<uint32_t>(first));
         };
+        // Copy the exact linear pixels between the target's rectangle and its
+        // small cache. Rendering is ended and resumed with the rest of the
+        // target untouched. The render submission completes before reuse.
+        auto copyBackdrop = [&](const LayerOp & op, bool restore) {
+          Image & cached = op.frozen->image;
+          Image::endRendering(commands);
+          Image & src = restore ? cached : target;
+          Image & dst = restore ? target : cached;
+          src.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          dst.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          VkImageCopy copy{};
+          copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+          copy.dstSubresource = copy.srcSubresource;
+          const VkOffset3D offset{static_cast<int32_t>(op.region[0]), static_cast<int32_t>(op.region[1]), 0};
+          if (restore) copy.dstOffset = offset;
+          else copy.srcOffset = offset;
+          copy.extent = {cached.width(), cached.height(), 1};
+          vkCmdCopyImage(commands, src.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+          target.beginRendering(commands, false);
+        };
         // What is composed so far, blurred and dimmed inside the layer's rectangle.
         auto applyBackdrop = [&](const LayerOp & op) {
+          if (op.reuse) {
+            copyBackdrop(op, true);
+            return;
+          }
           if (op.dim_quad >= 0) {
             bindQuads(s.cells, dim_buffer, size, sizeof size);
             vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.dim_quad));
@@ -1220,6 +1315,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           s.blur.push(commands, &blur, sizeof blur);
           vkCmdDraw(commands, 4, 1, 0, 0);
           vkCmdSetScissor(commands, 0, 1, &whole);
+          if (op.frozen) copyBackdrop(op, false);
         };
         for (size_t k = 0; k < layers.size(); k++) {
           drawPass(passes[k]);
@@ -1374,6 +1470,21 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       error);
   double gpu_ms = 0;
   if (ok && s.scene_timing && s.scene_timing.elapsedMs(0, 1, gpu_ms)) s.last_scene_gpu_ms = gpu_ms;
+  if (ok) {
+    for (const LayerOp & op : layer_ops) {
+      if (!op.frozen) continue;
+      if (op.reuse) s.frozen_backdrop_hits++;
+      else {
+        op.frozen->ready = true;
+        // Conservative: the cache may contain HDR even if the current
+        // source cells no longer do. Bloom runs on the composed scene.
+        op.frozen->may_emit = light_possible;
+        s.frozen_backdrops_kept++;
+      }
+    }
+  } else {
+    clearBackdropCache();
+  }
   s.dropUnused();
   return ok;
 }

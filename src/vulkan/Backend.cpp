@@ -35,6 +35,7 @@ Backend::~Backend() {
 
 // What the host says now: the size of a cell, the colours, the display's own features.
 void Backend::refresh() {
+  renderer_->clearBackdropCache();
   const HostMetrics m = host_->metrics();
   if (host_->surface()) {
     const double hz = host_->refreshHz();
@@ -185,6 +186,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
       return;
     }
   }
+  params_.freeze_backdrops = renderingBudget().quality.backdrop_mode == BackdropMode::STATIC;
   params_.caret = cursor.visible ? std::optional<CaretCell>(CaretCell{cursor.y, cursor.x}) : std::nullopt;
   static const FrameInfo none;
   if (!renderer_->render(frame, params_, images, info ? *info : none, scene_, &error_)) {

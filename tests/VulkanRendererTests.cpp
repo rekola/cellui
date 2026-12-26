@@ -904,6 +904,138 @@ TEST(vulkan_render_a_blur_keeps_light_above_white_and_the_frame_over_it_stays_sh
   CHECK(is(p.at(3, 3), Color::linear(1, 0, 0)));
 }
 
+TEST(vulkan_frozen_backdrop_keeps_exact_pixels_and_leaves_other_content_live) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 8;
+  params.bloom = false;
+  CellBuffer frame(6, 8), below(6, 8);
+  auto fill = [&](CellBuffer & cells, Color color) {
+    for (int r = 0; r < cells.rows(); r++)
+      for (int c = 0; c < cells.cols(); c++) cells.put(r, c, {.text = " ", .bg = color});
+  };
+  fill(below, Color::linear(1, 1, 1));
+  cellui::FrameInfo info;
+  info.backdrops.push_back(layerOf(below, cellui::Backdrop{1, 0.25f}, 1, 2, 4, 4));
+  auto & layer = info.backdrops.front();
+  layer.source_scene = 1;
+  layer.source_node = 2;
+  frame.put(1, 2, {.text = " ", .bg = Color::linear(0, 0, 1)});
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  CHECK(target);
+  if (!target) return;
+  auto draw = [&](Picture & picture) {
+    return f.renderer->render(frame, params, {}, info, target, &error) && read(f, target, picture);
+  };
+  Picture live, captured, retained;
+  if (!draw(live)) { CHECK(false); return; }
+  params.freeze_backdrops = true;
+  if (!draw(captured)) { CHECK(false); return; }
+  CHECK(captured.rgba == live.rgba);
+  CHECK(f.renderer->frozenBackdropsKept() == 1);
+  fill(layer.cells, Color::linear(1, 0, 0));
+  frame.put(1, 2, {.text = " ", .bg = Color::linear(0, 1, 0)});
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropHits() == 1);
+  CHECK(is(retained.at(28, 20), Color::linear(0.75f, 0.75f, 0.75f)));
+  CHECK(is(retained.at(4, 4), Color::linear(1, 0, 0)));
+  CHECK(is(retained.at(20, 12), Color::linear(0, 1, 0)));
+
+  // Changing the effect, geometry, scene or node must capture new pixels.
+  layer.col = 3;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 2);
+  CHECK(is(retained.at(20, 20), Color::linear(1, 0, 0)));
+  CHECK(is(retained.at(28, 20), Color::linear(0.75f, 0, 0)));
+  layer.backdrop.dim = 0.5f;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 3);
+  CHECK(is(retained.at(28, 20), Color::linear(0.5f, 0, 0)));
+  layer.source_node++;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 4);
+  layer.source_scene++;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 5);
+  params.display_scale = 2.0;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 6);
+
+  fill(layer.cells, Color::linear(0, 0, 1));
+  params.freeze_backdrops = false;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(is(retained.at(28, 20), Color::linear(0, 0, 0.5f)));
+  CHECK(f.renderer->frozenBackdropsKept() == 6);
+  params.freeze_backdrops = true;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 7);
+  f.renderer->clearBackdropCache();
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 8);
+
+  // Reopening, even with the same identity, cannot reuse a removed layer.
+  auto saved = std::move(info.backdrops.front());
+  info.backdrops.clear();
+  if (!draw(retained)) { CHECK(false); return; }
+  info.backdrops.push_back(std::move(saved));
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 9);
+  // Pure dimming and anonymous layers remain live at reduced quality.
+  info.backdrops.front().backdrop.blur = 0;
+  fill(info.backdrops.front().cells, Color::linear(0, 1, 0));
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 9);
+  CHECK(is(retained.at(28, 20), Color::linear(0, 0.5f, 0)));
+  info.backdrops.front().backdrop.blur = 1;
+  info.backdrops.front().source_node = 0;
+  fill(info.backdrops.front().cells, Color::linear(1, 0, 0));
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 9);
+  CHECK(is(retained.at(28, 20), Color::linear(0.5f, 0, 0)));
+}
+
+TEST(vulkan_frozen_backdrop_retains_hdr_bloom_after_source_light_disappears) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 16;
+  CellBuffer frame(6, 8), below(6, 8);
+  for (int r = 1; r < 5; r++)
+    for (int c = 2; c < 6; c++) below.put(r, c, {.text = " ", .bg = Color::linear(4, 4, 4)});
+  cellui::FrameInfo info;
+  info.backdrops.push_back(layerOf(below, cellui::Backdrop{1, 0.0f}, 0, 0, 6, 8));
+  info.backdrops.front().source_scene = 1;
+  info.backdrops.front().source_node = 2;
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  CHECK(target);
+  if (!target) return;
+  auto draw = [&](Picture & picture) {
+    return f.renderer->render(frame, params, {}, info, target, &error) && read(f, target, picture);
+  };
+  Picture reference, plain, retained;
+  if (!draw(reference)) { CHECK(false); return; }
+  params.bloom = false;
+  params.freeze_backdrops = true;
+  if (!draw(plain)) { CHECK(false); return; }
+  CHECK(plain.at(64, 48)[0] > 1.0f);
+  CHECK(reference.at(64, 48)[0] > plain.at(64, 48)[0]);
+  // Capture before bloom; the frozen HDR pixels must still generate bloom
+  // even when nothing in the current cells contains light above white.
+  info.backdrops.front().cells = CellBuffer(6, 8);
+  params.bloom = true;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(f.renderer->frozenBackdropsKept() == 1);
+  CHECK(f.renderer->frozenBackdropHits() == 1);
+  CHECK(retained.rgba == reference.rgba);
+  params.freeze_backdrops = false;
+  if (!draw(retained)) { CHECK(false); return; }
+  CHECK(is(retained.at(64, 48), Color::linear(0, 0, 0)));
+}
+
+
 namespace {
 
 // A layer of `rows` x `cols` cells all of `bg`, with a plane scrolled over (row, col, rows, cols).

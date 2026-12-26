@@ -36,6 +36,9 @@ struct FrameParams {
   // Light past white blooms (what the terminal does to a float picture, over the whole frame), with this look.
   bool bloom = true;
   BloomLook bloom_look = kCpuBloom;
+  // Reuse a full-resolution blurred region while its identity and geometry
+  // are stable. This is a temporal policy, independent of presentation cadence.
+  bool freeze_backdrops = false;
   // Where text is being typed: a bar at the left edge of this cell, in the default text colour, over everything.
   std::optional<CaretCell> caret;
 };
@@ -51,7 +54,7 @@ class Renderer {
   static std::unique_ptr<Renderer> create(const Device & device, std::string * error) { return create(device, RendererOptions{}, error); }
 
   // The target a frame of `rows` x `cols` cells needs: the right size, FP16,
-  // drawable, readable and sampleable.
+  // drawable, copyable in both directions and sampleable.
   Image makeTarget(int rows, int cols, const FrameParams & params, std::string * error) const;
 
   // Draws `frame` into `target` (cleared first) and waits for it.
@@ -91,6 +94,12 @@ class Renderer {
   // offscreen scene submission; reading the queries does not wait again.
   bool enableCostTiming();
   std::optional<double> lastSceneGpuMs() const;
+
+  // Cached regions belong to the current display configuration.
+  void clearBackdropCache();
+  // Cumulative number of full-resolution regions captured and reused.
+  size_t frozenBackdropsKept() const;
+  size_t frozenBackdropHits() const;
 
   // How many glyphs the atlas holds now (for a test).
   size_t atlasGlyphs() const;
