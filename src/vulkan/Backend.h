@@ -32,7 +32,9 @@ class Backend : public cellui::Backend {
   void requestFrame() override { gate_.request(); }
   void requestAutonomousFrame() override { gate_.requestAutonomous(); }
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
-  void recordFramePreparation(double ms) override { next_preparation_ms_ = ms; }
+  void recordFramePreparation(double ms) override { recordFramePreparation(RenderingCostSample{ms, std::nullopt}); }
+  void recordFramePreparation(RenderingCostSample sample) override { next_preparation_ = sample; }
+  void invalidateRenderingCostHistory() override { next_preparation_.reset(); link_.invalidateRenderingCostHistory(); }
   LinkStatus linkStatus() const override { return link_.status(); }
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
   void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
@@ -76,7 +78,7 @@ class Backend : public cellui::Backend {
   std::unique_ptr<Host> host_;
   FrameGate gate_;
   LinkMonitor link_{{}, graphicalCadence()};
-  std::optional<double> next_preparation_ms_;
+  std::optional<RenderingCostSample> next_preparation_;
   Connection frames_hook_;
   DisplayInfo display_;
   FrameParams params_;

@@ -1,4 +1,5 @@
 #include <cellui/CardView.h>
+#include <cellui/StageStats.h>
 
 #include <cellui/Input.h>
 
@@ -307,6 +308,7 @@ bool CardView::release(int screen_y, int screen_x) {
 }
 
 bool CardView::render(const StyleProvider & styles, bool focused) {
+  StageTimer easing(Stage::SCROLL_EASING, !dirty_ && focused == drawn_focused_ && animating() && !styles.reducedMotion());
   const bool smooth = plane_->smoothScroll() && !styles.reducedMotion();
   if (viewport_.rows.smooth() != smooth) dirty_ = true;
   viewport_.setSmooth(smooth);
