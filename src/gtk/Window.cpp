@@ -1,6 +1,7 @@
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
+#include <cellui/StageStats.h>
 
 #include <cellui/FrameGate.h>
 #include <format>
@@ -173,7 +174,7 @@ struct Window::Impl {
   LinkMonitor link{{}, graphicalCadence()};
   // Match a submitted cell frame to its snapshot. Repaints of an old frame
   // and coalesced-away submissions do not manufacture resource readings.
-  std::optional<double> next_preparation_ms, queued_preparation_ms;
+  std::optional<RenderingCostSample> next_preparation, queued_preparation;
   std::optional<std::pair<Clock::time_point, RenderingCostSample>> completed_cost;
   FrameRateMeter frame_rate;
   bool last_tick_drew = false;
@@ -536,6 +537,10 @@ void Window::Impl::watchMonitor(GdkMonitor * monitor) {
     g_object_unref(cadence_monitor);
   }
   cadence_monitor = monitor;
+  next_preparation.reset();
+  queued_preparation.reset();
+  completed_cost.reset();
+  link.invalidateRenderingCostHistory();
   frame_gate.resetPhase();
   if (cadence_monitor) {
     g_object_ref(cadence_monitor);
@@ -568,6 +573,9 @@ void Window::Impl::refreshCadence(GdkFrameClock * clock) {
   link_last_reading_us = 0;
   last_tick_us = 0;
   last_tick_drew = false;
+  next_preparation.reset();
+  queued_preparation.reset();
+  completed_cost.reset();
   link.setDescription(refreshRateText(hz, source == RefreshSource::ESTIMATED));
   link.setGraphicalRefresh(hz, source);
   frame_gate.setCadence(link.status().cadence);
@@ -610,10 +618,10 @@ gboolean Window::Impl::onTick(GtkWidget *, GdkFrameClock * clock, gpointer data)
   auto * self = static_cast<Impl *>(data);
   // Publish outside GTK's snapshot/paint callback: the quality handler may
   // change widget state. This is the preceding frame's work, not the wait.
-  if (auto cost = std::exchange(self->completed_cost, std::nullopt))
-    self->link.observeRenderingCost(cost->first, cost->second);
   self->watchPaint(clock);
   self->refreshCadence(clock);
+  if (auto cost = std::exchange(self->completed_cost, std::nullopt))
+    self->link.observeRenderingCost(cost->first, cost->second);
   // A tick that nobody asked for (one of the few that linger) runs nothing.
   self->frame_gate.setCadence(self->link.status().cadence);
   gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
@@ -1161,6 +1169,7 @@ GdkTexture * Window::Impl::imageTexture(const ImagePlacement & placement) {
   if (!entry.texture || entry.version != placement.image->version || entry.image != placement.image) {
     entry.release();
     const Image & image = *placement.image;
+    StageTimer update(image.optional_feature);
     auto upload = [&](const std::vector<uint32_t> & pixels) {
       GBytes * bytes = g_bytes_new(pixels.data(), pixels.size() * sizeof(uint32_t));
       GdkTexture * texture = gdk_memory_texture_new(image.width, image.height, GDK_MEMORY_R8G8B8A8, bytes, static_cast<gsize>(image.width) * 4);
@@ -1239,6 +1248,7 @@ GdkTexture * Window::Impl::renderTexture(GskRenderNode * node, const graphene_re
 bool Window::Impl::bloomTextures(ImageTexture & entry, GdkTexture * texture, float w, float h, GskScalingFilter filter) {
   if (!entry.glow) return false;
   if (entry.bloom_cell_h == cell_h && entry.bloom_w == w && entry.bloom_h == h) return entry.spill != nullptr;
+  StageTimer update(entry.image ? entry.image->optional_feature : std::nullopt);
   entry.releaseBloom();
   entry.bloom_cell_h = cell_h, entry.bloom_w = w, entry.bloom_h = h;
   stats.blooms++;
@@ -1817,6 +1827,7 @@ void Window::Impl::appendShadows(GtkSnapshot * snap, GskRenderNode * top, GskRen
 
 void Window::Impl::snapshot(GtkSnapshot * snap) {
   auto start = Clock::now();
+  FeatureStageCapture stages;
   int width = gtk_widget_get_width(view), height = gtk_widget_get_height(view);
   auto channel = [](const Color & c, float alpha = 1.0f) {
     auto rgb = c.toSrgb8();
@@ -2075,6 +2086,8 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
         }
         GskRenderNode * composed = gtk_snapshot_free_to_node(s);
 
+        // Only live refresh work is optional; the first frozen blur is required.
+        StageTimer backdrop_stage(Stage::OPTIONAL_BACKDROP, !freeze && layer.backdrop.blur > 0);
         s = gtk_snapshot_new();
         gtk_snapshot_append_node(s, composed);
         if (freeze && kept.frozen) {
@@ -2199,8 +2212,12 @@ void Window::Impl::snapshot(GtkSnapshot * snap) {
   stats.frames++;
   stats.draw_ms_total += ms;
   stats.draw_ms_max = std::max(stats.draw_ms_max, ms);
-  if (auto prep = std::exchange(queued_preparation_ms, std::nullopt))
-    completed_cost = std::pair{Clock::now(), RenderingCostSample{*prep + ms, std::nullopt}};
+  if (auto prep = std::exchange(queued_preparation, std::nullopt); prep && stages.valid()) {
+    prep->ui_ms += ms;
+    for (size_t i = 0; i < stages.costs().size(); ++i)
+      if (auto cost = stages.costs()[i]) prep->optional_ui_ms[i] = prep->optional_ui_ms[i].value_or(0) + *cost;
+    completed_cost = std::pair{Clock::now(), *prep};
+  }
 }
 
 Window::Impl::Selection Window::Impl::beginSelection(int row, int col) const {
@@ -2725,7 +2742,7 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
 
 void Window::presentTaking(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, FrameInfo && info) {
   const auto start = Clock::now();
-  impl_->queued_preparation_ms = std::exchange(impl_->next_preparation_ms, std::nullopt);
+  impl_->queued_preparation = std::exchange(impl_->next_preparation, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -2736,7 +2753,7 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   impl_->mouse_cursors = std::move(info.mouse_cursors);
   impl_->updateMouseCursor();
-  if (impl_->queued_preparation_ms) *impl_->queued_preparation_ms += msSince(start);
+  if (impl_->queued_preparation) impl_->queued_preparation->ui_ms += msSince(start);
   // Inside a tick the tick draws; anywhere else the draw is asked for here
   // (GTK folds the requests of one frame into one).
   if (impl_->in_tick) impl_->presented_in_tick = true;
@@ -2763,10 +2780,18 @@ LinkStatus Window::linkStatus() const {
   return status;
 }
 void Window::setLinkHandler(LinkHandler handler) { impl_->link.setHandler(std::move(handler)); }
-void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
-void Window::setQualityPin(std::optional<QualityLevel> pin) {
+void Window::recordFramePreparation(double ms) { recordFramePreparation(RenderingCostSample{ms, std::nullopt}); }
+void Window::recordFramePreparation(RenderingCostSample sample) { impl_->next_preparation = sample; }
+void Window::invalidateRenderingCostHistory() {
+  impl_->next_preparation.reset();
+  impl_->queued_preparation.reset();
   impl_->completed_cost.reset();
-  impl_->queued_preparation_ms.reset();
+  impl_->link.invalidateRenderingCostHistory();
+}
+void Window::setQualityPin(std::optional<QualityLevel> pin) {
+  impl_->next_preparation.reset();
+  impl_->completed_cost.reset();
+  impl_->queued_preparation.reset();
   impl_->link.pinQuality(pin);
 }
 void Window::setCadencePin(std::optional<CadenceDivisor> pin) {

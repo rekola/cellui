@@ -58,6 +58,8 @@ class Backend {
   // backends may combine it with matching renderer measurements, but never
   // measure the wall interval between frame callbacks as rendering cost.
   virtual void recordFramePreparation(double /*ms*/) { }
+  virtual void recordFramePreparation(RenderingCostSample sample) { recordFramePreparation(sample.ui_ms); }
+  virtual void invalidateRenderingCostHistory() { }
 
   // Shows a frame. `info` has the backdrops' layers, which the backend
   // applies; its planes and focus are given only when wantsFrameInfo() says

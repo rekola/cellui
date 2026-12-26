@@ -1,4 +1,5 @@
 #include <cellui/Spinner.h>
+#include <cellui/StageStats.h>
 
 #include <cellui/Digit.h>
 #include <cellui/TextStyle.h>
@@ -268,6 +269,8 @@ bool Spinner::render(const StyleProvider & styles, bool refresh) {
   if (!refresh && !active_ && shown_ && value == current_value_ && editing_ == current_editing_ && edit_buffer_ == current_edit_buffer_ &&
       focused_ == current_focused_ && wrong_ == current_wrong_)
     return false;
+  StageTimer animation(Stage::DECORATIVE_ANIMATION, active_ && !refresh && shown_ && value == current_value_ &&
+      editing_ == current_editing_ && edit_buffer_ == current_edit_buffer_ && focused_ == current_focused_ && wrong_ == current_wrong_);
   draw(styles);
   shown_ = true;
   current_value_ = value;

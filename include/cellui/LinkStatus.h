@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cellui/CadenceBudget.h>
+#include <cellui/OptionalFeature.h>
 
 #include <array>
 #include <chrono>
@@ -30,6 +31,8 @@ bool parseCadenceDivisor(const std::string & name, std::optional<CadenceDivisor>
 struct RenderingCostSample {
   double ui_ms = 0;
   std::optional<double> gpu_ms;
+  // Missing is unmeasured, not zero. Timed work must lie inside the respective service measurement.
+  FeatureCosts optional_ui_ms{}, optional_gpu_ms{};
 };
 
 struct RenderingCostStats {
@@ -48,6 +51,7 @@ struct RenderingCostConfig {
   // REDUCED, LOW and MINIMAL. Invalid/non-increasing sets use the defaults.
   static constexpr std::array<double, 4> kDefaultQualityMultipliers{1.0, 1.5, 2.5, 4.0};
   std::array<double, 4> quality_multipliers = kDefaultQualityMultipliers;
+  std::chrono::milliseconds feature_cost_max_age{std::chrono::minutes(5)};
 };
 
 struct LinkStatus {
@@ -170,6 +174,8 @@ class LinkMonitor {
   // Only for actual graphical frame work. No samples for skipped ticks,
   // waits or idle. A backend can omit an unavailable GPU timing.
   void observeRenderingCost(TimePoint now, RenderingCostSample sample);
+  // Invalidate on a resize, display or view change, not on cadence changes.
+  void invalidateRenderingCostHistory();
   // `tell`: the handler hears of a changed description too.
   void setDescription(std::string description, bool tell = false);
   // The quality classifier has a transport/resource observation.
@@ -182,11 +188,23 @@ class LinkMonitor {
   void notifyIfChanged(const LinkStatus & before);
   void resetCostEvidence();
   bool adaptCadence(TimePoint now, double cost_ms);
+  struct FeatureMeasurement {
+    double ms;
+    TimePoint observed;
+  };
+  using FeatureHistory = std::array<std::optional<FeatureMeasurement>, kOptionalFeatureCount>;
+  struct TierHistory { FeatureHistory ui{}, gpu{}; };
+  struct RecoveryBoundary {
+    unsigned failures = 0;
+    std::optional<TimePoint> retry_after;
+  };
+  std::array<TierHistory, 5> feature_history_{};
+  std::array<RecoveryBoundary, 4> recovery_boundaries_{};
   CadenceBudget cadenceWithCost(double hz, RefreshSource source, std::optional<CadenceDivisor> pin) const;
   QualityClassifier classifier_;
   RenderingCostConfig cost_config_;
   std::deque<std::pair<TimePoint, RenderingCostSample>> cost_samples_;
-  std::optional<TimePoint> last_cost_, last_diagnostic_, cadence_since_, recovery_after_, trial_since_;
+  std::optional<TimePoint> last_cost_, last_diagnostic_, cadence_since_, trial_since_;
   std::optional<QualityLevel> trial_from_;
   int cadence_direction_ = 0;
   double automatic_min_ms_ = 0.0;
