@@ -254,7 +254,7 @@ TEST(tier_dependent_workload_does_not_cycle_over_a_minute) {
       current = monitor.status().quality_level;
       if (current != previous) {
         ++transitions;
-        std::printf("%s/%s %.2fs %s -> %s\n", qualityLevelName(better), qualityLevelName(worse), t / 1000.0,
+        std::printf("%s/%s %dms %s -> %s\n", qualityLevelName(better), qualityLevelName(worse), t,
                     qualityLevelName(previous), qualityLevelName(current));
         previous = current;
       }
@@ -325,7 +325,7 @@ TEST(stale_feature_cost_allows_a_trial_and_failed_trials_back_off_exponentially)
     const int elapsed = upgrades[i + 1] - failures[i + 1];
     CHECK(elapsed >= waits[i] + 15000);
     CHECK(elapsed <= waits[i] + 15200);
-    std::printf("failed recovery %zu: retry after %.1f s including hold\n", i + 1, elapsed / 1000.0);
+    std::printf("failed recovery %zu: retry after %d ms including hold\n", i + 1, elapsed);
   }
 }
 
