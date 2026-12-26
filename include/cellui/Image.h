@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cellui/OptionalFeature.h>
+
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -38,6 +40,9 @@ struct Image {
   // there for the display to blend the shown edges with as it scales them
   // (it would blend them with transparency, leaving a seam between tiles).
   int pad = 0;
+  // Producer attribution for backend upload/bloom update costs, not the
+  // cost of drawing a retained picture. Essential images leave this empty.
+  std::optional<OptionalFeature> optional_feature{};
 
   bool isHdr() const { return !hdr.empty(); }
   bool isEncodedFloat() const { return !encoded.empty(); }

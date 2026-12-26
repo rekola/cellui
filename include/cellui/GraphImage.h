@@ -43,7 +43,8 @@ bool clipLine(float & x0, float & y0, float & x1, float & y1, float width, float
 // How far from the background an edge of weight 0 to 1 is drawn, 0 to 1: the weakest still shows.
 inline float edgeStrength(float weight) { return 0.3f + 0.7f * weight; }
 
-// The radius of a node's disc in a picture, in pixels.
+// The radius of a node's disc in a picture, in pixels. The rings round it reach kRingReach further, times the display scale.
+constexpr float kRingReach = 5.0f;
 inline float nodeRadius(int cell_width, int cell_height) {
   return std::max(2.0f, 0.28f * static_cast<float>(std::min(cell_height, 2 * cell_width)));
 }

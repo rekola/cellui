@@ -76,6 +76,32 @@ TEST(vulkan_backend_presents_a_frame_through_the_host_as_srgb) {
   CHECK(bytes[at] == 200 && bytes[at + 1] == 100 && bytes[at + 2] == 50);
 }
 
+TEST(vulkan_backend_freezes_backdrops_for_quality_not_cadence) {
+  Fixture f;
+  if (!f) return;
+  CellBuffer frame(4, 6), below(4, 6);
+  cellui::FrameInfo info;
+  info.backdrops.push_back({std::move(below), cellui::Backdrop{1, 0.3f}, 0, 0, 4, 6, std::nullopt, 2, 1});
+  f.backend->setQualityPin(cellui::QualityLevel::FULL);
+  f.backend->setCadencePin(2u);
+  f.backend->present(frame, {}, {}, &info);
+  CHECK(f.backend->lastError().empty());
+  CHECK(f.backend->renderer().frozenBackdropsKept() == 0);
+  f.backend->setQualityPin(cellui::QualityLevel::ECONOMY);
+  f.backend->present(frame, {}, {}, &info);
+  CHECK(f.backend->lastError().empty());
+  CHECK(f.backend->renderer().frozenBackdropsKept() == 1);
+  f.backend->setQualityPin(cellui::QualityLevel::MINIMAL);
+  f.backend->present(frame, {}, {}, &info);
+  CHECK(f.backend->lastError().empty());
+  CHECK(f.backend->renderer().frozenBackdropsKept() == 1);
+  CHECK(f.backend->renderer().frozenBackdropHits() == 1);
+  f.backend->setQualityPin(cellui::QualityLevel::FULL);
+  f.backend->present(frame, {}, {}, &info);
+  CHECK(f.backend->lastError().empty());
+  CHECK(f.backend->renderer().frozenBackdropHits() == 1);
+}
+
 TEST(vulkan_backend_hands_out_a_frame_once_however_often_it_is_asked) {
   Fixture f;
   if (!f) return;

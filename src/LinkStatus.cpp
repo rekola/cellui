@@ -1,4 +1,5 @@
 #include <cellui/LinkStatus.h>
+#include <cellui/RenderingBudget.h>
 
 #include <algorithm>
 #include <array>
@@ -183,7 +184,7 @@ void LinkMonitor::pinQuality(std::optional<QualityLevel> pin) {
   resetCostEvidence();
   trial_from_.reset();
   trial_since_.reset();
-  recovery_after_.reset();
+  recovery_boundaries_ = {};
   status_.quality_level = classifier_.current();
   status_.quality_pinned = pin.has_value();
   notifyIfChanged(before);
@@ -227,8 +228,15 @@ void LinkMonitor::setGraphicalRefresh(double hz, RefreshSource source) {
   if (next == current) return;
   LinkStatus before = status_;
   status_.cadence = next;
-  resetCostEvidence();
+  invalidateRenderingCostHistory();
   notifyIfChanged(before);
+}
+
+void LinkMonitor::invalidateRenderingCostHistory() {
+  feature_history_ = {};
+  recovery_boundaries_ = {};
+  trial_from_.reset();
+  resetCostEvidence();
 }
 
 CadenceBudget LinkMonitor::cadenceWithCost(double hz, RefreshSource source, std::optional<CadenceDivisor> pin) const {
@@ -293,6 +301,35 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
   constexpr size_t kSamples = 64;
   cost_samples_.emplace_back(now, sample);
   while (cost_samples_.size() > kSamples || now - cost_samples_.front().first > std::chrono::seconds(2)) cost_samples_.pop_front();
+  auto p90 = [](auto & values, size_t count) {
+    const size_t index = count - 1 - count / 10;
+    std::nth_element(values.data(), values.data() + index, values.data() + count);
+    return values[index];
+  };
+  const auto current = classifier_.current();
+  auto & history = feature_history_[static_cast<size_t>(current)];
+  // Only refresh a measurement when this frame actually measured the feature.
+  // A p90 of observed updates (rather than skipped frames) is deliberately
+  // conservative for intermittent producers.
+  auto remember = [&](FeatureHistory & out, FeatureCosts RenderingCostSample::*member, bool gpu_resource) {
+    auto valid = [&](const RenderingCostSample & costs, size_t i) {
+      auto value = (costs.*member)[i];
+      auto total = gpu_resource ? costs.gpu_ms : std::optional<double>(costs.ui_ms);
+      return value && total && std::isfinite(*value) && *value >= 0 && *value <= *total;
+    };
+    for (size_t i = 0; i < out.size(); ++i) {
+      if (!valid(sample, i)) continue;
+      std::array<double, kSamples> values{};
+      size_t count = 0;
+      for (const auto & [when, costs] : cost_samples_) {
+        (void)when;
+        if (valid(costs, i)) values[count++] = *(costs.*member)[i];
+      }
+      out[i] = FeatureMeasurement{p90(values, count), now};
+    }
+  };
+  remember(history.ui, &RenderingCostSample::optional_ui_ms, false);
+  remember(history.gpu, &RenderingCostSample::optional_gpu_ms, true);
   if (cost_samples_.size() < 4) return;
   std::array<double, kSamples> ui{}, gpu{};
   size_t n = 0, g = 0;
@@ -301,11 +338,6 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
     ui[n++] = costs.ui_ms;
     if (costs.gpu_ms) gpu[g++] = *costs.gpu_ms;
   }
-  auto p90 = [](auto & values, size_t count) {
-    const size_t index = count - 1 - count / 10;
-    std::nth_element(values.data(), values.data() + index, values.data() + count);
-    return values[index];
-  };
   const RenderingCostStats stats{p90(ui, n), g >= 4 ? std::optional<double>(p90(gpu, g)) : std::nullopt};
   LinkStatus before = status_;
   // Separate resources, rather than adding overlapping execution stages.
@@ -332,20 +364,57 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
   auto threshold = [&](QualityLevel lower) {
     return objective * multipliers[static_cast<size_t>(lower) - 1];
   };
-  const auto current = classifier_.current();
   auto indicated = current, recovery = current;
   if (current != QualityLevel::MINIMAL) {
     const auto next = static_cast<QualityLevel>(static_cast<int>(current) + 1);
     if (cost > threshold(next)) indicated = next;
   }
-  // Recover across the same boundary, with the recovery margin applied.
-  if (current != QualityLevel::FULL && cost * std::max(1.0, classifier_.config().up_margin) < threshold(current) &&
-      (!recovery_after_ || now >= *recovery_after_))
-    recovery = static_cast<QualityLevel>(static_cast<int>(current) - 1);
+  // Evaluate the tier we would restore, never just the cheaper tier's
+  // observed total. Derive which producers change from the quality policy.
+  if (current != QualityLevel::FULL) {
+    const auto better = static_cast<QualityLevel>(static_cast<int>(current) - 1);
+    const auto a = qualityBudgetFor(better), b = qualityBudgetFor(current);
+    // Optional scope previews are limited by both the chart interval and
+    // the preview mode. Tag their update cost once, as PREVIEWS.
+    const std::array<bool, kOptionalFeatureCount> restored{
+      a.backdrop_mode != b.backdrop_mode,
+      a.decorative_update_interval != b.decorative_update_interval,
+      a.chart_update_interval != b.chart_update_interval,
+      a.reduced_motion != b.reduced_motion,
+      a.optional_previews != b.optional_previews || a.chart_update_interval != b.chart_update_interval
+    };
+    const auto & saved = feature_history_[static_cast<size_t>(better)];
+    const auto & boundary = recovery_boundaries_[static_cast<size_t>(better)];
+    const double limit = threshold(current) / std::max(1.0, classifier_.config().up_margin);
+    auto projected = [&](double total, const FeatureHistory & upper) {
+      for (size_t i = 0; i < restored.size(); ++i) {
+        if (!restored[i]) continue;
+        const auto & measurement = upper[i];
+        if (!measurement || now < measurement->observed || now - measurement->observed > cost_config_.feature_cost_max_age) {
+          continue;
+        }
+        // Charge the full measured update: a throttled producer can cost
+        // just as much per update at the lower tier, but update less often.
+        // Subtracting its conditional p90 would mistake that saving for zero.
+        total += measurement->ms;
+      }
+      return total;
+    };
+    const double ui_projected = projected(stats.ui_p90_ms, saved.ui);
+    const double gpu_projected = stats.gpu_p90_ms ? projected(*stats.gpu_p90_ms, saved.gpu) : 0;
+    // A known unaffordable restoration vetoes even a trial with missing costs.
+    // Incomplete or stale evidence is the only reason to try without a
+    // complete prediction. A failed restoration always imposes a cooldown.
+    if (std::max(ui_projected, gpu_projected) < limit &&
+        (!boundary.retry_after || now >= *boundary.retry_after)) {
+      recovery = better;
+    }
+  }
   if (trial_from_) {
     if (cost > threshold(*trial_from_)) trial_since_.reset();
     else if (!trial_since_) trial_since_ = now;
     else if (now - *trial_since_ >= classifier_.config().up_after) {
+      recovery_boundaries_[static_cast<size_t>(*trial_from_) - 1] = {};
       trial_since_.reset();
       trial_from_.reset();
     }
@@ -357,7 +426,14 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
       trial_from_ = current;
     } else if (trial_from_ && chosen >= *trial_from_) {
       // Higher fidelity was trialed on real work and failed. Back off.
-      recovery_after_ = now + 2 * classifier_.config().up_after;
+      auto & boundary = recovery_boundaries_[static_cast<size_t>(*trial_from_) - 1];
+      // Default 30, 60, 120, 240, 480, then 600 seconds. The usual
+      // recovery hold starts after the cooldown; cap the delay at ten minutes.
+      const auto base = 2 * classifier_.config().up_after;
+      const auto cap = std::max(base, std::chrono::milliseconds(std::chrono::minutes(10)));
+      const auto delay = std::min(cap, base * (1 << std::min(boundary.failures, 10u)));
+      boundary.retry_after = now + delay;
+      boundary.failures = std::min(boundary.failures + 1, 10u);
       trial_from_.reset();
       trial_since_.reset();
     }
@@ -368,7 +444,7 @@ void LinkMonitor::observeRenderingCost(TimePoint now, RenderingCostSample sample
 
 void LinkMonitor::set(const LinkStatus & status) {
   LinkStatus before = status_;
-  resetCostEvidence();
+  invalidateRenderingCostHistory();
   status_ = status;
   notifyIfChanged(before);
 }

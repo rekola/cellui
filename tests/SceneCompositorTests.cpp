@@ -235,3 +235,85 @@ TEST(compositor_hatches_only_unwritten_cells_and_borders_the_rim_where_cells_are
   display.smooth_scroll = true;
   CHECK(compositor.compose(owner.describe(), display).borders.empty());
 }
+
+namespace {
+
+// A display that shifts by parts of a cell, and a plane at (row, col) shifted so, with "lower" on the root under it.
+struct Shifted {
+  Owner owner = makeScene();
+  Display display;
+  Node plane;
+  Shifted(Position at, const CellBuffer & cells) {
+    display.size = { 4, 8 };
+    display.cell_width = 8;
+    display.cell_height = 16;
+    display.smooth_scroll = true;
+    auto tx = owner.begin();
+    tx.display(display);
+    CellBuffer below(4, 8);
+    below.write(1, 0, "lower", {});
+    tx.content(owner.root(), CellGrid::make(below));
+    plane = tx.create(owner.root());
+    tx.place(plane, at);
+    tx.resize(plane, { cells.rows(), cells.cols() });
+    tx.content(plane, CellGrid::make(cells));
+    tx.scroll(plane, { 0.5, 0.25 });
+    tx.commit();
+  }
+  void picture(int row, int col, int width, int height) {
+    auto image = std::make_shared<Image>();
+    image->width = width;
+    image->height = height;
+    image->pixels.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);  // transparent
+    auto tx = owner.begin();
+    auto node = tx.create(plane);
+    Effects effects;
+    effects.picture = PicturePlacement{};
+    effects.picture->key = 5;
+    tx.effects(node, effects);
+    tx.place(node, { row, col });
+    tx.content(node, std::shared_ptr<const Image>(image));
+    tx.commit();
+  }
+  SceneFrame frame() {
+    owner.drain();
+    SceneCompositor compositor;
+    return compositor.compose(owner.describe(), display);
+  }
+};
+
+}  // namespace
+
+// At rest the cells below a picture stay as they are; shifted, the display draws them by this mark.
+TEST(compositor_a_transparent_picture_on_a_shifted_plane_shows_what_is_below_where_nothing_is_written) {
+  CellBuffer cells(3, 6);
+  CellBuffer::Style paint;
+  paint.bg = Color(10, 20, 30);
+  cells.write(0, 0, "ab", paint);
+  Shifted scene({ 0, 0 }, cells);
+  scene.picture(0, 0, 6 * 8, 3 * 16);
+  const auto frame = scene.frame();
+  CHECK(frame.layers.size() == 1 && frame.layers[0].scroll.has_value());
+  if (frame.layers.size() != 1 || !frame.layers[0].scroll) return;
+  const CellBuffer & shown = frame.layers[0].scroll->cells;
+  CHECK(shown.at(1, 1).image == 1 && shown.at(1, 1).see_through);
+  // Over a cell with a colour of its own the picture is on that colour.
+  CHECK(shown.at(0, 0).image == 1 && !shown.at(0, 0).see_through && shown.at(0, 0).bg == paint.bg);
+}
+
+TEST(compositor_a_shifted_plane_past_its_parents_upper_left_edge_is_shifted_too) {
+  CellBuffer cells(4, 7);
+  for (int r = 0; r < 4; r++) cells.write(r, 0, std::string("abcdefg").replace(static_cast<size_t>(r), 1, "#"), {});
+  Shifted scene({ -1, -2 }, cells);
+  scene.picture(1, 3, 16, 32);
+  const auto frame = scene.frame();
+  CHECK(frame.layers.size() == 1 && frame.layers[0].scroll.has_value());
+  if (frame.layers.size() != 1 || !frame.layers[0].scroll) return;
+  const ScrollContent & layer = *frame.layers[0].scroll;
+  CHECK(layer.row == 0 && layer.col == 0 && layer.rows == 3 && layer.cols == 5);
+  CHECK(layer.shift_rows == 0.5 && layer.shift_cols == 0.25);
+  // The first cell in view is the plane's (1, 2).
+  CHECK(layer.cells.at(0, 0).text == "c" && layer.cells.at(1, 0).text == "#" && layer.cells.at(2, 1).text == "#");
+  CHECK(layer.cells.at(0, 1).image == 1 && layer.cells.at(0, 0).image == 0 && layer.cells.at(2, 1).image == 0);
+  CHECK(frame.placements.size() == 1 && frame.placements[0].row == 0 && frame.placements[0].col == 1);
+}

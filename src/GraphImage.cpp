@@ -118,7 +118,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     disc(*graph.pressed, radius - px, graph.colors[*graph.pressed]);
   } else if (graph.hovered) {
     const bool on_cursor = graph.hovered == graph.cursor;
-    disc(*graph.hovered, radius + 5.0f * px, look.hovered);
+    disc(*graph.hovered, radius + kRingReach * px, look.hovered);
     if (on_cursor) disc(*graph.hovered, radius + 3.0f * px, look.cursor);
     hole(*graph.hovered, radius + (on_cursor ? 1.0f : 3.0f) * px);
     disc(*graph.hovered, radius, graph.colors[*graph.hovered]);

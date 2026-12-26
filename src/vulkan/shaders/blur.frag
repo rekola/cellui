@@ -2,14 +2,20 @@
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 
-layout(push_constant) uniform Push {
+struct Kernel {
+  float step_px;
+  float weight_sum;
+  int taps;
+  float weights[14];
+};
+
+layout(push_constant, std430) uniform Push {
   vec2 target;
   vec2 dir;
-  float sigma;
-  float step_px;
+  vec4 tint;
   float dim;
   float mirror;  // 1: the edge reflects, 0: nothing is beyond it
-  vec4 tint;
+  Kernel kernel;
 } push;
 
 layout(location = 0) out vec4 out_colour;
@@ -24,22 +30,13 @@ float reflectAt(float p, float size) {
 void main() {
   vec2 centre = gl_FragCoord.xy;
   vec3 sum = vec3(0.0);
-  float weights = 0.0;
-  if (push.sigma > 0.0) {
-    int taps = int(ceil(3.0 * push.sigma / push.step_px));
-    for (int k = -taps; k <= taps; k++) {
-      float offset = float(k) * push.step_px;
-      float w = exp(-0.5 * offset * offset / (push.sigma * push.sigma));
-      vec2 p = centre + push.dir * offset;
-      weights += w;
-      if (push.mirror < 0.5 && (p.x < 0.0 || p.y < 0.0 || p.x > push.target.x || p.y > push.target.y)) continue;
-      p = vec2(reflectAt(p.x, push.target.x), reflectAt(p.y, push.target.y));
-      sum += w * texture(source, p / push.target).rgb;
-    }
-  } else {
-    sum = texture(source, centre / push.target).rgb;
-    weights = 1.0;
+  for (int k = -push.kernel.taps; k <= push.kernel.taps; k++) {
+    float offset = float(k) * push.kernel.step_px;
+    vec2 p = centre + push.dir * offset;
+    if (push.mirror < 0.5 && (p.x < 0.0 || p.y < 0.0 || p.x > push.target.x || p.y > push.target.y)) continue;
+    p = vec2(reflectAt(p.x, push.target.x), reflectAt(p.y, push.target.y));
+    sum += push.kernel.weights[abs(k)] * texture(source, p / push.target).rgb;
   }
-  vec3 rgb = sum / weights;
+  vec3 rgb = sum / push.kernel.weight_sum;
   out_colour = vec4(mix(rgb, push.tint.rgb, push.dim), 1.0);
 }

@@ -1,0 +1,27 @@
+#version 450
+
+// The convolution depends only on the extracted FP16 light, not on the
+// rest of the scene. Enable one indirect draw if any of that light changed.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D current_light;
+layout(set = 0, binding = 1) uniform sampler2D previous_light;
+layout(std430, set = 0, binding = 2) buffer Draw {
+  uint vertexCount;
+  uint instanceCount;
+  uint firstVertex;
+  uint firstInstance;
+} draw;
+shared uint changed;
+
+void main() {
+  if (gl_LocalInvocationIndex == 0u) changed = 0u;
+  barrier();
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (all(lessThan(pixel, textureSize(current_light, 0)))) {
+    vec3 a = texelFetch(current_light, pixel, 0).rgb;
+    vec3 b = texelFetch(previous_light, pixel, 0).rgb;
+    if (any(notEqual(a, b))) atomicOr(changed, 1u);
+  }
+  barrier();
+  if (gl_LocalInvocationIndex == 0u && changed != 0u) atomicOr(draw.instanceCount, 1u);
+}

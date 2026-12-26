@@ -159,7 +159,7 @@ struct Window::Impl {
   Win32EventLoop loop;
   FrameGate gate;
   LinkMonitor link{{}, graphicalCadence()};
-  std::optional<double> next_preparation_ms;
+  std::optional<RenderingCostSample> next_preparation;
   Connection frames_hook;
   HWND hwnd = nullptr;
   HMONITOR cadence_monitor = nullptr;
@@ -1097,6 +1097,8 @@ void Window::Impl::refreshCadence(bool force) {
   const HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
   if (!force && monitor == cadence_monitor) return;
   cadence_monitor = monitor;
+  next_preparation.reset();
+  link.invalidateRenderingCostHistory();
   const double hz = monitorRefreshHz(monitor);
   link.setDescription(refreshRateText(hz, false));
   link.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
@@ -1347,11 +1349,16 @@ std::vector<BackendEvent> Window::poll() {
   return out;
 }
 
-void Window::recordFramePreparation(double ms) { impl_->next_preparation_ms = ms; }
+void Window::recordFramePreparation(double ms) { recordFramePreparation(RenderingCostSample{ms, std::nullopt}); }
+void Window::recordFramePreparation(RenderingCostSample sample) { impl_->next_preparation = sample; }
+void Window::invalidateRenderingCostHistory() {
+  impl_->next_preparation.reset();
+  impl_->link.invalidateRenderingCostHistory();
+}
 
 void Window::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
   const auto start = FrameGate::Clock::now();
-  const auto prep = std::exchange(impl_->next_preparation_ms, std::nullopt);
+  auto prep = std::exchange(impl_->next_preparation, std::nullopt);
   impl_->frame = frame;
   impl_->cursor = cursor;
   impl_->images = images;
@@ -1365,7 +1372,8 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
     const auto now = FrameGate::Clock::now();
     // Direct2D EndDraw may wait for GPU/compositor work. Only the known
     // preparation/copy phase is evidence until finer timing is available.
-    impl_->link.observeRenderingCost(now, {*prep + std::chrono::duration<double, std::milli>(now - start).count(), std::nullopt});
+    prep->ui_ms += std::chrono::duration<double, std::milli>(now - start).count();
+    impl_->link.observeRenderingCost(now, *prep);
     impl_->gate.setCadence(impl_->link.status().cadence);
   }
   InvalidateRect(impl_->hwnd, nullptr, FALSE);
