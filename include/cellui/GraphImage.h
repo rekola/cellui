@@ -21,9 +21,6 @@ struct GraphDrawing {
   std::optional<uint32_t> cursor;
   std::optional<uint32_t> hovered{};  // the node under the pointer
   std::optional<uint32_t> pressed{};  // the node held down, over `hovered`
-  // The cells that are drawn, in the plane's own; with no rows, the plane's. A picture may be of more than the plane shows, to
-  // be moved under it (Plane::moveImages()).
-  int row = 0, col = 0, rows = 0, cols = 0;
 };
 
 struct GraphLook {

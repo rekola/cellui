@@ -5,6 +5,7 @@
 #include <cellui/GraphModel.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Signal.h>
+#include <cellui/Viewport.h>
 #include <cellui/WheelAcceleration.h>
 #include <cellui/Widget.h>
 
@@ -119,6 +120,7 @@ class Graph : public Widget {
   struct Area {
     int row = 0, col = 0, rows = 0, cols = 0;
     bool contains(const Area & o) const { return o.row >= row && o.col >= col && o.row + o.rows <= row + rows && o.col + o.cols <= col + cols; }
+    Area grown(int by_rows, int by_cols) const { return {row - by_rows, col - by_cols, rows + 2 * by_rows, cols + 2 * by_cols}; }
   };
   enum class LabelState : uint8_t { UNTRIED, NO_ROOM, PLACED };
   enum class Way { LEFT, RIGHT, UP, DOWN };
@@ -132,29 +134,26 @@ class Graph : public Widget {
   void render();
   // The nodes are elsewhere in the graph's cells: labels are laid out again.
   void placesChanged();
-  void showView(bool redraw);
-  void drawPicture(const Area & area, int first_row, int first_col);
-  void layOutLabels(const Area & view);
-  void paintLabels(int first_row, int first_col);
+  // The part of the graph's cells that is in view.
+  Area view() const;
+  void showView();
+  void draw(const Area & area);
+  void layOutLabels(const Area & drawn);
+  void paintLabels(const Area & area);
   std::optional<LabelBox> labelOver(uint32_t node) const;
-  // Takes what was scrolled into the places themselves.
-  void foldScroll(bool whole_cells);
-  void scrollTo(double rows, double cols);
-  void settleScroll(double seconds);
-  bool smooth() const;
+  void foldScroll();
+  void followStyles();
   bool pictures(int & cell_height, int & cell_width) const;
-  // How far the view is scrolled over the graph's cells, as it is shown.
-  std::pair<double, double> shownScroll() const;
   // The node whose mark is at a point of the graph's cells.
   std::optional<uint32_t> markAt(double row, double col, bool whole_cell) const;
   void moveCursor(Way way, bool along_edges);
   void stepCursor(int64_t by);
   void reveal(uint32_t node);
   void activate();
-  void panBy(double rows, double cols);
   void zoomAt(double factor, double row, double col);
-  void hover(std::optional<uint32_t> node);
-  void endPress();
+  // False when a handler destroyed the graph.
+  bool hover(std::optional<uint32_t> node);
+  bool endPress();
   void fitNow();
   std::string partId(uint32_t node) const;
   std::optional<uint32_t> nodeOf(const std::string & id) const;
@@ -185,14 +184,12 @@ class Graph : public Widget {
   // The view: the layout position in the middle before any scrolling, and how many columns one of the layout's units takes.
   double middle_x_ = 0, middle_y_ = 0, zoom_ = 1;
   bool fitted_ = true;
-  // Scrolled from there, in cells, and where that is going.
-  double scroll_rows_ = 0, scroll_cols_ = 0, scroll_to_rows_ = 0, scroll_to_cols_ = 0;
+  Viewport viewport_;  // scrolled from there, in cells
 
   bool places_changed_ = true;
   std::vector<GraphPoint> places_;  // each node's, in the graph's cells
   std::vector<Color> colors_;
-  Area drawn_;                        // what the picture shows of the graph's cells, and from which of them the planes start
-  int first_row_ = 0, first_col_ = 0;
+  Area drawn_;  // the graph's cells that the marks and the labels are drawn for
 
   std::vector<LabelBox> label_boxes_;
   std::vector<LabelState> label_states_;

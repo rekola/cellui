@@ -41,16 +41,31 @@ class ScrollAxis {
     if (!smooth_) shown_ = offset_;
   }
 
+  // A view over content with no ends, such as a canvas that is panned freely: the offset may be anything, below 0 too.
+  void setUnbounded(int view) {
+    unbounded_ = true;
+    view_ = std::max(0, view);
+  }
+
   void scrollTo(int offset) {
-    offset_ = std::clamp(offset, 0, maxOffset());
+    offset_ = inside(offset);
     if (!smooth_) shown_ = offset_;
   }
   void scrollBy(int delta) { scrollTo(offset_ + delta); }
   // To the offset with no easing, though the view is smooth: what follows the pointer (a dragged scrollbar) must
   // not lag behind it.
   void jumpTo(int offset) {
-    offset_ = std::clamp(offset, 0, maxOffset());
+    offset_ = inside(offset);
     shown_ = offset_;
+  }
+  // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth. Its offset is the nearest
+  // cell, where tick() takes it once it is let go. Returns how far it moved: the caller keeps the rest for the next move.
+  double dragBy(double delta) {
+    const double before = shown_;
+    shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
+    if (!unbounded_) shown_ = std::clamp(shown_, 0.0, static_cast<double>(maxOffset()));
+    offset_ = static_cast<int>(std::lround(shown_));
+    return shown_ - before;
   }
 
   // Slides the view just far enough that `index` is at least `margin` cells
@@ -68,7 +83,7 @@ class ScrollAxis {
     if (view_ <= 0) return;
     if (index - margin < offset_) offset_ = index - (view_ - 1 - margin);
     else if (index + margin >= offset_ + view_) offset_ = index - margin;
-    offset_ = std::clamp(offset_, 0, maxOffset());
+    offset_ = inside(offset_);
     if (!smooth_) shown_ = offset_;
   }
   // The same with different margins at the two ends, for a widget that draws
@@ -81,7 +96,7 @@ class ScrollAxis {
     after = std::clamp(after, 0, view_ - 1 - before);
     if (index - before < offset_) offset_ = index - before;
     if (index + after >= offset_ + view_) offset_ = index + after - view_ + 1;
-    offset_ = std::clamp(offset_, 0, maxOffset());
+    offset_ = inside(offset_);
     if (!smooth_) shown_ = offset_;
   }
 
@@ -118,11 +133,14 @@ class ScrollAxis {
   bool shows(int index) const { return index >= offset_ && index < offset_ + view_; }
 
  private:
+  int inside(int offset) const { return unbounded_ ? offset : std::clamp(offset, 0, maxOffset()); }
+
   int offset_ = 0;
   int content_ = 0;
   int view_ = 0;
   double shown_ = 0;
   bool smooth_ = false;
+  bool unbounded_ = false;
 };
 
 // Two dimensions, with the detached state the wheel sets.

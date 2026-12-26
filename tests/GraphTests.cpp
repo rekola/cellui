@@ -5,8 +5,10 @@
 #include <cellui/ModalDialog.h>
 #include <cellui/SurfacePlane.h>
 #include <cellui/TestBackend.h>
+#include <cellui/term/ImageEncoder.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace cellui;
@@ -856,8 +858,12 @@ struct WindowFixture : Fixture {
     }
     return found.value_or(std::pair{0.0, 0.0});
   }
-  // Where a label starts, wherever it is drawn.
-  std::optional<std::pair<int, int>> labelAt(const std::string & text) const {
+  // Where a label starts, wherever it is drawn, in the cells of what it is drawn on; and by how much that is shifted.
+  struct Label {
+    std::pair<int, int> cell;
+    double shift_rows, shift_cols;
+  };
+  std::optional<Label> findLabel(const std::string & text) const {
     auto in = [&](const CellBuffer & cells) -> std::optional<std::pair<int, int>> {
       for (int r = 0; r < cells.rows(); r++) {
         std::string row;
@@ -868,9 +874,14 @@ struct WindowFixture : Fixture {
     };
     for (const auto & layer : backend->info().backdrops) {
       if (!layer.scroll) continue;
-      if (const auto at = in(layer.scroll->cells)) return at;
+      if (const auto at = in(layer.scroll->cells)) return Label{*at, layer.scroll->shift_rows, layer.scroll->shift_cols};
     }
-    return in(backend->frame());
+    if (const auto at = in(backend->frame())) return Label{*at, 0.0, 0.0};
+    return std::nullopt;
+  }
+  std::optional<std::pair<int, int>> labelAt(const std::string & text) const {
+    const auto found = findLabel(text);
+    return found ? std::optional(found->cell) : std::nullopt;
   }
 };
 
@@ -1018,4 +1029,386 @@ TEST(graph_over_glass_the_cursors_label_is_marked_and_the_glass_shows_while_it_s
     }
   }
   CHECK(pictures > 0);
+}
+
+namespace {
+
+// What is on the screen at a point, in cells with fractions: the picture's pixel there, as shifted as it is shown.
+std::optional<uint32_t> pictureAt(const WindowFixture & f, double x, double y) {
+  const CellBuffer * cells = &f.backend->frame();
+  for (const auto & layer : f.backend->info().backdrops) {
+    if (!layer.scroll) continue;
+    const ScrollContent & content = *layer.scroll;
+    if (y < content.row || y >= content.row + content.rows || x < content.col || x >= content.col + content.cols) continue;
+    const double row = y - content.row + content.shift_rows, col = x - content.col + content.shift_cols;
+    if (content.cells.at(static_cast<int>(row), static_cast<int>(col)).image <= 0) continue;
+    cells = &content.cells, x = col, y = row;
+    break;
+  }
+  if (x < 0 || y < 0 || x >= cells->cols() || y >= cells->rows()) return std::nullopt;
+  const int index = cells->at(static_cast<int>(y), static_cast<int>(x)).image;
+  if (index <= 0) return std::nullopt;
+  const ImagePlacement & placed = f.backend->images().at(static_cast<size_t>(index - 1));
+  const int px = static_cast<int>(std::floor((x - placed.col) * 10)), py = static_cast<int>(std::floor((y - placed.row) * 20));
+  if (px < 0 || py < 0 || px >= placed.image->width || py >= placed.image->height) return std::nullopt;
+  return placed.image->pixels[static_cast<size_t>(py) * static_cast<size_t>(placed.image->width) + static_cast<size_t>(px)];
+}
+
+// The middle of a node's mark, from where the pointer is on it.
+std::pair<double, double> middleOf(const Graph & graph, uint32_t node) {
+  const auto cell = *graph.cellOf(node);
+  double left = 1e9, right = -1e9, top = 1e9, bottom = -1e9;
+  for (int py = -20; py < 40; py++) {
+    for (int px = -10; px < 15; px++) {
+      const float x = static_cast<float>(cell.second) + (static_cast<float>(px) + 0.5f) / 10.0f, y = static_cast<float>(cell.first) + (static_cast<float>(py) + 0.5f) / 20.0f;
+      if (graph.nodeAtPoint(x, y) != node) continue;
+      left = std::min(left, static_cast<double>(x)), right = std::max(right, static_cast<double>(x));
+      top = std::min(top, static_cast<double>(y)), bottom = std::max(bottom, static_cast<double>(y));
+    }
+  }
+  // The middle of a pixel: a point on the line between two is in the one or the other by rounding.
+  return {std::floor((left + right) * 5 + 0.01) / 10 + 0.05, std::floor((top + bottom) * 10 + 0.01) / 20 + 0.025};
+}
+
+// The pixels round a point, in the pattern the marks and the edges make there.
+std::vector<std::optional<uint32_t>> patch(const WindowFixture & f, double x, double y) {
+  std::vector<std::optional<uint32_t>> pixels;
+  for (int py = -12; py <= 12; py++) {
+    for (int px = -12; px <= 12; px++) pixels.push_back(pictureAt(f, x + px / 10.0, y + py / 20.0));
+  }
+  return pixels;
+}
+
+// Where a label is shown, with the part of a cell it is shifted by.
+std::pair<double, double> labelPlace(const WindowFixture & f, const std::string & text) {
+  const auto at = f.findLabel(text);
+  CHECK(at.has_value());
+  if (!at) return {0, 0};
+  return {at->cell.second - at->shift_cols, at->cell.first - at->shift_rows};
+}
+
+bool near(double a, double b) { return std::fabs(a - b) < 1e-3; }
+
+void settle(WindowFixture & f) {
+  for (int i = 0; i < 100; i++) {
+    f.clock->advance(std::chrono::milliseconds(16));
+    f.app->step();
+  }
+}
+
+}  // namespace
+
+// Back and forth, further than what is drawn at a time: the marks, the edges and the labels stay one picture under the pointer
+// that drags it, and the pointer finds the nodes where they are shown.
+TEST(graph_marks_edges_labels_and_hits_stay_together_all_through_a_drag) {
+  WindowFixture f(true);
+  const auto [hub_x, hub_y] = middleOf(*f.graph, 0);
+  const auto hub = patch(f, hub_x, hub_y);
+  const auto [label_x, label_y] = labelPlace(f, "hub");
+  CHECK(std::count(hub.begin(), hub.end(), std::nullopt) == 0);
+  float x = 30.5f, y = 3.5f;
+  f.press(x, y);
+  size_t versions = 0;
+  uint64_t version = 0;
+  // Pixels of the pointer's way in each step.
+  const std::vector<std::array<int, 3>> ways = {{-7, 3, 32}, {11, -3, 36}, {-13, 1, 18}, {9, -1, 8}};
+  int way_x = 0, way_y = 0;
+  for (const auto & [dx, dy, steps] : ways) {
+    for (int i = 0; i < steps; i++) {
+      way_x += dx, way_y += dy;
+      f.motion(x + static_cast<float>(way_x) / 10.0f, y + static_cast<float>(way_y) / 20.0f);
+      const double by_x = way_x / 10.0, by_y = way_y / 20.0;
+      if (const auto & images = f.backend->images(); !images.empty() && images[0].image->version != version) version = images[0].image->version, versions++;
+      const double at_x = hub_x + by_x, at_y = hub_y + by_y;
+      if (at_x > 2 && at_x < 57 && at_y > 1 && at_y < 18) {
+        CHECK(patch(f, at_x, at_y) == hub);
+        CHECK(f.graph->nodeAtPoint(static_cast<float>(at_x) + 0.001f, static_cast<float>(at_y) + 0.001f) == 0u);
+        CHECK(!f.graph->nodeAtPoint(static_cast<float>(at_x) + 0.001f, static_cast<float>(at_y) + 0.76f).has_value());
+      }
+      if (label_x + by_x > 1 && label_x + by_x < 56 && label_y + by_y > 1 && label_y + by_y < 18) {
+        const auto now = labelPlace(f, "hub");
+        CHECK(near(now.first, label_x + by_x) && near(now.second, label_y + by_y));
+      }
+    }
+  }
+  // It was drawn again on the way, and not in every step.
+  CHECK(versions >= 2 && versions <= 12);
+}
+
+TEST(graph_scrolling_taken_up_again_or_turned_back_goes_on_from_where_it_is) {
+  WindowFixture f(true);
+  const auto start = labelPlace(f, "hub");
+  f.press(30.5f, 3.5f);
+  f.motion(28.8f, 5.75f);
+  f.release(28.8f, 5.75f);
+  f.clock->advance(std::chrono::milliseconds(16));
+  f.app->step();
+  // It is caught on its way to a whole cell.
+  const auto caught = labelPlace(f, "hub");
+  CHECK(!near(caught.first, start.first - 1.7) && f.shift() != (std::pair{0.0, 0.0}));
+  f.press(20.0f, 6.0f);
+  CHECK(labelPlace(f, "hub") == caught);
+  f.motion(21.5f, 6.5f);
+  const auto moved = labelPlace(f, "hub");
+  CHECK(near(moved.first, caught.first + 1.5) && near(moved.second, caught.second + 0.5));
+  f.release(21.5f, 6.5f);
+  settle(f);
+  const auto rest = labelPlace(f, "hub");
+  CHECK(f.shift() == (std::pair{0.0, 0.0}));
+  CHECK(std::fabs(rest.first - moved.first) <= 0.501 && std::fabs(rest.second - moved.second) <= 0.501);
+  // The wheel one way and, before that is done, back.
+  f.backend->pushMouse(10, 30, Key::Button5);
+  f.app->settle();
+  f.clock->advance(std::chrono::milliseconds(16));
+  f.app->step();
+  CHECK(f.shift() != (std::pair{0.0, 0.0}));
+  f.backend->pushMouse(10, 30, Key::Button4);
+  f.app->settle();
+  settle(f);
+  CHECK(labelPlace(f, "hub") == rest);
+}
+
+TEST(graph_resized_or_zoomed_while_it_scrolls_stays_in_one_piece) {
+  for (bool settling : {false, true}) {
+    WindowFixture f(true);
+    const auto mark = pictureAt(f, middleOf(*f.graph, 0).first, middleOf(*f.graph, 0).second);
+    f.press(30.5f, 3.5f);
+    f.motion(28.8f, 5.75f);
+    if (settling) f.release(28.8f, 5.75f);
+    // Of a node, the label's place and that of the mark tell the same.
+    auto together = [&](int rows, int cols) {
+      const auto [x, y] = middleOf(*f.graph, 0);
+      const auto label = labelPlace(f, "hub");
+      CHECK(label.first - x > 0.9 && label.first - x < 2.6 && std::fabs(label.second + 0.5 - y) <= 0.55);
+      CHECK(pictureAt(f, x, y) == mark);
+      CHECK(f.graph->nodeAtPoint(static_cast<float>(x), static_cast<float>(y)) == 0u);
+      // The picture covers all of the view.
+      for (double px : {0.05, cols - 0.05}) {
+        for (double py : {0.05, rows - 0.05}) CHECK(pictureAt(f, px, py).has_value());
+      }
+    };
+    together(20, 60);
+    f.graph->resize(16, 52);
+    f.app->settle();
+    together(16, 52);
+    // The place under the pointer stays under it.
+    const auto [x, y] = middleOf(*f.graph, 0);
+    Input wheel(Key::Button4, static_cast<int>(y), static_cast<int>(x), false, true, false, false, Input::Kind::PRESS);
+    f.backend->push(BackendEvent::makeInput(wheel));
+    f.app->settle();
+    const auto after = middleOf(*f.graph, 0);
+    CHECK(std::fabs(after.first - x) < 0.35 && std::fabs(after.second - y) < 0.35);
+    together(16, 52);
+    settle(f);
+    CHECK(f.shift() == (std::pair{0.0, 0.0}));
+    together(16, 52);
+  }
+}
+
+TEST(graph_with_reduced_motion_goes_by_whole_cells_at_once_and_as_far) {
+  WindowFixture f(true);
+  f.app->styles().reduced_motion = true;
+  const auto start = *f.labelAt("hub");
+  const auto hub = middleOf(*f.graph, 0);
+  f.press(30.5f, 3.5f);
+  for (int i = 1; i <= 50; i++) {
+    f.motion(30.5f - 0.2f * static_cast<float>(i), 3.5f + 0.1f * static_cast<float>(i));
+    CHECK(f.shift() == (std::pair{0.0, 0.0}));
+    const auto now = *f.labelAt("hub");
+    CHECK(f.graph->nodeAtPoint(static_cast<float>(hub.first + now.second - start.second), static_cast<float>(hub.second + now.first - start.first)) == 0u);
+  }
+  CHECK(f.labelAt("hub") == std::optional(std::pair{start.first + 5, start.second - 10}));
+  f.release(20.5f, 8.5f);
+  f.backend->pushMouse(10, 30, Key::Button4);
+  f.app->settle();
+  CHECK(f.labelAt("hub")->first > start.first + 5);
+  CHECK(f.shift() == (std::pair{0.0, 0.0}));
+}
+
+TEST(graph_is_operated_alike_at_every_quality) {
+  for (auto level : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
+    WindowFixture f(true);
+    f.backend->setQualityPin(level);
+    f.app->requestFrame();
+    f.app->settle();
+    const auto [x, y] = middleOf(*f.graph, 0);
+    std::optional<uint32_t> hovered;
+    size_t clicks = 0;
+    const auto hover = f.graph->node_hovered.connect([&](std::optional<uint32_t> node) { hovered = node; });
+    const auto click = f.graph->clicked.connect([&](uint32_t) { clicks++; });
+    f.motion(static_cast<float>(x), static_cast<float>(y));
+    CHECK(hovered == 0u);
+    f.press(static_cast<float>(x), static_cast<float>(y));
+    f.release(static_cast<float>(x), static_cast<float>(y));
+    CHECK(clicks == 1 && f.graph->cursor() == 0u);
+    f.key(Key::Right);
+    CHECK(f.graph->cursor() == 2u);
+    const auto before = *f.graph->cellOf(0);
+    f.backend->pushMouse(10, 30, Key::Button5);
+    f.app->settle();
+    settle(f);
+    CHECK(f.graph->cellOf(0)->first < before.first);
+    CHECK(f.graph->executeCommand("graph-fit"));
+    f.app->settle();
+    CHECK(f.graph->cellOf(0) == std::optional(before));
+    // The picture is as fine as at any other.
+    CHECK(f.backend->images().at(0).image->width == 600);
+  }
+}
+
+// A terminal is sent the picture again only where the scroll comes to the end of it.
+TEST(graph_a_drag_sends_a_terminal_few_pictures) {
+  WindowFixture f(false);
+  term::ImageEncoder::Profile profile;
+  profile.protocol = term::PixelProtocol::KITTY;
+  profile.cell_px_width = 10;
+  profile.cell_px_height = 20;
+  term::ImageEncoder encoder(profile);
+  encoder.encode(f.backend->frame(), f.backend->images(), true);
+  const size_t whole = encoder.lastSizes().upload;
+  f.press(50.5f, 3.5f);
+  size_t sent = 0, moves = 0;
+  for (int i = 1; i <= 30; i++) {
+    f.motion(50.5f - static_cast<float>(i), 3.5f);
+    encoder.encode(f.backend->frame(), f.backend->images(), false);
+    if (encoder.lastSizes().upload > 0) sent++;
+    if (encoder.lastSizes().placement > 0) moves++;
+  }
+  CHECK(whole > 0);
+  CHECK(moves == 30);
+  CHECK(sent >= 1 && sent <= 3);
+}
+
+// --- A handler may destroy the graph that called it. (AddressSanitizer says when it is used after that.)
+
+namespace {
+
+// Runs `act` with a handler on `signal` that destroys the graph, and checks that it was called.
+template <class... Args>
+void destroyedBy(Signal<Args...> Graph::*signal, const std::function<void(WindowFixture &)> & prepare, const std::function<void(WindowFixture &)> & act) {
+  WindowFixture f(true);
+  if (prepare) prepare(f);
+  int calls = 0;
+  const auto connection = (f.graph.get()->*signal).connect([&](Args...) {
+    calls++;
+    f.graph.reset();
+  });
+  act(f);
+  f.app->settle();
+  CHECK(calls == 1);
+  CHECK(!f.graph);
+}
+
+// Another model, with none of the items of the first.
+std::shared_ptr<Model> otherModel() {
+  auto other = std::make_shared<Model>();
+  other->graph = GraphTopology::make(2, {{0, 1}});
+  return other;
+}
+
+// A point on node 3's mark.
+std::pair<float, float> onMark(const WindowFixture & f) {
+  const auto cell = *f.graph->cellOf(3);
+  return {static_cast<float>(cell.second) + 0.5f, static_cast<float>(cell.first) + 0.5f};
+}
+
+void pressMark(WindowFixture & f) {
+  const auto [x, y] = onMark(f);
+  f.press(x, y);
+}
+void hoverMark(WindowFixture & f) {
+  const auto [x, y] = onMark(f);
+  f.motion(x, y);
+}
+
+}  // namespace
+
+TEST(graph_may_be_destroyed_by_pressed) { destroyedBy(&Graph::pressed, nullptr, pressMark); }
+
+TEST(graph_may_be_destroyed_by_released_as_a_drag_begins) {
+  destroyedBy(&Graph::released, pressMark, [](WindowFixture & f) { f.motion(40.5f, 12.5f); });
+}
+
+TEST(graph_may_be_destroyed_by_released_as_the_button_comes_up) {
+  std::pair<float, float> at;
+  destroyedBy(&Graph::released, [&](WindowFixture & f) { at = onMark(f); hoverMark(f); pressMark(f); }, [&](WindowFixture & f) { f.release(at.first, at.second); });
+}
+
+TEST(graph_may_be_destroyed_by_released_as_the_model_changes) {
+  destroyedBy(&Graph::released, [](WindowFixture & f) { f.graph->setCursor(1u); pressMark(f); }, [](WindowFixture & f) { f.graph->setModel(otherModel()); });
+}
+
+TEST(graph_may_be_destroyed_by_node_hovered) {
+  destroyedBy(&Graph::node_hovered, nullptr, hoverMark);
+  destroyedBy(&Graph::node_hovered, hoverMark, [](WindowFixture & f) { f.motion(1.5f, 1.5f); });
+}
+
+TEST(graph_may_be_destroyed_by_node_hovered_as_the_model_changes) {
+  destroyedBy(&Graph::node_hovered, [](WindowFixture & f) { f.graph->setCursor(1u); hoverMark(f); pressMark(f); }, [](WindowFixture & f) { f.graph->setModel(otherModel()); });
+}
+
+TEST(graph_may_be_destroyed_by_node_hovered_after_a_drag) {
+  destroyedBy(&Graph::node_hovered, [](WindowFixture & f) { hoverMark(f); pressMark(f); f.motion(45.5f, 12.5f); }, [](WindowFixture & f) { f.release(1.5f, 1.5f); });
+}
+
+TEST(graph_may_be_destroyed_by_selection_changed) {
+  destroyedBy(&Graph::selection_changed, nullptr, [](WindowFixture & f) { f.graph->setCursor(1u); });
+  destroyedBy(&Graph::selection_changed, nullptr, [](WindowFixture & f) { f.key(Key::Right); });
+  destroyedBy(&Graph::selection_changed, nullptr, [](WindowFixture & f) { f.key(Key::End); });
+  destroyedBy(&Graph::selection_changed, [](WindowFixture & f) { f.graph->setCursor(1u); }, [](WindowFixture & f) { f.graph->setModel(otherModel()); });
+}
+
+TEST(graph_may_be_destroyed_by_selection_changed_in_a_click) {
+  std::pair<float, float> at;
+  destroyedBy(&Graph::selection_changed, [&](WindowFixture & f) { at = onMark(f); pressMark(f); }, [&](WindowFixture & f) { f.release(at.first, at.second); });
+}
+
+TEST(graph_may_be_destroyed_by_selection_changed_in_a_part_pressed) {
+  destroyedBy(&Graph::selection_changed, nullptr, [](WindowFixture & f) { CHECK(f.graph->performPart("n1", ActionRequest{Action::Press, {}}) == ActionResult::Applied); });
+}
+
+TEST(graph_may_be_destroyed_by_clicked) {
+  std::pair<float, float> at;
+  destroyedBy(&Graph::clicked, [&](WindowFixture & f) { at = onMark(f); pressMark(f); }, [&](WindowFixture & f) { f.release(at.first, at.second); });
+}
+
+TEST(graph_may_be_destroyed_by_activated) {
+  destroyedBy(&Graph::activated, [](WindowFixture & f) { f.graph->setCursor(1u); }, [](WindowFixture & f) { f.key(Key::Enter); });
+  destroyedBy(&Graph::activated, nullptr, [](WindowFixture & f) { CHECK(f.graph->performPart("n1", ActionRequest{Action::Press, {}}) == ActionResult::Applied); });
+}
+
+TEST(graph_may_be_destroyed_by_layout_settled) {
+  destroyedBy(&Graph::layout_settled, nullptr, [](WindowFixture & f) { f.graph->setModel(otherModel()); });
+}
+
+// The notice that something was drawn reaches handlers too, from the middle of what the graph does.
+TEST(graph_may_be_destroyed_by_the_notice_that_it_drew) {
+  const std::vector<std::function<void(WindowFixture &)>> acts = {
+    [](WindowFixture & f) { f.graph->setCursor(1u); },
+    [](WindowFixture & f) { f.graph->setModel(otherModel()); },
+    [](WindowFixture & f) { f.graph->modelChanged(); },
+    [](WindowFixture & f) { f.graph->setLayout(nullptr); },
+    [](WindowFixture & f) { f.graph->zoomBy(2.0); },
+    [](WindowFixture & f) { f.graph->fitView(); },
+    [](WindowFixture & f) { f.graph->setOverGlass(true); },
+    [](WindowFixture & f) { f.graph->resize(10, 30); },
+    hoverMark,
+    pressMark,
+    [](WindowFixture & f) { f.press(1.5f, 1.5f); f.motion(3.25f, 3.25f); },
+    [](WindowFixture & f) { f.key(Key::Right); },
+    [](WindowFixture & f) { f.backend->pushMouse(10, 30, Key::Button5); f.app->settle(); },
+  };
+  for (const auto & act : acts) {
+    WindowFixture f(true);
+    int calls = 0;
+    const auto connection = f.app->widgets().on<Invalidated>([&](const Invalidated &, EventContext &) {
+      calls++;
+      f.graph.reset();
+      return Handled::no;
+    });
+    act(f);
+    f.app->settle();
+    CHECK(calls >= 1);
+    CHECK(!f.graph);
+  }
 }

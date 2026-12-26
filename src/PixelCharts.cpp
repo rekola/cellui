@@ -178,23 +178,9 @@ class PixelCharts : public Charts {
     int cell_h = 0, cell_w = 0;
     const auto [rows, cols] = plane.getDim();
     if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
-    const float scale = static_cast<float>(plane.displayScale());
-    // Always the same picture of the plane, whatever is in it and wherever it lies.
-    constexpr uint64_t kPicture = 1;
-    if (graph.rows <= 0 || graph.cols <= 0) {
-      const Picture picture = graph_image::renderPicture(graph, look, cols, rows, cell_w, cell_h, scale);
-      if (!picture.pixels.empty()) drawPicture(plane, picture, kPicture);
-      return;
-    }
-    std::vector<GraphPoint> positions(graph.positions.begin(), graph.positions.end());
-    for (GraphPoint & p : positions) {
-      p.x -= static_cast<float>(graph.col);
-      p.y -= static_cast<float>(graph.row);
-    }
-    GraphDrawing part = graph;
-    part.positions = positions;
-    const Picture picture = graph_image::renderPicture(part, look, graph.cols, graph.rows, cell_w, cell_h, scale);
-    if (!picture.pixels.empty()) drawPictureAt(plane, graph.row, graph.col, picture, kPicture);
+    const Picture picture = graph_image::renderPicture(graph, look, cols, rows, cell_w, cell_h, static_cast<float>(plane.displayScale()));
+    // By one id, so that it is the same picture changed and not another one.
+    if (!picture.pixels.empty()) drawPicture(plane, picture, 1);
   }
 
  private:

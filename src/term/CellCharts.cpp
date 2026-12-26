@@ -367,12 +367,7 @@ void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::
 }
 
 void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) {
-  auto [rows, cols] = plane.getDim();
-  // A plane that is shifted by part of a cell has one more row and column than it shows.
-  if (graph.rows > 0 && graph.cols > 0) {
-    rows = graph.row + graph.rows;
-    cols = graph.col + graph.cols;
-  }
+  const auto [rows, cols] = plane.getDim();
   if (rows <= 0 || cols <= 0) return;
   struct Dots {
     int mask = 0;

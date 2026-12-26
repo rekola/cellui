@@ -322,11 +322,12 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
   // A view shifted by a fraction of a cell is the display's to draw: what is
   // composed below it is set aside, with the view's cells, as a layer.
-  if ((view.info->scroll.rows > 0 || view.info->scroll.cols > 0 || ((bandOf_(*view.info) || blended(view.info->effects)) && display_.smooth_scroll)) && row_lo < row_hi && col_lo < col_hi && row_lo == row && col_lo == col) {
-    // A parent's edge may cut off the row or column a smoothly scrolled view keeps beyond its area: the layer is what shows.
-    const int shown_rows = row_hi - row, shown_cols = col_hi - col;
+  if ((view.info->scroll.rows > 0 || view.info->scroll.cols > 0 || ((bandOf_(*view.info) || blended(view.info->effects)) && display_.smooth_scroll)) && row_lo < row_hi && col_lo < col_hi) {
+    // The layer is what the parent's edges leave of the view: from its cell (cut_rows, cut_cols), which is at (row_lo, col_lo).
+    const int cut_rows = row_lo - row, cut_cols = col_lo - col, shown_rows = row_hi - row_lo, shown_cols = col_hi - col_lo;
     ScrollContent content;
-    content.cells = view.buffer();
+    // With the row and the column kept past the edge, for the shift.
+    content.cells = view.part(cut_rows, cut_cols, shown_rows + 1, shown_cols + 1);
     {
       std::vector<int> map;
       for (int r = 0; r < content.cells.rows(); r++) {
@@ -334,7 +335,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
           int mark = content.cells.at(r, c).text_run;
           if (mark <= 0) continue;
           CellBuffer::Cell cell = content.cells.at(r, c);
-          cell.text_run = frameRun(view, map, mark);
+          cell.text_run = frameRun(view, map, mark, -cut_rows, -cut_cols);
           content.cells.put(r, c, cell);
         }
       }
@@ -354,18 +355,18 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       int cell_h = display_.cell_height, cell_w = display_.cell_width;
       for (const Shown & placed : shown_images) {
         if (cell_h <= 0 || cell_w <= 0) break;
-        int r_hi = std::min(content.cells.rows(), placed.row + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
-        int c_hi = std::min(content.cells.cols(), placed.col + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
-        int r_lo = std::max(0, placed.row), c_lo = std::max(0, placed.col);
-        if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, placed.clip_top);
-        if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, placed.clip_bottom);
+        int r_hi = std::min(content.cells.rows(), placed.row - cut_rows + std::min(placed.image->coveredRows(cell_h), placed.max_rows));
+        int c_hi = std::min(content.cells.cols(), placed.col - cut_cols + std::min(placed.image->coveredCols(cell_w), placed.max_cols));
+        int r_lo = std::max(0, placed.row - cut_rows), c_lo = std::max(0, placed.col - cut_cols);
+        if (placed.clip_top != INT_MIN) r_lo = std::max(r_lo, placed.clip_top - cut_rows);
+        if (placed.clip_bottom != INT_MAX) r_hi = std::min(r_hi, placed.clip_bottom - cut_rows);
         if (r_lo >= r_hi || c_lo >= c_hi) continue;
         ImagePlacement placement;
         placement.image = placed.image;
         placement.key = placed.key;
         placement.shared = placed.shared;
-        placement.row = placed.row;
-        placement.col = placed.col;
+        placement.row = placed.row - cut_rows;
+        placement.col = placed.col - cut_cols;
         placement.index = static_cast<int>(frame_.placements.size());
         frame_.placements.push_back(placement);
         for (int r = r_lo; r < r_hi; r++) {
@@ -384,10 +385,12 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       }
     }
     // Its raised cells cast shadows, shifted with it: whole outlines, and the part of the screen that shows them.
-    collectLifts(content.cells, frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols,
-                 std::array<int, 4>{ row, col, shown_rows, shown_cols });
-    content.row = row;
-    content.col = col;
+    if (std::any_of(view.grid->cells().begin(), view.grid->cells().end(), [](const CellBuffer::Cell & cell) { return cell.lift > 0.0f; })) {
+      collectLifts(view.part(0, 0, view.rows(), view.cols()), frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols,
+                   std::array<int, 4>{ row_lo, col_lo, shown_rows, shown_cols });
+    }
+    content.row = row_lo;
+    content.col = col_lo;
     content.rows = shown_rows;
     content.cols = shown_cols;
     content.shift_rows = view.info->scroll.rows;
@@ -397,7 +400,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     content.blend = view.info->effects.blend;
     content.blend_alpha = view.info->effects.blend_alpha;
     collectLifts(out, frame_.layers.size());
-    frame_.layers.push_back(BackdropLayer{ setAside(out), Backdrop{}, row, col, shown_rows, shown_cols, std::move(content) });
+    frame_.layers.push_back(BackdropLayer{ setAside(out), Backdrop{}, row_lo, col_lo, shown_rows, shown_cols, std::move(content) });
     return;
   }
   // A backdrop is the display's to apply: what is composed below it is set

@@ -161,3 +161,39 @@ TEST(viewport_reveal_by_page_jumps_to_the_far_end_and_then_holds_still) {
   axis.revealByPage(0);
   CHECK(axis.offset() == 0);
 }
+
+TEST(scroll_axis_without_ends_goes_anywhere_and_reveals_there) {
+  ScrollAxis axis;
+  axis.setUnbounded(10);
+  axis.scrollBy(-25);
+  CHECK(axis.offset() == -25 && axis.shown() == -25.0);
+  axis.reveal(-40, 2);
+  CHECK(axis.offset() == -42);
+  axis.reveal(100, 2);
+  CHECK(axis.offset() == 93);
+}
+
+TEST(scroll_axis_dragged_follows_by_parts_and_settles_on_the_nearest_cell) {
+  ScrollAxis axis;
+  axis.setExtent(100, 10);
+  axis.setSmooth(true);
+  CHECK(axis.dragBy(3.75) == 3.75);
+  CHECK(axis.shown() == 3.75 && axis.offset() == 4);
+  for (int i = 0; i < 100 && axis.animating(); i++) axis.tick(0.016);
+  CHECK(axis.shown() == 4.0);
+  // The end of the content stops it.
+  CHECK(axis.dragBy(-6.5) == -4.0);
+  CHECK(axis.shown() == 0.0 && axis.offset() == 0);
+}
+
+TEST(scroll_axis_dragged_by_whole_cells_says_what_is_left) {
+  ScrollAxis axis;
+  axis.setUnbounded(10);
+  double pointer = 0.0;
+  for (int i = 0; i < 40; i++) {
+    pointer -= 0.3;
+    pointer -= axis.dragBy(pointer);
+    CHECK(axis.fraction() == 0.0 && !axis.animating());
+  }
+  CHECK(axis.offset() == -12);
+}
