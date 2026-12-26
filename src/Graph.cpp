@@ -1,5 +1,8 @@
 #include <cellui/Graph.h>
 
+#include <cellui/GraphImage.h>
+#include <cellui/Viewport.h>
+
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -18,12 +21,18 @@ constexpr double kMinZoom = 1e-6, kMaxZoom = 1e6;
 constexpr int kWheelRows = 2, kWheelCols = 4;
 constexpr int kMarginCols = 3, kMarginRows = 1;  // between the outermost nodes and the edge of a fitted view
 constexpr int kLabelGap = 2;                     // columns from a node to the start of its label
+constexpr int kLabelReachCols = 40, kLabelReachRows = 2;  // round the view, where labels are laid out before they come into it
+constexpr size_t kMaxLabels = 4096;              // kept; with more they are laid out again
+constexpr double kMaxScroll = 4096;              // cells, before the places take it in: they are floats
+constexpr float kDragRows = 0.25f, kDragCols = 0.5f;  // how far a press goes before it is a drag
 constexpr double kCornerRadius = 6;              // the border's, in 96-dpi pixels
 constexpr double kMaxFittedCols = 24;            // between two joined nodes: a graph of two is not stretched over the screen
 
 const char * const kWays[] = {"left", "right", "up", "down"};
 const char * const kArrows[] = {"Left", "Right", "Up", "Down"};
 const char * const kEmacsWays[] = {"C-b", "C-f", "C-p", "C-n"};
+
+uint64_t cellId(int row, int col) { return static_cast<uint64_t>(static_cast<uint32_t>(row)) << 32 | static_cast<uint32_t>(col); }
 
 }  // namespace
 
@@ -32,15 +41,23 @@ Graph::Graph(ChildOf parent, const Charts & charts) : Widget(parent), charts_(ch
 
 void Graph::init() {
   layout_ = std::make_unique<SpringLayout>();
-  if (hasPlane()) labels_ = getPlane().createChild();
+  if (hasPlane()) {
+    marks_ = getPlane().createChild();
+    labels_ = getPlane().createChild();
+    // The border stands still over what scrolls.
+    frame_ = getPlane().createChild();
+    // Each shows what lies below it where it draws nothing.
+    for (Plane * plane : {marks_.get(), labels_.get(), frame_.get()}) plane->makeTransparent();
+  }
   setFocusable(true);
   defineCommands();
-  handle<FrameStarted>([this](const FrameStarted &, EventContext &) {
+  handle<FrameStarted>([this](const FrameStarted & e, EventContext &) {
+    settleScroll(e.seconds);
     runLayout();
     return Handled::no;
   });
   handle<StylesChanged>([this](const StylesChanged &, EventContext &) {
-    render();
+    placesChanged();
     return Handled::no;
   });
   handle<FocusIn>([this](const FocusIn &, EventContext &) {
@@ -69,7 +86,7 @@ void Graph::init() {
     if (e.button != 1) return Handled::no;
     pressing_ = true;
     panning_ = false;
-    pressed_ = nodeAt(e.row, e.col);
+    pressed_ = nodeAtPoint(e.x, e.y);
     drag_x_ = e.x;
     drag_y_ = e.y;
     if (pressed_) {
@@ -81,14 +98,16 @@ void Graph::init() {
   });
   handle<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!pressing_ || !(e.buttons & 1u)) {
-      if (!e.buttons) hover(nodeAt(e.row, e.col));
+      if (!e.buttons) hover(nodeAtPoint(e.x, e.y));
       return Handled::no;
     }
-    // A press that has not left its cell yet may still be a click.
-    if (!panning_ && std::fabs(e.x - drag_x_) < 1.0f && std::fabs(e.y - drag_y_) < 1.0f) return Handled::yes;
-    panning_ = true;
-    endPress();
-    panBy(static_cast<double>(drag_y_ - e.y), static_cast<double>(drag_x_ - e.x));
+    // A press that has hardly moved may still be a click.
+    if (!panning_ && std::fabs(e.x - drag_x_) < kDragCols && std::fabs(e.y - drag_y_) < kDragRows) return Handled::yes;
+    if (!panning_) {
+      panning_ = true;
+      endPress();
+    }
+    scrollTo(scroll_rows_ + static_cast<double>(drag_y_ - e.y), scroll_cols_ + static_cast<double>(drag_x_ - e.x));
     drag_x_ = e.x;
     drag_y_ = e.y;
     return Handled::yes;
@@ -98,10 +117,11 @@ void Graph::init() {
     // The node is the one pressed: what lies under the pointer may have moved since, if the layout runs. A pointer that
     // moved without saying so (not every terminal reports a drag) has to be on it still.
     const bool stayed = std::fabs(e.x - drag_x_) < 1.0f && std::fabs(e.y - drag_y_) < 1.0f;
-    const auto node = !panning_ && pressed_ && (stayed || nodeAt(e.row, e.col) == pressed_) ? pressed_ : std::nullopt;
+    const auto node = !panning_ && pressed_ && (stayed || nodeAtPoint(e.x, e.y) == pressed_) ? pressed_ : std::nullopt;
+    if (panning_) panBy(0, 0);
     pressing_ = panning_ = false;
     endPress();
-    if (hovered_) hover(nodeAt(e.row, e.col));  // a drag did not follow the pointer
+    if (hovered_) hover(nodeAtPoint(e.x, e.y));  // a drag did not follow the pointer
     if (node) {
       setCursor(node);
       clicked.emit(*node);
@@ -154,7 +174,7 @@ void Graph::adopt() {
   auto topology = model_ ? model_->topology() : nullptr;
   if (topology == topology_) {
     semanticsChanged(SemanticChange::Model);
-    render();
+    placesChanged();
     return;
   }
   const uint32_t n = topology ? topology->nodeCount() : 0;
@@ -189,8 +209,11 @@ void Graph::adopt() {
   if (std::none_of(positions_.begin(), positions_.end(), [](const GraphPoint & p) { return p.placed(); })) fitted_ = true;
   const bool held = pressed_.has_value();
   pressed_.reset();
-  label_boxes_.clear();
-  hover(std::nullopt);
+  if (hovered_) {
+    hovered_.reset();
+    if (hasPlane()) getPlane().setMouseCursor(MouseCursor::INHERIT);
+    node_hovered.emit(std::nullopt);
+  }
   startLayout();
   semanticsChanged(SemanticChange::Model);
   if (held) released.emit();
@@ -205,13 +228,13 @@ void Graph::setLayout(std::unique_ptr<GraphLayout> layout) {
 void Graph::startLayout() {
   running_ = nodeCount() > 0;
   if (running_) layout_->start(topology_, positions_);
-  render();
+  placesChanged();
 }
 
 void Graph::stopLayout() {
   if (!running_) return;
   running_ = false;
-  render(); // with reduced motion the places it got to are not shown yet
+  placesChanged(); // with reduced motion the places it got to are not shown yet
 }
 
 void Graph::resumeLayout() {
@@ -231,7 +254,7 @@ void Graph::runLayout() {
   running_ = more;
   // Where motion is to be spared only the result is shown.
   if (more && hasPlane() && getPlane().getStyles().reducedMotion()) invalidate();
-  else render();
+  else placesChanged();
   if (!more) layout_settled.emit();
 }
 
@@ -244,6 +267,12 @@ double Graph::rowsPerCol() const {
 }
 
 GraphPoint Graph::toCells(const GraphPoint & at) const {
+  const GraphPoint place = toGraphCells(at);
+  const auto [rows, cols] = shownScroll();
+  return {static_cast<float>(static_cast<double>(place.x) - cols), static_cast<float>(static_cast<double>(place.y) - rows)};
+}
+
+GraphPoint Graph::toGraphCells(const GraphPoint & at) const {
   const auto [rows, cols] = getDim();
   return {static_cast<float>((static_cast<double>(at.x) - middle_x_) * zoom_ + cols / 2.0),
           static_cast<float>((static_cast<double>(at.y) - middle_y_) * zoom_ * rowsPerCol() + rows / 2.0)};
@@ -263,6 +292,7 @@ void Graph::fitNow() {
   if (left > right || rows <= 0 || cols <= 0) return;
   middle_x_ = (left + right) / 2;
   middle_y_ = (top + bottom) / 2;
+  scroll_rows_ = scroll_cols_ = scroll_to_rows_ = scroll_to_cols_ = 0;
   // The nodes' own length sets the most a graph is enlarged, whatever units the layout has.
   double zoom = kMost;
   if (right > left) zoom = std::min(zoom, std::max(1, cols - 1 - 2 * kMarginCols) / (right - left));
@@ -277,7 +307,7 @@ void Graph::fitNow() {
 
 void Graph::fitView() {
   fitted_ = true;
-  render();
+  placesChanged();
 }
 
 void Graph::zoomBy(double factor) {
@@ -288,6 +318,7 @@ void Graph::zoomBy(double factor) {
 // The place under (row, col) stays there.
 void Graph::zoomAt(double factor, double row, double col) {
   if (!(factor > 0 && factor < std::numeric_limits<double>::max())) return;
+  foldScroll(false);
   const auto [rows, cols] = getDim();
   const double zoom = std::clamp(zoom_ * factor, kMinZoom, kMaxZoom);
   const double aspect = rowsPerCol();
@@ -295,14 +326,61 @@ void Graph::zoomAt(double factor, double row, double col) {
   middle_y_ += (row - rows / 2.0) / aspect * (1 / zoom_ - 1 / zoom);
   zoom_ = zoom;
   fitted_ = false;
-  render();
+  placesChanged();
 }
 
-void Graph::panBy(double rows, double cols) {
+void Graph::foldScroll(bool whole_cells) {
+  const auto [shown_rows, shown_cols] = shownScroll();
+  const double rows = whole_cells ? std::floor(shown_rows) : shown_rows, cols = whole_cells ? std::floor(shown_cols) : shown_cols;
   middle_x_ += cols / zoom_;
   middle_y_ += rows / (zoom_ * rowsPerCol());
+  scroll_rows_ -= rows, scroll_cols_ -= cols;
+  scroll_to_rows_ -= rows, scroll_to_cols_ -= cols;
+  if (!whole_cells) scroll_rows_ = scroll_cols_ = scroll_to_rows_ = scroll_to_cols_ = 0;
+}
+
+bool Graph::smooth() const { return marks_ && marks_->smoothScroll(); }
+
+std::pair<double, double> Graph::shownScroll() const {
+  if (smooth()) return {scroll_rows_, scroll_cols_};
+  return {std::round(scroll_rows_), std::round(scroll_cols_)};
+}
+
+// There at once: what follows the pointer does not lag behind it.
+void Graph::scrollTo(double rows, double cols) {
+  scroll_rows_ = scroll_to_rows_ = rows;
+  scroll_cols_ = scroll_to_cols_ = cols;
   fitted_ = false;
-  render();
+  if (std::max(std::fabs(rows), std::fabs(cols)) > kMaxScroll) {
+    foldScroll(true);
+    placesChanged();
+    return;
+  }
+  showView(false);
+}
+
+// Closes the distance exponentially, as every scrolled view does (ScrollAxis).
+void Graph::settleScroll(double seconds) {
+  if (panning_ || (scroll_rows_ == scroll_to_rows_ && scroll_cols_ == scroll_to_cols_)) return;
+  const double rows = scroll_to_rows_, cols = scroll_to_cols_;
+  const double part = 1.0 - std::exp(-std::max(0.0, seconds) / ScrollAxis::kSettleSeconds);
+  double at_row = scroll_rows_ + (rows - scroll_rows_) * part, at_col = scroll_cols_ + (cols - scroll_cols_) * part;
+  if (std::fabs(rows - at_row) < ScrollAxis::kSnap && std::fabs(cols - at_col) < ScrollAxis::kSnap) at_row = rows, at_col = cols;
+  scrollTo(at_row, at_col);
+  if (at_row == rows && at_col == cols) return;
+  // scrollTo() may have taken whole cells into the places.
+  scroll_to_rows_ = scroll_rows_ + (rows - at_row);
+  scroll_to_cols_ = scroll_cols_ + (cols - at_col);
+}
+
+// The view comes to rest on a whole cell, where text is sharpest and the marks and the labels need no layer of their own.
+void Graph::panBy(double rows, double cols) {
+  const double to_rows = std::round(scroll_to_rows_ + rows), to_cols = std::round(scroll_to_cols_ + cols);
+  if (!smooth() || getPlane().getStyles().reducedMotion()) return scrollTo(to_rows, to_cols);
+  fitted_ = false;
+  scroll_to_rows_ = to_rows;
+  scroll_to_cols_ = to_cols;
+  if (scroll_rows_ != to_rows || scroll_cols_ != to_cols) invalidate();
 }
 
 // Moves the view as little as brings the node inside its margins.
@@ -311,17 +389,14 @@ void Graph::reveal(uint32_t node) {
   if (fitted_) return;
   const auto [rows, cols] = getDim();
   if (rows <= 0 || cols <= 0 || !positions_[node].placed()) return;
-  const GraphPoint at = toCells(positions_[node]);
+  const GraphPoint at = toGraphCells(positions_[node]);
   auto past = [](double value, int size, int margin) {
     const double room = std::min<double>(margin, (size - 1) / 2.0), low = room, high = size - 1 - room;
     return value < low ? value - low : value > high ? value - high : 0.0;
   };
-  const double by_cols = past(std::floor(static_cast<double>(at.x)), cols, kMarginCols);
-  const double by_rows = past(std::floor(static_cast<double>(at.y)), rows, kMarginRows);
-  if (by_cols == 0 && by_rows == 0) return;
-  middle_x_ += by_cols / zoom_;
-  middle_y_ += by_rows / (zoom_ * rowsPerCol());
-  fitted_ = false;
+  const double by_cols = past(std::floor(static_cast<double>(at.x) - scroll_to_cols_), cols, kMarginCols);
+  const double by_rows = past(std::floor(static_cast<double>(at.y) - scroll_to_rows_), rows, kMarginRows);
+  if (by_cols != 0 || by_rows != 0) panBy(by_rows, by_cols);
 }
 
 std::optional<std::pair<int, int>> Graph::cellOf(uint32_t node) const {
@@ -334,23 +409,57 @@ std::optional<std::pair<int, int>> Graph::cellOf(uint32_t node) const {
 }
 
 std::optional<uint32_t> Graph::nodeAt(int screen_row, int screen_col) const {
-  const auto [row, col] = localCell(screen_row, screen_col);
+  return nodeAtPoint(static_cast<float>(screen_col), static_cast<float>(screen_row));
+}
+
+std::optional<uint32_t> Graph::nodeAtPoint(float x, float y) const {
+  const auto [top, left] = screenPosition();
   const auto [rows, cols] = getDim();
+  double row = static_cast<double>(y) - top, col = static_cast<double>(x) - left;
   if (row < 0 || row >= rows || col < 0 || col >= cols) return std::nullopt;
-  // In the cell itself, else in one beside it: a mark is a little larger than a cell in a picture.
-  std::optional<uint32_t> beside;
-  for (uint32_t node : by_degree_) {
-    if (!positions_[node].placed()) continue;
-    const GraphPoint at = toCells(positions_[node]);
-    if (std::floor(at.y) != static_cast<float>(row)) continue;
-    const float apart = std::fabs(std::floor(at.x) - static_cast<float>(col));
-    if (apart == 0.0f) return node;
-    if (apart == 1.0f && !beside) beside = node;
+  const bool whole_cell = std::floor(x) == x && std::floor(y) == y;
+  if (whole_cell) row += 0.5, col += 0.5;  // somewhere in it
+  const auto [scrolled_rows, scrolled_cols] = shownScroll();
+  row += scrolled_rows, col += scrolled_cols;
+  if (const auto node = markAt(row, col, whole_cell)) return node;
+  const int in_row = static_cast<int>(std::floor(row)), in_col = static_cast<int>(std::floor(col));
+  auto on = [&](const LabelBox & box) { return box.row == in_row && in_col >= box.col && in_col < box.col + box.cols; };
+  if (cursor_) {
+    if (const auto box = labelOver(*cursor_); box && on(*box)) return cursor_;
   }
   for (const LabelBox & box : label_boxes_) {
-    if (box.row == row && col >= box.col && col < box.col + box.cols) return box.node;
+    if (on(box)) return box.node;
   }
-  return beside;
+  return std::nullopt;
+}
+
+std::optional<uint32_t> Graph::markAt(double row, double col, bool whole_cell) const {
+  int cell_h = 0, cell_w = 0;
+  std::optional<uint32_t> found;
+  double best = std::numeric_limits<double>::max();
+  if (pictures(cell_h, cell_w)) {
+    // The nearest disc the point is on, its ring included; of a whole cell, any that reaches into it.
+    const double reach = static_cast<double>(graph_image::nodeRadius(cell_w, cell_h) + graph_image::kRingReach * std::max(1.0f, static_cast<float>(getPlane().displayScale())));
+    const double half_w = whole_cell ? cell_w / 2.0 : 0.0, half_h = whole_cell ? cell_h / 2.0 : 0.0;
+    for (uint32_t node : by_degree_) {
+      if (node >= places_.size() || !positions_[node].placed()) continue;
+      const double dx = std::fabs(static_cast<double>(places_[node].x) - col) * cell_w, dy = std::fabs(static_cast<double>(places_[node].y) - row) * cell_h;
+      if (std::hypot(std::max(0.0, dx - half_w), std::max(0.0, dy - half_h)) > reach) continue;
+      if (const double distance = std::hypot(dx, dy); distance < best) best = distance, found = node;
+    }
+    return found;
+  }
+  // A glyph is all of its cell; a cell beside it is taken too, a glyph being a small thing to hit.
+  for (uint32_t node : by_degree_) {
+    if (node >= places_.size() || !positions_[node].placed() || std::floor(static_cast<double>(places_[node].y)) != std::floor(row)) continue;
+    const double apart = std::fabs(std::floor(static_cast<double>(places_[node].x)) - std::floor(col));
+    if (apart <= 1.0 && apart < best) best = apart, found = node;
+  }
+  if (found && best == 1.0) {
+    const int in_row = static_cast<int>(std::floor(row)), in_col = static_cast<int>(std::floor(col));
+    if (label_cells_.contains(cellId(in_row, in_col))) return std::nullopt;
+  }
+  return found;
 }
 
 // --- The cursor.
@@ -379,8 +488,10 @@ void Graph::moveCursor(Way way, bool along_edges) {
     // The first press puts the cursor on the node nearest the middle of the view.
     std::optional<uint32_t> nearest;
     double best = std::numeric_limits<double>::max();
+    const auto [rows, cols] = getDim();
     for (uint32_t i = 0; i < nodeCount(); i++) {
-      const double distance = std::hypot(static_cast<double>(positions_[i].x) - middle_x_, static_cast<double>(positions_[i].y) - middle_y_);
+      const GraphPoint at = toCells(positions_[i]);
+      const double distance = std::hypot(static_cast<double>(at.x) - cols / 2.0, (static_cast<double>(at.y) - rows / 2.0) / rows_per_col);
       if (distance < best) best = distance, nearest = i;
     }
     setCursor(nearest ? nearest : std::optional<uint32_t>(0u));
@@ -433,11 +544,12 @@ void Graph::endPress() {
 // --- Drawing.
 
 void Graph::onResize() {
-  if (labels_) {
-    const auto [rows, cols] = getDim();
-    labels_->resize(rows, cols);
+  const auto [rows, cols] = getDim();
+  for (Plane * plane : {marks_.get(), labels_.get(), frame_.get()}) {
+    if (plane) plane->resize(rows, cols);
   }
-  render();
+  foldScroll(false);
+  placesChanged();
 }
 
 void Graph::setOverGlass(bool on) {
@@ -451,27 +563,91 @@ Color Graph::background() const {
   return over_glass_ ? styles.picker_bg_color : styles.window_bg_color;
 }
 
+bool Graph::pictures(int & cell_height, int & cell_width) const {
+  return hasPlane() && getPlane().cellPixelSize(cell_height, cell_width) && cell_height > 0 && cell_width > 0;
+}
+
+void Graph::placesChanged() {
+  places_changed_ = true;
+  render();
+}
+
 void Graph::render() {
   if (!hasPlane()) return;
-  const auto [rows, cols] = getDim();
-  if (rows <= 0 || cols <= 0) return;
-  if (fitted_) fitNow();
   const StyleProvider & styles = getPlane().getStyles();
-
-  std::vector<GraphPoint> cells;
-  cells.reserve(positions_.size());
-  for (const GraphPoint & p : positions_) cells.push_back(toCells(p));
-  std::vector<Color> colors(positions_.size(), styles.window_fg_color);
+  if (places_changed_) {
+    if (fitted_) fitNow();
+    places_.clear();
+    places_.reserve(positions_.size());
+    for (const GraphPoint & p : positions_) places_.push_back(p.placed() ? toGraphCells(p) : p);
+    label_boxes_.clear();
+    label_cells_.clear();
+    label_states_.assign(positions_.size(), LabelState::UNTRIED);
+    // A label hides what is under it, so it keeps off every cell a node's mark reaches: a disc in a picture, one glyph in cells.
+    int cell_h = 0, cell_w = 0;
+    const bool discs = pictures(cell_h, cell_w);
+    const float radius = discs ? graph_image::nodeRadius(cell_w, cell_h) : 0.0f;
+    const float reach_x = discs ? radius / static_cast<float>(cell_w) : 0.0f, reach_y = discs ? radius / static_cast<float>(cell_h) : 0.0f;
+    mark_cells_.clear();
+    for (uint32_t i = 0; i < places_.size(); i++) {
+      const GraphPoint & at = places_[i];
+      // One far away is on no cell that can be shown before the places are made again.
+      if (!positions_[i].placed() || !(std::fabs(at.x) < 1e6f && std::fabs(at.y) < 1e6f)) continue;
+      for (int r = static_cast<int>(std::floor(at.y - reach_y)); r <= static_cast<int>(std::floor(at.y + reach_y)); r++) {
+        for (int c = static_cast<int>(std::floor(at.x - reach_x)); c <= static_cast<int>(std::floor(at.x + reach_x)); c++) mark_cells_.insert(cellId(r, c));
+      }
+    }
+    places_changed_ = false;
+  }
+  colors_.assign(positions_.size(), styles.window_fg_color);
   if (model_) {
     const auto indices = model_->nodeColors();
     const auto palette = model_->palette();
-    for (size_t i = 0; indices && i < std::min(indices->size(), colors.size()); i++) {
+    for (size_t i = 0; indices && i < std::min(indices->size(), colors_.size()); i++) {
       if ((*indices)[i] >= palette.size()) continue;
       const GraphModel::Paint & paint = palette[(*indices)[i]];
       const auto * role = std::get_if<Color StyleProvider::*>(&paint);
-      colors[i] = role ? styles.**role : std::get<Color>(paint);
+      colors_[i] = role ? styles.**role : std::get<Color>(paint);
     }
   }
+  frame_->setCornerRadius(kCornerRadius);
+  frame_->setPanelBorder();
+  showView(true);
+}
+
+// The part of the graph the view is scrolled to. Unless the graph itself is to be drawn again, a picture that reaches as far is
+// only moved; one drawn while scrolling reaches further than the view, so that few steps need another.
+void Graph::showView(bool redraw) {
+  if (!hasPlane()) return;
+  const auto [rows, cols] = getDim();
+  if (rows <= 0 || cols <= 0) return;
+  const auto [scrolled_rows, scrolled_cols] = shownScroll();
+  const int first_row = static_cast<int>(std::floor(scrolled_rows)), first_col = static_cast<int>(std::floor(scrolled_cols));
+  const double part_row = scrolled_rows - first_row, part_col = scrolled_cols - first_col;
+  // One row and one column more than fit, for the planes to shift into view.
+  const Area view{first_row, first_col, rows + (part_row > 0 ? 1 : 0), cols + (part_col > 0 ? 1 : 0)};
+  for (Plane * plane : {marks_.get(), labels_.get()}) plane->setScrollOffset(part_row, part_col);
+
+  int cell_h = 0, cell_w = 0;
+  if (!pictures(cell_h, cell_w) || redraw) {
+    drawPicture(view, first_row, first_col);
+  } else if (!drawn_.contains(view)) {
+    const int more_rows = std::max(1, rows / 4), more_cols = std::max(1, cols / 4);
+    drawPicture(Area{view.row - more_rows, view.col - more_cols, view.rows + 2 * more_rows, view.cols + 2 * more_cols}, first_row, first_col);
+  } else {
+    marks_->moveImages(first_row_ - first_row, first_col_ - first_col);
+  }
+  if (redraw || first_row != first_row_ || first_col != first_col_ || labels_inside_ != fitted_ || label_boxes_.empty()) {
+    layOutLabels(view);
+    paintLabels(first_row, first_col);
+  }
+  first_row_ = first_row;
+  first_col_ = first_col;
+  invalidate();
+}
+
+void Graph::drawPicture(const Area & area, int first_row, int first_col) {
+  const StyleProvider & styles = getPlane().getStyles();
   GraphLook look;
   look.background = background();
   look.transparent = over_glass_ && getPlane().frostedPopups();
@@ -480,116 +656,126 @@ void Graph::render() {
   look.cursor = focused_ ? styles.highlight_bg_color : styles.window_accent_fg_color;
   look.hovered = styles.window_fg_color;
   look.pressed = styles.button_pressed_bg_color;
-  erase();
-  getPlane().setCornerRadius(kCornerRadius);
-  getPlane().setPanelBorder();
-  charts_.drawGraph(getPlane(), GraphDrawing{topology_.get(), cells, colors, cursor_, hovered_, pressed_}, look);
-  drawLabels(cells, colors);
-  invalidate();
+  std::vector<GraphPoint> cells = places_;
+  for (GraphPoint & p : cells) {
+    p.x -= static_cast<float>(first_col);
+    p.y -= static_cast<float>(first_row);
+  }
+  GraphDrawing drawing{topology_.get(), cells, colors_, cursor_, hovered_, pressed_};
+  drawing.row = area.row - first_row;
+  drawing.col = area.col - first_col;
+  drawing.rows = area.rows;
+  drawing.cols = area.cols;
+  marks_->erase();
+  charts_.drawGraph(*marks_, drawing, look);
+  drawn_ = area;
 }
 
-// The cursor's label, then its neighbours', the strongest edges first, then those of the nodes with the most edges; one
-// that would cover a node or another label is left out, until the pointer is on its node. A label is asked of the model only where there is room for one,
-// and only so many times as the view has rows for.
-void Graph::drawLabels(const std::vector<GraphPoint> & cells, const std::vector<Color> & colors) {
-  label_boxes_.clear();
-  labels_->erase();
+// Labels for the nodes in the view that have none yet, those with the most edges first, then for the nodes round it, so that
+// they are there before they come into view. One that is placed stays; one that would cover a node or another label is left
+// out. A label is asked of the model only where there is room for one, and only so many at a time as the view has rows for.
+void Graph::layOutLabels(const Area & view) {
   if (!model_ || !topology_) return;
-  const auto dim = getDim();
-  const int rows = dim.first, cols = dim.second;
-  const StyleProvider & styles = getPlane().getStyles();
-  std::vector<bool> taken(static_cast<size_t>(rows) * static_cast<size_t>(cols), false);
-  auto index = [cols](int row, int col) { return static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col); };
-  auto inView = [&](uint32_t node) {
-    const GraphPoint & at = cells[node];
-    return at.x >= 0 && at.x < static_cast<float>(cols) && at.y >= 0 && at.y < static_cast<float>(rows);
-  };
-  // A label hides what is under it, so it keeps off every cell a node's mark reaches: a disc in a picture, one glyph in cells.
-  int cell_h = 0, cell_w = 0;
-  const bool pictures = getPlane().cellPixelSize(cell_h, cell_w) && cell_h > 0 && cell_w > 0;
-  const float radius = pictures ? graph_image::nodeRadius(cell_w, cell_h) : 0.0f;
-  const float reach_x = pictures ? radius / static_cast<float>(cell_w) : 0.0f, reach_y = pictures ? radius / static_cast<float>(cell_h) : 0.0f;
-  for (uint32_t i = 0; i < cells.size(); i++) {
-    if (!inView(i)) continue;
-    const GraphPoint & at = cells[i];
-    for (int r = std::max(0, static_cast<int>(at.y - reach_y)); r <= std::min(rows - 1, static_cast<int>(at.y + reach_y)); r++) {
-      for (int c = std::max(0, static_cast<int>(at.x - reach_x)); c <= std::min(cols - 1, static_cast<int>(at.x + reach_x)); c++) taken[index(r, c)] = true;
-    }
+  if (label_boxes_.size() > kMaxLabels) {
+    label_boxes_.clear();
+    label_cells_.clear();
+    label_states_.assign(positions_.size(), LabelState::UNTRIED);
   }
-  auto ink = [&](const Color & color) {
-    if (over_glass_) return labels_->setInkOverGlass(color, background());
-    labels_->clearFrosted();
-    labels_->setFgColor(color);
-    labels_->setBgColor(background());
-  };
+  if (labels_inside_ != fitted_) {
+    // The edge of the view is no limit any more, or is one again.
+    labels_inside_ = fitted_;
+    std::replace(label_states_.begin(), label_states_.end(), LabelState::NO_ROOM, LabelState::UNTRIED);
+  }
+  const int widest = std::max(1, view.cols / 2), most = 4 * view.rows;
+  int asked = 0;
   // Free columns from `col` on, to the right or to the left.
   auto room = [&](int row, int col, int step) {
     int free = 0;
-    for (int c = col; c >= 0 && c < cols && free < cols / 2 && !taken[index(row, c)]; c += step) free++;
+    for (int c = col; free < widest && (!fitted_ || (c >= view.col && c < view.col + view.cols)); c += step, free++) {
+      const uint64_t cell = cellId(row, c);
+      if (mark_cells_.contains(cell) || label_cells_.contains(cell)) break;
+    }
     return free;
   };
-  int asked = 0;
-  const int most = 4 * rows;
-  std::vector<bool> tried(cells.size(), false);
-  auto place = [&](uint32_t node) {
-    if (tried[node] || asked >= most || !inView(node)) return;
-    tried[node] = true;
-    const bool on_cursor = cursor_ == node;
-    const int row = static_cast<int>(cells[node].y), col = static_cast<int>(cells[node].x);
-    const int right = room(row, col + kLabelGap, 1), left = room(row, col - kLabelGap, -1);
-    if (std::max(right, left) < 1) return;
-    asked++;
-    const std::string label = model_->label(node);
-    int width = static_cast<int>(std::ceil(labels_->textWidth(label, kPlainFace)));
-    if (width <= 0) return;
-    // Only the cursor's label is cut short: any other that does not fit is left out.
-    if (width > std::max(right, left)) {
-      if (!on_cursor) return;
-      width = std::max(right, left);
+  auto layOut = [&](const Area & area) {
+    for (uint32_t node : by_degree_) {
+      if (asked >= most) return;
+      const GraphPoint & at = places_[node];
+      if (label_states_[node] != LabelState::UNTRIED || !positions_[node].placed()) continue;
+      if (!(at.x >= static_cast<float>(area.col) && at.x < static_cast<float>(area.col + area.cols) && at.y >= static_cast<float>(area.row) && at.y < static_cast<float>(area.row + area.rows))) continue;
+      const int row = static_cast<int>(std::floor(at.y)), col = static_cast<int>(std::floor(at.x));
+      const int right = room(row, col + kLabelGap, 1), left = room(row, col - kLabelGap, -1);
+      label_states_[node] = LabelState::NO_ROOM;
+      if (std::max(right, left) < 1) continue;
+      asked++;
+      std::string text = model_->label(node);
+      const int width = static_cast<int>(std::ceil(labels_->textWidth(text, kPlainFace)));
+      if (width <= 0 || width > std::max(right, left)) continue;
+      const bool to_right = right >= width;
+      const int start = to_right ? col + kLabelGap : col - kLabelGap - width + 1;
+      // The columns beside it too, so that two labels never read as one.
+      for (int c = start - 1; c <= start + width; c++) label_cells_.insert(cellId(row, c));
+      label_states_[node] = LabelState::PLACED;
+      label_boxes_.push_back({row, start, width, node, to_right, std::move(text)});
     }
-    const bool to_right = right >= width;
-    const int start = to_right ? col + kLabelGap : col - kLabelGap - width + 1;
+  };
+  layOut(view);
+  if (!fitted_) layOut(Area{view.row - kLabelReachRows, view.col - kLabelReachCols, view.rows + 2 * kLabelReachRows, view.cols + 2 * kLabelReachCols});
+}
+
+// The label of a node that had no room for one, to be shown over what is in the way; none for a node that has its label.
+std::optional<Graph::LabelBox> Graph::labelOver(uint32_t node) const {
+  if (!model_ || node >= label_states_.size() || label_states_[node] == LabelState::PLACED || !positions_[node].placed()) return std::nullopt;
+  std::string text = model_->label(node);
+  int width = static_cast<int>(std::ceil(labels_->textWidth(text, kPlainFace)));
+  const int row = static_cast<int>(std::floor(places_[node].y)), col = static_cast<int>(std::floor(places_[node].x));
+  bool to_right = true;
+  if (fitted_) {
+    const int right = getDim().second - col - kLabelGap, left = col - kLabelGap + 1;
+    to_right = right >= width || right >= left;
+    width = std::min(width, std::max(right, left));
+  }
+  if (width <= 0) return std::nullopt;
+  return LabelBox{row, to_right ? col + kLabelGap : col - kLabelGap - width + 1, width, node, to_right, std::move(text)};
+}
+
+void Graph::paintLabels(int first_row, int first_col) {
+  labels_->erase();
+  if (!model_ || !topology_) return;
+  const auto [rows, cols] = getDim();
+  const StyleProvider & styles = getPlane().getStyles();
+  int cell_h = 0, cell_w = 0;
+  const bool discs = pictures(cell_h, cell_w);
+  auto paint = [&](const LabelBox & box) {
+    const int row = box.row - first_row, col = box.col - first_col;
+    // The row and the column past the edge may be shifted into view.
+    if (row < 0 || row > rows || col > cols || col + box.cols < 0) return;
+    if (over_glass_) {
+      labels_->setInkOverGlass(colors_[box.node], background());
+    } else {
+      labels_->clearFrosted();
+      labels_->setFgColor(colors_[box.node]);
+      labels_->setBgColor(background());
+    }
     // In cells the edges stop a column short of it on either side, or their dots read as part of the text.
-    ink(colors[node]);
-    for (int c : {start - 1, start + width}) {
-      if (!pictures && c >= 0 && c < cols && !taken[index(row, c)]) labels_->putstr(row, c, " ");
+    for (int c : {col - 1, col + box.cols}) {
+      if (!discs && !mark_cells_.contains(cellId(box.row, c + first_col))) labels_->putstr(row, c, " ");
     }
-    const bool held = pressed_ == node;
-    if (on_cursor || held || hovered_ == node) {
+    const bool held = pressed_ == box.node, on_cursor = cursor_ == box.node;
+    if (on_cursor || held || hovered_ == box.node) {
       const bool cursor_ink = on_cursor && focused_ && !held;
       labels_->clearFrosted();
       labels_->setFgColor(cursor_ink ? styles.highlight_fg_color : held ? styles.window_fg_color : styles.window_accent_fg_color);
       labels_->setBgColor(held ? styles.row_pressed_bg_color : cursor_ink ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
     }
-    TextStyle style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, to_right ? TextAlign::LEFT : TextAlign::RIGHT};
-    labels_->putText(row, start, width, label, style);
-    // The columns beside it too, so that two labels never read as one.
-    for (int c = std::max(0, start - 1); c < std::min(cols, start + width + 1); c++) taken[index(row, c)] = true;
-    label_boxes_.push_back({row, start, width, node});
+    labels_->putText(row, col, box.cols, box.text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, box.to_right ? TextAlign::LEFT : TextAlign::RIGHT});
   };
-  if (cursor_) {
-    place(*cursor_);
-    const auto around = topology_->neighbours(*cursor_);
-    std::vector<GraphTopology::Neighbour> strongest(around.begin(), around.end());
-    std::stable_sort(strongest.begin(), strongest.end(), [this](const auto & a, const auto & b) { return topology_->weight(a.edge) > topology_->weight(b.edge); });
-    for (const auto & neighbour : strongest) place(neighbour.node);
+  for (const LabelBox & box : label_boxes_) paint(box);
+  // Those of the cursor's node and of the one under the pointer show whether or not there was room.
+  for (const auto & node : {cursor_, hovered_}) {
+    if (!node) continue;
+    if (const auto box = labelOver(*node)) paint(*box);
   }
-  for (uint32_t node : by_degree_) {
-    if (asked >= most) break;
-    place(node);
-  }
-  // A node under the pointer that had no room for its label shows it over what is in the way, for as long as it is there.
-  if (!hovered_ || !inView(*hovered_) || std::any_of(label_boxes_.begin(), label_boxes_.end(), [&](const LabelBox & box) { return box.node == *hovered_; })) return;
-  const std::string label = model_->label(*hovered_);
-  const int row = static_cast<int>(cells[*hovered_].y), col = static_cast<int>(cells[*hovered_].x);
-  const int right = cols - col - kLabelGap, left = col - kLabelGap + 1;
-  const int width = std::min(static_cast<int>(std::ceil(labels_->textWidth(label, kPlainFace))), std::max(right, left));
-  if (width <= 0) return;
-  labels_->clearFrosted();
-  labels_->setFgColor(pressed_ == hovered_ ? styles.window_fg_color : styles.window_accent_fg_color);
-  labels_->setBgColor(pressed_ == hovered_ ? styles.row_pressed_bg_color : styles.highlight_unfocused_bg_color);
-  labels_->putText(row, right >= width ? col + kLabelGap : col - kLabelGap - width + 1, width, label,
-                   TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, right >= width ? TextAlign::LEFT : TextAlign::RIGHT});
 }
 
 // --- Semantics.

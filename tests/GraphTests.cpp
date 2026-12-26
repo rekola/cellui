@@ -86,8 +86,8 @@ struct Fixture {
   std::unique_ptr<Application> app;
   std::shared_ptr<Model> model = std::make_shared<Model>();
   std::unique_ptr<Graph> graph;
-  Fixture() {
-    auto owned = std::make_unique<test::TestBackend>(20, 60);
+  explicit Fixture(const DisplayInfo & display = {}) {
+    auto owned = std::make_unique<test::TestBackend>(20, 60, display);
     backend = owned.get();
     app = Application::adopt(std::move(owned));
     model->graph = GraphTopology::make(6, {{0, 1}, {0, 2}, {0, 3}, {0, 4}, {0, 5}});
@@ -816,4 +816,206 @@ TEST(graph_a_label_takes_the_room_the_display_gives_its_text) {
   const int cols = (static_cast<int>(model->labels[0].size()) + 1) / 2;
   CHECK(graph.nodeAt(at->first, at->second + 2 + cols - 1) == 0u);
   CHECK(!graph.nodeAt(at->first, at->second + 2 + cols).has_value());
+}
+
+// --- Scrolling, labels and what the pointer is on.
+
+namespace {
+
+struct WindowFixture : Fixture {
+  std::shared_ptr<ManualClock> clock = std::make_shared<ManualClock>();
+  static DisplayInfo window(bool smooth) {
+    DisplayInfo display;
+    display.pictures = display.precise_mouse = true;
+    display.smooth_scroll = smooth;
+    display.cell_px_width = 10;
+    display.cell_px_height = 20;
+    return display;
+  }
+  explicit WindowFixture(bool smooth) : WindowFixture(window(smooth)) { }
+  explicit WindowFixture(const DisplayInfo & display) : Fixture(display) {
+    app->setClock(clock);
+    app->styles().reduced_motion = false;
+  }
+  void pointer(int id, float x, float y, Input::Kind kind) {
+    Input input(id, static_cast<int>(y), static_cast<int>(x), false, false, false, false, kind);
+    backend->push(BackendEvent::makeInput(input.withPosition(y, x)));
+    app->settle();
+  }
+  void press(float x, float y) { pointer(Key::Button1, x, y, Input::Kind::PRESS); }
+  void motion(float x, float y) { pointer(Key::Motion, x, y, Input::Kind::RELEASE); }
+  void release(float x, float y) { pointer(Key::Button1, x, y, Input::Kind::RELEASE); }
+  // How far the display shifts what scrolls, and that all of it is shifted alike.
+  std::pair<double, double> shift() const {
+    std::optional<std::pair<double, double>> found;
+    for (const auto & layer : backend->info().backdrops) {
+      if (!layer.scroll) continue;
+      const std::pair by{layer.scroll->shift_rows, layer.scroll->shift_cols};
+      CHECK(!found || *found == by);
+      found = by;
+    }
+    return found.value_or(std::pair{0.0, 0.0});
+  }
+  // Where a label starts, wherever it is drawn.
+  std::optional<std::pair<int, int>> labelAt(const std::string & text) const {
+    auto in = [&](const CellBuffer & cells) -> std::optional<std::pair<int, int>> {
+      for (int r = 0; r < cells.rows(); r++) {
+        std::string row;
+        for (int c = 0; c < cells.cols(); c++) row += cells.at(r, c).text.size() == 1 ? cells.at(r, c).text : " ";
+        if (const auto at = row.find(text); at != std::string::npos) return std::pair{r, static_cast<int>(at)};
+      }
+      return std::nullopt;
+    };
+    for (const auto & layer : backend->info().backdrops) {
+      if (!layer.scroll) continue;
+      if (const auto at = in(layer.scroll->cells)) return at;
+    }
+    return in(backend->frame());
+  }
+};
+
+}  // namespace
+
+TEST(graph_a_drag_scrolls_marks_and_labels_together_by_parts_of_a_cell) {
+  WindowFixture f(true);
+  const auto label = f.labelAt("west");
+  CHECK(label.has_value());
+  const auto version = f.backend->images().at(0).image->version;
+  f.model->asked = 0;
+  f.press(30.5f, 3.5f);
+  f.motion(29.75f, 3.25f);
+  CHECK(f.shift() == (std::pair{0.25, 0.75}));
+  CHECK(f.labelAt("west") == label);
+  f.motion(27.25f, 1.25f);
+  CHECK(f.shift() == (std::pair{0.25, 0.25}));
+  CHECK(f.labelAt("west") == std::optional(std::pair{label->first - 2, label->second - 3}));
+  // One picture reaching past the view does for the steps after it.
+  const auto drawn = f.backend->images().empty() ? version : f.backend->images()[0].image->version;
+  f.motion(26.0f, 1.0f);
+  CHECK(f.labelAt("west") == std::optional(std::pair{label->first - 2, label->second - 4}));
+  CHECK(f.backend->images().empty() || f.backend->images()[0].image->version == drawn);
+  CHECK(f.model->asked == 0);
+}
+
+TEST(graph_a_drag_let_go_settles_on_a_whole_cell) {
+  WindowFixture f(true);
+  const auto before = *f.graph->cellOf(1);
+  f.press(30.5f, 3.5f);
+  f.motion(28.75f, 4.75f);
+  f.release(28.75f, 4.75f);
+  CHECK(f.shift() != (std::pair{0.0, 0.0}));
+  for (int i = 0; i < 100; i++) {
+    f.clock->advance(std::chrono::milliseconds(16));
+    f.app->step();
+  }
+  CHECK(f.shift() == (std::pair{0.0, 0.0}));
+  CHECK(f.graph->cellOf(1) == std::optional(std::pair{before.first + 1, before.second - 2}));
+}
+
+TEST(graph_scrolls_by_whole_cells_where_the_display_does) {
+  WindowFixture f(false);
+  const auto label = f.labelAt("west");
+  const auto hub = *f.graph->cellOf(0);
+  f.press(30.5f, 3.5f);
+  for (float x = 30.0f; x >= 24.0f; x -= 0.3f) {
+    f.motion(x, 3.5f);
+    CHECK(f.shift() == (std::pair{0.0, 0.0}));
+    const auto now = f.labelAt("west"), mark = f.graph->cellOf(0);
+    CHECK(now && mark && label->second - now->second == hub.second - mark->second);
+  }
+}
+
+// Every label stays at its node wherever the view goes: the edge only cuts it.
+TEST(graph_labels_are_cut_at_the_edge_of_a_scrolled_view) {
+  for (int way : {-1, 1}) {
+    Fixture f;
+    const std::string text = way < 0 ? "west" : "far";
+    auto cellAt = [&](int row, int col) { return f.backend->frame().at(row, col).text; };
+    int row = -1, col = -1;
+    for (int r = 0; r < 20; r++) {
+      for (int c = 0; c + static_cast<int>(text.size()) <= 60; c++) {
+        bool all = true;
+        for (size_t i = 0; i < text.size(); i++) all = all && cellAt(r, c + static_cast<int>(i)) == std::string(1, text[i]);
+        if (all) row = r, col = c;
+      }
+    }
+    CHECK(row >= 0);
+    int x = way < 0 ? 58 : 1;
+    f.backend->pushMouse(1, x, Key::Button1);
+    int cut = 0;
+    for (int step = 1; step < 55; step++) {
+      x += way;
+      f.backend->pushMotion(1, x);
+      f.app->settle();
+      int shown = 0;
+      for (size_t i = 0; i < text.size(); i++) {
+        const int at = col + way * step + static_cast<int>(i);
+        if (at < 0 || at >= 60) continue;
+        shown++;
+        CHECK(cellAt(row, at) == std::string(1, text[i]));
+      }
+      if (shown > 0 && shown < static_cast<int>(text.size())) cut++;
+    }
+    CHECK(cut == static_cast<int>(text.size()) - 1);
+  }
+}
+
+TEST(graph_a_fitted_view_keeps_its_labels_inside) {
+  Fixture f;
+  auto pair = std::make_shared<Model>();
+  pair->graph = GraphTopology::make(2, {{0, 1}});
+  pair->labels = {"on the left edge", "on the right edge"};
+  f.graph->setLayout(std::make_unique<FixedLayout>(std::vector<GraphPoint>{{0, 0}, {4, 1}}));
+  f.graph->setModel(pair);
+  f.app->settle();
+  CHECK(f.shows("on the left edge"));
+  CHECK(f.shows("on the right edge"));
+}
+
+TEST(graph_a_node_is_hit_all_over_its_disc_and_nowhere_else) {
+  WindowFixture f(true);
+  // Its place among the cells is not known from outside: found from where the pointer is on it.
+  const auto cell = *f.graph->cellOf(3);
+  float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
+  size_t on = 0;
+  for (int py = -40; py < 60; py++) {
+    for (int px = -40; px < 15; px++) {
+      const float x = static_cast<float>(cell.second) + (static_cast<float>(px) + 0.5f) / 10.0f, y = static_cast<float>(cell.first) + (static_cast<float>(py) + 0.5f) / 20.0f;
+      if (f.graph->nodeAtPoint(x, y) != 3u) continue;
+      left = std::min(left, x * 10), right = std::max(right, x * 10), top = std::min(top, y * 20), bottom = std::max(bottom, y * 20);
+      on++;
+    }
+  }
+  // As wide as high in pixels, and round: about pi/4 of the box round it.
+  CHECK(on > 0 && std::fabs((right - left) - (bottom - top)) <= 2.0f);
+  const float area = (right - left + 1) * (bottom - top + 1);
+  CHECK(std::fabs(static_cast<float>(on) / area - 0.785f) < 0.08f);
+  // Its middle is the node's cell.
+  CHECK(static_cast<int>((left + right) / 20) == cell.second && static_cast<int>((top + bottom) / 40) == cell.first);
+}
+
+// What lies over the labels and under them is transparent, at rest and shifted: over glass nothing is the window's own colour.
+TEST(graph_over_glass_the_cursors_label_is_marked_and_the_glass_shows_while_it_scrolls) {
+  DisplayInfo display = WindowFixture::window(true);
+  display.frosted_popups = true;
+  WindowFixture f(display);
+  f.graph->setOverGlass(true);
+  f.graph->setCursor(1u);
+  f.app->settle();
+  const auto at = *f.labelAt("west");
+  CHECK(f.backend->frame().at(at.first, at.second).bg == std::optional(f.app->styles().highlight_bg_color));
+  f.press(30.5f, 3.5f);
+  f.motion(29.75f, 3.25f);
+  size_t pictures = 0;
+  for (const auto & layer : f.backend->info().backdrops) {
+    if (!layer.scroll) continue;
+    for (int r = 0; r < layer.scroll->cells.rows(); r++) {
+      for (int c = 0; c < layer.scroll->cells.cols(); c++) {
+        if (layer.scroll->cells.at(r, c).image <= 0) continue;
+        pictures++;
+        CHECK(layer.scroll->cells.at(r, c).see_through);
+      }
+    }
+  }
+  CHECK(pictures > 0);
 }

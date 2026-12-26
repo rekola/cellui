@@ -367,7 +367,12 @@ void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::
 }
 
 void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) {
-  const auto [rows, cols] = plane.getDim();
+  auto [rows, cols] = plane.getDim();
+  // A plane that is shifted by part of a cell has one more row and column than it shows.
+  if (graph.rows > 0 && graph.cols > 0) {
+    rows = graph.row + graph.rows;
+    cols = graph.col + graph.cols;
+  }
   if (rows <= 0 || cols <= 0) return;
   struct Dots {
     int mask = 0;
@@ -383,14 +388,21 @@ void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & 
       if (from == to) continue;
       float x0 = graph.positions[from].x * 2.0f, y0 = graph.positions[from].y * 4.0f;
       float x1 = graph.positions[to].x * 2.0f, y1 = graph.positions[to].y * 4.0f;
+      const float from_x = x0, from_y = y0, dx = x1 - x0, dy = y1 - y0;
       if (!graph_image::clipLine(x0, y0, x1, y1, static_cast<float>(dot_cols), static_cast<float>(dot_rows))) continue;
       const bool of_cursor = graph.cursor && (from == *graph.cursor || to == *graph.cursor);
       const float strength = graph_image::edgeStrength(graph.topology->weight(i));
-      const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::fabs(x1 - x0), std::fabs(y1 - y0)))));
-      for (int s = 0; s <= steps; s++) {
-        const float t = static_cast<float>(s) / static_cast<float>(steps);
-        const int x = std::clamp(static_cast<int>(x0 + (x1 - x0) * t), 0, dot_cols - 1);
-        const int y = std::clamp(static_cast<int>(y0 + (y1 - y0) * t), 0, dot_rows - 1);
+      // A dot for each column (or row, in a steep line), where the whole line crosses its middle: the same dots wherever the
+      // view cuts the line, so that they do not shimmer as it scrolls.
+      const bool steep = std::fabs(dy) > std::fabs(dx);
+      const float low = steep ? std::min(y0, y1) : std::min(x0, x1), high = steep ? std::max(y0, y1) : std::max(x0, x1);
+      for (int s = static_cast<int>(low); s <= static_cast<int>(high); s++) {
+        const float middle = static_cast<float>(s) + 0.5f;
+        const float along = steep ? (dy == 0.0f ? 0.0f : (middle - from_y) / dy) : (dx == 0.0f ? 0.0f : (middle - from_x) / dx);
+        const float t = std::clamp(along, 0.0f, 1.0f);
+        const int x = steep ? static_cast<int>(std::floor(from_x + dx * t)) : s;
+        const int y = steep ? s : static_cast<int>(std::floor(from_y + dy * t));
+        if (x < 0 || x >= dot_cols || y < 0 || y >= dot_rows) continue;
         Dots & cell = cells[static_cast<size_t>(y / 4) * static_cast<size_t>(cols) + static_cast<size_t>(x / 2)];
         cell.mask |= 1 << ((y % 4) * 2 + x % 2);
         if (of_cursor != cell.of_cursor) cell.strength = of_cursor ? strength : cell.strength;
