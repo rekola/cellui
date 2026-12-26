@@ -1,4 +1,5 @@
 #include <cellui/TreeView.h>
+#include <cellui/StageStats.h>
 
 #include <cellui/Input.h>
 #include <cellui/Utf8.h>
@@ -160,6 +161,7 @@ bool TreeView::animating() const {
 }
 
 bool TreeView::render(const StyleProvider & styles, bool focused) {
+  StageTimer easing(Stage::SCROLL_EASING, !dirty_ && focused == drawn_focused_ && animating() && !styles.reducedMotion());
   // The rows may have narrowed since the last scroll.
   const bool smooth = plane_->smoothScroll() && !styles.reducedMotion();
   if (viewport_.rows.smooth() != smooth || viewport_.cols.smooth() != smooth) dirty_ = true;

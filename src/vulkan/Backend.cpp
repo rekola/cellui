@@ -86,7 +86,10 @@ std::vector<BackendEvent> Backend::poll() {
   if (host_->takeOutputChanged()) addDisplay();
   for (const BackendEvent & event : events) {
     if (event.type == BackendEvent::Type::DISPLAY) gate_.resetPhase();
-    if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) refresh();
+    if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) {
+      invalidateRenderingCostHistory();
+      refresh();
+    }
   }
   // A window that was resized, restored or exposed shows the last scene again at once; the application's next
   // frame, if the grid changed, replaces it.
@@ -168,7 +171,7 @@ bool Backend::showScene() {
 }
 
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
-  const auto prep = std::exchange(next_preparation_ms_, std::nullopt);
+  auto prep = std::exchange(next_preparation_, std::nullopt);
   error_.clear();
   retries_ = 0;  // a new frame has its own tries
   retry_at_.reset();
@@ -200,7 +203,8 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   // The scene query ends before any swapchain acquisition/present, and
   // preparation stopped before render submission. Never time showScene().
   if (prep) {
-    link_.observeRenderingCost(FrameGate::Clock::now(), {*prep, scene_gpu_ms});
+    prep->gpu_ms = scene_gpu_ms;
+    link_.observeRenderingCost(FrameGate::Clock::now(), *prep);
     gate_.setCadence(link_.status().cadence);
   }
 }

@@ -137,17 +137,35 @@ objective multiplied by 1, 1.5, 2.5 and 4 respectively, not FPS thresholds.
 A sustained cost of 25 ms can enter ECONOMY and 33 ms can enter REDUCED,
 but neither can progress to hover-only or paused previews. Evaluate
 fresh evidence after every change, advance only one tier at a time, and
-apply the recovery margin to the relevant boundary. Trial the next
-higher tier with actual work, rolling back and backing off if its
-boundary is exceeded again. Long gaps reset evidence, and no dummy
-frames are produced to recover. User pins override their respective policy
+apply the recovery margin to the relevant boundary. Remember measured
+optional stage costs separately at each tier, for five minutes by default.
+Before restoring a tier, add the remembered costs of the producers that
+would become more active to the current p90 service time, separately for
+UI and GPU. A full update cost is charged conservatively, even if a
+producer is still occasionally active at the lower tier. Recover only
+when each predicted resource fits below the relevant boundary divided
+by the recovery margin. An unmeasured or stale stage permits a trial,
+provided known costs already fit; verify the result on actual work.
+Failed restorations back off per boundary for 30, 60, 120, 240, 480,
+then 600 seconds (plus the normal 15-second recovery evidence window),
+until successful recovery or a context change. Resize, display change,
+and view replacement discard this history; cadence changes do not.
+Long gaps reset continuous evidence, and no dummy frames are produced
+to recover. User pins override their respective policy
 independently. The status shows a cost-limited cadence and separately
 reports observed preparation and scene GPU p90 times when available.
 
-This first policy has partial resource evidence: it does not yet measure
-input processing outside frame preparation, GPU work outside the Vulkan
-scene, or application-declared useful autonomous demand. Native backdrop
-cache reuse and producer throttling remain follow-up work. Terminal
+Optional stage timers capture exclusive active elapsed time during
+demanded-frame preparation, independently of CPU diagnostic logging.
+GTK also captures live backdrop rebuilds and the upload and bloom
+rebuilds of explicitly tagged optional images in the matching snapshot.
+The application can tag optional chart/preview slots and time optional
+UI-only producer work; essential meters are not optional. Applications
+with persistent widget roots call `Application::invalidateRenderingCostHistory()`
+when switching views. Missing timings are not zero. Resource evidence
+remains partial: no per-feature Vulkan GPU query, asynchronous GSK scene
+execution, Direct2D paint, worker cost, or input processing outside
+frame preparation is inferred from elapsed frame periods. Terminal
 transport pacing and quality are unchanged.
 
 ## Reduced motion

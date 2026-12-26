@@ -1,4 +1,5 @@
 #include <cellui/Application.h>
+#include <cellui/StageStats.h>
 #include <cellui/InfoModal.h>
 #include <cellui/FormModal.h>
 #include <cellui/PopupMenu.h>
@@ -847,6 +848,7 @@ void Application::configurePlane() {
 }
 
 void Application::setRootWidget(Widget & root) {
+  invalidateRenderingCostHistory();
   root.setUiContext(uiContext());
   root_widget_ = &root;
   if (screen_) screen_->attach(root);
@@ -872,6 +874,7 @@ void Application::setKeymapProfile(KeymapProfile profile) {
 
 void Application::resizeTo(int rows, int cols) {
   if (rows == buffer_.rows() && cols == buffer_.cols()) return;
+  invalidateRenderingCostHistory();
   buffer_ = CellBuffer(rows, cols);
   root_plane_.resize(rows, cols);
   if (screen_) screen_->resize(rows, cols);
@@ -890,6 +893,7 @@ void Application::handle(const BackendEvent & event) {
       break;
     case BackendEvent::Type::RESIZE: resizeTo(backend_->rows(), backend_->cols()); break;
     case BackendEvent::Type::DISPLAY:
+      invalidateRenderingCostHistory();
       configurePlane();
       resizeTo(backend_->rows(), backend_->cols());
       layoutPalette();
@@ -987,13 +991,19 @@ struct RenderingFrame {
 
 }  // namespace
 
+void Application::invalidateRenderingCostHistory() {
+  FeatureStageCapture::discardActive();
+  backend_->invalidateRenderingCostHistory();
+}
+
 void Application::present() {
   syncQualityMotion();
   const auto now = this->now();
-  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now());
+  FeatureStageCapture stages;
+  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now(), stages);
 }
 
-void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start) {
+void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const FeatureStageCapture & stages) {
   motion_change_pending_ = false;
   RenderingFrame rendering(rendering_frame_);
   const auto now = this->now();
@@ -1011,6 +1021,7 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {
+    StageTimer timer(Stage::SCROLL_EASING);
     palette_.tick(seconds);
     layoutPalette();
     if (palette_.animating()) backend_->requestAutonomousFrame();
@@ -1032,7 +1043,9 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   }
   // Stop the clock before backend submission/presentation can block. An
   // unused frame opportunity never reaches this measurement.
-  backend_->recordFramePreparation(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count());
+  if (stages.valid()) backend_->recordFramePreparation(RenderingCostSample{
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count(),
+      std::nullopt, stages.costs()});
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
 }
 
@@ -1041,12 +1054,13 @@ void Application::wireLoop() {
   syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
     const auto preparation_start = std::chrono::steady_clock::now();
+    FeatureStageCapture stages;
     RenderingFrame rendering(rendering_frame_);
     syncQualityMotion();
     // A program that skips frames with nothing new still shows a tooltip that opened or closed.
     const bool tooltip_changed = tooltips_->takeChanged();
     if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_) {
-      presentFrame(frame_time_us, preparation_start);
+      presentFrame(frame_time_us, preparation_start, stages);
       frames_presented_++;
     }
   });

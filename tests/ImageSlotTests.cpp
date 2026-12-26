@@ -576,3 +576,20 @@ TEST(slot_new_geometry_while_a_picture_waits_is_drawn_after_one_frame_of_the_old
   s.root.refresh();
   CHECK(w.wanted());
 }
+
+TEST(optional_producer_tag_follows_published_picture) {
+  Screen s;
+  ImageSlot scope(s.root, 0, 0, 2, 4), meter(s.root, 3, 0, 2, 4);
+  scope.setAllowed(true);
+  meter.setAllowed(true);
+  auto scope_writer = scope.writer(OptionalFeature::PREVIEWS);
+  auto meter_writer = meter.writer();
+  CHECK(scope_writer.publish(solid(4 * kCellW, 2 * kCellH, 5)));
+  CHECK(meter_writer.publish(solid(4 * kCellW, 2 * kCellH, 7)));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 2);
+  for (const auto & placed : s.root.images()) {
+    if (placed.row == 0) CHECK(placed.image->optional_feature == OptionalFeature::PREVIEWS);
+    else CHECK(!placed.image->optional_feature);
+  }
+}

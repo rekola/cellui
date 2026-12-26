@@ -520,8 +520,8 @@ temporal-first backend and producer adaptation, and hardware validation.
 The shared temporal-first policy now separates graphical recommendations
 from terminal encoding/backdrop fallbacks. Its tunable entry boundaries
 are 1, 1.5, 2.5 and 4 times the service objective (20, 30, 50 and 80 ms
-by default); recovery uses the boundary being trialed with the existing
-margin and fresh evidence. Moderate load remains at ECONOMY or REDUCED.
+by default); recovery uses the boundary being restored with the existing
+margin, fresh evidence, and remembered optional-stage update cost. Moderate load remains at ECONOMY or REDUCED.
 The budget recommends full-quality cached backdrops from ECONOMY,
 decorative and chart update intervals independent of cadence, scroll
 snapping from LOW, and optional preview activity continuous, hover-only
@@ -537,6 +537,30 @@ demand and independent presentation timing. Keep essential meters live
 and the user motion preference separate. Tests that expect graphical
 scroll snapping must select LOW instead of REDUCED. Native spatial
 conformance and real-hardware timing remain follow-ups.
+
+### Follow-up proposal: continuous producer recommendations (not implemented)
+
+Instead of fixed decorative/chart intervals, and the live/static backdrop
+choice in ordinary pressure, allocate each optional producer a fraction
+of an independent active-service budget. For producer i, let c_i be its
+measured p90 cost in milliseconds per update and let b_i be its share in
+milliseconds per second. Recommend an interval of at least
+1000 * c_i / b_i milliseconds, also respecting the producer's useful
+minimum interval and a stable, smoothed allocation. Estimate UI and GPU
+separately and take the longer required interval, without adding
+overlapping resource costs. Missing or stale measurements retain the
+existing recommendation until sampled on real demand. Avoid changing
+all allocations at once; reserve essential work and distribute remaining
+budget in the temporal priority order. Backdrop refresh, decoration,
+scopes/charts and scroll-easing samples can all vary continuously; optional
+live preview sampling can too before a discrete hover-only or pause
+decision. Snap scrolling and pause remain last-resort discontinuities.
+This is a producer recommendation, not a physical present interval:
+the native cadence gate still uses integer refresh opportunities, urgent
+input bypasses optional throttles, and spatial fidelity never changes.
+Never throttle musical control, audio processing or essential meter
+peak/clipping retention. Validate savings and XRUNs on hardware before
+replacing the tiers.
 
 Each step should build, preserve line-mode commands, and have tests.
 
