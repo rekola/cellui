@@ -305,6 +305,8 @@ class Application {
   // does it). `before_refresh` runs first (raise popups); `focus_name` names
   // the focus in a test's view of the frame.
   void present();
+  // Call when replacing the active view's content without replacing its root.
+  void invalidateRenderingCostHistory();
   void setBeforeRefresh(std::function<void()> hook) { before_refresh_ = std::move(hook); }
   void setFocusName(std::function<std::string()> name) { focus_name_ = std::move(name); }
   // Whether the end of input or a closed window ends run() (the default), or
@@ -428,7 +430,7 @@ class Application {
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
   bool motion_change_pending_ = false;
-  void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start);
+  void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const class FeatureStageCapture & stages);
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;

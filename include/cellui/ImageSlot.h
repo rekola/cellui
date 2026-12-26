@@ -66,8 +66,10 @@ class ImageSlotWriter {
 
  private:
   friend class ImageSlot;
-  explicit ImageSlotWriter(scene::Publisher publisher) : publisher_(std::move(publisher)) { }
+  explicit ImageSlotWriter(scene::Publisher publisher, std::optional<OptionalFeature> feature)
+      : publisher_(std::move(publisher)), feature_(feature) { }
   scene::Publisher publisher_;
+  std::optional<OptionalFeature> feature_;
 };
 
 // The UI thread's handle on a rectangle of a plane that another thread draws: not a widget, not a plane, owns no
@@ -95,7 +97,9 @@ class ImageSlot {
   // Attached and not closed (a plane that cannot show it closes it at once).
   bool open() const { return publisher_.alive(); }
   // The writer's end; one writer per slot, so a second call gives an inert one.
-  ImageSlotWriter writer();
+  // Tag optional pictures so a backend can attribute update work such as
+  // uploading pixels and regenerating their bloom. Never tag essential meters.
+  ImageSlotWriter writer(std::optional<OptionalFeature> feature = {});
   // Whether scopes may be drawn now (the same conditions the UI uses for its own scopes); a writer's wanted().
   // Disallowing clears the slot, and a publish that comes after it is refused, so allowing again shows nothing
   // until the next publish and never a stale reading; allowing again is a new generation, so the writer redraws.

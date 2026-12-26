@@ -24,6 +24,7 @@ bool ImageSlotWriter::publish(Picture picture) {
   image->hdr_scale = picture.hdr_scale;
   image->hdr_peak = picture.hdr_peak;
   image->version = nextImageVersion();
+  image->optional_feature = feature_;
   return publisher_.publish(scene::Content(std::shared_ptr<const Image>(std::move(image))));
 }
 
@@ -74,10 +75,10 @@ void ImageSlot::change(F && edit, bool ask_frame) {
   if (auto host = host_.lock()) host->drain();
 }
 
-ImageSlotWriter ImageSlot::writer() {
+ImageSlotWriter ImageSlot::writer(std::optional<OptionalFeature> feature) {
   if (!node_ || writer_taken_) return ImageSlotWriter();
   writer_taken_ = true;
-  return ImageSlotWriter(publisher_);
+  return ImageSlotWriter(publisher_, feature);
 }
 
 void ImageSlot::setAllowed(bool allowed) {
