@@ -396,7 +396,7 @@ if(CELLUI_ENABLE_VULKAN)
       target_include_directories(cellui_vulkan_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
       target_include_directories(cellui_vulkan_probe SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
     endif()
-    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp)
+    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanBlurKernelTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp)
     target_compile_definitions(cellui_vulkan_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
     # The tests use the layer below Context.
