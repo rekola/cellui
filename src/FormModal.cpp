@@ -54,7 +54,7 @@ std::optional<double> parseFormNumber(const std::string & text) {
   }
   size_t start = 0;
   if (s[0] == '+') start = 1;  // from_chars takes a minus but not a plus
-  if (start >= s.size()) return std::nullopt;
+  if (start >= s.size() || (start && s[start] == '-')) return std::nullopt;
   double v = 0;
   const auto result = std::from_chars(s.data() + start, s.data() + s.size(), v);
   if (result.ec != std::errc() || result.ptr != s.data() + s.size() || !std::isfinite(v)) return std::nullopt;

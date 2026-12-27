@@ -36,6 +36,7 @@ class LineEditor {
   std::string text() const;
   // The cursor, in clusters from the start.
   size_t cursor() const { return cursor_; }
+  bool atEnd() const { return cursor_ == clusters_.size(); }
   // The cursor as a byte offset into text(), what LineSyntax's analyzeLine() takes.
   size_t cursorByte() const;
   void setCursor(size_t cursor) {
