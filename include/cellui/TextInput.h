@@ -132,6 +132,7 @@ class TextInput : public Widget {
   void onResize() override { render(); }
   void enabledChanged() override {
     dragging_ = false;
+    rest_ = 0;
     render();
   }
 
@@ -155,6 +156,8 @@ class TextInput : public Widget {
       if (e.button != 1) return Handled::no;
       dragging_ = true;
       const int column = textColumn(e.row, e.col);
+      drag_column_ = column;
+      rest_ = 0;
       const bool again = last_press_ >= 0 && ctx.time - last_press_ <= kDoubleClickSeconds && column == last_column_;
       last_press_ = again ? -1 : ctx.time;
       last_column_ = column;
@@ -170,15 +173,23 @@ class TextInput : public Widget {
     handle<MouseMove>([this](const MouseMove & e, EventContext &) {
       if (!dragging_ || !(e.buttons & 1u)) return Handled::no;
       drag_column_ = textColumn(e.row, e.col);
+      rest_ = 0;
       dragTo(drag_column_);
       return Handled::yes;
     });
     handle<FrameStarted>([this](const FrameStarted & e, EventContext &) {
-      if (!dragging_ || (drag_column_ >= 0 && drag_column_ < textWidth())) return Handled::no;
+      if (!dragging_) return Handled::no;
+      const auto & editor = field_.editor();
+      const bool can_scroll = drag_column_ < 0 ? editor.cursor() > 0 : drag_column_ >= textWidth() && !editor.atEnd();
+      if (!can_scroll) return Handled::no;
       rest_ += e.seconds;
       if (rest_ >= kAutoscrollInterval) {
-        rest_ = 0;
-        dragTo(drag_column_);  // render() asks for the next frame only if the cursor moved
+        rest_ -= kAutoscrollInterval;
+        dragTo(drag_column_);
+      } else {
+        // Keep requesting frames even between steps; otherwise an idle
+        // display never delivers enough time to reach the next step.
+        invalidate();
       }
       return Handled::no;
     });
@@ -222,6 +233,10 @@ class TextInput : public Widget {
 
   Handled setFocused(bool on) {
     focused_ = on;
+    if (!on) {
+      dragging_ = false;
+      rest_ = 0;
+    }
     render();
     return Handled::no;
   }

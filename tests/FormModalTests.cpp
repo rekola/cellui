@@ -81,7 +81,7 @@ std::vector<FormField> orderFields() {
 TEST(form_numbers_take_a_point_or_a_comma_and_nothing_else) {
   CHECK(parseFormNumber("12") == 12.0 && parseFormNumber("4.25") == 4.25 && parseFormNumber("4,25") == 4.25);
   CHECK(parseFormNumber(" -3.5 ") == -3.5 && parseFormNumber("+2") == 2.0 && parseFormNumber("0.001") == 0.001);
-  for (const char * bad : {"", " ", "abc", "1.2.3", "1,2,3", "1,2.3", "1 2", "--1", "+", "1e", "inf", "nan", "12x", ".", ","}) CHECK(!parseFormNumber(bad));
+  for (const char * bad : {"", " ", "abc", "1.2.3", "1,2,3", "1,2.3", "1 2", "--1", "+-1", "+", "1e", "inf", "nan", "12x", ".", ","}) CHECK(!parseFormNumber(bad));
 }
 
 TEST(form_dates_are_calendar_dates_as_year_month_day) {
