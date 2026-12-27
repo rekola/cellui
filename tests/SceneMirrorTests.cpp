@@ -358,6 +358,61 @@ TEST(scenemirror_a_plane_detached_by_its_parents_destruction_leaves_the_written_
   CHECK(root.sceneCheckMismatches() == 0);
 }
 
+TEST(a_root_display_setting_reaches_the_scene_at_the_next_refresh) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  root.refresh();
+  auto display = [&] { return root.sceneOwner().display(); };
+  root.setDefaultColors(Color(1, 2, 3), Color(4, 5, 6));
+  root.refresh();
+  CHECK(display().default_fg == Color(1, 2, 3) && display().default_bg == Color(4, 5, 6));
+  root.setDisplayScale(2.0);
+  root.refresh();
+  CHECK(display().scale == 2.0);
+  root.setHdrPictures(true);
+  root.refresh();
+  CHECK(display().hdr);
+  root.setSmoothScroll(true);
+  root.refresh();
+  CHECK(display().smooth_scroll);
+  root.setCellPixelSize(16, 8);
+  root.refresh();
+  CHECK(display().cell_height == 16 && display().cell_width == 8);
+  b = CellBuffer(12, 40);
+  root.resize(12, 40);
+  root.refresh();
+  CHECK(display().size == scene::Size({12, 40}));
+  // The same values again change nothing, so the frame is reused.
+  const size_t composed = root.sceneComposes();
+  root.setDefaultColors(Color(1, 2, 3), Color(4, 5, 6));
+  root.setDisplayScale(2.0);
+  root.setCellPixelSize(16, 8);
+  root.refresh();
+  CHECK(root.sceneComposes() == composed);
+}
+
+TEST(a_new_cell_size_resizes_the_picture_nodes_of_planes_not_written_to) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(16, 8);
+  auto child = root.createChild();
+  child->resize(8, 20);
+  child->drawImageAt(0, 0, std::vector<uint32_t>(32 * 32, 0xffffffffu), 32, 32, 1);
+  root.refresh();
+  auto pictureSize = [&] {
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.effects.picture) return info.size;
+    }
+    return scene::Size{};
+  };
+  CHECK(pictureSize() == scene::Size({2, 4}));
+  root.setCellPixelSize(32, 16);
+  root.refresh();
+  CHECK(pictureSize() == scene::Size({1, 2}));
+}
+
 TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_again) {
   StyleProvider styles;
   CellBuffer b(10, 30);

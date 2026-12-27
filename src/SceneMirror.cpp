@@ -1,6 +1,7 @@
 #include "SceneMirror.h"
 
 #include "FrameState.h"
+#include "SurfacePublished.h"
 
 #include <cellui/SurfacePlane.h>
 
@@ -11,21 +12,6 @@
 #include <cstdlib>
 
 namespace cellui {
-
-namespace {
-
-// Whether a grid holds exactly these cells and runs.
-bool sameGrid(const scene::CellGrid & grid, const CellBuffer & cells, const std::vector<TextRun> & runs) {
-  if (grid.rows() != cells.rows() || grid.cols() != cells.cols() || grid.runs() != runs) return false;
-  for (int r = 0; r < cells.rows(); r++) {
-    for (int c = 0; c < cells.cols(); c++) {
-      if (!(grid.at(r, c) == cells.at(r, c))) return false;
-    }
-  }
-  return true;
-}
-
-}  // namespace
 
 namespace scene {
 static bool sameBorder(const std::optional<scene::Border> & a, const std::optional<scene::Border> & b) {
@@ -47,79 +33,12 @@ void SceneMirror::update(SurfacePlane & root) {
   root_ = &root;
   for (auto it = slot_nodes_.begin(); it != slot_nodes_.end();) it = it->second.alive() ? std::next(it) : slot_nodes_.erase(it);
   auto tx = owner_.begin();
-  // A new cell size or scale changes how far a picture reaches, so every plane is looked at again.
-  if (sendDisplay(root, tx)) {
-    std::vector<SurfacePlane *> all{&root};
-    for (size_t i = 0; i < all.size(); i++) all.insert(all.end(), all[i]->children_.begin(), all[i]->children_.end());
-    for (SurfacePlane * plane : all) plane->touched();
-  }
-
+  if (root.display_dirty_ || !(targetSize(root) == sent_size_)) sendDisplay(root, tx);
   std::vector<SurfacePlane *> dirty = std::move(root.dirty_planes_);
   root.dirty_planes_.clear();
-  for (SurfacePlane * plane : dirty) plane->dirty_ = false;
-  for (SurfacePlane * planep : dirty) {
-    SurfacePlane & plane = *planep;
-    if (!plane.scene_state_) plane.scene_state_ = std::make_unique<PlaneMirror>();
-    PlaneMirror & mirror = *plane.scene_state_;
-
-    // Compared only when something was written since the last look (or the runs changed).
-    if (!mirror.grid || plane.local_.changed() || mirror.grid->runs().size() != plane.texts_.size()) {
-      plane.local_.markUnchanged();
-      if (!mirror.grid || !sameGrid(*mirror.grid, plane.local_, plane.texts_)) {
-        mirror.grid = scene::CellGrid::make(plane.local_, plane.texts_);
-        tx.content(plane.node_, mirror.grid);
-      }
-    }
-
-    // Its pictures.
-    int picture_order = 0;
-    std::vector<uint64_t> keys;
-    for (const SurfacePlane::PlacedImage & placed : plane.images_) {
-      const uint64_t key = placed.key;
-      const scene::PicturePlacement placement{placed.key, placed.shared, placed.clip_top, placed.clip_bottom, placed.max_rows, placed.max_cols};
-      keys.push_back(key);
-      PictureMirror & pic = mirror.pictures[key];
-      if (!pic.created) {
-        pic.node = tx.create(plane.node_);
-        pic.created = true;
-      }
-      const scene::Position at{placed.row, placed.col};
-      if (!(at == pic.position)) {
-        tx.place(pic.node, at);
-        pic.position = at;
-      }
-      scene::Size box{0, 0};
-      if (placed.image && root.cell_px_h_ > 0 && root.cell_px_w_ > 0)
-        box = {std::min(placed.image->coveredRows(root.cell_px_h_), placement.max_rows), std::min(placed.image->coveredCols(root.cell_px_w_), placement.max_cols)};
-      if (!(box == pic.size)) {
-        tx.resize(pic.node, box);
-        pic.size = box;
-      }
-      if (++picture_order != pic.order) {
-        tx.order(pic.node, picture_order);
-        pic.order = picture_order;
-      }
-      if (!(placement == pic.placement) || !pic.effects_sent) {
-        scene::Effects picture_effects;
-        picture_effects.picture = placement;
-        tx.effects(pic.node, picture_effects);
-        pic.placement = placement;
-        pic.effects_sent = true;
-      }
-      if (placed.image != pic.image) {
-        tx.content(pic.node, scene::Content(placed.image));
-        pic.image = placed.image;
-      }
-    }
-    // Those it no longer shows.
-    for (uint64_t old : mirror.picture_keys) {
-      if (std::find(keys.begin(), keys.end(), old) != keys.end()) continue;
-      auto gone = mirror.pictures.find(old);
-      if (gone == mirror.pictures.end()) continue;
-      tx.destroy(gone->second.node);
-      mirror.pictures.erase(gone);
-    }
-    mirror.picture_keys = std::move(keys);
+  for (SurfacePlane * plane : dirty) {
+    plane->dirty_ = false;
+    plane->freeze(tx, root.cell_px_h_, root.cell_px_w_);
   }
   tx.commit(false);
   owner_.drain();
@@ -142,7 +61,7 @@ std::vector<std::string> SceneMirror::verify() {
   std::unordered_map<uint64_t, scene::NodeInfo> infos;
   for (scene::NodeInfo & info : owner_.describe()) infos.emplace(info.id, std::move(info));
   size_t picture_count = 0;
-  for (const Item & item : items) picture_count += item.plane->scene_state_ ? item.plane->scene_state_->pictures.size() : 0;
+  for (const Item & item : items) picture_count += item.plane->published_ ? item.plane->published_->pictures.size() : 0;
   if (infos.size() != items.size() + picture_count + slot_nodes_.size()) found_differences.push_back("the scene has " + std::to_string(infos.size()) + " nodes, the planes, pictures and slots " + std::to_string(items.size() + picture_count + slot_nodes_.size()));
   for (const Item & item : items) {
     const SurfacePlane & plane = *item.plane;
@@ -185,8 +104,8 @@ std::vector<std::string> SceneMirror::verify() {
     }
   }
   for (const Item & item : items) {
-    if (!item.plane->scene_state_) continue;
-    for (const auto & [key, pic] : item.plane->scene_state_->pictures) {
+    if (!item.plane->published_) continue;
+    for (const auto & [key, pic] : item.plane->published_->pictures) {
       auto info_it = infos.find(pic.node.id());
       if (info_it == infos.end()) {
         found_differences.push_back("picture " + std::to_string(key) + ": no node");
@@ -215,9 +134,13 @@ void SceneMirror::tookSlots(const std::vector<uint64_t> & keys, const std::vecto
   }
 }
 
-scene::Display SceneMirror::displayFor(SurfacePlane & root) const {
+scene::Size SceneMirror::targetSize(const SurfacePlane & root) {
+  return root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
+}
+
+void SceneMirror::sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx) {
   scene::Display display;
-  display.size = root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
+  display.size = targetSize(root);
   display.cell_width = root.cell_px_w_;
   display.cell_height = root.cell_px_h_;
   display.scale = root.display_scale_;
@@ -227,19 +150,9 @@ scene::Display SceneMirror::displayFor(SurfacePlane & root) const {
   display.smooth_scroll = root.smooth_scroll_;
   if (!root.style_snapshot_) root.style_snapshot_ = root.getStyles().snapshot();
   display.style = root.style_snapshot_;
-  return display;
-}
-
-bool SceneMirror::sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx) {
-  const scene::Display display = displayFor(root);
-  const bool same = display_sent_ && display.size == display_.size && display.cell_width == display_.cell_width && display.cell_height == display_.cell_height &&
-                    display.scale == display_.scale && display.hdr == display_.hdr && display.default_fg == display_.default_fg &&
-                    display.default_bg == display_.default_bg && display.smooth_scroll == display_.smooth_scroll && display.style == display_.style;
-  if (same) return false;
-  display_ = display;
-  display_sent_ = true;
   tx.display(display);
-  return true;
+  sent_size_ = display.size;
+  root.display_dirty_ = false;
 }
 
 void SceneMirror::restyle(SurfacePlane & root) {
@@ -297,49 +210,6 @@ scene::Node SceneMirror::createPlane(const scene::Node & parent, scene::Position
   }
   tx.commit(false);
   return node;
-}
-
-void SceneMirror::effects(const scene::Node & node, const scene::Effects & effects) {
-  auto tx = owner_.begin();
-  tx.effects(node, effects);
-  tx.commit(false);
-}
-
-void SceneMirror::ownerTag(const scene::Node & node, uint64_t tag, const scene::Effects & effects) {
-  auto tx = owner_.begin();
-  tx.tag(node, tag);
-  tx.effects(node, effects);
-  tx.commit(false);
-}
-
-void SceneMirror::order(const scene::Node & node, int order) {
-  auto tx = owner_.begin();
-  tx.order(node, order);
-  tx.commit(false);
-}
-
-void SceneMirror::scroll(const scene::Node & node, scene::Scroll scroll) {
-  auto tx = owner_.begin();
-  tx.scroll(node, scroll);
-  tx.commit(false);
-}
-
-void SceneMirror::place(const scene::Node & node, scene::Position position) {
-  auto tx = owner_.begin();
-  tx.place(node, position);
-  tx.commit(false);
-}
-
-void SceneMirror::resize(const scene::Node & node, scene::Size size) {
-  auto tx = owner_.begin();
-  tx.resize(node, size);
-  tx.commit(false);
-}
-
-void SceneMirror::show(const scene::Node & node, bool shown) {
-  auto tx = owner_.begin();
-  tx.show(node, shown);
-  tx.commit(false);
 }
 
 void SceneMirror::destroy(const std::vector<scene::Node> & nodes) {

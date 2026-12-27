@@ -33,7 +33,7 @@ namespace cellui {
 namespace scene { class SceneCompositor; }
 class FrameState;
 class SceneMirror;
-struct PlaneMirror;
+struct Published;
 
 class SurfacePlane : public Plane {
  public:
@@ -159,7 +159,7 @@ class SurfacePlane : public Plane {
   }
   // Whether the display can shift a plane by a fraction of a cell; planes
   // are shown unshifted otherwise (root only).
-  void setSmoothScroll(bool smooth) { smooth_scroll_ = smooth; }
+  void setSmoothScroll(bool smooth) { setDisplayValue(smooth_scroll_, smooth); }
   bool smoothScroll() const override { return root().smooth_scroll_; }
   // How the display measures text it lays out itself (Backend::textWidth()); unset, cells' own width.
   void setTextMeasure(std::function<double(const std::string &, const TextFace &)> measure) { text_measure_ = std::move(measure); }
@@ -197,8 +197,8 @@ class SurfacePlane : public Plane {
   // The colours a translucent cell over nothing blends with: the terminal's
   // own (root only).
   void setDefaultColors(Color fg, Color bg) {
-    default_fg_ = fg;
-    default_bg_ = bg;
+    setDisplayValue(default_fg_, fg);
+    setDisplayValue(default_bg_, bg);
   }
   bool pixelSize(int & height, int & width) const override;
   bool cellPixelSize(int & height, int & width) const override;
@@ -213,7 +213,7 @@ class SurfacePlane : public Plane {
   void drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                       int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) override;
   // Whether the display takes float pictures (root only).
-  void setHdrPictures(bool on) { hdr_pictures_ = on; }
+  void setHdrPictures(bool on) { setDisplayValue(hdr_pictures_, on); }
   void drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                    int clip_bottom = INT_MAX) override;
   void drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,
@@ -224,9 +224,12 @@ class SurfacePlane : public Plane {
   // The cell size in pixels, 0 when pixels cannot be shown (root only). A new size empties the shared
   // pictures: they were drawn for the old one.
   void setCellPixelSize(int height, int width) {
-    if (height != cell_px_h_ || width != cell_px_w_) shared_images_.clear();
+    if (height == cell_px_h_ && width == cell_px_w_) return;
+    shared_images_.clear();
     cell_px_h_ = height;
     cell_px_w_ = width;
+    display_dirty_ = true;
+    touchTree();  // how many cells a picture covers follows the cell size
   }
   // The images the last refresh() composed, bottom to top (root only).
   const std::vector<ImagePlacement> & images() const;
@@ -261,7 +264,7 @@ class SurfacePlane : public Plane {
   // What displayScale() reports, for the whole tree (root only).
   void setDisplayScale(double scale) {
     if (scale != display_scale_) shared_images_.clear();
-    display_scale_ = scale;
+    setDisplayValue(display_scale_, scale);
   }
   double displayScale() const override { return root().display_scale_; }
   // Where the composed frame places its visible caret (root only).
@@ -272,8 +275,8 @@ class SurfacePlane : public Plane {
   // The cells as written, before composition.
   const CellBuffer & cells() const { return local_; }
 
-  // The frame is composed from a scene (cellui/scene/Scene.h) that mirrors the plane tree, brought up to it at every
-  // refresh(). Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
+  // The frame is composed from a scene (cellui/scene/Scene.h) holding a node for each plane, which the setters write
+  // and every refresh() freezes what was drawn into. Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
   // here or for every root by setSceneChecksDefault() or CELLUI_SCENE_CHECKS=1 (the tests turn it on).
   void enableSceneChecks(bool on);
   // This plane's node, and the scene it is in (the root's; nodes applied so far). A plane's place, size and whether it is
@@ -317,6 +320,31 @@ class SurfacePlane : public Plane {
     dirty_ = true;
     root().dirty_planes_.push_back(this);
   }
+  // touched() on this plane and every one on it.
+  void touchTree() {
+    touched();
+    for (SurfacePlane * child : children_) child->touchTree();
+  }
+  // Writes what was drawn (the cells and runs, and the pictures, a node each) to the scene, leaving out what the last
+  // freeze already sent. The cell size is the display's.
+  void freeze(scene::Transaction & tx, int cell_height, int cell_width);
+  // A change to this plane's node, committed at once: it shows at the next frame, and asks for none. A plane detached
+  // by its parent's destruction has no node to change.
+  template <class F>
+  void writeThrough(F && edit) {
+    if (!node_ || !sceneMirror()) return;
+    scene::Transaction tx = node_.begin();
+    edit(tx);
+    tx.commit(false);
+  }
+  // A setting of the display's (root only), sent with the next freeze.
+  template <class T>
+  void setDisplayValue(T & field, const T & value) {
+    if (field == value) return;
+    field = value;
+    display_dirty_ = true;
+  }
+  bool display_dirty_ = true;  // root only: the scene does not have the display settings yet
   bool dirty_ = false;
   std::vector<SurfacePlane *> dirty_planes_;  // root only: the planes written since the last refresh
 
@@ -342,7 +370,7 @@ class SurfacePlane : public Plane {
   scene::Effects effects_sent_;
   scene::Scroll scroll_sent_;
   int next_child_order_ = 0;  // the order the next child, or one raised to the top, is given among its siblings
-  std::unique_ptr<PlaneMirror> scene_state_;  // what the mirror last sent of this plane; goes with it
+  std::unique_ptr<Published> published_;  // what this plane last froze into the scene; goes with it
   scene::Node node_;  // this plane's node in the root's scene: made with the plane, its place, size and shown written through
   float elevation_ = 0;
   double corner_radius_ = 0;
