@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <string_view>
 
 namespace cellui {
 
@@ -16,16 +17,23 @@ std::string decimals(float value, int count) {
   return text;
 }
 
-// The number at the start of `text`, thousands with a "k" after it.
-std::optional<float> readNumber(const std::string & text) {
-  const size_t from = text.find_first_not_of(' ');
-  if (from == std::string::npos) return std::nullopt;
-  const size_t end = std::min(text.size(), text.find_first_not_of("0123456789.,+-", from));
-  const auto number = parseFormNumber(text.substr(from, end - from));
+std::string_view trim(std::string_view text) {
+  constexpr std::string_view whitespace = " \t\r\n";
+  const auto from = text.find_first_not_of(whitespace);
+  if (from == std::string_view::npos) return {};
+  return text.substr(from, text.find_last_not_of(whitespace) - from + 1);
+}
+
+// Strip only a known suffix; use the same strict number parser as forms,
+// including decimal commas and scientific notation.
+std::optional<float> readNumber(std::string_view text, std::string_view unit = {}) {
+  text = trim(text);
+  unit = trim(unit);
+  if (!unit.empty() && text.ends_with(unit)) text = trim(text.substr(0, text.size() - unit.size()));
+  const auto number = parseFormNumber(std::string(text));
   if (!number) return std::nullopt;
-  const size_t unit = text.find_first_not_of(' ', end);
-  const bool thousands = unit != std::string::npos && (text[unit] == 'k' || text[unit] == 'K');
-  return static_cast<float>(*number) * (thousands ? 1000.0f : 1.0f);
+  const float value = static_cast<float>(*number);
+  return std::isfinite(value) ? std::optional<float>(value) : std::nullopt;
 }
 
 float toDb(float gain) { return 20.0f * std::log10(std::max(gain, 1e-9f)); }
@@ -35,6 +43,7 @@ float toDb(float gain) { return 20.0f * std::log10(std::max(gain, 1e-9f)); }
 ValueScale ValueScale::number(float min, float max, int count, std::string unit, Taper taper) {
   ValueScale scale{.min = min, .max = max, .taper = taper};
   if (min < 0.0f && max > 0.0f) scale.origin = 0.0f;
+  scale.parse = [unit](const std::string & text) { return readNumber(text, unit); };
   scale.format = [count, unit = std::move(unit)](float value) { return decimals(value, count) + unit; };
   return scale;
 }
@@ -49,7 +58,7 @@ ValueScale ValueScale::percent(float min, float max) {
   auto scale = number(min, max);
   scale.format = [](float value) { return decimals(value * 100.0f, 0) + " %"; };
   scale.parse = [](const std::string & text) -> std::optional<float> {
-    auto value = readNumber(text);
+    auto value = readNumber(text, "%");
     if (!value) return std::nullopt;
     return *value / 100.0f;
   };
@@ -64,9 +73,12 @@ ValueScale ValueScale::seconds(float min, float max, Taper taper) {
     return decimals(value, size < 10.0f ? 2 : 1) + " s";
   };
   scale.parse = [](const std::string & text) -> std::optional<float> {
-    auto value = readNumber(text);
-    if (value && text.find("ms") != std::string::npos) return *value / 1000.0f;
-    return value;
+    const auto input = trim(text);
+    if (input.ends_with("ms")) {
+      auto value = readNumber(input, "ms");
+      return value ? std::optional<float>(*value / 1000.0f) : std::nullopt;
+    }
+    return readNumber(input, "s");
   };
   return scale;
 }
@@ -76,6 +88,17 @@ ValueScale ValueScale::hertz(float min, float max) {
   scale.format = [](float value) {
     if (value >= 1000.0f) return decimals(value / 1000.0f, value < 10000.0f ? 2 : 1) + " kHz";
     return decimals(value, value < 10.0f ? 2 : value < 100.0f ? 1 : 0) + " Hz";
+  };
+  scale.parse = [](const std::string & text) -> std::optional<float> {
+    const auto input = trim(text);
+    for (std::string_view suffix : {"kHz", "KHz", "k", "K"}) {
+      if (!input.ends_with(suffix)) continue;
+      auto value = readNumber(input, suffix);
+      if (!value) return std::nullopt;
+      const float hz = *value * 1000.0f;
+      return std::isfinite(hz) ? std::optional<float>(hz) : std::nullopt;
+    }
+    return readNumber(input, "Hz");
   };
   return scale;
 }
@@ -87,10 +110,12 @@ ValueScale ValueScale::gain(float max_db, float min_db) {
   scale.gain_db = true;
   scale.format = [min_db](float value) { return value <= 0.0f || toDb(value) < min_db - 0.05f ? std::string("off") : decimals(toDb(value), 1) + " dB"; };
   scale.parse = [](const std::string & text) -> std::optional<float> {
-    if (text == "off" || text == "-inf") return 0.0f;
-    auto value = readNumber(text);
+    const auto input = trim(text);
+    if (input == "off" || input == "-inf") return 0.0f;
+    auto value = readNumber(input, "dB");
     if (!value) return std::nullopt;
-    return std::pow(10.0f, *value / 20.0f);
+    const float gain = std::pow(10.0f, *value / 20.0f);
+    return std::isfinite(gain) ? std::optional<float>(gain) : std::nullopt;
   };
   return scale;
 }

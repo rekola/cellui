@@ -3,6 +3,7 @@
 #include <cellui/Application.h>
 #include <cellui/TestBackend.h>
 #include <cellui/TextInput.h>
+#include <cellui/UiClock.h>
 
 using namespace cellui;
 
@@ -138,7 +139,7 @@ TEST(text_input_a_second_press_selects_the_word) {
   CHECK(in.text() == "foo X baz");
 }
 
-TEST(text_input_a_drag_held_past_the_edge_scrolls_and_selects_on) {
+TEST(text_input_repeated_moves_past_the_edge_scroll_and_select_on) {
   Fixture f;
   f.app->setKeymapProfile(KeymapProfile::DESKTOP);
   TextInput in(f.app->screen());
@@ -156,4 +157,37 @@ TEST(text_input_a_drag_held_past_the_edge_scrolls_and_selects_on) {
   f.backend->pushKey(Key::Backspace);
   f.app->settle();
   CHECK(in.text() == "ijklmnop");  // eight moves selected eight clusters, not the whole line
+}
+
+
+TEST(text_input_stationary_drag_keeps_requesting_frames_until_the_edge) {
+  Fixture f;
+  auto clock = std::make_shared<ManualClock>();
+  f.app->setClock(clock);
+  f.app->setKeymapProfile(KeymapProfile::DESKTOP);
+  TextInput in(f.app->screen());
+  in.resize(1, 6);
+  in.setText("abcdefghijklmnop");
+  CHECK(f.app->input().focusNext());
+  f.backend->pushKey(Key::Home);
+  f.app->settle();
+  f.backend->pushMouse(0, 1, Key::Button1);
+  f.backend->pushMotion(0, 12);  // just one move, then the pointer stays there
+  f.app->step();
+  const auto frames = f.backend->frameCount();
+  for (int i = 0; i < 50; i++) {
+    clock->advance(std::chrono::milliseconds(20));
+    f.app->step();
+  }
+  CHECK(f.backend->frameCount() > frames + 15);
+  const auto stopped = f.backend->frameCount();
+  for (int i = 0; i < 5; i++) {
+    clock->advance(std::chrono::milliseconds(20));
+    f.app->step();
+  }
+  CHECK(f.backend->frameCount() == stopped);  // no more animation at the end
+  f.backend->pushMouse(0, 12, Key::Button1, 0, Input::Kind::RELEASE);
+  f.backend->pushKey(Key::Backspace);
+  f.app->settle();
+  CHECK(in.text().empty());
 }
