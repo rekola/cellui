@@ -1476,6 +1476,25 @@ TEST(graph_the_node_under_the_pointer_draws_the_pictures_it_is_in_and_no_other) 
   CHECK(changed >= 1 && changed <= 4);
 }
 
+// While the layout runs all of it moves, and the view is one picture; done, it is in tiles and nothing of that one is left.
+TEST(graph_is_one_picture_while_its_layout_runs) {
+  WindowFixture f(true);
+  auto model = std::make_shared<Model>();
+  model->graph = mesh(12);
+  model->labels.assign(144, "");
+  f.graph->setLayout(std::make_unique<GrowingLayout>());
+  f.graph->setModel(model);
+  f.app->step();
+  f.app->step();
+  CHECK(f.backend->images().size() == 1);
+  showMesh(f);
+  CHECK(f.backend->images().size() >= 9);
+  const auto shown = screenOf(f);
+  f.graph->modelChanged();
+  f.app->settle();
+  CHECK(screenOf(f) == shown);
+}
+
 // Every picture made takes a version.
 TEST(graph_draws_once_in_a_frame_however_many_events_came) {
   WindowFixture f(true);

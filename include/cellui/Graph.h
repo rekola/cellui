@@ -160,6 +160,7 @@ class Graph : public Widget {
   static Area tileArea(const std::pair<int, int> & tile);
   void dropTiles(const Marks & now);
   void drawTiles(const Area & shown, bool ahead);
+  void drawPart(const Area & area, uint64_t id, std::optional<std::span<const uint32_t>> nodes, std::optional<std::span<const uint32_t>> edges);
   void layOutLabels(const Area & drawn);
   void paintLabels(const Area & area);
   std::optional<LabelBox> labelOver(uint32_t node) const;
@@ -213,8 +214,10 @@ class Graph : public Widget {
   std::vector<GraphPoint> places_;  // each node's, in the graph's cells
   std::vector<Color> colors_;
   Area drawn_;                            // the graph's cells that the marks and the labels are drawn for, whole tiles
+  std::vector<GraphPoint> drawn_places_;  // `places_` in the planes' cells
   std::set<std::pair<int, int>> tiles_;   // those of them that are drawn and as they should be
   bool tiles_missing_ = false;            // some past the view are still to be drawn
+  bool whole_ = false;                    // the view is drawn as one picture, not in tiles
   Marks marks_drawn_;
 
   std::vector<LabelBox> label_boxes_;

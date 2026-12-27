@@ -624,6 +624,10 @@ void Graph::draw() {
   if (!hasPlane()) return;
   if (metrics() != metrics_) findPlaces();
   if (!changed_ && !all_changed_ && !tiles_missing_) return;
+  // While the layout runs every frame has other places, so there is nothing to keep, and tiles would draw the lines that cross
+  // several of them that many times.
+  if (whole_ != running_) all_changed_ = true;
+  whole_ = running_;
   const Marks marks{cursor_, hovered_, pressed_, focused_};
   bool labels_changed = all_changed_ || marks != marks_drawn_;
   if (all_changed_) {
@@ -638,12 +642,13 @@ void Graph::draw() {
   // Once it scrolls, the planes reach past the view on every side, so that few steps need others.
   const Area shown = view();
   const bool scrolled = viewport_.rows.shown() != 0.0 || viewport_.cols.shown() != 0.0;
-  if (all_changed_ || !drawn_.contains(scrolled ? shown.grown(kTileRows, kTileCols) : shown)) {
+  if (all_changed_ || whole_ || !drawn_.contains(scrolled ? shown.grown(kTileRows, kTileCols) : shown)) {
     setDrawn(scrolled ? shown.grown(std::max(2 * kTileRows, shown.rows / 4), std::max(2 * kTileCols, shown.cols / 4)) : shown);
     labels_changed = true;
   }
   changed_ = all_changed_ = false;
-  drawTiles(shown, scrolled && !running_);
+  if (whole_) drawPart(shown, 1, std::nullopt, std::nullopt);
+  else drawTiles(shown, scrolled);
   if (labels_changed) {
     labels_->erase();
     layOutLabels(drawn_);
@@ -680,6 +685,11 @@ void Graph::setDrawn(const Area & area) {
   for (Plane * plane : {marks_.get(), labels_.get()}) {
     plane->erase();
     plane->resize(drawn_.rows, drawn_.cols);
+  }
+  drawn_places_ = places_;
+  for (GraphPoint & p : drawn_places_) {
+    p.x -= static_cast<float>(drawn_.col);
+    p.y -= static_cast<float>(drawn_.row);
   }
   std::erase_if(tiles_, [&](const auto & tile) {
     const Area at = tileArea(tile);
@@ -776,6 +786,14 @@ void Graph::drawTiles(const Area & shown, bool ahead) {
     });
   }
 
+  for (const auto & [at, tile] : tiles) {
+    drawPart(tileArea(at), tileId(at), tile.nodes, tile.edges);
+    tiles_.insert(at);
+  }
+}
+
+// Draws a part of the graph's cells, of which `nodes` and `edges` are all there may be in it (none: of all of them).
+void Graph::drawPart(const Area & area, uint64_t id, std::optional<std::span<const uint32_t>> nodes, std::optional<std::span<const uint32_t>> edges) {
   const StyleProvider & styles = getPlane().getStyles();
   GraphLook look;
   look.background = background();
@@ -785,17 +803,8 @@ void Graph::drawTiles(const Area & shown, bool ahead) {
   look.cursor = focused_ ? styles.highlight_bg_color : styles.window_accent_fg_color;
   look.hovered = styles.window_fg_color;
   look.pressed = styles.button_pressed_bg_color;
-  std::vector<GraphPoint> cells = places_;
-  for (GraphPoint & p : cells) {
-    p.x -= static_cast<float>(drawn_.col);
-    p.y -= static_cast<float>(drawn_.row);
-  }
-  for (const auto & [at, tile] : tiles) {
-    const Area area = tileArea(at);
-    charts_.drawGraph(*marks_, area.row - drawn_.row, area.col - drawn_.col, area.rows, area.cols,
-                      GraphDrawing{topology_.get(), cells, colors_, cursor_, hovered_, pressed_, tile.nodes, tile.edges}, look, tileId(at));
-    tiles_.insert(at);
-  }
+  charts_.drawGraph(*marks_, area.row - drawn_.row, area.col - drawn_.col, area.rows, area.cols,
+                    GraphDrawing{topology_.get(), drawn_places_, colors_, cursor_, hovered_, pressed_, nodes, edges}, look, id);
 }
 
 // Labels for the nodes in view that have none yet, those with the most edges first, then for all whose label may reach into
