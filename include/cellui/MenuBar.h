@@ -91,7 +91,8 @@ class MenuBar {
   // Whether a section is still opening or closing, so another frame is due.
   bool animating() const { return grow_ != Grow::NONE; }
   // Moves the opening or closing along to `now` and draws it.
-  void tick(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+  void tick() { tick(context_->now()); }
+  void tick(std::chrono::steady_clock::time_point now);
   void setGrowDuration(std::chrono::milliseconds duration) { grow_duration_ = duration; }
 
   // For the widget that owns the bar to hand on as its semantic parts: a Menu for each section (named by it, expanded while it
@@ -126,6 +127,7 @@ class MenuBar {
   std::optional<std::pair<int, int>> activated_;
   Grow grow_ = Grow::NONE;
   int growing_section_ = -1;
+  std::optional<CellRect> visible_window_;
   double progress_ = 1.0;  // 0: at the name, 1: whole
   std::chrono::steady_clock::time_point last_tick_;
   std::chrono::milliseconds grow_duration_{160};

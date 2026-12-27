@@ -255,3 +255,27 @@ TEST(menubar_section_grows_out_of_its_name_and_shrinks_back_into_it) {
   offer(menu, key(cellui::Key::Right));
   CHECK(!menu.animating());
 }
+
+TEST(menubar_does_not_activate_clipped_items_and_uses_the_ui_clock) {
+  StyleProvider styles;
+  CellBuffer buffer(8, 30);
+  SurfacePlane root(buffer, styles);
+  auto clock = std::make_shared<ManualClock>();
+  root.uiContext()->setClock(clock);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  menu.open(0);
+  CHECK(menu.animating());
+  CHECK(!menu.mouseUp(1, menu.sectionColumn(0)));
+  CHECK(!menu.takeActivated());
+  clock->advance(std::chrono::milliseconds(80));
+  menu.tick();
+  CHECK(menu.animating());
+  styles.reduced_motion = true;
+  menu.tick();
+  CHECK(!menu.animating() && menu.isOpen());
+  menu.close();
+  CHECK(!menu.animating());
+}

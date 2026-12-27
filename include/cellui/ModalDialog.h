@@ -94,6 +94,7 @@ class ModalDialog : public SemanticDialog {
   // Moves the dialog's planes toward the origin and cuts them to the window, as far along as the time says.
   void applyGrow();
   void releaseGrow();
+  bool visibleAt(int row, int col) const;
 
   enum class GrowState { STATIC, OPENING, OPEN, CLOSING };
 
@@ -109,8 +110,11 @@ class ModalDialog : public SemanticDialog {
   GrowState state_ = GrowState::STATIC;
   double progress_ = 1.0;  // 0: at the origin, 1: whole
   std::chrono::steady_clock::time_point last_tick_;
-  std::vector<Plane *> before_;  // the screen's planes before the dialog made its own
-  std::vector<std::pair<Plane *, std::pair<int, int>>> shifted_;  // the planes it moved, and by how much
+  // Only this dialog's layout is transformed, never unrelated screen planes.
+  std::unique_ptr<Plane> content_;
+  std::optional<GrowFrame> transform_;
+  bool handling_pointer_ = false;
+  unsigned pointer_buttons_ = 0;
 };
 
 }  // namespace cellui
