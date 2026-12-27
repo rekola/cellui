@@ -30,9 +30,9 @@ namespace cellui {
 //
 // It is what the terminal backend draws: the terminal shows the composed
 // buffer. Widgets can be laid out, drawn and read back in a test.
-namespace scene { class SceneCompositor; }
-class FrameState;
-class SceneMirror;
+struct FrameState;
+class Presenter;
+class SurfaceScene;
 struct Published;
 
 class SurfacePlane : public Plane {
@@ -277,42 +277,31 @@ class SurfacePlane : public Plane {
   const CellBuffer & cells() const { return local_; }
 
   // The frame is composed from a scene (cellui/scene/Scene.h) holding a node for each plane, which the setters write
-  // and every refresh() freezes what was drawn into. Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
-  // here or for every root by setSceneChecksDefault() or CELLUI_SCENE_CHECKS=1 (the tests turn it on).
-  void enableSceneChecks(bool on);
+  // and every refresh() freezes what was drawn into.
   // This plane's node, and the scene it is in (the root's; nodes applied so far). A plane's place, size and whether it is
   // shown reach the node when set, not at the next refresh().
   const scene::Node & sceneNode() const { return node_; }
   const scene::Owner & sceneOwner() const;
-  bool sceneChecksEnabled() const;
-  // How many updates were checked, and how many found a difference.
-  size_t sceneChecks() const;
-  size_t sceneCheckMismatches() const;
   // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
   // The next refresh composes whatever was applied (for a caller that has written over the cells it was given).
   void composeNextRefresh();
   size_t sceneComposes() const;
   size_t sceneReuses() const;
-  static void setSceneChecksDefault(bool on);
-  // Called with what differed; unset, it prints it and aborts.
-  static void setSceneCheckFailure(std::function<void(const std::string &)> handler);
 
  private:
 
   explicit SurfacePlane(SurfacePlane & parent);
   std::unique_ptr<SurfacePlane> makeChild() { return std::unique_ptr<SurfacePlane>(new SurfacePlane(*this)); }
 
-  SceneMirror * sceneMirror() { return root().mirror_.get(); }
+  SurfaceScene * surfaceScene() { return root().scene_.get(); }
+  FrameState * frameState() const;
   SurfacePlane & root() { return parent_ ? parent_->root() : *this; }
   const SurfacePlane & root() const { return parent_ ? parent_->root() : *this; }
-  friend class SceneMirror;
-  // Brings the scene up to the planes and composes the frame from it (root only).
-  void composeFromScene(scene::SceneCompositor & compositor, uint64_t source);
-  static bool sceneChecksDefaultOn();
-  // The frame the last refresh() composed (root only).
-  std::unique_ptr<FrameState> frame_;
-  std::shared_ptr<SceneMirror> mirror_;
-  bool check_scene_ = false;
+  friend class SurfaceScene;
+  // The scene the tree writes (root only; shared with the slots, which act through it).
+  std::shared_ptr<SurfaceScene> scene_;
+  // What composes it into target_ (root only; none for a publication-only tree).
+  std::unique_ptr<Presenter> presenter_;
   bool shown() const;
 
   // The plane's cells, runs or pictures were written: the root sends them to the scene at the next refresh.
@@ -329,15 +318,17 @@ class SurfacePlane : public Plane {
   // Writes what was drawn (the cells and runs, and the pictures, a node each) to the scene, leaving out what the last
   // freeze already sent. The cell size is the display's.
   void freeze(scene::Transaction & tx, int cell_height, int cell_width);
-  // A change to this plane's node, committed at once: it shows at the next frame, and asks for none. A plane detached
+  // A change to this plane's node, committed and applied at once: it shows at the next frame, and asks for none. A plane detached
   // by its parent's destruction has no node to change.
   template <class F>
   void writeThrough(F && edit) {
-    if (!node_ || !sceneMirror()) return;
+    if (!node_ || !surfaceScene()) return;
     scene::Transaction tx = node_.begin();
     edit(tx);
     tx.commit(false);
+    drainScene();
   }
+  void drainScene();
   // A setting of the display's (root only), sent with the next freeze.
   template <class T>
   void setDisplayValue(T & field, const T & value) {
@@ -350,7 +341,6 @@ class SurfacePlane : public Plane {
   std::vector<SurfacePlane *> dirty_planes_;  // root only: the planes written since the last refresh
 
   CellBuffer local_;
-  std::function<void(SurfacePlane &)> present_;
   CellBuffer * target_ = nullptr;  // the root's output
   SurfacePlane * parent_ = nullptr;
   std::vector<SurfacePlane *> children_;  // bottom to top

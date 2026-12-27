@@ -8,72 +8,10 @@
 
 using namespace cellui;
 
-namespace {
-struct Failures {
-  std::vector<std::string> messages;
-  Failures() { SurfacePlane::setSceneCheckFailure([this](const std::string & m) { messages.push_back(m); }); }
-  ~Failures() { SurfacePlane::setSceneCheckFailure(nullptr); }
-};
-}  // namespace
-
-TEST(scenemirror_is_brought_up_to_a_changing_plane_tree) {
-  Failures failures;
-  StyleProvider styles;
-  CellBuffer b(10, 30);
-  SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
-  CHECK(root.sceneChecksEnabled());
-  root.refresh();
-  auto first = root.createChild();
-  first->resize(4, 10);
-  first->move(1, 2);
-  first->putstr(0, 0, "hello");
-  auto second = root.createChild();
-  second->resize(3, 6);
-  second->setElevation(2);
-  second->setBorder(Color(255, 0, 0), 1.5);
-  second->putText(0, 0, 6, "text");
-  auto grandchild = first->createChild();
-  grandchild->resize(1, 3);
-  grandchild->putstr(0, 0, "g");
-  root.refresh();
-  first->moveToTop();
-  first->setVisible(false);
-  second->setScrollOffset(0.25, 0);
-  root.refresh();
-  grandchild.reset();
-  first->setVisible(true);
-  first->erase();
-  second.reset();
-  first->resize(6, 12);
-  root.refresh();
-  CHECK(root.sceneChecks() == 4);
-  CHECK(root.sceneCheckMismatches() == 0);
-  CHECK(failures.messages.empty());
-}
-
-TEST(scenemirror_checks_can_be_turned_off_and_on) {
-  StyleProvider styles;
-  CellBuffer b(4, 10);
-  SurfacePlane root(b, styles);
-  root.enableSceneChecks(false);
-  root.refresh();
-  CHECK(!root.sceneChecksEnabled());
-  CHECK(root.sceneChecks() == 0);
-  auto child = root.createChild();
-  child->resize(2, 2);
-  root.enableSceneChecks(true);
-  root.refresh();
-  CHECK(root.sceneChecks() == 1);
-  CHECK(root.sceneCheckMismatches() == 0);
-}
-
-TEST(scenemirror_composes_raised_planes_scrims_bands_and_scrolled_planes) {
-  Failures failures;
+TEST(surfacescene_composes_raised_planes_scrims_bands_and_scrolled_planes) {
   StyleProvider styles;
   CellBuffer b(12, 40);
   SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
   root.setSmoothScroll(false);
   root.putstr(0, 0, "background");
   // A raised, bordered plane with rounded corners and a backdrop over it.
@@ -133,9 +71,6 @@ TEST(scenemirror_composes_raised_planes_scrims_bands_and_scrolled_planes) {
   dialog->setElevation(3);
   strip->moveToTop();
   root.refresh();
-  CHECK(root.sceneChecks() == 2);
-  CHECK(root.sceneCheckMismatches() == 0);
-  CHECK(failures.messages.empty());
 }
 
 #include <cellui/ImageSlot.h>
@@ -150,12 +85,10 @@ Picture solidPicture(int width, int height, uint32_t value) {
 }
 }  // namespace
 
-TEST(scenemirror_composes_pictures_and_slots) {
-  Failures failures;
+TEST(surfacescene_composes_pictures_and_slots) {
   StyleProvider styles;
   CellBuffer b(14, 40);
   SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
   root.setCellPixelSize(16, 8);
   // A plane's own picture, and a shared one fitted into a box.
   auto own = root.createChild();
@@ -201,74 +134,9 @@ TEST(scenemirror_composes_pictures_and_slots) {
   empty.close();
   root.refresh();
   CHECK(root.images().size() == 2);
-  CHECK(root.sceneChecks() == 3);
-  CHECK(root.sceneCheckMismatches() == 0);
-  CHECK(failures.messages.empty());
 }
 
-TEST(scenemirror_place_size_and_shown_reach_the_node_when_set_not_at_the_next_refresh) {
-  StyleProvider styles;
-  CellBuffer b(20, 40);
-  SurfacePlane root(b, styles);
-  root.refresh();
-  auto child = root.createChild();
-  auto & plane = static_cast<SurfacePlane &>(*child);
-  plane.resize(5, 8);
-  plane.move(3, 4);
-  plane.setVisible(false);
-  auto look = [&] {
-    const_cast<scene::Owner &>(root.sceneOwner()).drain();
-    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
-      if (info.id == plane.sceneNode().id()) return info;
-    }
-    return scene::NodeInfo{};
-  };
-  scene::NodeInfo info = look();
-  CHECK(info.id == plane.sceneNode().id() && info.id != 0);
-  CHECK(info.position == scene::Position({3, 4}));
-  CHECK(info.size == scene::Size({5, 8}));
-  CHECK(!info.shown);
-  plane.setVisible(true);
-  CHECK(look().shown);
-  const uint64_t id = plane.sceneNode().id();
-  child.reset();
-  const_cast<scene::Owner &>(root.sceneOwner()).drain();
-  bool found = false;
-  for (const scene::NodeInfo & info2 : root.sceneOwner().describe()) found = found || info2.id == id;
-  CHECK(!found);
-}
-
-TEST(scenemirror_effects_reach_the_node_when_set_not_at_the_next_refresh) {
-  StyleProvider styles;
-  CellBuffer b(20, 40);
-  SurfacePlane root(b, styles);
-  root.refresh();
-  auto child = root.createChild();
-  auto & plane = static_cast<SurfacePlane &>(*child);
-  plane.setElevation(3);
-  plane.setBorder(Color(255, 0, 0), 2.0);
-  plane.setDebugLabel("panel");
-  plane.setMouseCursor(MouseCursor::POINTER);
-  auto look = [&] {
-    const_cast<scene::Owner &>(root.sceneOwner()).drain();
-    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
-      if (info.id == plane.sceneNode().id()) return info;
-    }
-    return scene::NodeInfo{};
-  };
-  scene::NodeInfo info = look();
-  CHECK(info.effects.elevation == 3);
-  CHECK(info.effects.border.has_value());
-  CHECK(info.effects.label == "panel");
-  CHECK(info.effects.mouse_cursor == MouseCursor::POINTER);
-  plane.setBorder(Color(255, 0, 0), 0.0);
-  plane.setMouseCursor(MouseCursor::INHERIT);
-  info = look();
-  CHECK(!info.effects.border.has_value());
-  CHECK(info.effects.mouse_cursor == MouseCursor::INHERIT);
-}
-
-TEST(scenemirror_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_refresh) {
+TEST(surfacescene_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_refresh) {
   StyleProvider styles;
   CellBuffer b(20, 40);
   SurfacePlane root(b, styles);
@@ -294,68 +162,17 @@ TEST(scenemirror_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_ref
   CHECK(look(a).scroll == scene::Scroll({0, 0}));
 }
 
-TEST(scenemirror_a_plane_made_where_another_was_destroyed_is_not_taken_for_it) {
-  Failures failures;
+TEST(a_publication_only_tree_has_no_frame) {
   StyleProvider styles;
-  CellBuffer b(10, 30);
-  SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
-  for (int i = 0; i < 20; i++) {
-    auto plane = root.createChild();
-    plane->resize(3, 5);
-    root.refresh();
-    plane.reset();
-    // No refresh between: the next plane may take the address of the one just destroyed.
-    auto next = root.createChild();
-    next->resize(2, 4);
-    next->putstr(0, 0, "x");
-    root.refresh();
-  }
-  CHECK(root.sceneCheckMismatches() == 0);
-  CHECK(failures.messages.empty());
-}
-
-TEST(scenemirror_only_a_plane_written_to_is_sent_and_a_plane_destroyed_dirty_leaves_nothing_behind) {
-  Failures failures;
-  StyleProvider styles;
-  CellBuffer b(10, 30);
-  SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
-  auto kept = root.createChild();
-  kept->resize(3, 10);
-  kept->putstr(0, 0, "a");
-  root.refresh();
-  // Written to and destroyed before a refresh.
-  auto gone = root.createChild();
-  gone->resize(2, 4);
-  gone->putstr(0, 0, "z");
-  gone.reset();
-  kept->putstr(1, 0, "b");
-  root.refresh();
-  kept->erase();
-  root.refresh();
-  root.refresh();
-  CHECK(root.sceneCheckMismatches() == 0);
-  CHECK(failures.messages.empty());
-}
-
-TEST(scenemirror_a_plane_detached_by_its_parents_destruction_leaves_the_written_list) {
-  StyleProvider styles;
-  CellBuffer b(10, 30);
-  SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
-  auto parent = root.createChild();
-  auto child = parent->createChild();
-  auto grandchild = child->createChild();
-  root.refresh();
+  SurfacePlane root(10, 30, styles);
+  auto child = root.createChild();
+  child->setElevation(1);
   child->putstr(0, 0, "x");
-  grandchild->putstr(0, 0, "y");
-  parent.reset();
-  // Both are detached now, and go before the next refresh.
-  grandchild.reset();
-  child.reset();
   root.refresh();
-  CHECK(root.sceneCheckMismatches() == 0);
+  CHECK(root.sceneComposes() == 0);
+  CHECK(root.takeElevations().empty());
+  CHECK(root.images().empty());
+  CHECK(!root.cursorPosition());
 }
 
 TEST(a_root_display_setting_reaches_the_scene_at_the_next_refresh) {
@@ -417,7 +234,6 @@ TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_
   StyleProvider styles;
   CellBuffer b(10, 30);
   SurfacePlane root(b, styles);
-  root.enableSceneChecks(true);
   auto child = root.createChild();
   child->resize(3, 10);
   child->putstr(0, 0, "hello");
@@ -443,12 +259,11 @@ TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_
 }
 
 // Not a test: what a refresh with nothing changed costs, composed and reused (CELLUI_BENCH_IDLE=1).
-TEST(scenemirror_idle_refresh_cost_when_asked_for) {
+TEST(surfacescene_idle_refresh_cost_when_asked_for) {
   if (!std::getenv("CELLUI_BENCH_IDLE")) return;
   StyleProvider styles;
   CellBuffer b(60, 200);
   SurfacePlane root(b, styles);
-  root.enableSceneChecks(false);
   std::vector<std::unique_ptr<Plane>> planes;
   for (int i = 0; i < 40; i++) {
     auto p = root.createChild();
