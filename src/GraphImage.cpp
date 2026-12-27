@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace cellui {
@@ -38,14 +39,31 @@ bool clipLine(float & x0, float & y0, float & x1, float & y1, float width, float
 
 namespace {
 
+// How far outside a picture a line is cut, in pixels.
+constexpr float kCutPast = 8192.0f;
+// What is drawn round a picture and left out of it, in pixels: a rasteriser rounds a line where it crosses the edge of its surface.
+constexpr unsigned kMargin = 16;
+
+// The picture without its margin.
+Picture withoutMargin(Picture picture) {
+  if (picture.pixels.empty()) return picture;
+  const size_t from = static_cast<size_t>(picture.width);
+  picture.width -= 2 * static_cast<int>(kMargin);
+  picture.height -= 2 * static_cast<int>(kMargin);
+  const size_t width = static_cast<size_t>(picture.width), height = static_cast<size_t>(picture.height);
+  for (size_t y = 0; y < height; y++) std::copy_n(picture.pixels.begin() + static_cast<std::ptrdiff_t>((y + kMargin) * from + kMargin), width, picture.pixels.begin() + static_cast<std::ptrdiff_t>(y * width));
+  picture.pixels.resize(width * height);
+  return picture;
+}
+
 canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
 
 }  // namespace
 
-Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale) {
+Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
   StageTimer timer(Stage::PICTURE_RENDER);
   if (cols <= 0 || rows <= 0 || cell_width <= 0 || cell_height <= 0) return {};
-  const unsigned width = static_cast<unsigned>(cols * cell_width), height = static_cast<unsigned>(rows * cell_height);
+  const unsigned width = static_cast<unsigned>(cols * cell_width) + 2 * kMargin, height = static_cast<unsigned>(rows * cell_height) + 2 * kMargin;
   auto drawn = nativeLinearContext(width, height, 1.0f, false);
   if (!drawn.context) return {};
   canvas::Context & ctx = *drawn.context;
@@ -56,24 +74,37 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     ctx.fillStyle = toCanvas(look.background);
     ctx.fillRect(0, 0, w, h);
   }
-  if (!graph.topology) return readPicture(drawn, width, height, 1.0f, look.transparent);
+  if (!graph.topology) return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
 
+  // A node's middle, in the picture's pixels: a 256th of a pixel in the graph's own, so that it is the same place in every part drawn.
+  auto place = [&](uint32_t node) {
+    auto along = [](float at, int cell, int from) { return std::floor(at * static_cast<float>(cell) * 256.0f + 0.5f) / 256.0f - static_cast<float>(from * cell - static_cast<int>(kMargin)); };
+    return GraphPoint{along(graph.positions[node].x, cell_width, col), along(graph.positions[node].y, cell_height, row)};
+  };
   const auto edges = graph.topology->edges();
   auto stroke = [&](uint32_t index, const Color & color) {
     const GraphEdge & e = edges[index];
     if (e.from == e.to) return;
-    const GraphPoint & a = graph.positions[e.from];
-    const GraphPoint & b = graph.positions[e.to];
-    float x0 = a.x * static_cast<float>(cell_width), y0 = a.y * static_cast<float>(cell_height);
-    float x1 = b.x * static_cast<float>(cell_width), y1 = b.y * static_cast<float>(cell_height);
-    if (!clipLine(x0, y0, x1, y1, w, h)) return;
+    const GraphPoint a = place(e.from), b = place(e.to);
+    // Whether any of it is in the picture, and its ends if so: cut only far outside, since a rasteriser rounds the ends and a line cut at
+    // the picture's edge would lie otherwise in each part.
+    auto cut = [&](float past) -> std::optional<std::pair<GraphPoint, GraphPoint>> {
+      float x0 = a.x + past, y0 = a.y + past, x1 = b.x + past, y1 = b.y + past;
+      if (!clipLine(x0, y0, x1, y1, w + 2.0f * past, h + 2.0f * past)) return std::nullopt;
+      return std::pair{GraphPoint{x0 - past, y0 - past}, GraphPoint{x1 - past, y1 - past}};
+    };
+    if (!cut(4.0f * px)) return;
+    const auto ends = cut(kCutPast);
+    if (!ends) return;
     const float weight = graph.topology->weight(index);
     ctx.strokeStyle = toCanvas(look.background.blend(edgeStrength(weight), color));
     ctx.lineWidth = (0.75f + 2.25f * weight) * px;
-    ctx.beginPath().moveTo(x0, y0).lineTo(x1, y1);
+    ctx.beginPath().moveTo(ends->first.x, ends->first.y).lineTo(ends->second.x, ends->second.y);
     ctx.stroke();
   };
-  for (uint32_t i = 0; i < edges.size(); i++) {
+  const uint32_t edge_count = static_cast<uint32_t>(graph.edges ? graph.edges->size() : edges.size());
+  for (uint32_t k = 0; k < edge_count; k++) {
+    const uint32_t i = graph.edges ? (*graph.edges)[k] : k;
     if (!graph.cursor || (edges[i].from != *graph.cursor && edges[i].to != *graph.cursor)) stroke(i, look.edge);
   }
   if (graph.cursor) {
@@ -82,7 +113,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
 
   const float radius = nodeRadius(cell_width, cell_height);
   auto disc = [&](uint32_t node, float r, const Color & color) {
-    const float x = graph.positions[node].x * static_cast<float>(cell_width), y = graph.positions[node].y * static_cast<float>(cell_height);
+    const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
     ctx.fillStyle = toCanvas(color);
     ctx.beginPath();
@@ -92,7 +123,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   // The background again within a disc.
   auto hole = [&](uint32_t node, float r) {
     if (!look.transparent) return disc(node, r, look.background);
-    const float x = graph.positions[node].x * static_cast<float>(cell_width), y = graph.positions[node].y * static_cast<float>(cell_height);
+    const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
     ctx.save();
     ctx.beginPath();
@@ -102,7 +133,9 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     ctx.restore();
   };
   // Each node is set apart from the edges that pass behind it by a rim of the background.
-  for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) {
+  const uint32_t node_count = graph.nodes ? static_cast<uint32_t>(graph.nodes->size()) : graph.topology->nodeCount();
+  for (uint32_t k = 0; k < node_count; k++) {
+    const uint32_t i = graph.nodes ? (*graph.nodes)[k] : k;
     if (graph.cursor && i == *graph.cursor) continue;
     hole(i, radius + px);
     disc(i, radius, graph.colors[i]);
@@ -123,7 +156,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     hole(*graph.hovered, radius + (on_cursor ? 1.0f : 3.0f) * px);
     disc(*graph.hovered, radius, graph.colors[*graph.hovered]);
   }
-  return readPicture(drawn, width, height, 1.0f, look.transparent);
+  return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
 }
 
 }  // namespace graph_image

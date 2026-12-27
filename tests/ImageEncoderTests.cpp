@@ -285,6 +285,26 @@ TEST(kitty_a_scrolled_image_is_placed_again_and_not_sent) {
   }
 }
 
+TEST(kitty_a_picture_shown_again_by_its_id_needs_no_pixels) {
+  StyleProvider styles;
+  CellBuffer b(6, 8);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(6, 2);
+  ImageEncoder enc(profile(PixelProtocol::KITTY));
+  root.drawImageAt(1, 1, solid(2, 6, Image::pack(10, 20, 30)), 2, 6, 5);
+  root.drawImageAt(1, 4, solid(2, 6, Image::pack(90, 20, 30)), 2, 6);
+  root.refresh();
+  enc.encode(b, root.images(), true);
+  CHECK(!root.showErasedImageAt(3, 1, 5));  // it is still shown
+  root.erase();
+  CHECK(root.showErasedImageAt(3, 1, 5));
+  CHECK(!root.showErasedImageAt(3, 2, 5) && !root.showErasedImageAt(3, 2, 6));
+  root.refresh();
+  CHECK(root.images().size() == 1 && root.images()[0].row == 3 && root.images()[0].col == 1);
+  const std::string moved = enc.encode(b, root.images(), false);
+  CHECK(count(moved, "a=t") == 0 && count(moved, "a=p,i=1,") == 1);
+}
+
 // A picture smaller than the cells it covers is stretched over them by the
 // terminal (kitty, iTerm2), or here before it is sent (Sixel).
 TEST(stretched_images_are_scaled_over_their_cells) {

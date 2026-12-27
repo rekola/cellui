@@ -366,8 +366,7 @@ void drawCellWaveformRow(Plane & plane, int row, int col, int width, const std::
   }
 }
 
-void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) {
-  const auto [rows, cols] = plane.getDim();
+void drawCellGraph(Plane & plane, int top, int left, int rows, int cols, const GraphDrawing & graph, const GraphLook & look) {
   if (rows <= 0 || cols <= 0) return;
   struct Dots {
     int mask = 0;
@@ -375,14 +374,20 @@ void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & 
     bool of_cursor = false;
   };
   std::vector<Dots> cells(static_cast<size_t>(rows) * static_cast<size_t>(cols));
+  auto place = [&](uint32_t node) {
+    return GraphPoint{graph.positions[node].x - static_cast<float>(left), graph.positions[node].y - static_cast<float>(top)};
+  };
   if (graph.topology) {
     const int dot_cols = 2 * cols, dot_rows = 4 * rows;
     const auto edges = graph.topology->edges();
-    for (uint32_t i = 0; i < edges.size(); i++) {
+    const uint32_t count = static_cast<uint32_t>(graph.edges ? graph.edges->size() : edges.size());
+    for (uint32_t k = 0; k < count; k++) {
+      const uint32_t i = graph.edges ? (*graph.edges)[k] : k;
       const auto [from, to] = edges[i];
       if (from == to) continue;
-      float x0 = graph.positions[from].x * 2.0f, y0 = graph.positions[from].y * 4.0f;
-      float x1 = graph.positions[to].x * 2.0f, y1 = graph.positions[to].y * 4.0f;
+      const GraphPoint a = place(from), b = place(to);
+      float x0 = a.x * 2.0f, y0 = a.y * 4.0f;
+      float x1 = b.x * 2.0f, y1 = b.y * 4.0f;
       const float from_x = x0, from_y = y0, dx = x1 - x0, dy = y1 - y0;
       if (!graph_image::clipLine(x0, y0, x1, y1, static_cast<float>(dot_cols), static_cast<float>(dot_rows))) continue;
       const bool of_cursor = graph.cursor && (from == *graph.cursor || to == *graph.cursor);
@@ -413,17 +418,21 @@ void drawCellGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & 
     for (int col = 0; col < cols; col++) {
       const Dots & cell = cells[static_cast<size_t>(row) * static_cast<size_t>(cols) + static_cast<size_t>(col)];
       plane.setFgColor(look.background.blend(cell.strength, cell.of_cursor ? look.cursor_edge : look.edge));
-      plane.putstr(row, col, utf8::encodeCodepoint(brailleCodepoint(cell.mask)));
+      plane.putstr(top + row, left + col, utf8::encodeCodepoint(brailleCodepoint(cell.mask)));
     }
   }
   if (!graph.topology) return;
   auto mark = [&](uint32_t node, const char * glyph, const Color & color) {
-    const GraphPoint & at = graph.positions[node];
+    const GraphPoint at = place(node);
     if (!(at.x >= 0.0f && at.x < static_cast<float>(cols) && at.y >= 0.0f && at.y < static_cast<float>(rows))) return;
     plane.setFgColor(color);
-    plane.putstr(static_cast<int>(at.y), static_cast<int>(at.x), glyph);
+    plane.putstr(top + static_cast<int>(at.y), left + static_cast<int>(at.x), glyph);
   };
-  for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) mark(i, "●", graph.colors[i]);
+  const uint32_t count = graph.nodes ? static_cast<uint32_t>(graph.nodes->size()) : graph.topology->nodeCount();
+  for (uint32_t k = 0; k < count; k++) {
+    const uint32_t i = graph.nodes ? (*graph.nodes)[k] : k;
+    mark(i, "●", graph.colors[i]);
+  }
   if (graph.cursor) mark(*graph.cursor, "◉", look.cursor);
   if (graph.pressed) mark(*graph.pressed, "◉", look.pressed);
   else if (graph.hovered) mark(*graph.hovered, graph.hovered == graph.cursor ? "◉" : "◎", look.hovered);
@@ -452,7 +461,9 @@ class CellCharts : public Charts {
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     drawCellWaveformRow(plane, row, col, width, slices, look, sextants_);
   }
-  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { drawCellGraph(plane, graph, look); }
+  void drawGraph(Plane & plane, int row, int col, int rows, int cols, const GraphDrawing & graph, const GraphLook & look, uint64_t) const override {
+    drawCellGraph(plane, row, col, rows, cols, graph, look);
+  }
 
  private:
   bool sextants_;
@@ -481,7 +492,9 @@ class TerminalCharts : public Charts {
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     forPlane(plane).drawWaveformRow(plane, row, col, width, slices, look);
   }
-  void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const override { forPlane(plane).drawGraph(plane, graph, look); }
+  void drawGraph(Plane & plane, int row, int col, int rows, int cols, const GraphDrawing & graph, const GraphLook & look, uint64_t id) const override {
+    forPlane(plane).drawGraph(plane, row, col, rows, cols, graph, look, id);
+  }
 
  private:
   const Charts & forPlane(const Plane & plane) const {
