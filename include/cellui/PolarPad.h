@@ -15,7 +15,7 @@ struct PolarMark {
   float angle = 0.0f, distance = 1.0f;
   float size = 1.0f;      // of the largest dot
   float strength = 1.0f;  // how plainly it shows
-  std::string label;
+  std::string label;      // written on the dot
 };
 
 // A disc seen from above with the listener in the middle: marks that are only shown, and a handle whose angle is one value and
