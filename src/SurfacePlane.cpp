@@ -62,9 +62,16 @@ SurfacePlane::~SurfacePlane() {
       scene->destroy({node_});
     }
   }
-  if (dirty_ && parent_) {
-    auto & list = root().dirty_planes_;
-    list.erase(std::remove(list.begin(), list.end(), this), list.end());
+  // Neither this plane nor one that is detached with it stays on the root's list of written planes.
+  if (parent_) {
+    std::erase_if(root().dirty_planes_, [this](SurfacePlane * plane) {
+      for (const SurfacePlane * at = plane; at; at = at->parent_) {
+        if (at != this) continue;
+        plane->dirty_ = false;
+        return true;
+      }
+      return false;
+    });
   }
   for (SurfacePlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());

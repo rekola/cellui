@@ -339,6 +339,25 @@ TEST(scenemirror_only_a_plane_written_to_is_sent_and_a_plane_destroyed_dirty_lea
   CHECK(failures.messages.empty());
 }
 
+TEST(scenemirror_a_plane_detached_by_its_parents_destruction_leaves_the_written_list) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  root.enableSceneChecks(true);
+  auto parent = root.createChild();
+  auto child = parent->createChild();
+  auto grandchild = child->createChild();
+  root.refresh();
+  child->putstr(0, 0, "x");
+  grandchild->putstr(0, 0, "y");
+  parent.reset();
+  // Both are detached now, and go before the next refresh.
+  grandchild.reset();
+  child.reset();
+  root.refresh();
+  CHECK(root.sceneCheckMismatches() == 0);
+}
+
 TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_again) {
   StyleProvider styles;
   CellBuffer b(10, 30);
