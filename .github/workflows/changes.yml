@@ -31,7 +31,7 @@ jobs:
           fi
           files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
           # Any changed file that is not documentation.
-          if printf '%s\n' "$files" | grep -qvE '^(docs/|plans/)|^CLAUDE\.md$'; then
+          if printf '%s\n' "$files" | grep -qvE '^(docs/|plans/|\.claude/rules/)|^CLAUDE\.md$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
