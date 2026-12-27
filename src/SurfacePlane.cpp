@@ -2,7 +2,8 @@
 
 #include "CellGridSize.h"
 #include "FrameState.h"
-#include "SceneMirror.h"
+#include "Presenter.h"
+#include "SurfaceScene.h"
 #include "SurfacePublished.h"
 
 #include <cellui/ImageSlot.h>
@@ -31,12 +32,11 @@ uint64_t nextKey() {
 
 SurfacePlane::SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context)
   : Plane(styles, context ? std::move(context) : std::make_shared<UiContext>()), local_(rows, cols) {
-  frame_ = std::make_unique<FrameState>();
-  mirror_ = std::make_shared<SceneMirror>();
+  scene_ = std::make_shared<SurfaceScene>();
   check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(rows, cols));
   setPosition(std::pair(0, 0));
-  node_ = mirror_->createPlane(scene::Node(), {}, {}, 0);
+  node_ = scene_->createPlane(scene::Node(), {}, {}, 0);
   effectsChanged();
   touched();
 }
@@ -47,7 +47,7 @@ SurfacePlane::SurfacePlane(SurfacePlane & parent)
   setDim(parent.getDim());
   setPosition(std::pair(0, 0));
   parent.children_.push_back(this);
-  if (SceneMirror * scene = parent.sceneMirror(); scene && parent.node_)
+  if (SurfaceScene * scene = parent.surfaceScene(); scene && parent.node_)
     node_ = scene->createPlane(parent.node_, {}, {getDim().first, getDim().second}, ++parent.next_child_order_);
   effectsChanged();
   touched();
@@ -56,10 +56,10 @@ SurfacePlane::SurfacePlane(SurfacePlane & parent)
 SurfacePlane::~SurfacePlane() {
   // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
   if (!slot_nodes_.empty()) {
-    if (SurfacePlane * top = parent_ ? &root() : nullptr; top && top->mirror_) top->mirror_->destroy(slot_nodes_);
+    if (SurfacePlane * top = parent_ ? &root() : nullptr; top && top->scene_) top->scene_->destroy(slot_nodes_);
   }
   if (node_ && parent_) {
-    if (SceneMirror * scene = sceneMirror()) {
+    if (SurfaceScene * scene = surfaceScene()) {
       scene->destroy({node_});
     }
   }
@@ -117,7 +117,7 @@ scene::Effects SurfacePlane::effectsNow() const {
 }
 
 void SurfacePlane::effectsChanged() {
-  if (!node_ || !sceneMirror()) return;
+  if (!node_ || !surfaceScene()) return;
   scene::Effects now = effectsNow();
   if (scene::sameEffects(now, effects_sent_)) return;
   writeThrough([&](scene::Transaction & tx) { tx.effects(node_, now); });
@@ -127,7 +127,7 @@ void SurfacePlane::effectsChanged() {
 void SurfacePlane::setOwnerTag(uint64_t tag) {
   if (ownerTag() == tag) return;
   Plane::setOwnerTag(tag);
-  if (!node_ || !sceneMirror()) return;
+  if (!node_ || !surfaceScene()) return;
   auto now = effectsNow();
   writeThrough([&](scene::Transaction & tx) {
     tx.tag(node_, tag);
@@ -136,7 +136,7 @@ void SurfacePlane::setOwnerTag(uint64_t tag) {
   effects_sent_ = std::move(now);
 }
 
-const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->owner(); }
+const scene::Owner & SurfacePlane::sceneOwner() const { return root().scene_->owner(); }
 
 void SurfacePlane::move(int y, int x) {
   const bool same = getPosition() == std::pair(y, x);
@@ -289,12 +289,12 @@ std::unique_ptr<Plane> SurfacePlane::createChild() {
 
 bool SurfacePlane::attachImageSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
   SurfacePlane & top = root();
-  if (!top.mirror_) return false;
-  if (frame) top.mirror_->setFrameRequester(std::move(frame));
+  if (!top.scene_) return false;
+  if (frame) top.scene_->setFrameRequester(std::move(frame));
   link.key = nextKey();
-  link.node = top.mirror_->attachSlot(top, *this, link.key, row, col, rows, cols);
+  link.node = top.scene_->attachSlot(top, *this, link.key, row, col, rows, cols);
   if (!link.node) return false;
-  link.host = top.mirror_;
+  link.host = top.scene_;
   std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
   slot_nodes_.push_back(link.node);
   return true;
@@ -302,12 +302,12 @@ bool SurfacePlane::attachImageSlot(int row, int col, int rows, int cols, FrameRe
 
 bool SurfacePlane::attachCellSlot(int row, int col, int rows, int cols, FrameRequester frame, SlotLink & link) {
   SurfacePlane & top = root();
-  if (!top.mirror_) return false;
-  if (frame) top.mirror_->setFrameRequester(std::move(frame));
+  if (!top.scene_) return false;
+  if (frame) top.scene_->setFrameRequester(std::move(frame));
   link.key = nextKey();
-  link.node = top.mirror_->attachCellSlot(top, *this, link.key, row, col, rows, cols);
+  link.node = top.scene_->attachCellSlot(top, *this, link.key, row, col, rows, cols);
   if (!link.node) return false;
-  link.host = top.mirror_;
+  link.host = top.scene_;
   std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
   slot_nodes_.push_back(link.node);
   return true;
@@ -316,7 +316,7 @@ bool SurfacePlane::attachCellSlot(int row, int col, int rows, int cols, FrameReq
 void SurfacePlane::restyleSlots() {
   SurfacePlane & top = root();
   top.style_snapshot_ = top.getStyles().snapshot();
-  if (top.mirror_) top.mirror_->restyle(top);
+  if (top.scene_) top.scene_->restyle(top);
 }
 
 void SurfacePlane::drawBorder() {
@@ -332,10 +332,21 @@ void SurfacePlane::drawBorder() {
   }
 }
 
+void SurfacePlane::setSceneLog(std::function<void(const scene::Commit &)> log) {
+  if (SurfaceScene * scene = surfaceScene()) scene->setLog(std::move(log));
+}
+
+void SurfacePlane::flushScene() {
+  if (parent_) { root().flushScene(); return; }
+  if (!scene_) return;
+  scene_->update(*this);
+  checkScene();
+}
+
 void SurfacePlane::refresh() {
   SurfacePlane & top = root();
   top.flushScene();
-  if (top.present_) top.present_(top);
+  if (top.presenter_) top.presenter_->present(*top.scene_, *top.target_);
 }
 
 bool SurfacePlane::pixelSize(int & height, int & width) const {
@@ -601,24 +612,39 @@ bool SurfacePlane::shown() const {
 
 void SurfacePlane::setCaret(std::optional<scene::Caret> caret) {
   if (!node_ || caret == caret_) return;
-  auto tx = node_.begin();
-  tx.caret(node_, caret);
-  tx.commit(false);
+  writeThrough([&](scene::Transaction & tx) { tx.caret(node_, caret); });
   caret_ = caret;
 }
 
-std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
-  const auto & caret = root().frame_->caret_;
-  if (!caret) return std::nullopt;
-  return std::pair(caret->row, caret->col);
+void SurfacePlane::drainScene() {
+  if (SurfaceScene * scene = surfaceScene()) scene->drain();
 }
 
-std::vector<TextRun> SurfacePlane::takeTextRuns() { return root().frame_->takeTextRuns(); }
-const std::vector<ImagePlacement> & SurfacePlane::images() const { return root().frame_->images(); }
-std::vector<BackdropLayer> SurfacePlane::takeBackdropLayers() { return root().frame_->takeBackdropLayers(); }
-std::vector<ElevatedArea> SurfacePlane::takeElevations() { return root().frame_->takeElevations(); }
-std::vector<CursorArea> SurfacePlane::takeMouseCursors() { return root().frame_->takeMouseCursors(); }
-std::vector<CellBorder> SurfacePlane::takeBorders() { return root().frame_->takeBorders(); }
-std::vector<HitArea> SurfacePlane::takeHitAreas() { return root().frame_->takeHitAreas(); }
+void SurfacePlane::composeNextRefresh() {
+  if (root().presenter_) root().presenter_->forgetFrame();
+}
+size_t SurfacePlane::sceneComposes() const { return root().presenter_ ? root().presenter_->composes() : 0; }
+size_t SurfacePlane::sceneReuses() const { return root().presenter_ ? root().presenter_->reuses() : 0; }
+
+std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
+  Presenter * host = root().presenter_.get();
+  if (!host || !host->frame().caret_) return std::nullopt;
+  return std::pair(host->frame().caret_->row, host->frame().caret_->col);
+}
+
+// Each part of the last frame is handed out once; a publication-only tree has none.
+FrameState * SurfacePlane::frameState() const { return root().presenter_ ? &root().presenter_->frame() : nullptr; }
+
+const std::vector<ImagePlacement> & SurfacePlane::images() const {
+  static const std::vector<ImagePlacement> none;
+  const FrameState * frame = frameState();
+  return frame ? frame->images() : none;
+}
+std::vector<TextRun> SurfacePlane::takeTextRuns() { return frameState() ? frameState()->takeTextRuns() : std::vector<TextRun>{}; }
+std::vector<BackdropLayer> SurfacePlane::takeBackdropLayers() { return frameState() ? frameState()->takeBackdropLayers() : std::vector<BackdropLayer>{}; }
+std::vector<ElevatedArea> SurfacePlane::takeElevations() { return frameState() ? frameState()->takeElevations() : std::vector<ElevatedArea>{}; }
+std::vector<CursorArea> SurfacePlane::takeMouseCursors() { return frameState() ? frameState()->takeMouseCursors() : std::vector<CursorArea>{}; }
+std::vector<CellBorder> SurfacePlane::takeBorders() { return frameState() ? frameState()->takeBorders() : std::vector<CellBorder>{}; }
+std::vector<HitArea> SurfacePlane::takeHitAreas() { return frameState() ? frameState()->takeHitAreas() : std::vector<HitArea>{}; }
 
 }  // namespace cellui

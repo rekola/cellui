@@ -1,17 +1,18 @@
 #pragma once
 
 #include <cellui/BackdropLayer.h>
-#include <cellui/SurfacePlane.h>
+#include <cellui/PlaneInfo.h>
+#include <cellui/scene/Scene.h>
 
+#include <optional>
 #include <vector>
 
 namespace cellui {
 
 // What the last frame holds besides its cells: the layers set aside for backdrops and scrolled planes, the raised
-// areas, pointer shapes, band borders, hit areas, the pictures and the proportional text runs. The root plane keeps
-// one, filled from the frame the scene compositor made, and hands each part out once.
-class FrameState {
- public:
+// areas, pointer shapes, band borders, hit areas, the pictures and the proportional text runs. The presentation host
+// keeps one, filled from the frame the scene compositor made, and each part is handed out once.
+struct FrameState {
   const std::vector<ImagePlacement> & images() const { return placements_; }
   std::vector<TextRun> takeTextRuns() { return std::move(text_runs_); }
   std::vector<BackdropLayer> takeBackdropLayers() { return std::move(layers_); }
@@ -20,8 +21,7 @@ class FrameState {
   std::vector<CellBorder> takeBorders() { return std::move(borders_); }
   std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
 
- private:
-  friend class SurfacePlane;
+
   std::vector<ImagePlacement> placements_;
   std::vector<TextRun> text_runs_;
   std::vector<BackdropLayer> layers_;
