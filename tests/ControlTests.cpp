@@ -77,6 +77,28 @@ TEST(value_scale_says_and_reads_units) {
   CHECK(ValueScale::decibels(-12.0f, 12.0f).text(-0.01f) == "0.0 dB");
 }
 
+TEST(value_scale_validates_the_entire_number_and_its_unit) {
+  auto hertz = ValueScale::hertz(20.0f, 20000.0f);
+  CHECK(hertz.read("1e3 Hz") == 1000.0f);
+  CHECK(hertz.read(" 2,5 kHz ") == 2500.0f);
+  CHECK(!hertz.read("1 kittens"));
+  CHECK(!hertz.read("440 ms"));
+  CHECK(!hertz.read("440 Hz more"));
+  CHECK(!hertz.read("1e Hz"));
+  CHECK(!hertz.read("1e37 kHz"));
+  CHECK(!hertz.read("+-440 Hz"));
+  CHECK(!ValueScale::gain().read("10000 dB"));
+  auto seconds = ValueScale::seconds(0.001f, 20.0f);
+  CHECK_NEAR(*seconds.read("2.5e2 ms"), 0.25f, 1e-6f);
+  CHECK(!seconds.read("2 milliseconds"));
+  CHECK(!seconds.read("2 kHz"));
+  CHECK(!ValueScale::percent().read("40 Hz"));
+  CHECK(!ValueScale::gain().read("-6 bananas"));
+  CHECK(!ValueScale::whole(0, 100).read("12 elephants"));
+  CHECK(ValueScale::number(0, 180, 0, "°").read("90°") == 90.0f);
+  CHECK(!ValueScale::number(0, 180, 0, "°").read("90 rad"));
+}
+
 TEST(value_scale_steps_by_its_stops_and_whole_numbers) {
   auto scale = ValueScale::number(0.0625f, 4.0f);
   scale.stops = {0.125f, 0.1875f, 0.25f};
