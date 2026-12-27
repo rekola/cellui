@@ -33,7 +33,6 @@ uint64_t nextKey() {
 SurfacePlane::SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context)
   : Plane(styles, context ? std::move(context) : std::make_shared<UiContext>()), local_(rows, cols) {
   scene_ = std::make_shared<SurfaceScene>();
-  check_scene_ = sceneChecksDefaultOn();
   setDim(std::pair(rows, cols));
   setPosition(std::pair(0, 0));
   node_ = scene_->createPlane(scene::Node(), {}, {}, 0);
@@ -340,7 +339,6 @@ void SurfacePlane::flushScene() {
   if (parent_) { root().flushScene(); return; }
   if (!scene_) return;
   scene_->update(*this);
-  checkScene();
 }
 
 void SurfacePlane::refresh() {

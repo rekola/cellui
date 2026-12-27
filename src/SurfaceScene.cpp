@@ -29,7 +29,6 @@ bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
 SurfaceScene::SurfaceScene() : owner_(scene::makeScene()) { }
 
 void SurfaceScene::update(SurfacePlane & root) {
-  root_ = &root;
   for (auto it = slot_nodes_.begin(); it != slot_nodes_.end();) it = it->second.alive() ? std::next(it) : slot_nodes_.erase(it);
   auto tx = owner_.begin();
   if (root.display_dirty_ || !(targetSize(root) == sent_size_)) sendDisplay(root, tx);

@@ -150,7 +150,6 @@ add_library(cellui_widgets STATIC
   src/ModalDialog.cpp
   src/Widget.cpp
   src/SurfacePlane.cpp
-  src/SceneCheck.cpp
   src/SurfaceScene.cpp
   src/SurfaceFreeze.cpp
   src/StyleProvider.cpp
@@ -281,7 +280,6 @@ if(CELLUI_ENABLE_GTK)
   # when neither exists.
   if(CELLUI_BUILD_TESTS)
     add_executable(cellui_gtk_tests tests/test_main.cpp tests/GtkWindowTests.cpp)
-    target_compile_definitions(cellui_gtk_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
     target_link_libraries(cellui_gtk_tests PRIVATE cellui PkgConfig::CELLUI_GTK4)
     if(CELLUI_X11_FOUND)
       target_compile_definitions(cellui_gtk_tests PRIVATE CELLUI_HAS_X11)
@@ -399,7 +397,6 @@ if(CELLUI_ENABLE_VULKAN)
       target_include_directories(cellui_vulkan_probe SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
     endif()
     add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanBlurKernelTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp)
-    target_compile_definitions(cellui_vulkan_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
     # The tests use the layer below Context.
     target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
@@ -563,7 +560,7 @@ target_include_directories(cellui_compositor_tests PRIVATE ${CMAKE_CURRENT_SOURC
 target_link_libraries(cellui_compositor_tests PRIVATE cellui::compositor)
 set_target_properties(cellui_compositor_tests PROPERTIES CXX_STANDARD 17)
 add_test(NAME cellui_compositor_tests COMMAND cellui_compositor_tests)
-add_executable(cellui_widget_tests tests/test_main.cpp tests/SemanticsTests.cpp)
+add_executable(cellui_widget_tests tests/test_main.cpp tests/SemanticsTests.cpp tests/SurfaceCommitTests.cpp)
 target_link_libraries(cellui_widget_tests PRIVATE cellui_widgets)
 add_test(NAME cellui_widget_tests COMMAND cellui_widget_tests)
 add_executable(cellui_tests
@@ -578,7 +575,8 @@ add_executable(cellui_tests
   tests/PlainTextTests.cpp
   tests/TerminfoTests.cpp
   tests/SurfacePlaneTests.cpp
-  tests/SceneMirrorTests.cpp
+  tests/SurfaceSceneTests.cpp
+  tests/SurfaceCommitTests.cpp
   tests/UiClockTests.cpp
   tests/DriverTests.cpp
   tests/SceneReplayTests.cpp
@@ -659,12 +657,11 @@ target_include_directories(cellui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(NOT WIN32 AND NOT APPLE)
   target_link_libraries(cellui_tests PRIVATE PkgConfig::CELLUI_FONTCONFIG)
 endif()
-target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_SCENE_CHECKS CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 add_test(NAME cellui_tests COMMAND cellui_tests)
 if(WIN32)
   # The window tests need a desktop; ctest reports them skipped where there is none.
   add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp)
-  target_compile_definitions(cellui_win32_tests PRIVATE CELLUI_TEST_SCENE_CHECKS)
   target_link_libraries(cellui_win32_tests PRIVATE cellui)
   add_test(NAME cellui_win32_tests COMMAND cellui_win32_tests)
   set_tests_properties(cellui_win32_tests PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: no display")

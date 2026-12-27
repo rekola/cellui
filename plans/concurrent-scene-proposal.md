@@ -415,12 +415,13 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
 5. **Switch composition to the scene.** Backends get the scene's frame. The
    plane's old fields are removed; `BufferPlane` became `SurfacePlane`, keeping
    the pen and its buffer, publishing when dirty. The hit area carries a tag.
-   *Done so far:* the frame is composed from the scene, which the root brings up
-   to the planes at each refresh (a mirror, by diffing; a plane's node is made with
-   it and its place, size, shown, effects, scroll and raising are written through by the setters; what
-   is drawn (cells, text runs, pictures) is sent at the refresh for the planes written to since the last, which
-   keep a list; no walk of the tree); the plane compositor is gone, the scene against the planes is
-   checked in the tests; the hit area carries the node's tag; the image slots are
+   *Done so far:* the frame is composed from the scene, which the planes write
+   (a plane's node is made with it; place, size, shown, effects, scroll and raising
+   are committed by the setters, and what is drawn is frozen at the refresh for the
+   planes written to since the last, which the root keeps a list of); the plane
+   compositor and the mirror that compared the scene with the planes are gone,
+   contract tests on the commits in their place; the compositor is the presentation
+   host's; the hit area carries the node's tag; the image slots are
    nodes (step 4 done: `ImageSlotState` and the loader are gone, `ImageSlotWriter`
    wraps a `Publisher`, a hidden plane disallows its slots). Step 5 is done (#200, #201, #232, #235, #236).
    Content is one immutable value, so a plane's cells go to the scene as a whole grid;

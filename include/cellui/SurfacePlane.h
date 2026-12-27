@@ -276,25 +276,16 @@ class SurfacePlane : public Plane {
   const CellBuffer & cells() const { return local_; }
 
   // The frame is composed from a scene (cellui/scene/Scene.h) holding a node for each plane, which the setters write
-  // and every refresh() freezes what was drawn into. Check mode (root only) also compares the scene with the planes after each update. Off unless asked for,
-  // here or for every root by setSceneChecksDefault() or CELLUI_SCENE_CHECKS=1 (the tests turn it on).
-  void enableSceneChecks(bool on);
+  // and every refresh() freezes what was drawn into.
   // This plane's node, and the scene it is in (the root's; nodes applied so far). A plane's place, size and whether it is
   // shown reach the node when set, not at the next refresh().
   const scene::Node & sceneNode() const { return node_; }
   const scene::Owner & sceneOwner() const;
-  bool sceneChecksEnabled() const;
-  // How many updates were checked, and how many found a difference.
-  size_t sceneChecks() const;
-  size_t sceneCheckMismatches() const;
   // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
   // The next refresh composes whatever was applied (for a caller that has written over the cells it was given).
   void composeNextRefresh();
   size_t sceneComposes() const;
   size_t sceneReuses() const;
-  static void setSceneChecksDefault(bool on);
-  // Called with what differed; unset, it prints it and aborts.
-  static void setSceneCheckFailure(std::function<void(const std::string &)> handler);
 
  private:
 
@@ -306,13 +297,10 @@ class SurfacePlane : public Plane {
   SurfacePlane & root() { return parent_ ? parent_->root() : *this; }
   const SurfacePlane & root() const { return parent_ ? parent_->root() : *this; }
   friend class SurfaceScene;
-  static bool sceneChecksDefaultOn();
-  bool checkScene();  // root only, in check mode: false, and reported, when the scene differs from the planes
   // The scene the tree writes (root only; shared with the slots, which act through it).
   std::shared_ptr<SurfaceScene> scene_;
   // What composes it into target_ (root only; none for a publication-only tree).
   std::unique_ptr<Presenter> presenter_;
-  bool check_scene_ = false;
   bool shown() const;
 
   // The plane's cells, runs or pictures were written: the root sends them to the scene at the next refresh.
