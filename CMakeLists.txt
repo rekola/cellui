@@ -150,7 +150,8 @@ add_library(cellui_widgets STATIC
   src/ModalDialog.cpp
   src/Widget.cpp
   src/SurfacePlane.cpp
-  src/SceneMirror.cpp
+  src/SceneCheck.cpp
+  src/SurfaceScene.cpp
   src/SurfaceFreeze.cpp
   src/StyleProvider.cpp
   src/Spinner.cpp
@@ -190,7 +191,7 @@ add_library(cellui STATIC
   src/PlainText.cpp
   src/Terminfo.cpp
   src/Version.cpp
-  src/SurfacePresentation.cpp
+  src/PresentationHost.cpp
   
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp

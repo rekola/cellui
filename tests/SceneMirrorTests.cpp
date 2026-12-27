@@ -358,6 +358,30 @@ TEST(scenemirror_a_plane_detached_by_its_parents_destruction_leaves_the_written_
   CHECK(root.sceneCheckMismatches() == 0);
 }
 
+TEST(a_setter_is_applied_as_it_is_made_so_nothing_queues_where_nothing_refreshes) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  auto child = root.createChild();
+  for (int i = 0; i < 100; i++) child->move(i % 2, 0);
+  child->setElevation(1);
+  child->setVisible(false);
+  CHECK(root.sceneOwner().queued() == 0);
+}
+
+TEST(a_publication_only_tree_has_no_frame) {
+  StyleProvider styles;
+  SurfacePlane root(10, 30, styles);
+  auto child = root.createChild();
+  child->setElevation(1);
+  child->putstr(0, 0, "x");
+  root.refresh();
+  CHECK(root.sceneComposes() == 0);
+  CHECK(root.takeElevations().empty());
+  CHECK(root.images().empty());
+  CHECK(!root.cursorPosition());
+}
+
 TEST(a_root_display_setting_reaches_the_scene_at_the_next_refresh) {
   StyleProvider styles;
   CellBuffer b(10, 30);
