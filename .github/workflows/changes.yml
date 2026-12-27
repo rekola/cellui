@@ -34,7 +34,7 @@ jobs:
           if count=$(gh api "repos/$REPO/pulls/$PR" --jq .changed_files) \
              && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --slurp) \
              && jq -e --argjson count "$count" '
-                def doc: type == "string" and (test("^(docs/|plans/)") or . == "CLAUDE.md");
+                def doc: type == "string" and (test("^(docs/|plans/|\\.claude/rules/)") or . == "CLAUDE.md");
                 [.[][]] as $files |
                 $count > 0 and ($files | length) == $count and
                 all($files[]; (.filename | doc) and
