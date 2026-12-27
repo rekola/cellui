@@ -2,6 +2,7 @@
 
 #include <cellui/scene/VisualTypes.h>
 
+#include <cmath>
 #include <memory>
 
 namespace cellui {
@@ -41,5 +42,17 @@ struct FrameInfo {
   // and has pictures. Always given.
   std::vector<CellBorder> borders;
 };
+
+// The planes of a frame that are drawn shifted by part of a cell, by whole pixels of it: between two pixels the edges of what
+// is drawn side by side (cells, pictures) are soft, and what is under them shows through. Cells of `cell_w` x `cell_h` pixels.
+inline void shiftByPixels(std::vector<BackdropLayer> & layers, std::vector<ElevatedArea> & areas, int cell_w, int cell_h) {
+  auto whole = [](double & cells, int cell) {
+    if (cell > 0) cells = std::round(cells * cell) / cell;
+  };
+  for (BackdropLayer & layer : layers) {
+    if (layer.scroll) whole(layer.scroll->shift_rows, cell_h), whole(layer.scroll->shift_cols, cell_w);
+  }
+  for (ElevatedArea & area : areas) whole(area.shift_row, cell_h), whole(area.shift_col, cell_w);
+}
 
 }  // namespace cellui

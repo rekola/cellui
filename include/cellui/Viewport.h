@@ -47,10 +47,7 @@ class ScrollAxis {
     view_ = std::max(0, view);
   }
 
-  void scrollTo(int offset) {
-    offset_ = inside(offset);
-    if (!smooth_) shown_ = offset_;
-  }
+  void scrollTo(int offset) { moveTo(inside(offset)); }
   void scrollBy(int delta) { scrollTo(offset_ + delta); }
   // To the offset with no easing, though the view is smooth: what follows the pointer (a dragged scrollbar) must
   // not lag behind it.
@@ -58,8 +55,8 @@ class ScrollAxis {
     offset_ = inside(offset);
     shown_ = offset_;
   }
-  // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth. Its offset is the nearest
-  // cell, where tick() takes it once it is let go. Returns how far it moved: the caller keeps the rest for the next move.
+  // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth, eased or not: it follows a
+  // hand. Its offset is the nearest cell, where tick() takes it once it is let go; not eased, it rests where it is. Returns how far it moved: the caller keeps the rest for the next move.
   double dragBy(double delta) {
     const double before = shown_;
     shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
@@ -81,10 +78,10 @@ class ScrollAxis {
   void revealByPage(int index, int margin = 0) {
     margin = std::clamp(margin, 0, std::max(0, (view_ - 1) / 2));
     if (view_ <= 0) return;
-    if (index - margin < offset_) offset_ = index - (view_ - 1 - margin);
-    else if (index + margin >= offset_ + view_) offset_ = index - margin;
-    offset_ = inside(offset_);
-    if (!smooth_) shown_ = offset_;
+    int to = offset_;
+    if (index - margin < to) to = index - (view_ - 1 - margin);
+    else if (index + margin >= to + view_) to = index - margin;
+    moveTo(inside(to));
   }
   // The same with different margins at the two ends, for a widget that draws
   // over the last rows of its view (a button bar): `before` cells above
@@ -94,16 +91,19 @@ class ScrollAxis {
     if (view_ <= 0) return;
     before = std::clamp(before, 0, view_ - 1);
     after = std::clamp(after, 0, view_ - 1 - before);
-    if (index - before < offset_) offset_ = index - before;
-    if (index + after >= offset_ + view_) offset_ = index + after - view_ + 1;
-    offset_ = inside(offset_);
-    if (!smooth_) shown_ = offset_;
+    int to = offset_;
+    if (index - before < to) to = index - before;
+    if (index + after >= to + view_) to = index + after - view_ + 1;
+    moveTo(inside(to));
   }
 
-  // Whether the view follows the offset with an animation, or jumps to it.
-  void setSmooth(bool smooth) {
+  // Whether the view can stand between two cells, and whether it then follows the offset with an animation or jumps to it
+  // (reduced motion).
+  void setSmooth(bool smooth, bool eased = true) {
+    eased = eased && smooth;
+    if (!smooth || (eased_ && !eased)) shown_ = offset_;
     smooth_ = smooth;
-    if (!smooth_) shown_ = offset_;
+    eased_ = eased;
   }
   bool smooth() const { return smooth_; }
   // Where the view is now, in cells; the first cell it shows and how far
@@ -111,7 +111,7 @@ class ScrollAxis {
   double shown() const { return shown_; }
   int firstShown() const { return static_cast<int>(std::floor(shown_)); }
   double fraction() const { return shown_ - std::floor(shown_); }
-  bool animating() const { return shown_ != static_cast<double>(offset_); }
+  bool animating() const { return eased_ && shown_ != static_cast<double>(offset_); }
   // Moves the view toward the offset by `seconds` of the animation: it
   // closes the distance exponentially, so it starts fast and settles, with a
   // time constant of kSettleSeconds.
@@ -133,13 +133,18 @@ class ScrollAxis {
   bool shows(int index) const { return index >= offset_ && index < offset_ + view_; }
 
  private:
+  // One that is not eased and stays at its offset stays where a drag left it.
+  void moveTo(int offset) {
+    if (!eased_ && offset != offset_) shown_ = offset;
+    offset_ = offset;
+  }
   int inside(int offset) const { return unbounded_ ? offset : std::clamp(offset, 0, maxOffset()); }
 
   int offset_ = 0;
   int content_ = 0;
   int view_ = 0;
   double shown_ = 0;
-  bool smooth_ = false;
+  bool smooth_ = false, eased_ = false;
   bool unbounded_ = false;
 };
 
@@ -167,9 +172,9 @@ class Viewport {
   bool detached() const { return detached_; }
   void attach() { detached_ = false; }
 
-  void setSmooth(bool smooth) {
-    rows.setSmooth(smooth);
-    cols.setSmooth(smooth);
+  void setSmooth(bool smooth, bool eased = true) {
+    rows.setSmooth(smooth, eased);
+    cols.setSmooth(smooth, eased);
   }
   void tick(double seconds) {
     rows.tick(seconds);
