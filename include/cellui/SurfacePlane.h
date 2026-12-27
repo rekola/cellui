@@ -225,6 +225,7 @@ class SurfacePlane : public Plane {
                       int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) override;
   // Whether the display takes float pictures (root only).
   void setHdrPictures(bool on) { setDisplayValue(hdr_pictures_, on); }
+  bool showErasedImageAt(int row, int col, uint64_t id) override;
   void drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                    int clip_bottom = INT_MAX) override;
   void drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,

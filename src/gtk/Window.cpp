@@ -2748,6 +2748,8 @@ void Window::presentTaking(const CellBuffer & frame, const CursorRequest & curso
   impl_->images = images;
   impl_->layers = std::move(info.backdrops);
   impl_->elevations = std::move(info.elevations);
+  const int pixels = std::max(1, gtk_widget_get_scale_factor(impl_->view));
+  shiftByPixels(impl_->layers, impl_->elevations, impl_->cell_w * pixels, impl_->cell_h * pixels);
   impl_->text_runs = std::move(info.text_runs);
   std::stable_sort(impl_->elevations.begin(), impl_->elevations.end(),
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });

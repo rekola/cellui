@@ -219,6 +219,14 @@ class Plane {
     (void)width;
     (void)height;
   }
+  // Shows the picture that drawImageAt() last drew by `id` (not 0) and erase() then took away, from cell (row, col), without its pixels:
+  // for a plane that is laid out anew over pictures that have not changed. False when there is none to show.
+  virtual bool showErasedImageAt(int row, int col, uint64_t id) {
+    (void)row;
+    (void)col;
+    (void)id;
+    return false;
+  }
   // A picture whose pixels depend only on `key` (the caller promises it), shown from cell (row, col) like
   // drawImageAt(). The plane tree keeps the pictures it has made by key: `render` runs only for a key no
   // plane has made, so a dial on screen costs no rasterising after its first drawing and nothing is

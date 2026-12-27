@@ -39,6 +39,10 @@ paths:
 - Where `DisplayInfo::smooth_scroll`, it animates the shown position, and a widget on a plane of its own draws one row more and
   calls `setScrollOffset()` with the fraction. The plane is then a `BackdropLayer::scroll` layer that the window translates,
   keeping its pictures, proportional text and shadows.
+- With reduced motion (a LOW link's too) nothing eases, but a drag still follows the pointer by parts of a cell
+  (`setSmooth(smooth, eased)`).
+- Every window shifts a scrolled plane's pictures; GTK and Win32 by whole pixels (`shiftByPixels()`), so that pictures side by
+  side show no seam.
 
 ## Bands and blending
 

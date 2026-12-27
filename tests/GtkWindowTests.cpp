@@ -1164,6 +1164,48 @@ TEST(gtk_window_draws_a_glyph_as_large_as_a_cell_with_sharp_edges) {
   }
 }
 
+// Pictures side by side on a plane shown shifted by part of a cell join with nothing of what is under them between.
+TEST(gtk_window_shows_no_seam_between_pictures_of_a_shifted_plane) {
+  if (!theWindow()) return;
+  StyleProvider styles;
+  gtk::WindowOptions options;
+  options.rows = 12, options.cols = 24;
+  auto w = gtk::Window::open(options);
+  CHECK(w != nullptr);
+  if (!w) return;
+  const int cell_w = w->display().cell_px_width, cell_h = w->display().cell_px_height;
+  CellBuffer screen(w->rows(), w->cols());
+  SurfacePlane root(screen, styles);
+  root.setCellPixelSize(cell_h, cell_w);
+  root.setSmoothScroll(true);
+  root.setBgColor(Color(0, 0, 0));
+  root.erase();
+  auto plane = root.createChild();
+  plane->resize(12, 24);
+  plane->setBgColor(Color(0, 0, 0));
+  plane->erase();
+  const std::vector<uint32_t> white(static_cast<size_t>(4 * cell_h * 8 * cell_w), 0xffffffffu);
+  for (int row = 0; row < 12; row += 4) {
+    for (int col = 0; col < 24; col += 8) plane->drawImageAt(row, col, white, 8 * cell_w, 4 * cell_h, static_cast<uint64_t>(row * 100 + col + 1));
+  }
+  for (const auto & [rows, cols] : std::vector<std::pair<double, double>>{{0.0, 0.0}, {0.13, 0.0}, {0.5, 0.31}, {0.77, 0.94}, {0.26, 0.55}}) {
+    plane->setScrollOffset(rows, cols);
+    root.refresh();
+    FrameInfo info;
+    info.backdrops = root.takeBackdropLayers();
+    const size_t before = w->stats().frames;
+    w->present(screen, {}, root.images(), &info);
+    CHECK(pumpUntil(*w, [&] { return w->stats().frames > before; }));
+    // The tiles reach at least to the last row and column but one.
+    const int width = 22 * cell_w, height = 10 * cell_h;
+    const auto pixels = windowPixels(width, height);
+    CHECK(!pixels.empty());
+    int darkest = 255;
+    for (size_t i = 0; i < pixels.size(); i++) darkest = std::min<int>(darkest, pixels[i]);
+    CHECK(darkest >= 254);
+  }
+}
+
 // The text the X clipboard holds, read by another process while the window's loop runs (it owns the selection).
 static std::string clipboardText(gtk::Window & w) {
   auto reader = std::async(std::launch::async, [] {

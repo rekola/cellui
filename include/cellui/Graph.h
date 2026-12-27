@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -29,8 +30,9 @@ namespace cellui {
 // Ctrl zooms at the pointer; a click on a node, or on its label, puts the cursor there; a drag pans. The node under the
 // pointer and one held down are marked.
 //
-// The marks and the labels are two planes that scroll as one, by parts of a cell where the display can; let go, the view
-// settles on a whole cell. Scrolling lays out no label again: one keeps its place among the nodes until they are laid out or
+// What changed is drawn once in a frame, however many events changed it, and only where it changed: the marks are drawn in tiles, and a
+// node under the pointer or the cursor's move draws those it is in. The marks and the labels are two planes that scroll as one, by parts of a
+// cell where the display can; let go, the view settles on a whole cell, or with reduced motion rests where it is. Scrolling lays out no label again: one keeps its place among the nodes until they are laid out or
 // zoomed. While the whole graph is fitted in the view every label is kept inside it; once the person has moved the view, one
 // that crosses its edge is cut there.
 //
@@ -38,7 +40,7 @@ namespace cellui {
 // waits for it: positions are there when `layout_settled` says so. Until the person pans or zooms, the whole graph is kept
 // in view. Zooming moves nodes apart and leaves marks and labels the size they are.
 //
-// Everything is drawn and searched directly, which is right for some hundreds of nodes and edges; the interface is made so
+// Everything is drawn and searched directly, which is right for some thousands of nodes and edges; the interface is made so
 // that a graph of a million needs no other (plans/graph.md).
 class Graph : public Widget {
  public:
@@ -122,6 +124,18 @@ class Graph : public Widget {
     bool contains(const Area & o) const { return o.row >= row && o.col >= col && o.row + o.rows <= row + rows && o.col + o.cols <= col + cols; }
     Area grown(int by_rows, int by_cols) const { return {row - by_rows, col - by_cols, rows + 2 * by_rows, cols + 2 * by_cols}; }
   };
+  // What the display is drawn for: nothing where it has no pictures.
+  struct Metrics {
+    int cell_height = 0, cell_width = 0;
+    float scale = 1.0f;
+    bool operator==(const Metrics &) const = default;
+  };
+  // What is drawn otherwise than the rest.
+  struct Marks {
+    std::optional<uint32_t> cursor, hovered, pressed;
+    bool focused = false;
+    bool operator==(const Marks &) const = default;
+  };
   enum class LabelState : uint8_t { UNTRIED, NO_ROOM, PLACED };
   enum class Way { LEFT, RIGHT, UP, DOWN };
 
@@ -130,14 +144,23 @@ class Graph : public Widget {
   void adopt();
   void startLayout();
   void runLayout();
-  // Draws the graph again, the labels where they are.
+  // All of the graph is drawn again in the next frame, the labels where they are; or what is not as it was (the cursor, the view).
   void render();
+  void show();
   // The nodes are elsewhere in the graph's cells: labels are laid out again.
   void placesChanged();
+  void findPlaces();
   // The part of the graph's cells that is in view.
   Area view() const;
-  void showView();
-  void draw(const Area & area);
+  Metrics metrics() const;
+  std::pair<float, float> markReach() const;
+  void draw();
+  void findColors();
+  void setDrawn(const Area & area);
+  static Area tileArea(const std::pair<int, int> & tile);
+  void dropTiles(const Marks & now);
+  void drawTiles(const Area & shown, bool ahead);
+  void drawPart(const Area & area, uint64_t id, std::optional<std::span<const uint32_t>> nodes, std::optional<std::span<const uint32_t>> edges);
   void layOutLabels(const Area & drawn);
   void paintLabels(const Area & area);
   std::optional<LabelBox> labelOver(uint32_t node) const;
@@ -186,10 +209,16 @@ class Graph : public Widget {
   bool fitted_ = true;
   Viewport viewport_;  // scrolled from there, in cells
 
-  bool places_changed_ = true;
+  bool changed_ = true, all_changed_ = true;  // since the last frame
+  Metrics metrics_;                           // that `places_` are for
   std::vector<GraphPoint> places_;  // each node's, in the graph's cells
   std::vector<Color> colors_;
-  Area drawn_;  // the graph's cells that the marks and the labels are drawn for
+  Area drawn_;                            // the graph's cells that the marks and the labels are drawn for, whole tiles
+  std::vector<GraphPoint> drawn_places_;  // `places_` in the planes' cells
+  std::set<std::pair<int, int>> tiles_;   // those of them that are drawn and as they should be
+  bool tiles_missing_ = false;            // some past the view are still to be drawn
+  bool whole_ = false;                    // the view is drawn as one picture, not in tiles
+  Marks marks_drawn_;
 
   std::vector<LabelBox> label_boxes_;
   std::vector<LabelState> label_states_;

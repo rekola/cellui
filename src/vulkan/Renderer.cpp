@@ -366,7 +366,8 @@ struct Renderer::Impl {
     Texture * texture;
     uint32_t first, count;
   };
-  bool pictureQuads(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images,
+  // `frame`'s first cell is at (top, left) of the screen, whose cells the pictures are placed in; the quads are in its own.
+  bool pictureQuads(const CellBuffer & frame, int top, int left, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images,
                     std::vector<PictureQuad> & quads, std::vector<Batch> & batches, std::string * error) {
     std::map<int, std::vector<PictureQuad>> by_mark;
     for (int row = 0; row < frame.rows(); row++) {
@@ -379,8 +380,8 @@ struct Renderer::Impl {
           const cellui::ImagePlacement & place = images[static_cast<size_t>(mark - 1)];
           const cellui::Image & picture = *place.image;
           int x0, x1, y0, y1;
-          picture.pixelSpan(col - place.col, end - col, params.cell_w, true, x0, x1);
-          picture.pixelSpan(row - place.row, 1, params.cell_h, false, y0, y1);
+          picture.pixelSpan(left + col - place.col, end - col, params.cell_w, true, x0, x1);
+          picture.pixelSpan(top + row - place.row, 1, params.cell_h, false, y0, y1);
           if (x1 > x0 && y1 > y0) {
             const float dest_w = picture.stretched() ? static_cast<float>((end - col) * params.cell_w) : static_cast<float>(x1 - x0);
             const float dest_h = picture.stretched() ? static_cast<float>(params.cell_h) : static_cast<float>(y1 - y0);
@@ -752,8 +753,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       pass = CellPass{};
       // The first buffer is the ground; each later one is laid over what is below.
       backgrounds(cells, params, k > 0, pass.quads);
-      // A plane's pictures are placed in screen cells, which a plane's own cells are not.
-      if (!scrolled && !s.pictureQuads(cells, params, images, pass.pieces, pass.batches, error)) return false;
+      if (!s.pictureQuads(cells, scrolled ? content->row : 0, scrolled ? content->col : 0, params, images, pass.pieces, pass.batches, error)) return false;
       bool cleared = false;
       if (!s.glyphQuads(cells, params, pass.glyphs, cleared, error)) return false;
       if (!s.runQuads(cells, params, info.text_runs, pass.runs, cleared, error)) return false;
@@ -761,6 +761,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         const float dx = static_cast<float>((content->col - content->shift_cols) * params.cell_w);
         const float dy = static_cast<float>((content->row - content->shift_rows) * params.cell_h);
         for (Quad & q : pass.quads) {
+          q.x += dx;
+          q.y += dy;
+        }
+        for (PictureQuad & q : pass.pieces) {
           q.x += dx;
           q.y += dy;
         }

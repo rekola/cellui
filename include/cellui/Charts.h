@@ -60,8 +60,9 @@ class Charts {
   // each a bar centred in the row's width.
   virtual void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices,
                                const WaveformLook & look) const = 0;
-  // A graph over the whole plane, its background included: a line for each edge, a mark for each node (see GraphDrawing).
-  virtual void drawGraph(Plane & plane, const GraphDrawing & graph, const GraphLook & look) const = 0;
+  // The part of a graph in `rows` x `cols` of the plane's cells from (row, col), its background included: a line for each edge, a mark for
+  // each node (see GraphDrawing). Parts side by side join as one. Where it is a picture it has the id `id` (Plane::drawImageAt()).
+  virtual void drawGraph(Plane & plane, int row, int col, int rows, int cols, const GraphDrawing & graph, const GraphLook & look, uint64_t id) const = 0;
 };
 
 // The graphical implementation, used by backends that render pictures.

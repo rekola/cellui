@@ -196,8 +196,18 @@ bool PolarPad::drawPicture(const ControlLook & look, int rows, int cols) {
     for (auto & mark : marks_) {
       const auto [x, y] = at(mark.angle, mark.distance);
       const float strength = std::clamp(mark.strength, 0.0f, 1.0f);
-      disc(ctx, look.accent, x, y, 4.5f * unit * mark.size + 3.0f * unit, 0.25f * strength);
-      disc(ctx, look.accent, x, y, 4.5f * unit * mark.size, 0.2f + 0.8f * strength);
+      // One with a label is made large enough to read it on, where the disc is.
+      const float dot = std::max(4.5f * unit, mark.label.empty() ? 0.0f : radius * 0.13f) * mark.size;
+      disc(ctx, look.accent, x, y, dot + 3.0f * unit, 0.25f * strength);
+      disc(ctx, look.accent, x, y, dot, 0.2f + 0.8f * strength);
+      if (mark.label.empty()) continue;
+      ctx.font.family = "sans-serif";
+      ctx.font.weight = "bold";
+      ctx.font.size = dot * 1.5f;
+      ctx.textBaseline = canvas::TextBaseline::MIDDLE;
+      ctx.textAlign = canvas::TextAlign::CENTER;
+      ctx.fillStyle = toCanvas(strength > 0.35f ? look.screen : look.ink);
+      ctx.fillText(mark.label, x, y);
     }
     disc(ctx, look.ink, cx, cy, 2.5f * unit);
     if (has_handle_) {

@@ -130,6 +130,30 @@ TEST(scroll_axis_jumps_when_not_smooth) {
   CHECK(!axis.animating() && axis.shown() == 0.0);
 }
 
+// Smooth and not eased: a drag goes by parts of a cell and rests there; all else is at the offset at once.
+TEST(scroll_axis_that_is_not_eased_still_follows_a_drag) {
+  ScrollAxis axis;
+  axis.setExtent(100, 10);
+  axis.setSmooth(true, false);
+  axis.scrollTo(20);
+  CHECK(axis.shown() == 20.0 && !axis.animating());
+  CHECK(axis.dragBy(1.3) == 1.3 || std::abs(axis.shown() - 21.3) < 1e-9);
+  CHECK(!axis.animating() && axis.offset() == 21);
+  axis.tick(1.0);
+  axis.setSmooth(true, false);  // said again, as a widget does before each move
+  axis.reveal(25);              // in view already
+  CHECK(std::abs(axis.shown() - 21.3) < 1e-9);
+  axis.scrollBy(2);
+  CHECK(axis.shown() == 23.0);
+  // Taken away in the middle of an animation, the easing lands.
+  axis.setSmooth(true);
+  axis.scrollTo(40);
+  axis.tick(0.016);
+  CHECK(axis.animating());
+  axis.setSmooth(true, false);
+  CHECK(axis.shown() == 40.0 && !axis.animating());
+}
+
 TEST(scroll_axis_keeps_the_shown_position_inside_a_shrunk_content) {
   ScrollAxis axis;
   axis.setExtent(100, 10);

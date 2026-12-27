@@ -1364,6 +1364,7 @@ void Window::present(const CellBuffer & frame, const CursorRequest & cursor, con
   impl_->images = images;
   impl_->layers = info ? info->backdrops : std::vector<BackdropLayer>();
   impl_->elevations = info ? info->elevations : std::vector<ElevatedArea>();
+  shiftByPixels(impl_->layers, impl_->elevations, impl_->cell_w, impl_->cell_h);
   std::stable_sort(impl_->elevations.begin(), impl_->elevations.end(),
                    [](const ElevatedArea & a, const ElevatedArea & b) { return a.elevation < b.elevation; });
   if (info) impl_->mouse_cursors = info->mouse_cursors;
