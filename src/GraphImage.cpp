@@ -42,7 +42,7 @@ canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b
 
 }  // namespace
 
-Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale) {
+Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
   StageTimer timer(Stage::PICTURE_RENDER);
   if (cols <= 0 || rows <= 0 || cell_width <= 0 || cell_height <= 0) return {};
   const unsigned width = static_cast<unsigned>(cols * cell_width), height = static_cast<unsigned>(rows * cell_height);
@@ -58,22 +58,28 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   }
   if (!graph.topology) return readPicture(drawn, width, height, 1.0f, look.transparent);
 
+  // A node's middle, in the picture's pixels.
+  auto place = [&](uint32_t node) {
+    return GraphPoint{(graph.positions[node].x - static_cast<float>(col)) * static_cast<float>(cell_width), (graph.positions[node].y - static_cast<float>(row)) * static_cast<float>(cell_height)};
+  };
   const auto edges = graph.topology->edges();
   auto stroke = [&](uint32_t index, const Color & color) {
     const GraphEdge & e = edges[index];
     if (e.from == e.to) return;
-    const GraphPoint & a = graph.positions[e.from];
-    const GraphPoint & b = graph.positions[e.to];
-    float x0 = a.x * static_cast<float>(cell_width), y0 = a.y * static_cast<float>(cell_height);
-    float x1 = b.x * static_cast<float>(cell_width), y1 = b.y * static_cast<float>(cell_height);
-    if (!clipLine(x0, y0, x1, y1, w, h)) return;
+    // Cut outside the picture, or the end of a wide line would show at its edge.
+    const GraphPoint a = place(e.from), b = place(e.to);
+    const float past = 4.0f * px;
+    float x0 = a.x + past, y0 = a.y + past, x1 = b.x + past, y1 = b.y + past;
+    if (!clipLine(x0, y0, x1, y1, w + 2.0f * past, h + 2.0f * past)) return;
     const float weight = graph.topology->weight(index);
     ctx.strokeStyle = toCanvas(look.background.blend(edgeStrength(weight), color));
     ctx.lineWidth = (0.75f + 2.25f * weight) * px;
-    ctx.beginPath().moveTo(x0, y0).lineTo(x1, y1);
+    ctx.beginPath().moveTo(x0 - past, y0 - past).lineTo(x1 - past, y1 - past);
     ctx.stroke();
   };
-  for (uint32_t i = 0; i < edges.size(); i++) {
+  const uint32_t edge_count = static_cast<uint32_t>(graph.edges ? graph.edges->size() : edges.size());
+  for (uint32_t k = 0; k < edge_count; k++) {
+    const uint32_t i = graph.edges ? (*graph.edges)[k] : k;
     if (!graph.cursor || (edges[i].from != *graph.cursor && edges[i].to != *graph.cursor)) stroke(i, look.edge);
   }
   if (graph.cursor) {
@@ -82,7 +88,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
 
   const float radius = nodeRadius(cell_width, cell_height);
   auto disc = [&](uint32_t node, float r, const Color & color) {
-    const float x = graph.positions[node].x * static_cast<float>(cell_width), y = graph.positions[node].y * static_cast<float>(cell_height);
+    const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
     ctx.fillStyle = toCanvas(color);
     ctx.beginPath();
@@ -92,7 +98,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   // The background again within a disc.
   auto hole = [&](uint32_t node, float r) {
     if (!look.transparent) return disc(node, r, look.background);
-    const float x = graph.positions[node].x * static_cast<float>(cell_width), y = graph.positions[node].y * static_cast<float>(cell_height);
+    const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
     ctx.save();
     ctx.beginPath();
@@ -102,7 +108,9 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     ctx.restore();
   };
   // Each node is set apart from the edges that pass behind it by a rim of the background.
-  for (uint32_t i = 0; i < graph.topology->nodeCount(); i++) {
+  const uint32_t node_count = graph.nodes ? static_cast<uint32_t>(graph.nodes->size()) : graph.topology->nodeCount();
+  for (uint32_t k = 0; k < node_count; k++) {
+    const uint32_t i = graph.nodes ? (*graph.nodes)[k] : k;
     if (graph.cursor && i == *graph.cursor) continue;
     hole(i, radius + px);
     disc(i, radius, graph.colors[i]);

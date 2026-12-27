@@ -1125,6 +1125,37 @@ TEST(vulkan_render_a_scrolled_plane_is_shifted_by_a_part_of_a_cell_and_cut_to_it
   CHECK(is(p.at(10, 3), Color(0, 0, 0)));                  // above it: the shifted part is cut
 }
 
+// The pictures of a shifted plane go with it, and join with nothing between.
+TEST(vulkan_render_a_scrolled_planes_pictures_are_shifted_with_it) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  // Two pictures side by side, each red above and green below, from the plane's first cell, which is at (1, 1) of the screen.
+  std::vector<uint32_t> pixels(16 * 16, px(255, 0, 0));
+  std::fill(pixels.begin() + 16 * 8, pixels.end(), px(0, 255, 0));
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(2, 4);
+  std::vector<cellui::ImagePlacement> images{place(content.cells, pictureOf(16, 16, pixels), 0, 0, 8, 8, 0), place(content.cells, pictureOf(16, 16, pixels), 0, 2, 8, 8, 1)};
+  for (auto & placed : images) placed.row++, placed.col++;
+  std::string error;
+  Image target = f.renderer->makeTarget(5, 5, params, &error);
+  if (!target) return;
+  for (double shift_cols : {0.0, 0.25, 0.3}) {
+    content.shift_rows = 0.5;
+    content.shift_cols = shift_cols;
+    cellui::FrameInfo info;
+    info.backdrops.push_back(scrolledLayer(5, 5, Color(0, 0, 0), 1, 1, 1, 3, content));
+    CHECK(f.renderer->render(CellBuffer(5, 5), params, images, info, target, &error));
+    Picture p;
+    CHECK(read(f, target, p));
+    for (int x = 8; x < 32; x++) CHECK(is(p.at(x, 9), Color(255, 0, 0)) && is(p.at(x, 14), Color(0, 255, 0)));
+    CHECK(is(p.at(10, 6), Color(0, 0, 0)) && is(p.at(10, 17), Color(0, 0, 0)));  // cut to the plane
+    CHECK(is(p.at(6, 10), Color(0, 0, 0)) && is(p.at(33, 10), Color(0, 0, 0)));
+  }
+}
+
 TEST(vulkan_render_a_band_is_laid_over_the_plane_not_shifted_with_it) {
   Fixture f;
   if (!f) return;

@@ -423,6 +423,17 @@ void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & p
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
+bool SurfacePlane::showErasedImageAt(int row, int col, uint64_t id) {
+  const auto it = std::find_if(erased_images_.begin(), erased_images_.end(), [&](const PlacedImage & placed) { return placed.explicit_id && placed.identity == id; });
+  if (it == erased_images_.end()) return false;
+  touched();
+  it->row = row;
+  it->col = col;
+  images_.push_back(std::move(*it));
+  erased_images_.erase(it);
+  return true;
+}
+
 void SurfacePlane::drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id, float scale, float peak) {
   touched();
   // A whole-plane image replaces any others, as drawImage() does.

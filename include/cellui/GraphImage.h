@@ -12,7 +12,7 @@
 namespace cellui {
 
 // A graph as it is to be drawn (Charts::drawGraph()): where each node is in the plane, in cells with fractions from its
-// top-left corner, the middle of the first cell being (0.5, 0.5). Nodes may be outside the plane. Everything is a view
+// top-left corner, the middle of the first cell being (0.5, 0.5). Nodes may be outside what is drawn. Everything is a view
 // of the caller's, read during the call.
 struct GraphDrawing {
   const GraphTopology * topology = nullptr;
@@ -21,6 +21,9 @@ struct GraphDrawing {
   std::optional<uint32_t> cursor;
   std::optional<uint32_t> hovered{};  // the node under the pointer
   std::optional<uint32_t> pressed{};  // the node held down, over `hovered`
+  // The nodes and edges to look at, in the order they are drawn: a caller that knows which can be in the part it asks for
+  // saves a look at all of them.
+  std::optional<std::span<const uint32_t>> nodes{}, edges{};
 };
 
 struct GraphLook {
@@ -48,10 +51,12 @@ constexpr float kRingReach = 5.0f;
 inline float nodeRadius(int cell_width, int cell_height) {
   return std::max(2.0f, 0.28f * static_cast<float>(std::min(cell_height, 2 * cell_width)));
 }
+// How far from its middle anything of a node is drawn, in pixels; an edge is thinner.
+inline float markReach(int cell_width, int cell_height, float scale) { return nodeRadius(cell_width, cell_height) + kRingReach * std::max(1.0f, scale); }
 
-// The graph as a picture of `cols` x `rows` cells of cell_width x cell_height pixels, opaque unless the look is transparent. 8-bit: a graph has no light
-// past white. No pixels where canvas has no backend for them.
-Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale);
+// The part of the graph in `cols` x `rows` cells of cell_width x cell_height pixels from cell (row, col), as a picture: opaque unless the look is
+// transparent. Pictures of parts side by side join as one. 8-bit: a graph has no light past white. No pixels where canvas has no backend for them.
+Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row = 0, int col = 0);
 
 }  // namespace graph_image
 

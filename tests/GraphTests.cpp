@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
+#include <tuple>
 
 using namespace cellui;
 
@@ -38,6 +40,15 @@ std::shared_ptr<const GraphTopology> mesh(uint32_t side) {
     }
   }
   return GraphTopology::make(side * side, std::move(edges));
+}
+
+// How much a pixel differs, of 255, where the rasteriser finds one sample of its 15 rows more in it.
+constexpr int kCoverageStep = 17;
+
+int apart(uint32_t a, uint32_t b) {
+  int most = 0;
+  for (int shift : {0, 8, 16}) most = std::max(most, std::abs(static_cast<int>(a >> shift & 255) - static_cast<int>(b >> shift & 255)));
+  return most;
 }
 
 bool allPlaced(const std::vector<GraphPoint> & at) {
@@ -112,6 +123,25 @@ struct Fixture {
   }
   bool shows(const std::string & text) { return backend->text().find(text) != std::string::npos; }
 };
+
+// The picture shown from a cell, and whether pictures cover every cell of the screen.
+const ImagePlacement * pictureFrom(const test::TestBackend & backend, int row, int col) {
+  for (const ImagePlacement & placed : backend.images()) {
+    if (placed.row == row && placed.col == col && !placed.image->pixels.empty()) return &placed;
+  }
+  return nullptr;
+}
+bool picturesCover(const test::TestBackend & backend) {
+  for (int row = 0; row < backend.frame().rows(); row++) {
+    for (int col = 0; col < backend.frame().cols(); col++) {
+      const bool covered = std::any_of(backend.images().begin(), backend.images().end(), [&](const ImagePlacement & placed) {
+        return row >= placed.row && (row - placed.row + 1) * 20 <= placed.image->height && col >= placed.col && (col - placed.col + 1) * 10 <= placed.image->width;
+      });
+      if (!covered) return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -250,6 +280,32 @@ TEST(graph_picture_shows_nodes_edges_and_weights) {
   CHECK(channel(100, 70, 1) == 0);    // between them nothing
 }
 
+// Drawn in parts, a graph is what it is drawn whole, but for one step of a pixel's coverage where a line is rounded otherwise.
+TEST(graph_pictures_of_parts_join_as_one) {
+  const auto graph = mesh(6);
+  std::vector<GraphPoint> at;
+  for (uint32_t i = 0; i < 36; i++) at.push_back({1.3f + static_cast<float>(i % 6) * 5.37f, 0.8f + static_cast<float>(i / 6) * 2.61f + static_cast<float>(i % 6) * 0.23f});
+  const std::vector<Color> colors(36, Color(200, 120, 40));
+  GraphLook look;
+  look.edge = look.cursor_edge = look.cursor = look.hovered = Color(255, 255, 255);
+  const GraphDrawing drawing{graph.get(), at, colors, 8u, 15u};
+  const Picture whole = graph_image::renderPicture(drawing, look, 32, 16, 10, 20, 1.0f);
+  int most = 0;
+  for (int row = 0; row < 16; row += 8) {
+    for (int col = 0; col < 32; col += 16) {
+      const Picture part = graph_image::renderPicture(drawing, look, 16, 8, 10, 20, 1.0f, row, col);
+      CHECK(part.width == 160 && part.height == 160);
+      for (int y = 0; y < part.height; y++) {
+        for (int x = 0; x < part.width; x++) {
+          const uint32_t a = part.pixels[static_cast<size_t>(y * part.width + x)], b = whole.pixels[static_cast<size_t>((row * 20 + y) * whole.width + col * 10 + x)];
+          most = std::max(most, apart(a, b));
+        }
+      }
+    }
+  }
+  CHECK(most <= kCoverageStep);
+}
+
 TEST(graph_picture_over_glass_has_a_hole_wherever_nothing_is_drawn) {
   auto graph = GraphTopology::make(3, {{0, 1}});
   // The third node lies on the edge between the others.
@@ -294,7 +350,7 @@ TEST(graph_on_a_display_with_pictures_is_a_picture_with_its_labels_over_it) {
   graph.resize(20, 60);
   graph.setModel(model);
   app->settle();
-  CHECK(backend->images().size() == 1);
+  CHECK(picturesCover(*backend));
   CHECK(backend->text().find("left") != std::string::npos);
   CHECK(backend->text().find("right") != std::string::npos);
   // A node's cell is the picture's still: no label covers it.
@@ -324,9 +380,11 @@ TEST(graph_over_glass_shows_the_box_it_is_on) {
     graph.setOverGlass(true);
     graph.setModel(model);
     app->settle();
-    CHECK(backend->images().size() == 1);
-    if (backend->images().empty() || backend->images()[0].image->pixels.empty()) continue;
-    const uint32_t corner = backend->images()[0].image->pixels[0];
+    CHECK(picturesCover(*backend));
+    const ImagePlacement * first = pictureFrom(*backend, 0, 0);
+    CHECK(first != nullptr);
+    if (!first) continue;
+    const uint32_t corner = first->image->pixels[0];
     CHECK(frosted ? Image::alpha(corner) == 0 : corner == Image::pack(10, 20, 30));
   }
 }
@@ -1087,6 +1145,15 @@ std::pair<double, double> labelPlace(const WindowFixture & f, const std::string 
   return {at->cell.second - at->shift_cols, at->cell.first - at->shift_rows};
 }
 
+// Every pixel of the screen.
+std::vector<std::optional<uint32_t>> screenOf(const WindowFixture & f) {
+  std::vector<std::optional<uint32_t>> pixels;
+  for (int y = 0; y < 400; y++) {
+    for (int x = 0; x < 600; x++) pixels.push_back(pictureAt(f, (x + 0.5) / 10.0, (y + 0.5) / 20.0));
+  }
+  return pixels;
+}
+
 bool near(double a, double b) { return std::fabs(a - b) < 1e-3; }
 
 void settle(WindowFixture & f) {
@@ -1205,27 +1272,50 @@ TEST(graph_resized_or_zoomed_while_it_scrolls_stays_in_one_piece) {
   }
 }
 
-TEST(graph_with_reduced_motion_goes_by_whole_cells_at_once_and_as_far) {
-  WindowFixture f(true);
-  f.app->styles().reduced_motion = true;
-  const auto start = *f.labelAt("hub");
-  const auto hub = middleOf(*f.graph, 0);
-  f.press(30.5f, 3.5f);
-  for (int i = 1; i <= 50; i++) {
-    f.motion(30.5f - 0.2f * static_cast<float>(i), 3.5f + 0.1f * static_cast<float>(i));
-    CHECK(f.shift() == (std::pair{0.0, 0.0}));
-    const auto now = *f.labelAt("hub");
-    CHECK(f.graph->nodeAtPoint(static_cast<float>(hub.first + now.second - start.second), static_cast<float>(hub.second + now.first - start.first)) == 0u);
+// Nothing moves by itself, whether the person or a low quality asks for that; what is dragged follows the pointer as ever.
+TEST(graph_with_reduced_motion_follows_a_drag_and_never_eases) {
+  for (bool low_quality : {false, true}) {
+    WindowFixture f(true);
+    if (low_quality) {
+      f.backend->setQualityPin(QualityLevel::LOW);
+      f.app->requestFrame();
+      f.app->settle();
+    } else {
+      f.app->styles().reduced_motion = true;
+    }
+    CHECK(f.app->styles().reducedMotion());
+    const auto label = labelPlace(f, "hub");
+    const auto [hub_x, hub_y] = middleOf(*f.graph, 0);
+    f.press(30.5f, 3.5f);
+    for (int i = 1; i <= 51; i++) {
+      const double by_x = -0.3 * i, by_y = 0.1 * i;
+      f.motion(static_cast<float>(30.5 + by_x), static_cast<float>(3.5 + by_y));
+      if (i == 1) continue;  // not far enough for a drag
+      const auto now = labelPlace(f, "hub");
+      CHECK(near(now.first, label.first + by_x) && near(now.second, label.second + by_y));
+      CHECK(f.graph->nodeAtPoint(static_cast<float>(hub_x + by_x), static_cast<float>(hub_y + by_y)) == 0u);
+    }
+    // It rests where it is let go, and a click there moves nothing.
+    f.release(static_cast<float>(30.5 - 0.3 * 51), static_cast<float>(3.5 + 0.1 * 51));
+    const auto rest = labelPlace(f, "hub");
+    const auto shift = f.shift();
+    CHECK(shift != (std::pair{0.0, 0.0}));
+    settle(f);
+    CHECK(labelPlace(f, "hub") == rest);
+    const auto [x, y] = middleOf(*f.graph, 0);
+    f.press(static_cast<float>(x), static_cast<float>(y));
+    f.release(static_cast<float>(x), static_cast<float>(y));
+    CHECK(f.graph->cursor() == 0u && f.shift() == shift);
+    // The wheel and the keys go to a whole cell at once.
+    f.backend->pushMouse(10, 30, Key::Button4);
+    f.app->settle();
+    const auto after = labelPlace(f, "hub");
+    CHECK(after.second > rest.second && near(after.second, std::round(after.second)));
   }
-  CHECK(f.labelAt("hub") == std::optional(std::pair{start.first + 5, start.second - 10}));
-  f.release(20.5f, 8.5f);
-  f.backend->pushMouse(10, 30, Key::Button4);
-  f.app->settle();
-  CHECK(f.labelAt("hub")->first > start.first + 5);
-  CHECK(f.shift() == (std::pair{0.0, 0.0}));
 }
 
 TEST(graph_is_operated_alike_at_every_quality) {
+  std::vector<std::optional<uint32_t>> full;
   for (auto level : {QualityLevel::FULL, QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
     WindowFixture f(true);
     f.backend->setQualityPin(level);
@@ -1252,7 +1342,9 @@ TEST(graph_is_operated_alike_at_every_quality) {
     f.app->settle();
     CHECK(f.graph->cellOf(0) == std::optional(before));
     // The picture is as fine as at any other.
-    CHECK(f.backend->images().at(0).image->width == 600);
+    const auto shown = screenOf(f);
+    if (full.empty()) full = shown;
+    CHECK(shown.size() == 600u * 400u && shown == full);
   }
 }
 
@@ -1277,6 +1369,164 @@ TEST(graph_a_drag_sends_a_terminal_few_pictures) {
   CHECK(whole > 0);
   CHECK(moves == 30);
   CHECK(sent >= 1 && sent <= 3);
+}
+
+// --- Drawing only what changed, once a frame.
+
+namespace {
+
+// A mesh of 12 x 12 nodes without labels, wide enough that its edges cross many tiles.
+void showMesh(WindowFixture & f) {
+  auto model = std::make_shared<Model>();
+  model->graph = mesh(12);
+  model->labels.assign(144, "");
+  std::vector<GraphPoint> at;
+  for (uint32_t i = 0; i < 144; i++) at.push_back({static_cast<float>(i % 12) * 1.7f + static_cast<float>(i / 12) * 0.31f, static_cast<float>(i / 12) * 1.13f - static_cast<float>(i % 12) * 0.17f});
+  f.graph->setLayout(std::make_unique<FixedLayout>(at));
+  f.graph->setModel(model);
+  f.app->settle();
+}
+
+// What is drawn in the cells, wherever they are composed.
+std::vector<std::pair<std::string, std::optional<Color>>> cellsOf(const WindowFixture & f) {
+  std::vector<std::pair<std::string, std::optional<Color>>> cells;
+  for (int r = 0; r < f.backend->frame().rows(); r++) {
+    for (int c = 0; c < f.backend->frame().cols(); c++) cells.push_back({f.backend->frame().at(r, c).text, f.backend->frame().at(r, c).fg});
+  }
+  return cells;
+}
+
+}  // namespace
+
+// However it came to be, tile by tile, the screen is what drawing all of it makes.
+TEST(graph_drawn_only_where_it_changed_is_as_when_all_of_it_is_drawn) {
+  DisplayInfo plain;
+  plain.precise_mouse = true;
+  for (const DisplayInfo & display : {WindowFixture::window(true), WindowFixture::window(false), plain}) {
+    WindowFixture f(display);
+    showMesh(f);
+    auto check = [&] {
+      const auto pixels = screenOf(f);
+      const auto cells = cellsOf(f);
+      f.graph->modelChanged();
+      f.app->settle();
+      if (!display.pictures) {
+        CHECK(cellsOf(f) == cells);
+        return;
+      }
+      const auto now = screenOf(f);
+      size_t others = 0;
+      for (size_t i = 0; i < now.size(); i++) {
+        if (now[i] == pixels[i]) continue;
+        others++;
+        CHECK(now[i] && pixels[i] && apart(*now[i], *pixels[i]) <= kCoverageStep);
+      }
+      CHECK(others <= 10);
+    };
+    auto at = [&](uint32_t node) {
+      const auto cell = f.graph->cellOf(node);
+      return cell ? std::pair{static_cast<float>(cell->second) + 0.5f, static_cast<float>(cell->first) + 0.5f} : std::pair{1.5f, 1.5f};
+    };
+    for (uint32_t node : {0u, 13u, 40u, 41u, 143u}) {
+      const auto [x, y] = at(node);
+      f.motion(x, y);
+      check();
+    }
+    for (uint32_t node : {66u, 67u, 79u, 5u}) {
+      f.graph->setCursor(node);
+      f.app->settle();
+      check();
+    }
+    f.graph->zoomBy(1.8);
+    f.app->settle();
+    f.app->input().setFocus(nullptr);
+    f.app->settle();
+    check();
+    float x = 40.5f, y = 10.5f;
+    for (const auto & [dx, dy, steps] : std::vector<std::tuple<float, float, int>>{{-1.3f, 0.4f, 14}, {2.1f, -0.7f, 20}, {-0.9f, 1.2f, 9}}) {
+      f.press(x, y);
+      for (int i = 0; i < steps; i++) {
+        x += dx, y += dy;
+        f.motion(x, y);
+        if (i % 5 == 4) check();
+      }
+      f.release(x, y);
+      settle(f);
+      check();
+      x = std::clamp(x, 5.0f, 55.0f), y = std::clamp(y, 3.0f, 17.0f);
+    }
+    const auto [px, py] = at(66);
+    f.press(px, py);
+    check();
+    f.release(px, py);
+    check();
+  }
+}
+
+TEST(graph_the_node_under_the_pointer_draws_the_pictures_it_is_in_and_no_other) {
+  WindowFixture f(true);
+  showMesh(f);
+  std::map<uint64_t, uint64_t> before;
+  for (const ImagePlacement & placed : f.backend->images()) before[placed.key] = placed.image->version;
+  CHECK(before.size() >= 9);
+  const auto cell = *f.graph->cellOf(66);
+  f.motion(static_cast<float>(cell.second) + 0.5f, static_cast<float>(cell.first) + 0.5f);
+  size_t changed = 0;
+  for (const ImagePlacement & placed : f.backend->images()) changed += before.at(placed.key) != placed.image->version;
+  CHECK(changed >= 1 && changed <= 4);
+}
+
+// Every picture made takes a version.
+TEST(graph_draws_once_in_a_frame_however_many_events_came) {
+  WindowFixture f(true);
+  showMesh(f);
+  auto sweep = [&] {
+    for (int i = 0; i < 40; i++) {
+      const auto cell = *f.graph->cellOf(static_cast<uint32_t>(i * 37 % 144));
+      Input input(Key::Motion, cell.first, cell.second, false, false, false, false, Input::Kind::RELEASE);
+      f.backend->push(BackendEvent::makeInput(input.withPosition(static_cast<float>(cell.first) + 0.5f, static_cast<float>(cell.second) + 0.5f)));
+    }
+  };
+  const uint64_t first = nextImageVersion();
+  sweep();
+  f.app->settle();
+  CHECK(nextImageVersion() - first <= 9);
+  // Nor is what is out of view drawn, and then drawn again with more round it.
+  f.graph->zoomBy(6.0);
+  f.app->settle();
+  const size_t in_view = f.backend->images().size();
+  f.graph->fitView();
+  f.graph->zoomBy(6.0);
+  f.graph->zoomBy(1.1);
+  const uint64_t second = nextImageVersion();
+  f.app->step();
+  CHECK(nextImageVersion() - second <= in_view + 1);
+}
+
+// A step of a scroll draws what comes into view and a little ahead of it, never all of the view.
+TEST(graph_no_step_of_a_scroll_draws_the_whole_view) {
+  WindowFixture f(true);
+  showMesh(f);
+  f.graph->zoomBy(3.0);
+  f.app->settle();
+  const size_t in_view = f.backend->images().size();
+  float x = 30.5f;
+  Input press(Key::Button1, 10, 30, false, false, false, false, Input::Kind::PRESS);
+  f.backend->push(BackendEvent::makeInput(press.withPosition(10.5f, x)));
+  f.app->step();
+  uint64_t most = 0;
+  for (int i = 0; i < 80; i++) {
+    x -= 1.0f;
+    Input input(Key::Motion, 10, static_cast<int>(x), false, false, false, false, Input::Kind::RELEASE);
+    f.backend->push(BackendEvent::makeInput(input.withPosition(10.5f, x)));
+    const uint64_t before = nextImageVersion();
+    f.app->step();
+    most = std::max(most, nextImageVersion() - before - 1);
+    const auto shown = screenOf(f);
+    CHECK(std::count(shown.begin(), shown.end(), std::nullopt) == 0);
+  }
+  CHECK(in_view >= 12);
+  CHECK(most >= 1 && most <= 5);
 }
 
 // --- A handler may destroy the graph that called it. (AddressSanitizer says when it is used after that.)
