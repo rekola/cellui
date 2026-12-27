@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <type_traits>
 
 namespace cellui {
 
@@ -21,7 +22,46 @@ void ModalDialog::take(void (ModalDialog::*handler)(const E &)) {
   // dialog over another only the upper one (the active one) takes them. A closing dialog takes them and does nothing.
   connections_.push_back(root_.on<E>([this, handler](const E & e, EventContext &) {
     if (root_.activeModal() != this) return Handled::no;
-    if (state_ != GrowState::CLOSING) (this->*handler)(e);
+    if (state_ == GrowState::CLOSING) return Handled::yes;
+    if constexpr (std::is_same_v<E, MouseDown> || std::is_same_v<E, MouseUp> || std::is_same_v<E, MouseMove> || std::is_same_v<E, Wheel>) {
+      const bool visible = visibleAt(e.row, e.col);
+      if constexpr (std::is_same_v<E, MouseDown>) {
+        if (!visible) return Handled::yes;
+        if (e.button > 0 && e.button <= 32) pointer_buttons_ |= 1u << (e.button - 1);
+      } else if constexpr (std::is_same_v<E, MouseUp>) {
+        const unsigned bit = e.button > 0 && e.button <= 32 ? 1u << (e.button - 1) : 0;
+        const bool captured = (pointer_buttons_ & bit) != 0;
+        pointer_buttons_ &= ~bit;
+        if (!visible && !captured) return Handled::yes;
+      } else if constexpr (std::is_same_v<E, MouseMove>) {
+        if (!visible && !pointer_buttons_) return Handled::yes;
+      } else {
+        if (!visible) return Handled::yes;
+      }
+      E local = e;
+      if (transform_) {
+        local.row -= transform_->shift_row;
+        local.col -= transform_->shift_col;
+        local.y -= transform_->shift_row;
+        local.x -= transform_->shift_col;
+      }
+      if constexpr (std::is_same_v<E, MouseUp>) {
+        if (!visible) {
+          // Deliver a captured release, but never activate a hidden item.
+          local.row = local.col = -1;
+          local.x = local.y = -1;
+        }
+      }
+      // Dialogs use both cached layout coordinates and children's
+      // screenPosition(). Present both in the same, untransformed space.
+      handling_pointer_ = true;
+      releaseGrow();
+      (this->*handler)(local);
+      handling_pointer_ = false;
+      applyGrow();
+    } else {
+      (this->*handler)(e);
+    }
     return Handled::yes;
   }, Phase::capture));
 }
@@ -52,12 +92,13 @@ int ModalDialog::showModal() {
   node_ = std::make_unique<DialogNode>(root_, *this, [this] { return root_.activeModal() == this; });
   result_ = kClosed;
   connect();
-  if (!origin_) origin_ = root_.recentActivation();
-  if (origin_ && !origin_->empty() && grow_duration_.count() > 0 && !screen_.getStyles().reduced_motion) {
+  const bool inferred = !origin_;
+  if (inferred) origin_ = root_.recentActivation();
+  pointer_buttons_ = 0;
+  if (origin_ && !origin_->empty() && grow_duration_.count() > 0 && !screen_.getStyles().reducedMotion()) {
     state_ = GrowState::OPENING;
     progress_ = 0.0;
-    last_tick_ = std::chrono::steady_clock::now();
-    before_ = screen_.childPlanes();
+    last_tick_ = screen_.uiContext()->now();
   } else {
     state_ = GrowState::STATIC;
   }
@@ -74,11 +115,13 @@ int ModalDialog::showModal() {
   frame.disconnect();
   connections_.clear();
   node_.reset();
-  shifted_.clear();
+  transform_.reset();
   state_ = GrowState::STATIC;
   root_.setActiveModal(previous);
   scrim_.close();
   close();
+  content_.reset();
+  if (inferred) origin_.reset();
   root_.invalidate();
   const int result = result_;
   finished(result);
@@ -88,13 +131,13 @@ int ModalDialog::showModal() {
 void ModalDialog::done(int result) {
   if (state_ == GrowState::CLOSING) return;
   result_ = result;
-  if (state_ == GrowState::STATIC) {
+  if (state_ == GrowState::STATIC || screen_.getStyles().reducedMotion() || grow_duration_.count() <= 0) {
     loop_.quit();
     return;
   }
   // It shrinks back into where it grew from, from as far as it had grown, and the run ends when it is gone.
   state_ = GrowState::CLOSING;
-  last_tick_ = std::chrono::steady_clock::now();
+  last_tick_ = screen_.uiContext()->now();
   root_.invalidate();
   loop_.wake();
 }
@@ -102,24 +145,43 @@ void ModalDialog::done(int result) {
 void ModalDialog::relayout() {
   auto [rows, cols] = screen_.getDim();
   if (dimsScreen()) scrim_.show(screen_, rows, cols, screen_.getStyles().theme.modal_backdrop);
+  if (!content_) {
+    content_ = screen_.createChild();
+    content_->setDebugLabel("modal-content");
+  }
   releaseGrow();
-  layout(screen_, rows, cols);
-  applyGrow();
+  if (content_->getDim() != std::pair(rows, cols)) content_->resize(rows, cols);
+  content_->moveToTop();
+  layout(*content_, rows, cols);
+  if (!handling_pointer_) applyGrow();
+}
+
+bool ModalDialog::visibleAt(int row, int col) const {
+  if (!transform_) return true;
+  const auto & window = transform_->window;
+  const auto [screen_row, screen_col] = screen_.screenPosition();
+  return row >= screen_row + window.row && row < screen_row + window.row + window.rows &&
+         col >= screen_col + window.col && col < screen_col + window.col + window.cols;
 }
 
 void ModalDialog::releaseGrow() {
-  // Back where it was laid out, so a layout that leaves a plane where it is does not move it twice.
-  for (auto & [plane, by] : shifted_) {
-    plane->clearClipRect();
-    screen_.placeChild(*plane, plane->getPosition().first - by.first, plane->getPosition().second - by.second);
-  }
-  shifted_.clear();
+  if (!content_ || !transform_) return;
+  content_->clearClipRect();
+  screen_.placeChild(*content_, 0, 0);
+  transform_.reset();
 }
 
 void ModalDialog::applyGrow() {
   if (state_ == GrowState::STATIC || state_ == GrowState::OPEN) return;
-  const auto now = std::chrono::steady_clock::now();
-  const double step = std::chrono::duration<double>(now - last_tick_).count() / std::chrono::duration<double>(grow_duration_).count();
+  if (screen_.getStyles().reducedMotion() || grow_duration_.count() <= 0) {
+    releaseGrow();
+    progress_ = state_ == GrowState::OPENING ? 1.0 : 0.0;
+    if (state_ == GrowState::OPENING) state_ = GrowState::STATIC;
+    else loop_.quit();
+    return;
+  }
+  const auto now = screen_.uiContext()->now();
+  const double step = std::max(0.0, std::chrono::duration<double>(now - last_tick_).count()) / std::chrono::duration<double>(grow_duration_).count();
   last_tick_ = now;
   if (state_ == GrowState::OPENING) {
     progress_ = std::min(1.0, progress_ + step);
@@ -130,32 +192,25 @@ void ModalDialog::applyGrow() {
   } else {
     progress_ = std::max(0.0, progress_ - step);
   }
-  // The planes the dialog made: the screen's now, but not the scrim, and not those it had before.
-  std::vector<Plane *> planes;
-  for (Plane * plane : screen_.childPlanes()) {
-    if (plane == scrim_.plane() || std::find(before_.begin(), before_.end(), plane) != before_.end()) continue;
-    if (plane->getDim().first <= 0 || plane->getDim().second <= 0) continue;
-    planes.push_back(plane);
-  }
-  if (planes.empty()) return;
+  // The dialog owns its layout subtree. Read its children only while
+  // calculating the bounds; never hold their addresses between frames.
   int top = INT_MAX, left = INT_MAX, bottom = INT_MIN, right = INT_MIN;
-  for (Plane * plane : planes) {
+  for (const Plane * plane : content_->childPlanes()) {
+    if (plane->getDim().first <= 0 || plane->getDim().second <= 0) continue;
     top = std::min(top, plane->getPosition().first);
     left = std::min(left, plane->getPosition().second);
     bottom = std::max(bottom, plane->getPosition().first + plane->getDim().first);
     right = std::max(right, plane->getPosition().second + plane->getDim().second);
   }
+  if (top == INT_MAX) return;
   // The origin is in screen cells, the planes in the screen plane's own.
   const auto [screen_row, screen_col] = screen_.screenPosition();
   const CellRect origin{origin_->row - screen_row, origin_->col - screen_col, origin_->rows, origin_->cols};
   const auto [anchor_row, anchor_col] = growAnchor();
   const GrowFrame frame = growFrame(origin, CellRect{top, left, bottom - top, right - left}, Fades::ease(static_cast<float>(progress_)), anchor_row, anchor_col);
-  for (Plane * plane : planes) {
-    const int row = plane->getPosition().first + frame.shift_row, col = plane->getPosition().second + frame.shift_col;
-    screen_.placeChild(*plane, row, col);
-    plane->setClipRect(CellRect{frame.window.row - row, frame.window.col - col, frame.window.rows, frame.window.cols});
-    shifted_.push_back({plane, {frame.shift_row, frame.shift_col}});
-  }
+  screen_.placeChild(*content_, frame.shift_row, frame.shift_col);
+  content_->setClipRect(CellRect{frame.window.row - frame.shift_row, frame.window.col - frame.shift_col, frame.window.rows, frame.window.cols});
+  transform_ = frame;
   // Another frame is due while it moves.
   root_.invalidate();
 }

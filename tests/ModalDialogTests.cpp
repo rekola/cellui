@@ -437,3 +437,60 @@ TEST(modaldialog_without_an_origin_grows_out_of_the_cell_the_pointer_last_acted_
   f.spy.disconnect();
   CHECK(grew);
 }
+
+TEST(modaldialog_growing_pointer_geometry_and_plane_ownership) {
+  GrowFixture f;
+  auto clock = std::make_shared<ManualClock>();
+  f.screen.uiContext()->setClock(clock);
+  f.root.setUiContext(f.screen.uiContext());
+  InputDispatcher dispatcher(f.root);
+  struct Probe : ModalDialog {
+    using ModalDialog::ModalDialog;
+    std::unique_ptr<Plane> box;
+    std::vector<std::pair<int, int>> presses;
+    std::pair<int, int> position_at_press;
+    void layout(Plane & screen, int, int) override {
+      if (!box) box = screen.createChild();
+      box->resize(4, 10);
+      box->move(4, 10);
+      for (int row = 0; row < 4; ++row) box->putstr(row, 0, "abcdefghij");
+    }
+    void close() override { box.reset(); }
+    void mouseDown(const MouseDown & e) override {
+      presses.emplace_back(e.row, e.col);
+      position_at_press = box->screenPosition();
+    }
+  } dialog(f.root, f.screen, f.loop);
+  const CellRect origin{1, 2, 1, 1};
+  dialog.setOrigin(origin);
+  std::unique_ptr<Plane> unrelated;
+  int turn = 0;
+  f.spy = f.loop.onFrame([&] {
+    if (turn++ == 0) {
+      // Create a screen plane after the modal started. Its ownership and
+      // position must never be inferred from creation time.
+      unrelated = f.screen.createChild();
+      unrelated->resize(1, 3);
+      unrelated->move(11, 37);
+      unrelated->putstr(0, 0, "xyz");
+      dispatcher.offer(mouse(4, 10, Input::Kind::PRESS));  // hidden final box
+      dispatcher.offer(mouse(4, 10, Input::Kind::RELEASE));
+      CHECK(dialog.presses.empty());
+      dispatcher.offer(mouse(origin.row, origin.col, Input::Kind::PRESS));
+      dispatcher.offer(mouse(origin.row, origin.col, Input::Kind::RELEASE));
+      const auto frame = growFrame(origin, CellRect{4, 10, 4, 10}, 0.0);
+      CHECK(dialog.presses.size() == 1);
+      if (!dialog.presses.empty()) CHECK((dialog.presses.front() == std::pair{origin.row - frame.shift_row, origin.col - frame.shift_col}));
+      CHECK((dialog.position_at_press == std::pair{4, 10}));
+      clock->advance(std::chrono::milliseconds(80));
+    } else {
+      CHECK((unrelated->getPosition() == std::pair{11, 37}));
+      f.styles.reduced_motion = true;
+      f.root.broadcast(StylesChanged{});
+      CHECK(!dialog.growing());
+      dialog.done(0);
+    }
+  });
+  CHECK(dialog.showModal() == 0);
+  CHECK((unrelated->getPosition() == std::pair{11, 37}));
+}
