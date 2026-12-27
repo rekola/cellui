@@ -104,11 +104,11 @@ class Widget {
   // keyboard long after has no cell to grow from.
   void noteActivation(int row, int col) {
     root().activation_ = CellRect{row, col, 1, 1};
-    root().activation_time_ = std::chrono::steady_clock::now();
+    root().activation_time_ = uiNow();
   }
   std::optional<CellRect> recentActivation(std::chrono::milliseconds within = std::chrono::milliseconds(1000)) {
     Widget & top = root();
-    if (!top.activation_ || std::chrono::steady_clock::now() - top.activation_time_ > within) return std::nullopt;
+    if (!top.activation_ || top.uiNow() - top.activation_time_ > within) return std::nullopt;
     return top.activation_;
   }
 

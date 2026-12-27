@@ -79,6 +79,7 @@ void MenuBar::draw() {
     plane_.putEmphasisedText(0, x, utf8::displayWidth(s.name), s.name, TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, kPlainFace, TextAlign::LEFT}, mnemonic);
   }
   // The section that shows: the open one, or the one still shrinking into its name.
+  visible_window_.reset();
   const int section = open_ >= 0 ? open_ : growing_section_;
   if (section < 0 || section >= static_cast<int>(sections_.size()) || (open_ < 0 && grow_ != Grow::CLOSING)) {
     panel_.reset();
@@ -159,6 +160,7 @@ void MenuBar::draw() {
     const CellRect name{0, sectionColumn(section), 1, std::max(1, utf8::displayWidth(s.name))};
     const CellRect box{1, x0, height, width};
     const GrowFrame frame = growFrame(name, box, Fades::ease(static_cast<float>(progress_)), 0.0, 0.0);
+    visible_window_ = frame.window;
     plane_.placeChild(panel, box.row + frame.shift_row, box.col + frame.shift_col);
     panel.setClipRect(CellRect{frame.window.row - (box.row + frame.shift_row), frame.window.col - (box.col + frame.shift_col), frame.window.rows, frame.window.cols});
   } else {
@@ -167,7 +169,7 @@ void MenuBar::draw() {
 }
 
 void MenuBar::startGrow(Grow direction) {
-  if (plane_.getStyles().reduced_motion || grow_duration_.count() <= 0) {
+  if (plane_.getStyles().reducedMotion() || grow_duration_.count() <= 0) {
     grow_ = Grow::NONE;
     growing_section_ = -1;
     return;
@@ -178,12 +180,18 @@ void MenuBar::startGrow(Grow direction) {
     growing_section_ = open_;
   }
   grow_ = direction;
-  last_tick_ = std::chrono::steady_clock::now();
+  last_tick_ = context_->now();
 }
 
 void MenuBar::tick(std::chrono::steady_clock::time_point now) {
   if (grow_ == Grow::NONE) return;
-  const double step = std::chrono::duration<double>(now - last_tick_).count() / std::chrono::duration<double>(grow_duration_).count();
+  if (plane_.getStyles().reducedMotion() || grow_duration_.count() <= 0) {
+    grow_ = Grow::NONE;
+    growing_section_ = -1;
+    draw();
+    return;
+  }
+  const double step = std::max(0.0, std::chrono::duration<double>(now - last_tick_).count()) / std::chrono::duration<double>(grow_duration_).count();
   last_tick_ = now;
   if (grow_ == Grow::OPENING) {
     progress_ = std::min(1.0, progress_ + step);
@@ -290,6 +298,10 @@ bool MenuBar::mouseUp(int screen_y, int screen_x) {
     return false;
   }
   if (open_ >= 0 && panel_) {
+    if (visible_window_) {
+      const auto & clip = *visible_window_;
+      if (y < clip.row || y >= clip.row + clip.rows || x < clip.col || x >= clip.col + clip.cols) return false;
+    }
     auto [panel_y, panel_x] = panel_->screenPosition();
     const int row = screen_y - panel_y;
     const int item = list_.offset() + row;
