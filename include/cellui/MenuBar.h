@@ -20,9 +20,10 @@ namespace cellui {
 // A menu bar drawn into a plane of its own that spans its parent's width at
 // the top: a header row of section names, and below it the open section as
 // an opaque panel of items, with no border, on a child plane floating at the
-// theme's overlay elevation. The plane is as tall as the header plus the
-// longest section and its padding row; cells nothing is drawn in stay
-// transparent, so only the header and an open section show.
+// theme's overlay elevation. The plane is the header row while closed; open,
+// it is as tall as the header plus the longest section and its padding row,
+// and cells nothing is drawn in stay transparent, so only the header and the
+// open section show.
 //
 //   - Alt+<mnemonic>, or a click on a section's name, opens it; a click on
 //     the open one closes it.

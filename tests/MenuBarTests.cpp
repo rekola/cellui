@@ -39,11 +39,12 @@ TEST(menubar_header_and_open_section) {
   MenuBar menu(*plane);
   menu.setSections(sections());
   menu.layout(30);
-  CHECK(plane->getDim() == std::pair(5, 30));
+  CHECK(plane->getDim() == std::pair(1, 30));
   root.refresh();
   CHECK(b.toPlainText() == "  File  Help\n");
   CHECK(b.at(0, 2).bold() && !b.at(0, 3).bold());
   CHECK(offer(menu, key('f', true)));
+  CHECK(plane->getDim() == std::pair(5, 30));
   root.refresh();
   CHECK(b.toPlainText() == "  File  Help\n   Open\n   ────\n   Quit\n");
   // Nothing is selected until a key or the pointer chooses an item.

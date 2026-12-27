@@ -466,6 +466,39 @@ TEST(driver_finds_a_dialog_in_the_tree_and_an_outer_one_waits_for_the_inner) {
   CHECK(!driver.find(Role::Dialog, "Order").valid());
 }
 
+TEST(driver_menu_bar_leaves_a_dialog_its_keys) {
+  Driver driver;
+  MenuBarWidget bar(driver.app().screen());
+  bar.setSections({{"File", 'f', {{"Open"}}}});
+  driver.settle();
+  InfoModal info(driver.app().widgets(), driver.app().root(), driver.app().backend().eventLoop(), "About", "text");
+  bool seen = false;
+  driver.nextTurn([&] {
+    seen = true;
+    driver.key('f', kModAlt);
+    CHECK(!bar.bar().isOpen());
+    driver.key(Key::Escape);
+  });
+  info.showModal();
+  CHECK(seen);
+  driver.key('f', kModAlt);
+  CHECK(bar.bar().isOpen());
+}
+
+TEST(driver_menu_bar_covers_only_its_header_while_closed) {
+  Driver driver;
+  Widget below{ChildOf(driver.app().screen())};
+  below.resize(10, 40);
+  MenuBarWidget bar(driver.app().screen());
+  bar.setSections({{"File", 'f', {{"One"}, {"Two"}, {"Three"}}}});
+  driver.app().backend().requestFrame();
+  driver.settle();
+  CHECK(driver.app().input().hitTest(0, 5) == &bar);
+  CHECK(driver.app().input().hitTest(3, 5) == &below);
+  driver.key('f', kModAlt);
+  CHECK(driver.app().input().hitTest(3, 5) == &bar);
+}
+
 TEST(driver_operates_a_menu_bar_by_its_sections_and_by_keys) {
   Driver driver;
   MenuBarWidget bar(driver.app().screen());
