@@ -10,7 +10,8 @@ namespace cellui {
 
 // A MenuBar as a widget, as Tree is for TreeView: a plane of its own across the top of its parent, the keys (Alt and a
 // section's mnemonic, then the arrows, Enter and Escape), the click and the wheel taken ahead of the focused widget while it
-// has anything to say to them (root capture handlers, so the bar needs no focus), drawn again on a change of style or size.
+// has anything to say to them (root capture handlers, so the bar needs no focus; none is taken while it is hidden,
+// disabled or under a dialog), drawn again on a change of style or size.
 // Semantics: a Role::Menu named by `setAccessibleName()` with the bar's sections as its parts (MenuBar::semanticParts()).
 // An item with no command is reported by `activated(section, item)`.
 class MenuBarWidget : public Widget {

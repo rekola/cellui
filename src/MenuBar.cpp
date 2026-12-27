@@ -37,16 +37,16 @@ int MenuBar::sectionColumn(int section) const {
 
 void MenuBar::layout(int parent_cols) {
   cols_ = parent_cols;
-  size_t longest = 0;
-  for (const Section & s : sections_) longest = std::max(longest, s.items.size());
-  // As tall as the longest section, so the panel on its child plane is never
-  // cut off by it; below the header its cells stay transparent.
   plane_.move(0, 0);
-  plane_.resize(1 + static_cast<int>(longest) + 1, std::max(1, cols_));
   draw();
 }
 
 void MenuBar::draw() {
+  // The header row while closed, so what lies below keeps its pointer events. Open, as tall as the longest section, so
+  // the panel on its child plane is never cut off; below the header the cells stay transparent.
+  size_t longest = 0;
+  for (const Section & s : sections_) longest = std::max(longest, s.items.size());
+  plane_.resize(open_ >= 0 ? 1 + static_cast<int>(longest) + 1 : 1, std::max(1, cols_));
   plane_.erase();
   if (cols_ <= 0) return;
   auto ink = [&](const Color & fg, const Color & bg) {
