@@ -22,33 +22,13 @@ bool sameEffects(const Effects & a, const Effects & b);
 
 
 
-// A picture on a plane: a node of its own under the plane's.
-struct PictureMirror {
-  scene::Node node;
-  scene::Position position;
-  scene::Size size;
-  int order = 0;
-  scene::PicturePlacement placement;
-  std::shared_ptr<const Image> image;
-  bool created = false;
-  bool effects_sent = false;
-};
-
-// What the mirror last sent of a plane, kept by the plane itself (SurfacePlane::scene_state_), so it lives and dies
-// with the plane and is found through it: nothing of the mirror is keyed by an address.
-struct PlaneMirror {
-  std::shared_ptr<const scene::CellGrid> grid;
-  std::vector<uint64_t> picture_keys;  // the pictures it shows, bottom to top
-  std::unordered_map<uint64_t, PictureMirror> pictures;  // by the picture's key
-};
-
-// A scene that mirrors a plane tree, made by the root plane. At every refresh() what changed in the planes is committed
-// as one transaction and applied; the scene compositor then makes the frame from the scene. The planes are what code
-// draws on; the scene is what is composed.
+// The scene a plane tree draws into, made by the root plane. A plane writes its node's place, size, order and effects
+// as they are set; at every refresh() what was drawn since the last one is frozen into the scene, which the scene
+// compositor then makes the frame from.
 class SceneMirror : public SlotHost {
  public:
   SceneMirror();
-  // Brings the scene up to the tree under `root`.
+  // Commits the display if it changed and what the written planes under `root` drew, and applies what is queued.
   void update(SurfacePlane & root);
   // The scene against the planes it was just brought up to: what differs, empty when nothing does.
   std::vector<std::string> verify();
@@ -81,14 +61,6 @@ class SceneMirror : public SlotHost {
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
   scene::Node createPlane(const scene::Node & parent, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }
-  // What a plane's setter changed, written at once (a change shows at the next frame, which asks for none).
-  void place(const scene::Node & node, scene::Position position);
-  void resize(const scene::Node & node, scene::Size size);
-  void show(const scene::Node & node, bool shown);
-  void order(const scene::Node & node, int order);
-  void scroll(const scene::Node & node, scene::Scroll scroll);
-  void effects(const scene::Node & node, const scene::Effects & effects);
-  void ownerTag(const scene::Node & node, uint64_t tag, const scene::Effects & effects);
   void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
   // The style the writers draw with has changed (SurfacePlane::restyleSlots()).
   void restyle(SurfacePlane & root);
@@ -109,12 +81,10 @@ class SceneMirror : public SlotHost {
   std::vector<Item> items_;
   std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
-  scene::Size root_size_{-1, -1};
-  scene::Display display_;
-  bool display_sent_ = false;
-  scene::Display displayFor(SurfacePlane & root) const;
-  // Whether it differed from the one the scene has.
-  bool sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
+  scene::Size sent_size_{-1, -1};  // the screen's, as the display last sent says
+  // The size of what the frame is composed into.
+  static scene::Size targetSize(const SurfacePlane & root);
+  void sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
   SurfacePlane * root_ = nullptr;
   size_t checks_ = 0, mismatches_ = 0;
   scene::SceneFrame last_;

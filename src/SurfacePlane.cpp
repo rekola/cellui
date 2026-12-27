@@ -3,6 +3,7 @@
 #include "CellGridSize.h"
 #include "FrameState.h"
 #include "SceneMirror.h"
+#include "SurfacePublished.h"
 
 #include <cellui/ImageSlot.h>
 #include <cellui/Utf8.h>
@@ -62,9 +63,16 @@ SurfacePlane::~SurfacePlane() {
       scene->destroy({node_});
     }
   }
-  if (dirty_ && parent_) {
-    auto & list = root().dirty_planes_;
-    list.erase(std::remove(list.begin(), list.end(), this), list.end());
+  // Neither this plane nor one that is detached with it stays on the root's list of written planes.
+  if (parent_) {
+    std::erase_if(root().dirty_planes_, [this](SurfacePlane * plane) {
+      for (const SurfacePlane * at = plane; at; at = at->parent_) {
+        if (at != this) continue;
+        plane->dirty_ = false;
+        return true;
+      }
+      return false;
+    });
   }
   for (SurfacePlane * child : children_) child->parent_ = nullptr;
   if (parent_) parent_->children_.erase(std::remove(parent_->children_.begin(), parent_->children_.end(), this), parent_->children_.end());
@@ -83,9 +91,7 @@ void SurfacePlane::resize(int rows, int cols) {
   touched();
   const bool same = getDim() == std::pair(rows, cols);
   Plane::resize(rows, cols);
-  if (!same && parent_ && node_) {
-    if (SceneMirror * scene = sceneMirror()) scene->resize(node_, {rows, cols});
-  }
+  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.resize(node_, {rows, cols}); });
 }
 
 scene::Effects SurfacePlane::effectsNow() const {
@@ -111,24 +117,23 @@ scene::Effects SurfacePlane::effectsNow() const {
 }
 
 void SurfacePlane::effectsChanged() {
-  if (!node_) return;
-  SceneMirror * scene = sceneMirror();
-  if (!scene) return;
+  if (!node_ || !sceneMirror()) return;
   scene::Effects now = effectsNow();
   if (scene::sameEffects(now, effects_sent_)) return;
-  scene->effects(node_, now);
+  writeThrough([&](scene::Transaction & tx) { tx.effects(node_, now); });
   effects_sent_ = std::move(now);
 }
 
 void SurfacePlane::setOwnerTag(uint64_t tag) {
   if (ownerTag() == tag) return;
   Plane::setOwnerTag(tag);
-  if (!node_) return;
-  if (SceneMirror * scene = sceneMirror()) {
-    auto now = effectsNow();
-    scene->ownerTag(node_, tag, now);
-    effects_sent_ = std::move(now);
-  }
+  if (!node_ || !sceneMirror()) return;
+  auto now = effectsNow();
+  writeThrough([&](scene::Transaction & tx) {
+    tx.tag(node_, tag);
+    tx.effects(node_, now);
+  });
+  effects_sent_ = std::move(now);
 }
 
 const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->owner(); }
@@ -136,17 +141,13 @@ const scene::Owner & SurfacePlane::sceneOwner() const { return root().mirror_->o
 void SurfacePlane::move(int y, int x) {
   const bool same = getPosition() == std::pair(y, x);
   Plane::move(y, x);
-  if (!same && parent_ && node_) {
-    if (SceneMirror * scene = sceneMirror()) scene->place(node_, {y, x});
-  }
+  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.place(node_, {y, x}); });
 }
 
 void SurfacePlane::setVisible(bool visible) {
   const bool same = visible_ == visible;
   visible_ = visible;
-  if (!same && parent_ && node_) {
-    if (SceneMirror * scene = sceneMirror()) scene->show(node_, visible);
-  }
+  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.show(node_, visible); });
 }
 
 void SurfacePlane::setScrollOffset(double rows, double cols) {
@@ -166,7 +167,7 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
   scroll_cols_ = cols;
   const scene::Scroll scroll{scroll_rows_, scroll_cols_};
   if (!(scroll == scroll_sent_) && node_) {
-    if (SceneMirror * scene = sceneMirror()) scene->scroll(node_, scroll);
+    writeThrough([&](scene::Transaction & tx) { tx.scroll(node_, scroll); });
     scroll_sent_ = scroll;
   }
 }
@@ -176,9 +177,7 @@ void SurfacePlane::moveToTop() {
   auto & siblings = parent_->children_;
   siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
   siblings.push_back(this);
-  if (node_) {
-    if (SceneMirror * scene = sceneMirror()) scene->order(node_, ++parent_->next_child_order_);
-  }
+  writeThrough([&](scene::Transaction & tx) { tx.order(node_, ++parent_->next_child_order_); });
 }
 
 void SurfacePlane::putstr(int y, int x, const std::string & s, const TextFace & face) {

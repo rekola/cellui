@@ -151,6 +151,7 @@ add_library(cellui_widgets STATIC
   src/Widget.cpp
   src/SurfacePlane.cpp
   src/SceneMirror.cpp
+  src/SurfaceFreeze.cpp
   src/StyleProvider.cpp
   src/Spinner.cpp
   src/Reader.cpp
