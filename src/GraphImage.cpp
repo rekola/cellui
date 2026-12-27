@@ -41,6 +41,20 @@ namespace {
 
 // How far outside a picture a line is cut, in pixels.
 constexpr float kCutPast = 8192.0f;
+// What is drawn round a picture and left out of it, in pixels: a rasteriser rounds a line where it crosses the edge of its surface.
+constexpr unsigned kMargin = 16;
+
+// The picture without its margin.
+Picture withoutMargin(Picture picture) {
+  if (picture.pixels.empty()) return picture;
+  const size_t from = static_cast<size_t>(picture.width);
+  picture.width -= 2 * static_cast<int>(kMargin);
+  picture.height -= 2 * static_cast<int>(kMargin);
+  const size_t width = static_cast<size_t>(picture.width), height = static_cast<size_t>(picture.height);
+  for (size_t y = 0; y < height; y++) std::copy_n(picture.pixels.begin() + static_cast<std::ptrdiff_t>((y + kMargin) * from + kMargin), width, picture.pixels.begin() + static_cast<std::ptrdiff_t>(y * width));
+  picture.pixels.resize(width * height);
+  return picture;
+}
 
 canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
 
@@ -49,7 +63,7 @@ canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b
 Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
   StageTimer timer(Stage::PICTURE_RENDER);
   if (cols <= 0 || rows <= 0 || cell_width <= 0 || cell_height <= 0) return {};
-  const unsigned width = static_cast<unsigned>(cols * cell_width), height = static_cast<unsigned>(rows * cell_height);
+  const unsigned width = static_cast<unsigned>(cols * cell_width) + 2 * kMargin, height = static_cast<unsigned>(rows * cell_height) + 2 * kMargin;
   auto drawn = nativeLinearContext(width, height, 1.0f, false);
   if (!drawn.context) return {};
   canvas::Context & ctx = *drawn.context;
@@ -60,11 +74,11 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     ctx.fillStyle = toCanvas(look.background);
     ctx.fillRect(0, 0, w, h);
   }
-  if (!graph.topology) return readPicture(drawn, width, height, 1.0f, look.transparent);
+  if (!graph.topology) return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
 
   // A node's middle, in the picture's pixels: a 256th of a pixel in the graph's own, so that it is the same place in every part drawn.
   auto place = [&](uint32_t node) {
-    auto along = [](float at, int cell, int from) { return std::round(at * static_cast<float>(cell) * 256.0f) / 256.0f - static_cast<float>(from * cell); };
+    auto along = [](float at, int cell, int from) { return std::floor(at * static_cast<float>(cell) * 256.0f + 0.5f) / 256.0f - static_cast<float>(from * cell - static_cast<int>(kMargin)); };
     return GraphPoint{along(graph.positions[node].x, cell_width, col), along(graph.positions[node].y, cell_height, row)};
   };
   const auto edges = graph.topology->edges();
@@ -142,7 +156,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     hole(*graph.hovered, radius + (on_cursor ? 1.0f : 3.0f) * px);
     disc(*graph.hovered, radius, graph.colors[*graph.hovered]);
   }
-  return readPicture(drawn, width, height, 1.0f, look.transparent);
+  return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
 }
 
 }  // namespace graph_image

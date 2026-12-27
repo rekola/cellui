@@ -296,8 +296,9 @@ GraphPoint Graph::toCells(const GraphPoint & at) const {
 
 GraphPoint Graph::toGraphCells(const GraphPoint & at) const {
   const auto [rows, cols] = getDim();
-  return {static_cast<float>((static_cast<double>(at.x) - middle_x_) * zoom_ + cols / 2.0),
-          static_cast<float>((static_cast<double>(at.y) - middle_y_) * zoom_ * rowsPerCol() + rows / 2.0)};
+  // In 1024ths of a cell: floats that stay exact when moved by whole cells, so that a part drawn from another corner is the same.
+  auto exact = [](double cells) { return static_cast<float>(std::round(cells * 1024.0) / 1024.0); };
+  return {exact((static_cast<double>(at.x) - middle_x_) * zoom_ + cols / 2.0), exact((static_cast<double>(at.y) - middle_y_) * zoom_ * rowsPerCol() + rows / 2.0)};
 }
 
 void Graph::fitNow() {

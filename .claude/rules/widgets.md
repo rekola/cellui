@@ -92,7 +92,8 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
 - The marks are pictures of 8x16 cells: a hover, press or new cursor draws those it touches, a scroll those that come into view
   and two a frame past it; the others are placed again without pixels (`Plane::showErasedImageAt()`). While the layout runs the
   view is one picture.
-- A line is cut only far outside a picture and places are rounded in the graph's own pixels, so that it lies the same in every part.
+- Places are 1024ths of a cell, and a picture is drawn with a margin and its lines cut only far outside, so that a part has the
+  same pixels as the whole.
 - `pressed(node)` is said before anything is drawn, for what must answer at once, such as a sound.
 - `setOverGlass()` is for a graph on a dialog's box.
 
