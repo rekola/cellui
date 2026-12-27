@@ -19,6 +19,10 @@ The SDL window picks 8-bit SDR swapchain formats and runs `toSdr()` before copyi
 
 The renderer finishes `render()` using `Device::submitAndWait()`. Together with an SDR conversion pass and per-frame vertex-buffer uploads, this may limit CPU/GPU overlap on complex screens. It is not a confirmed functional bug; profile it before treating Vulkan performance as a sales claim. Consider buffered uploads and pipelined submissions only if measurements justify the complexity.
 
+### Scene: who constructs the presentation host
+
+`SurfacePlane(CellBuffer &, ...)` makes its own presentation host. Having callers construct the host, with the host owning the root surface, would change synth too (its writer threads' `CellCanvas`). A setter also commits on its own; batching them into one commit per turn would change no behaviour.
+
 ## High-value future differentiators
 
 1. **Temporal-first, interaction-preserving adaptation:** a toolkit-wide rendering budget that preserves spatial fidelity and keyboard semantics on graphical displays, refreshing expensive cached backdrops and other optional content less frequently. Terminal transport can impose separate spatial constraints.

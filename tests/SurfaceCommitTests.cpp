@@ -1,0 +1,271 @@
+#include "TestFramework.h"
+
+#include <cellui/ImageSlot.h>
+#include <cellui/SurfacePlane.h>
+
+#include <algorithm>
+#include <functional>
+#include <string>
+#include <vector>
+
+// What a plane tree commits to its scene: each call writes its own operation on its own node, a change of nothing
+// writes none, and what was drawn is frozen at refresh. No compositor: these are publication-only trees.
+
+using namespace cellui;
+using Kind = scene::Op::Kind;
+
+namespace {
+
+struct Recorded {
+  StyleProvider styles;
+  SurfacePlane root{10, 30, styles};
+  std::vector<scene::Op> ops;
+
+  Recorded() {
+    root.setCellPixelSize(16, 8);
+    root.setSmoothScroll(true);
+    root.refresh();
+    root.setSceneLog([this](const scene::Commit & commit) { ops.insert(ops.end(), commit.ops.begin(), commit.ops.end()); });
+  }
+  ~Recorded() { root.setSceneLog({}); }
+
+  std::unique_ptr<Plane> child(int rows = 4, int cols = 10) {
+    auto plane = root.createChild();
+    plane->resize(rows, cols);
+    root.refresh();
+    ops.clear();
+    return plane;
+  }
+  static uint64_t id(const std::unique_ptr<Plane> & plane) { return static_cast<SurfacePlane &>(*plane).sceneNode().id(); }
+
+  scene::NodeInfo node(uint64_t node_id) const {
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.id == node_id) return info;
+    }
+    return {};
+  }
+  std::vector<scene::NodeInfo> pictures(uint64_t parent) const {
+    std::vector<scene::NodeInfo> found;
+    for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
+      if (info.parent == parent && info.effects.picture) found.push_back(info);
+    }
+    return found;
+  }
+  std::string text(uint64_t node_id, int row, int cols) const {
+    const scene::NodeInfo info = node(node_id);
+    const auto * grid = std::get_if<std::shared_ptr<const scene::CellGrid>>(&info.content);
+    std::string out;
+    for (int c = 0; grid && *grid && row < (*grid)->rows() && c < std::min(cols, (*grid)->cols()); c++) out += (*grid)->at(row, c).text;
+    return out;
+  }
+  // The kinds of the operations since the last call, which must all be on `node_id`.
+  std::vector<Kind> take(uint64_t node_id) {
+    std::vector<Kind> kinds;
+    for (const scene::Op & op : ops) {
+      CHECK(op.node == node_id);
+      kinds.push_back(op.kind);
+    }
+    ops.clear();
+    return kinds;
+  }
+};
+
+const std::vector<Kind> kNone;
+
+}  // namespace
+
+TEST(commit_a_plane_is_created_with_its_place_size_and_order_and_destroyed_with_it) {
+  Recorded s;
+  auto plane = s.root.createChild();
+  const uint64_t id = Recorded::id(plane);
+  plane->resize(3, 5);
+  plane->move(1, 2);
+  const scene::NodeInfo info = s.node(id);
+  CHECK(info.id == id && info.parent == s.root.sceneNode().id());
+  CHECK(info.size == scene::Size({3, 5}) && info.position == scene::Position({1, 2}));
+  s.ops.clear();
+  plane.reset();
+  CHECK(s.take(id) == std::vector<Kind>{Kind::DESTROY});
+  CHECK(s.node(id).id == 0);
+}
+
+TEST(commit_each_setter_writes_its_own_operation_once_and_nothing_for_the_same_value) {
+  Recorded s;
+  auto owned = s.child();
+  auto & plane = static_cast<SurfacePlane &>(*owned);
+  const uint64_t id = Recorded::id(owned);
+  auto once = [&](const std::function<void()> & set, Kind kind) {
+    set();
+    CHECK(s.take(id) == std::vector<Kind>{kind});
+    set();
+    CHECK(s.take(id) == kNone);
+    CHECK(s.root.sceneOwner().queued() == 0);
+  };
+  once([&] { plane.move(2, 3); }, Kind::PLACE);
+  once([&] { plane.setVisible(false); }, Kind::SHOW);
+  once([&] { plane.setScrollOffset(0.5, 0); }, Kind::SCROLL);
+  s.root.refresh();  // the row the scroll added is drawn
+  s.ops.clear();
+  once([&] { plane.setCaret(scene::Caret{1, 1}); }, Kind::CARET);
+  once([&] { plane.setElevation(2); }, Kind::EFFECTS);
+  once([&] { plane.setCornerRadius(4); }, Kind::EFFECTS);
+  once([&] { plane.setBorder(Color(255, 0, 0), 1.0); }, Kind::EFFECTS);
+  once([&] { plane.setInsetShadow(true); }, Kind::EFFECTS);
+  once([&] { plane.setHatch(Hatch{}); }, Kind::EFFECTS);
+  once([&] { plane.setCastsShadow(false); }, Kind::EFFECTS);
+  once([&] { plane.setScrim(true); }, Kind::EFFECTS);
+  once([&] { plane.setElevationArea(false); }, Kind::EFFECTS);
+  once([&] { plane.setMouseCursor(MouseCursor::POINTER); }, Kind::EFFECTS);
+  once([&] { plane.setDebugLabel("panel"); }, Kind::EFFECTS);
+  once([&] { plane.setCoversBorders(false); }, Kind::EFFECTS);
+  once([&] { plane.setSeeThrough(true); }, Kind::EFFECTS);
+  once([&] { plane.setBand(Band{}); }, Kind::EFFECTS);
+  once([&] { plane.clearBand(); }, Kind::EFFECTS);
+  once([&] { plane.setBlend(BlendMode::MULTIPLY, 0.5f); }, Kind::EFFECTS);
+  plane.setOwnerTag(7);
+  CHECK(s.take(id) == (std::vector<Kind>{Kind::TAG, Kind::EFFECTS}));
+  plane.setOwnerTag(7);
+  CHECK(s.take(id) == kNone);
+  const scene::NodeInfo info = s.node(id);
+  CHECK(info.tag == 7 && info.effects.hit && !info.shown && info.effects.elevation == 2 && info.effects.label == "panel");
+}
+
+TEST(commit_raising_a_plane_orders_it_over_its_siblings) {
+  Recorded s;
+  auto first = s.child();
+  auto second = s.child();
+  first->moveToTop();
+  CHECK(s.take(Recorded::id(first)) == std::vector<Kind>{Kind::ORDER});
+  CHECK(s.node(Recorded::id(first)).order > s.node(Recorded::id(second)).order);
+}
+
+TEST(commit_what_is_drawn_is_frozen_at_refresh_and_the_same_cells_are_not_sent_again) {
+  Recorded s;
+  auto plane = s.child();
+  const uint64_t id = Recorded::id(plane);
+  // Each way of writing cells reaches the node at the next refresh, and not before.
+  auto frozen = [&](const std::function<void()> & draw) {
+    draw();
+    CHECK(s.take(id) == kNone);
+    s.root.refresh();
+    CHECK(s.take(id) == std::vector<Kind>{Kind::CONTENT});
+  };
+  frozen([&] { plane->putstr(0, 0, "hello"); });
+  CHECK(s.text(id, 0, 5) == "hello");
+  frozen([&] { plane->putText(1, 0, 6, "text"); });
+  CHECK(s.text(id, 1, 4) == "text");
+  frozen([&] { plane->putEmphasisedText(2, 0, 6, "bold", {}, TextEmphasis{{{0, 2}}}); });
+  CHECK(s.text(id, 2, 4) == "bold");
+  frozen([&] { plane->clearCells(0, 0, 1, 10); });
+  CHECK(s.text(id, 0, 5) != "hello");
+  frozen([&] { plane->drawBorder(); });
+  CHECK(s.text(id, 0, 1) == "╭");
+  frozen([&] { plane->erase(); });
+  // A new size is written at once, the cells cut to it at the refresh.
+  plane->resize(2, 6);
+  CHECK(s.take(id) == std::vector<Kind>{Kind::RESIZE});
+  s.root.refresh();
+  CHECK(s.take(id) == std::vector<Kind>{Kind::CONTENT});
+
+  // Drawn again as it was.
+  plane->putstr(0, 0, "same");
+  s.root.refresh();
+  s.ops.clear();
+  plane->erase();
+  plane->putstr(0, 0, "same");
+  s.root.refresh();
+  CHECK(s.take(id) == kNone);
+  s.root.refresh();
+  CHECK(s.take(id) == kNone);
+}
+
+TEST(commit_a_picture_is_a_node_under_its_plane_made_moved_and_destroyed_as_it_is_drawn) {
+  Recorded s;
+  auto plane = s.child(8, 20);
+  const uint64_t id = Recorded::id(plane);
+  const std::vector<uint32_t> pixels(32 * 32, 0xff00ff00u);
+  plane->drawImageAt(1, 2, pixels, 32, 32, 5);
+  CHECK(s.pictures(id).empty());
+  s.root.refresh();
+  auto shown = s.pictures(id);
+  CHECK(shown.size() == 1);
+  if (shown.size() != 1) return;
+  const uint64_t picture = shown[0].id;
+  CHECK(shown[0].position == scene::Position({1, 2}) && shown[0].size == scene::Size({2, 4}));
+  // The same picture again: nothing.
+  s.ops.clear();
+  plane->erase();
+  plane->drawImageAt(1, 2, pixels, 32, 32, 5);
+  s.root.refresh();
+  CHECK(s.ops.empty());
+  // Moved: placed, not sent again.
+  plane->erase();
+  plane->drawImageAt(3, 4, pixels, 32, 32, 5);
+  s.root.refresh();
+  CHECK(s.take(picture) == std::vector<Kind>{Kind::PLACE});
+  plane->erase();
+  s.root.refresh();
+  CHECK(s.pictures(id).empty());
+}
+
+TEST(commit_every_way_of_drawing_a_picture_makes_a_node) {
+  const std::vector<uint32_t> pixels(16 * 16, 0xffffffffu);
+  const std::vector<float> light(16 * 16 * 4, 2.0f);
+  const auto render = [&] { return pixels; };
+  const std::vector<std::function<void(Plane &)>> ways = {
+    [&](Plane & p) { p.drawImage(pixels, 16, 16); },
+    [&](Plane & p) { p.drawImageAt(0, 0, pixels, 16, 16); },
+    [&](Plane & p) { p.drawHdrImage(light, 16, 16); },
+    [&](Plane & p) { p.drawHdrImageAt(0, 0, light, 16, 16); },
+    [&](Plane & p) { p.drawSharedImageAt(0, 0, ImageKey{"a", 1}, 16, 16, render); },
+    [&](Plane & p) { p.drawSharedImageFitted(0, 0, 2, 2, ImageKey{"b", 1}, 16, 16, render); },
+  };
+  for (const auto & draw : ways) {
+    Recorded s;
+    auto plane = s.child();
+    draw(*plane);
+    s.root.refresh();
+    CHECK(s.pictures(Recorded::id(plane)).size() == 1);
+  }
+}
+
+TEST(commit_a_plane_detached_by_its_parents_destruction_writes_nothing) {
+  Recorded s;
+  auto parent = s.child();
+  auto child = parent->createChild();
+  auto grandchild = child->createChild();
+  s.root.refresh();
+  child->putstr(0, 0, "x");
+  grandchild->putstr(0, 0, "y");
+  parent.reset();
+  s.ops.clear();
+  child->move(1, 1);
+  child->setElevation(1);
+  child->putstr(0, 0, "z");
+  grandchild.reset();
+  child.reset();
+  s.root.refresh();  // (a detached plane left on the written list would be read here)
+  CHECK(s.ops.empty());
+}
+
+TEST(commit_a_slot_is_applied_and_takes_a_picture_as_soon_as_it_is_made) {
+  Recorded s;
+  auto plane = s.child();
+  ImageSlot slot(*plane, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  ImageSlotWriter writer = slot.writer();
+  CHECK(writer.wanted());
+  CHECK(writer.snapshot()->geometry.width == 4 * 8);
+}
+
+TEST(commit_a_node_made_under_a_planes_node_is_the_scenes_as_much_as_the_planes_are) {
+  Recorded s;
+  auto plane = s.child();
+  scene::Transaction tx = static_cast<SurfacePlane &>(*plane).sceneNode().begin();
+  const scene::Node own = tx.create(static_cast<SurfacePlane &>(*plane).sceneNode());
+  tx.resize(own, {1, 1});
+  tx.commit(false);
+  plane->putstr(0, 0, "x");
+  s.root.refresh();
+  CHECK(s.node(own.id()).parent == Recorded::id(plane));
+}

@@ -7,7 +7,6 @@
 #include <functional>
 
 #include <cstddef>
-#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -28,8 +27,6 @@ class SurfaceScene : public SlotHost {
   SurfaceScene();
   // Commits the display if it changed and what the written planes under `root` drew, and applies what is queued.
   void update(SurfacePlane & root);
-  // The scene against the planes it was just brought up to: what differs, empty when nothing does (SceneCheck.cpp).
-  std::vector<std::string> verify();
   // A slot: a node under the plane's, for ImageSlot. Brings the scene up to the planes first, so the node is applied
   // (a writer may publish to it) when this returns. Not allowed until the slot says so.
   // A cell slot: a plain node under the plane's whose cells a writer publishes.
@@ -51,26 +48,16 @@ class SurfaceScene : public SlotHost {
   void drain() override { owner_.drain(); }
   void setPaused(const scene::Node & node, bool paused) override { owner_.setPaused(node, paused); }
   void setPauseUnderBackdrop(const scene::Node & node, bool on) override { owner_.setPauseUnderBackdrop(node, on); }
-  size_t checks() const { return checks_; }
-  size_t mismatches() const { return mismatches_; }
   void setLog(std::function<void(const scene::Commit &)> log) { owner_.setLog(std::move(log)); }
   const scene::Owner & owner() const { return owner_; }
 
  private:
-  struct Item {
-    SurfacePlane * plane;
-    SurfacePlane * parent;
-    int order;
-  };
-  std::vector<Item> items_;
   std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
   scene::Owner owner_;
   scene::Size sent_size_{-1, -1};  // the screen's, as the display last sent says
   // The size of what the frame is composed into.
   static scene::Size targetSize(const SurfacePlane & root);
   void sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
-  SurfacePlane * root_ = nullptr;
-  size_t checks_ = 0, mismatches_ = 0;
 };
 
 }  // namespace cellui
