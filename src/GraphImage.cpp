@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace cellui {
@@ -38,6 +39,9 @@ bool clipLine(float & x0, float & y0, float & x1, float & y1, float width, float
 
 namespace {
 
+// How far outside a picture a line is cut, in pixels.
+constexpr float kCutPast = 8192.0f;
+
 canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
 
 }  // namespace
@@ -58,23 +62,30 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   }
   if (!graph.topology) return readPicture(drawn, width, height, 1.0f, look.transparent);
 
-  // A node's middle, in the picture's pixels.
+  // A node's middle, in the picture's pixels: a 256th of a pixel in the graph's own, so that it is the same place in every part drawn.
   auto place = [&](uint32_t node) {
-    return GraphPoint{(graph.positions[node].x - static_cast<float>(col)) * static_cast<float>(cell_width), (graph.positions[node].y - static_cast<float>(row)) * static_cast<float>(cell_height)};
+    auto along = [](float at, int cell, int from) { return std::round(at * static_cast<float>(cell) * 256.0f) / 256.0f - static_cast<float>(from * cell); };
+    return GraphPoint{along(graph.positions[node].x, cell_width, col), along(graph.positions[node].y, cell_height, row)};
   };
   const auto edges = graph.topology->edges();
   auto stroke = [&](uint32_t index, const Color & color) {
     const GraphEdge & e = edges[index];
     if (e.from == e.to) return;
-    // Cut outside the picture, or the end of a wide line would show at its edge.
     const GraphPoint a = place(e.from), b = place(e.to);
-    const float past = 4.0f * px;
-    float x0 = a.x + past, y0 = a.y + past, x1 = b.x + past, y1 = b.y + past;
-    if (!clipLine(x0, y0, x1, y1, w + 2.0f * past, h + 2.0f * past)) return;
+    // Whether any of it is in the picture, and its ends if so: cut only far outside, since a rasteriser rounds the ends and a line cut at
+    // the picture's edge would lie otherwise in each part.
+    auto cut = [&](float past) -> std::optional<std::pair<GraphPoint, GraphPoint>> {
+      float x0 = a.x + past, y0 = a.y + past, x1 = b.x + past, y1 = b.y + past;
+      if (!clipLine(x0, y0, x1, y1, w + 2.0f * past, h + 2.0f * past)) return std::nullopt;
+      return std::pair{GraphPoint{x0 - past, y0 - past}, GraphPoint{x1 - past, y1 - past}};
+    };
+    if (!cut(4.0f * px)) return;
+    const auto ends = cut(kCutPast);
+    if (!ends) return;
     const float weight = graph.topology->weight(index);
     ctx.strokeStyle = toCanvas(look.background.blend(edgeStrength(weight), color));
     ctx.lineWidth = (0.75f + 2.25f * weight) * px;
-    ctx.beginPath().moveTo(x0 - past, y0 - past).lineTo(x1 - past, y1 - past);
+    ctx.beginPath().moveTo(ends->first.x, ends->first.y).lineTo(ends->second.x, ends->second.y);
     ctx.stroke();
   };
   const uint32_t edge_count = static_cast<uint32_t>(graph.edges ? graph.edges->size() : edges.size());

@@ -701,11 +701,12 @@ void Graph::setDrawn(const Area & area) {
 void Graph::dropTiles(const Marks & now) {
   const Marks & was = marks_drawn_;
   if (now == was) return;
-  const auto [reach_y, reach_x] = markReach();
+  const auto reach = markReach();
+  const float reach_y = reach.first, reach_x = reach.second;
   auto drop = [&](std::optional<uint32_t> node, bool edges) {
     if (!node || !positions_[*node].placed()) return;
     const GraphPoint & at = places_[*node];
-    std::erase_if(tiles_, [&, reach_x = reach_x, reach_y = reach_y](const auto & tile) {
+    std::erase_if(tiles_, [&](const auto & tile) {
       const Area area = tileArea(tile);
       const float left = static_cast<float>(area.col) - reach_x, top = static_cast<float>(area.row) - reach_y;
       const float width = static_cast<float>(area.cols) + 2 * reach_x, height = static_cast<float>(area.rows) + 2 * reach_y;
@@ -756,9 +757,10 @@ void Graph::drawTiles(const Area & shown, bool ahead) {
     first_row = std::min(first_row, row), last_row = std::max(last_row, row);
     first_col = std::min(first_col, col), last_col = std::max(last_col, col);
   }
-  const auto [reach_y, reach_x] = markReach();
+  const auto reach = markReach();
+  const float reach_y = reach.first, reach_x = reach.second;
   // The tiles from one place to another, reach included.
-  auto within = [&, reach_x = reach_x, reach_y = reach_y](float left, float top, float right, float bottom, auto && add) {
+  auto within = [&](float left, float top, float right, float bottom, auto && add) {
     if (!(right + reach_x >= static_cast<float>(first_col * kTileCols) && left - reach_x <= static_cast<float>((last_col + 1) * kTileCols) &&
           bottom + reach_y >= static_cast<float>(first_row * kTileRows) && top - reach_y <= static_cast<float>((last_row + 1) * kTileRows))) return;
     auto tile = [](float at, int size, int low, int high) {
@@ -779,7 +781,7 @@ void Graph::drawTiles(const Area & shown, bool ahead) {
     const GraphPoint & a = places_[edges[edge].from];
     const GraphPoint & b = places_[edges[edge].to];
     if (!positions_[edges[edge].from].placed() || !positions_[edges[edge].to].placed()) continue;
-    within(std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y), [&, reach_x = reach_x, reach_y = reach_y](const Area & area, Tile & tile) {
+    within(std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y), [&](const Area & area, Tile & tile) {
       const float left = static_cast<float>(area.col) - reach_x, top = static_cast<float>(area.row) - reach_y;
       float x0 = a.x - left, y0 = a.y - top, x1 = b.x - left, y1 = b.y - top;
       if (graph_image::clipLine(x0, y0, x1, y1, static_cast<float>(area.cols) + 2 * reach_x, static_cast<float>(area.rows) + 2 * reach_y)) tile.edges.push_back(edge);
