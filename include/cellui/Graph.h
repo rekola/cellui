@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/BorderStyle.h>
 #include <cellui/Charts.h>
 #include <cellui/GraphLayout.h>
 #include <cellui/GraphModel.h>
@@ -59,6 +60,8 @@ class Graph : public Widget {
   // Whether the graph is on a dialog's box and has no background of its own (default no: the window's): the box's glass
   // shows through where the display has it, elsewhere the box's colour is drawn.
   void setOverGlass(bool on);
+  // The border round the graph: rounded by default. One under a title bar has square corners to meet it, or no line (`px` 0).
+  void setBorder(const BorderStyle & border);
 
   // How nodes are placed: a SpringLayout by default. The new one starts from where the nodes are.
   void setLayout(std::unique_ptr<GraphLayout> layout);
@@ -203,6 +206,7 @@ class Graph : public Widget {
   std::optional<uint32_t> cursor_, hovered_;
   bool focused_ = false;
   bool over_glass_ = false;
+  BorderStyle border_{.radius = 6.0};
 
   // The view: the layout position in the middle before any scrolling, and how many columns one of the layout's units takes.
   double middle_x_ = 0, middle_y_ = 0, zoom_ = 1;

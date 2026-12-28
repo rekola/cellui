@@ -27,7 +27,6 @@ constexpr int kLabelReach = 40;                  // columns past what is drawn, 
 constexpr int kTileRows = 8, kTileCols = 16;
 constexpr size_t kTilesAhead = 2;                // drawn in a frame before they come into view
 constexpr float kDragRows = 0.25f, kDragCols = 0.5f;  // how far a press goes before it is a drag
-constexpr double kCornerRadius = 6;              // the border's, in 96-dpi pixels
 constexpr double kMaxFittedCols = 24;            // between two joined nodes: a graph of two is not stretched over the screen
 
 const char * const kWays[] = {"left", "right", "up", "down"};
@@ -536,6 +535,12 @@ void Graph::setOverGlass(bool on) {
   render();
 }
 
+void Graph::setBorder(const BorderStyle & border) {
+  if (border_ == border) return;
+  border_ = border;
+  render();
+}
+
 Color Graph::background() const {
   const StyleProvider & styles = getPlane().getStyles();
   return over_glass_ ? styles.picker_bg_color : styles.window_bg_color;
@@ -634,8 +639,8 @@ void Graph::draw() {
   if (all_changed_) {
     tiles_.clear();
     findColors();
-    frame_->setCornerRadius(kCornerRadius);
-    frame_->setPanelBorder();
+    frame_->setCornerRadius(border_.radius);
+    frame_->setBorder(getPlane().getStyles().*border_.color, border_.px, border_.alpha);
   } else {
     dropTiles(marks);
   }
