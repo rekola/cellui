@@ -1660,6 +1660,7 @@ TEST(graph_may_be_destroyed_by_the_notice_that_it_drew) {
     [](WindowFixture & f) { f.graph->zoomBy(2.0); },
     [](WindowFixture & f) { f.graph->fitView(); },
     [](WindowFixture & f) { f.graph->setOverGlass(true); },
+    [](WindowFixture & f) { f.graph->setBorder({.px = 0}); },
     [](WindowFixture & f) { f.graph->resize(10, 30); },
     hoverMark,
     pressMark,

@@ -95,7 +95,7 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
 - Places are 1024ths of a cell, and a picture is drawn with a margin and its lines cut only far outside, so that a part has the
   same pixels as the whole.
 - `pressed(node)` is said before anything is drawn, for what must answer at once, such as a sound.
-- `setOverGlass()` is for a graph on a dialog's box.
+- `setOverGlass()` is for a graph on a dialog's box, `setBorder()` (a `BorderStyle`: width, radius, colour, opacity) for one whose holder wants another border.
 
 ## Dialogs
 
