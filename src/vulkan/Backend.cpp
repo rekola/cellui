@@ -20,7 +20,9 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
     if (auto feedback = self->host_->presentationTiming())
       self->gate_.observePresentation(feedback->presented, feedback->physical_period);
     const FrameGate::TimePoint now = FrameGate::Clock::now();
+    self->shown_in_gate_ = false;
     self->gate_.run(now);
+    if (self->shown_in_gate_) self->measureFrame(now);
     self->retryShow(now);
   });
   backend->refresh();
@@ -39,7 +41,7 @@ void Backend::refresh() {
   const HostMetrics m = host_->metrics();
   if (host_->surface()) {
     const double hz = host_->refreshHz();
-    link_.setDescription(refreshRateText(hz, false));
+    link_.setDescription(refreshRateText(hz, false, frame_rate_.rate()));
     link_.setGraphicalRefresh(hz, hz > 0 ? RefreshSource::MODE : RefreshSource::UNKNOWN);
     gate_.setCadence(link_.status().cadence);
   }
@@ -105,6 +107,30 @@ std::vector<BackendEvent> Backend::poll() {
     refresh();
   }
   return events;
+}
+
+// There is no frame clock to tick when nothing is drawn, so the ticks the meter needs are made up: a frame that no other
+// was waiting for lasted until the display's next refresh, or until it was done if that is later.
+void Backend::measureFrame(FrameGate::TimePoint start) {
+  using namespace std::chrono;
+  constexpr auto kPause = milliseconds(250);
+  auto us = [](FrameGate::TimePoint at) { return duration_cast<microseconds>(at.time_since_epoch()).count(); };
+  const double hz = host_->refreshHz();
+  if (last_shown_ && !last_shown_->more) {
+    const auto refresh = duration_cast<FrameGate::Clock::duration>(duration<double>(1.0 / (hz > 0 ? hz : 60.0)));
+    const auto until = std::max(last_shown_->end, last_shown_->start + refresh);
+    if (until < start) frame_rate_.tick(us(until), false);
+    if (start - last_shown_->start > kPause) frame_rate_.pause();
+  }
+  frame_rate_.tick(us(start), true);
+  last_shown_ = ShownFrame{start, FrameGate::Clock::now(), gate_.dirty()};
+  // A reading a second of running time.
+  const int64_t running = frame_rate_.runningUs();
+  if (running - rate_told_us_ < 1'000'000) return;
+  const auto fps = frame_rate_.rate();
+  if (!fps) return;
+  rate_told_us_ = running;
+  link_.setDescription(refreshRateText(hz, false, fps), true);
 }
 
 std::optional<Backend::TimePoint> Backend::nextDeadline() const {
@@ -200,7 +226,10 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   // and explicit repaint of the old scene must never wait for it.
   host_->setPresentationTarget(gate_.presentationTarget());
   const auto scene_gpu_ms = renderer_->lastSceneGpuMs();
-  if (showScene()) frames_++;
+  if (showScene()) {
+    frames_++;
+    shown_in_gate_ = true;
+  }
   host_->setPresentationTarget(std::nullopt);
   // The scene query ends before any swapchain acquisition/present, and
   // preparation stopped before render submission. Never time showScene().

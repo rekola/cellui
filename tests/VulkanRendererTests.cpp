@@ -1138,7 +1138,6 @@ TEST(vulkan_render_a_scrolled_planes_pictures_are_shifted_with_it) {
   cellui::ScrollContent content;
   content.cells = CellBuffer(2, 4);
   std::vector<cellui::ImagePlacement> images{place(content.cells, pictureOf(16, 16, pixels), 0, 0, 8, 8, 0), place(content.cells, pictureOf(16, 16, pixels), 0, 2, 8, 8, 1)};
-  for (auto & placed : images) placed.row++, placed.col++;
   std::string error;
   Image target = f.renderer->makeTarget(5, 5, params, &error);
   if (!target) return;
