@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace cellui {
 
@@ -10,9 +11,9 @@ struct EventLoop::Slot {
   uint64_t id;
   std::shared_ptr<EventSource> source;
   bool alive = true;
-  bool prepared = false;  // prepare() was called and neither check() nor cancel() yet
-  bool ready = false;     // the last check() said so, and no turn has dispatched it since
-  int running = 0;        // dispatch()es under way
+  const Turn * prepared = nullptr;  // the turn that called prepare(), until it is followed by check() or cancel()
+  bool ready = false;               // the last check() said so, and no turn has dispatched it since
+  int running = 0;                  // dispatch()es under way
 };
 
 struct EventLoop::Sources : detail::SignalCore {
@@ -54,9 +55,12 @@ class EventLoop::Turn {
     for (size_t i = entries_.size(); i-- > 0;) {
       Entry & entry = entries_[i];
       Slot & slot = *entry.slot;
-      if (!slot.alive || slot.prepared || (slot.running && !slot.source->reentrant())) continue;
+      if (!slot.alive || (slot.running && !slot.source->reentrant())) continue;
       own.clear();
-      slot.prepared = entry.taking_part = true;
+      // A turn further out is in its wait, and what the platform ran there runs this one: the source is this turn's now.
+      if (std::exchange(slot.prepared, nullptr)) slot.source->cancel();
+      slot.prepared = this;
+      entry.taking_part = true;
       const auto at = slot.source->prepare(own);
       if (at && (!due || *at < *due)) due = at;
       entry.first = waits_.size();
@@ -70,12 +74,12 @@ class EventLoop::Turn {
   void check() {
     for (Entry & entry : entries_) {
       Slot & slot = *entry.slot;
-      if (!entry.taking_part) continue;
+      if (!entry.taking_part || slot.prepared != this) continue;
       if (!slot.alive) {
         settle(entry);
         continue;
       }
-      slot.prepared = false;
+      slot.prepared = nullptr;
       slot.ready = slot.source->check(std::span<const Wait>(waits_).subspan(entry.first, entry.count));
     }
   }
@@ -104,8 +108,8 @@ class EventLoop::Turn {
     bool taking_part = false;
   };
   void settle(Entry & entry) {
-    if (!entry.taking_part || !entry.slot->prepared) return;
-    entry.slot->prepared = false;
+    if (entry.slot->prepared != this) return;
+    entry.slot->prepared = nullptr;
     entry.slot->source->cancel();
   }
   std::vector<Entry> entries_;

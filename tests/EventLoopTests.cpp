@@ -12,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 using namespace cellui;
 
@@ -353,6 +354,33 @@ TEST(eventloop_a_handler_is_not_entered_again_by_a_loop_it_runs_unless_it_asks_f
   CHECK(nesting->dispatched == 2);
   CHECK(depth_seen == 3);
   CHECK(once->settled() && nesting->settled());
+}
+
+TEST(eventloop_a_loop_run_from_inside_the_platforms_wait_has_all_the_sources) {
+  // As a toolkit does whose wait calls the application (a frame's tick), and that opens a dialog.
+  struct Toolkit : PollEventLoop {
+    std::function<void()> tick;
+    void wait(std::span<Wait> waits, int timeout_ms) override {
+      if (auto fn = std::exchange(tick, nullptr)) fn();
+      PollEventLoop::wait(waits, timeout_ms);
+    }
+  } loop;
+  Pipe p;
+  auto probe = std::make_shared<Probe>();
+  int read = 0;
+  auto a = loop.add(probe);
+  auto b = loop.addSource(p.fds[0], [&] {
+    p.drain();
+    read++;
+    loop.quit();
+  });
+  loop.tick = [&] {
+    p.raise();
+    loop.run();
+  };
+  loop.iterate(false);
+  CHECK(read == 1);
+  CHECK(probe->cancelled == 1 && probe->settled());
 }
 
 TEST(eventloop_what_a_nested_turn_has_served_is_not_run_again_outside) {
