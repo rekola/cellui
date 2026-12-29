@@ -34,7 +34,7 @@ class RunAtlas {
   // Says that a frame begins: until the next one, the atlas may grow past `max_height` once it has been emptied.
   void beginFrame() { emptied_ = false; }
   void clear();
-  bool flush(UploadBatch & uploads, std::string * error);
+  bool flush(std::string * error);
   const Image & image() const { return image_; }
   size_t runs() const { return slots_.size(); }
 

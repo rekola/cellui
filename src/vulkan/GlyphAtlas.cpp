@@ -52,7 +52,7 @@ std::unique_ptr<GlyphAtlas> GlyphAtlas::create(const Device & device, int cell_w
   desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   atlas->image_ = Image::create(device, desc, error);
   if (!atlas->image_) return nullptr;
-  atlas->dirty_to_ = atlas->height_;  // so the first flush puts the texture in a readable layout
+  atlas->dirty_ = true;  // so the first flush puts the texture in a readable layout
   return atlas;
 }
 
@@ -60,8 +60,7 @@ void GlyphAtlas::clear() {
   slots_.clear();
   std::fill(pixels_.begin(), pixels_.end(), uint8_t(0));
   next_x_ = next_y_ = 0;
-  dirty_from_ = 0;
-  dirty_to_ = height_;
+  dirty_ = true;
   emptied_ = true;
 }
 
@@ -77,8 +76,7 @@ bool GlyphAtlas::grow(std::string * error) {
   if (!bigger) return false;
   image_ = std::move(bigger);
   height_ = height;
-  dirty_from_ = 0;
-  dirty_to_ = height_;
+  dirty_ = true;
   return true;
 }
 
@@ -134,18 +132,14 @@ GlyphAtlas::Result GlyphAtlas::slot(const CellBuffer::Cell & cell, GlyphSlot & o
   slots_.emplace(key, out);
   next_x_ = x + w;
   next_y_ = y;
-  dirty_from_ = dirty_to_ > dirty_from_ ? std::min(dirty_from_, y) : y;
-  dirty_to_ = std::max(dirty_to_, y + cell_h_);
+  dirty_ = true;
   return Result::OK;
 }
 
-bool GlyphAtlas::flush(UploadBatch & uploads, std::string * error) {
-  if (dirty_to_ <= dirty_from_) return true;
-  void * staged = uploads.stage(*device_, image_, dirty_from_, dirty_to_ - dirty_from_, error);
-  if (!staged) return false;
-  const size_t row_bytes = static_cast<size_t>(limits_.width);
-  std::memcpy(staged, pixels_.data() + static_cast<size_t>(dirty_from_) * row_bytes, static_cast<size_t>(dirty_to_ - dirty_from_) * row_bytes);
-  dirty_from_ = dirty_to_ = 0;
+bool GlyphAtlas::flush(std::string * error) {
+  if (!dirty_) return true;
+  if (!device_->upload(image_, pixels_.data(), pixels_.size(), error)) return false;
+  dirty_ = false;
   return true;
 }
 

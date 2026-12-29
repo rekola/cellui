@@ -209,7 +209,6 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   host_->setTextCursor(cursor.visible, cursor.y, cursor.x);
   if (info) host_->setMouseCursors(info->mouse_cursors);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
-    if (scene_) device_->waitIdle(nullptr);  // the last frame shown may still be read from it
     scene_ = renderer_->makeTarget(frame.rows(), frame.cols(), params_, &error_);
     if (!scene_) {
       fail(false);

@@ -55,7 +55,7 @@ class GlyphAtlas {
   // Forgets every glyph; the slots handed out are no longer good.
   void clear();
   // Puts what was drawn since the last call in the texture.
-  bool flush(UploadBatch & uploads, std::string * error);
+  bool flush(std::string * error);
   const Image & image() const { return image_; }
   size_t glyphs() const { return slots_.size(); }
   int height() const { return height_; }
@@ -71,7 +71,7 @@ class GlyphAtlas {
   int height_ = 0;
   std::vector<uint8_t> pixels_;
   Image image_;
-  int dirty_from_ = 0, dirty_to_ = 0;  // the rows the texture lacks
+  bool dirty_ = false;
   bool emptied_ = false;  // in this frame
   int next_x_ = 0, next_y_ = 0;
   std::unordered_map<std::string, GlyphSlot> slots_;
