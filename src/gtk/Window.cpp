@@ -298,16 +298,15 @@ struct Window::Impl {
     // Whether every pixel of the picture is opaque.
     bool opaque = false;
     // The bloom of `glow`, blurred once on the GPU and kept, since it depends only on the picture, its size
-    // on the screen and the cell height (bloomTextures()): `lit`, the picture with its light screened over it
-    // (an opaque picture), or `light`, the light over black to be screened over the picture and what shows
-    // through it (one with transparent pixels); and `spill`, the light with its alpha outside the picture's box
-    // only, reaching past it by `spill_reach` on every side, to be laid over what is around it.
-    GdkTexture * lit = nullptr, * light = nullptr, * spill = nullptr;
+    // on the screen and the cell height (bloomTextures()): `light`, the core and the halo with their alpha,
+    // reaching past the picture's box by `spill_reach` on every side; and `lit`, an opaque picture with that
+    // light screened over it (null for one with transparent pixels).
+    GdkTexture * light = nullptr, * lit = nullptr;
     float bloom_w = 0, bloom_h = 0, spill_reach = 0;
     int bloom_cell_h = 0;
     bool used = false;
     void releaseBloom() {
-      for (GdkTexture ** t : {&lit, &light, &spill}) {
+      for (GdkTexture ** t : {&light, &lit}) {
         if (*t) g_object_unref(*t);
         *t = nullptr;
       }
@@ -1225,47 +1224,33 @@ GdkTexture * Window::Impl::renderTexture(GskRenderNode * node, const graphene_re
   return texture;
 }
 
+// The area a picture's light texture covers: `reach` past its box on every side, a whole number of pixels each way
+// from the box's corner, so the texture is drawn at the size it was rendered and not resampled.
+static graphene_rect_t lightArea(float x, float y, float w, float h, float reach) {
+  return GRAPHENE_RECT_INIT(x - reach, y - reach, std::ceil(w) + 2.0f * reach, std::ceil(h) + 2.0f * reach);
+}
+
 // The bloom of a picture's light past white, made when the picture, its size on the screen (`w` x `h`) or the cell
-// height is new: the light in the colour of that light, added to the picture by screening. A halo, the glow
-// blurred wide, and a core, blurred a little, which thickens what is brightest: a bright line is wider than it is
-// drawn because its glow, added to its neighbours, takes them past white too, and the brighter the light, the
-// further out. In both the glow's alpha (how much light) is multiplied after the blur - a thin line's light is thin
-// once blurred, and would not show - and the colour is left as it is. What is taken off the core's alpha keeps a
-// weak glow from making a core at all. Inside the picture the core and the halo are screened over black: black adds
-// no light, so over it the light is opaque and screening it is the same sum as screening the light with its alpha
-// (the GL renderers screen a layer that is not opaque by its alpha twice). False when the picture has no light or
-// the bloom cannot be drawn.
+// height is new: the light in the colour of that light. A halo, the glow blurred wide, and over it a core, blurred
+// a little, which thickens what is brightest: a bright line is wider than it is drawn because its glow, added to
+// its neighbours, takes them past white too, and the brighter the light, the further out. In both the glow's alpha
+// (how much light) is multiplied after the blur - a thin line's light is thin once blurred, and would not show -
+// and the colour is left as it is. What is taken off the core's alpha keeps a weak glow from making a core at all.
+// The two are blurred once, into one texture: around the picture it is laid as it is, and inside the picture's
+// box it is screened onto the picture over black (black adds no light, so over it the light is opaque and
+// screening it is the same sum as screening the light with its alpha, which the GL renderers do twice for a layer
+// that is not opaque). False when the picture has no light or the bloom cannot be drawn.
 bool Window::Impl::bloomTextures(ImageTexture & entry, GdkTexture * texture, float w, float h, GskScalingFilter filter) {
   if (!entry.glow) return false;
-  if (entry.bloom_cell_h == cell_h && entry.bloom_w == w && entry.bloom_h == h) return entry.spill != nullptr;
+  if (entry.bloom_cell_h == cell_h && entry.bloom_w == w && entry.bloom_h == h) return entry.light != nullptr;
   StageTimer update(entry.image ? entry.image->optional_feature : std::nullopt);
   entry.releaseBloom();
   entry.bloom_cell_h = cell_h, entry.bloom_w = w, entry.bloom_h = h;
   stats.blooms++;
   // The picture's own box, from the origin; its light reaches past it by `reach` on every side.
   const graphene_rect_t box = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
-  const float reach = static_cast<float>(kPictureHaloRadius * cell_h * 2.5);
-  const graphene_rect_t wide = GRAPHENE_RECT_INIT(-reach, -reach, w + 2.0f * reach, h + 2.0f * reach);
-  auto layerNode = [&](double radius, double gain, double threshold, double strength) {
-    GtkSnapshot * s = gtk_snapshot_new();
-    glowLayer(s, [&]() { gtk_snapshot_append_scaled_texture(s, entry.glow, filter, &box); }, radius * cell_h, gain, threshold, strength);
-    return gtk_snapshot_free_to_node(s);
-  };
-  GskRenderNode * core = layerNode(kPictureCoreRadius, kPictureCoreGain, kPictureCoreThreshold, kPictureCoreStrength);
-  GskRenderNode * halo = layerNode(kPictureHaloRadius, kPictureHaloGain, 0.0, kPictureHaloStrength);
-  // The core and the halo screened together inside `area`, each over black when `on_black`.
-  auto light = [&](GtkSnapshot * s, const graphene_rect_t & area, bool on_black) {
-    const GdkRGBA black = { 0.0f, 0.0f, 0.0f, 1.0f };
-    gtk_snapshot_push_clip(s, &area);
-    gtk_snapshot_push_blend(s, GSK_BLEND_MODE_SCREEN);
-    if (on_black) gtk_snapshot_append_color(s, &black, &area);
-    if (core) gtk_snapshot_append_node(s, core);
-    gtk_snapshot_pop(s);
-    if (on_black) gtk_snapshot_append_color(s, &black, &area);
-    if (halo) gtk_snapshot_append_node(s, halo);
-    gtk_snapshot_pop(s);  // the halo and the core
-    gtk_snapshot_pop(s);  // the clip
-  };
+  const float reach = static_cast<float>(std::ceil(kPictureHaloRadius * cell_h * 2.5));
+  const graphene_rect_t wide = lightArea(0.0f, 0.0f, w, h, reach);
   auto render = [&](const graphene_rect_t & area, const std::function<void(GtkSnapshot *)> & draw) {
     GtkSnapshot * s = gtk_snapshot_new();
     draw(s);
@@ -1275,29 +1260,29 @@ bool Window::Impl::bloomTextures(ImageTexture & entry, GdkTexture * texture, flo
     return made;
   };
   entry.spill_reach = reach;
-  // The light past the picture's box only: inside it the light is the picture's (`lit` or `light`).
-  entry.spill = render(wide, [&](GtkSnapshot * s) {
-    const GdkRGBA opaque = { 0.0f, 0.0f, 0.0f, 1.0f };
-    gtk_snapshot_push_mask(s, GSK_MASK_MODE_INVERTED_ALPHA);
-    gtk_snapshot_append_color(s, &opaque, &box);
-    gtk_snapshot_pop(s);  // the box, the mask
-    light(s, wide, false);
-    gtk_snapshot_pop(s);  // the light, the source
+  entry.light = render(wide, [&](GtkSnapshot * s) {
+    auto layer = [&](double radius, double gain, double threshold, double strength) {
+      glowLayer(s, [&]() { gtk_snapshot_append_scaled_texture(s, entry.glow, filter, &box); }, radius * cell_h, gain, threshold, strength);
+    };
+    gtk_snapshot_push_clip(s, &wide);
+    layer(kPictureHaloRadius, kPictureHaloGain, 0.0, kPictureHaloStrength);
+    layer(kPictureCoreRadius, kPictureCoreGain, kPictureCoreThreshold, kPictureCoreStrength);
+    gtk_snapshot_pop(s);
   });
-  if (entry.opaque) {
+  if (entry.light && entry.opaque) {
     entry.lit = render(box, [&](GtkSnapshot * s) {
+      const GdkRGBA black = { 0.0f, 0.0f, 0.0f, 1.0f };
+      gtk_snapshot_push_clip(s, &box);
       gtk_snapshot_push_blend(s, GSK_BLEND_MODE_SCREEN);
       gtk_snapshot_append_scaled_texture(s, texture, filter, &box);
-      gtk_snapshot_pop(s);
-      light(s, box, true);
-      gtk_snapshot_pop(s);
+      gtk_snapshot_pop(s);  // the picture, the bottom of the blend
+      gtk_snapshot_append_color(s, &black, &box);
+      gtk_snapshot_append_scaled_texture(s, entry.light, GSK_SCALING_FILTER_LINEAR, &wide);
+      gtk_snapshot_pop(s);  // the light, the top
+      gtk_snapshot_pop(s);  // the clip
     });
-  } else {
-    entry.light = render(box, [&](GtkSnapshot * s) { light(s, box, true); });
   }
-  if (core) gsk_render_node_unref(core);
-  if (halo) gsk_render_node_unref(halo);
-  if (!entry.spill || (!entry.lit && !entry.light)) {
+  if (!entry.light || (entry.opaque && !entry.lit)) {
     entry.releaseBloom();
     entry.bloom_cell_h = cell_h;  // tried: not again for this size
     return false;
@@ -1311,7 +1296,12 @@ void Window::Impl::appendImages(GtkSnapshot * snap, const CellBuffer & cells, co
   auto runs = markedRuns(cells, [](const CellBuffer::Cell & cell) { return cell.image; });
   // The light each picture spills past its box, and where: drawn once every picture is, or a picture drawn
   // later (the one below, in a table) would cover the light of the one before it.
-  std::vector<std::pair<GdkTexture *, graphene_rect_t>> spills;
+  struct Spill {
+    GdkTexture * light;
+    graphene_rect_t box;  // the picture's, which is left out
+    float reach;
+  };
+  std::vector<Spill> spills;
   for (const auto & [index, list] : runs) {
     if (static_cast<size_t>(index) > images.size()) continue;
     const ImagePlacement & placement = images[static_cast<size_t>(index - 1)];
@@ -1384,20 +1374,37 @@ void Window::Impl::appendImages(GtkSnapshot * snap, const CellBuffer & cells, co
         gtk_snapshot_pop(snap);
       }
       gtk_snapshot_pop(snap);  // the picture, the bottom of the blend
+      // Over black, and only within the picture's box: past it the light is the spill's.
+      const float reach = entry.spill_reach;
+      const graphene_rect_t wide = lightArea(x, y, w, h, reach);
+      const GdkRGBA black = { 0.0f, 0.0f, 0.0f, 1.0f };
       for (const MarkedRun & run : list) {
-        graphene_rect_t clip = cutTo(run);
+        graphene_rect_t cells_of_run = cutTo(run), clip;
+        if (!graphene_rect_intersection(&cells_of_run, &bounds, &clip)) continue;
         gtk_snapshot_push_clip(snap, &clip);
-        gtk_snapshot_append_scaled_texture(snap, entry.light, filter, &bounds);
+        gtk_snapshot_append_color(snap, &black, &clip);
+        gtk_snapshot_append_scaled_texture(snap, entry.light, GSK_SCALING_FILTER_LINEAR, &wide);
         gtk_snapshot_pop(snap);
       }
       gtk_snapshot_pop(snap);  // the light, the top of the blend
     }
-    const float reach = entry.spill_reach;
-    spills.emplace_back(entry.spill, GRAPHENE_RECT_INIT(x - reach, y - reach, w + 2.0f * reach, h + 2.0f * reach));
+    spills.push_back({entry.light, bounds, entry.spill_reach});
   }
   // The light that spills past each picture is laid over what is around it, its neighbours too (drawn before it,
   // so there is nothing under it to screen onto).
-  for (auto & [spill, spilled] : spills) gtk_snapshot_append_scaled_texture(snap, spill, GSK_SCALING_FILTER_LINEAR, &spilled);
+  // Its light texture, cut to the four strips around its box.
+  for (const Spill & spill : spills) {
+    const float x = spill.box.origin.x, y = spill.box.origin.y, w = spill.box.size.width, h = spill.box.size.height, reach = spill.reach;
+    const graphene_rect_t wide = lightArea(x, y, w, h, reach);
+    const graphene_rect_t strips[] = {
+        GRAPHENE_RECT_INIT(x - reach, y - reach, w + 2.0f * reach, reach), GRAPHENE_RECT_INIT(x - reach, y + h, w + 2.0f * reach, reach),
+        GRAPHENE_RECT_INIT(x - reach, y, reach, h), GRAPHENE_RECT_INIT(x + w, y, reach, h)};
+    for (const graphene_rect_t & strip : strips) {
+      gtk_snapshot_push_clip(snap, &strip);
+      gtk_snapshot_append_scaled_texture(snap, spill.light, GSK_SCALING_FILTER_LINEAR, &wide);
+      gtk_snapshot_pop(snap);
+    }
+  }
 }
 
 template <typename Map>

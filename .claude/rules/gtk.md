@@ -39,7 +39,8 @@ render nodes, input methods, HiDPI, native dialogs and menus.
 - `splitHdr()` cuts a float picture once per version on the CPU: the mapped 8-bit picture (dithered as a terminal's is), and a
   texture of the light past white. A picture without such light costs only the first.
 - The bloom is blurred once per picture, size and cell height (`bloomTextures()`, `FrameStats::blooms`), never per frame. It may
-  spill past the picture's cells.
+  spill past the picture's cells. The core and the halo are blurred once, into one texture; the spill is that texture cut to the
+  strips around the picture, so it costs no blur of its own.
 - It is in encoded sRGB, screened over the picture with constants of its own (`kPictureCore*`, `kPictureHalo*`), unlike the
   terminal's linear `kCpuBloom`: the same picture looks different in the two, and changing one leaves the other alone. A linear
   one needs GTK 4.20 and is deferred until the GSK renderer is replaced.
