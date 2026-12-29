@@ -1,6 +1,6 @@
 #include <cellui/gtk/GlibEventLoop.h>
 
-#include "../PollReady.h"
+#include "PollReady.h"
 
 #include <glib.h>
 
