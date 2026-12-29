@@ -13,7 +13,7 @@ enum class BackendKind {
   AUTO,      // the best the machine can run
   TERMINAL,
   WINDOW,
-  VULKAN,    // the GPU renderer (float framebuffer, HDR output where the display has it); only where built, and `auto` does not pick it yet
+  VULKAN,    // the GPU renderer (float framebuffer, HDR output where the display has it); only where built
   LINE,      // no screen: a line prompt on stdin and stdout, edited in place (readline-style) where the terminal can be
              // addressed, else plain text (a teleprinter, TERM=dumb, a pipe)
   HEADLESS,  // no screen and no input from the terminal: runs until SIGTERM or SIGINT; messages go to stderr
@@ -36,18 +36,12 @@ struct BackendEnvironment {
   bool term_known = false;    // a terminfo entry for it was read
   bool term_has_cup = true;   // that entry has cursor_address
   bool term_hardcopy = false; // that entry says hardcopy
-  // The GPU renderer: this build has it, a hardware device that can run it is there (a CPU rasteriser or a driver
-  // on the known-bad list is not one), and whether `auto` may pick it at all. The last is a switch in the policy,
-  // not something found: it is off until the backend is good enough to be the default.
+  // This build has the GPU renderer. Whether the machine has a device for it is found by opening it: looking wakes
+  // every GPU, which can take seconds.
   bool vulkan_built = false;
-  bool vulkan_device = false;
-  bool auto_vulkan = false;
 };
 
-// `requested` is what was asked for: the GPU is looked at only for `auto`, and only while the policy lets `auto`
-// pick it (finding a device costs a loader, an instance and a device enumeration); a named `vulkan` is checked when
-// it opens.
-BackendEnvironment probeBackendEnvironment(BackendKind requested = BackendKind::AUTO);
+BackendEnvironment probeBackendEnvironment();
 
 // Why the terminal cannot be used as a screen, "" when it can: TERM is unset,
 // empty or "dumb", its terminfo entry has no cursor addressing or says
@@ -59,9 +53,9 @@ std::string dumbRule(const BackendEnvironment & environment);
 // dumbRule() says it cannot be addressed (TERM=dumb, a teleprinter, an Emacs
 // shell) it is the line prompt. `line` is one prompt with two faces, by the same rule: on a terminal that can be
 // addressed (and not on Windows) it has editing, history and completion, elsewhere it is plain text in the
-// terminal's cooked mode. `auto` is the window where the build has one and a
-// display is there (a program started from a desktop launcher has no tty and
-// is still a window; the GPU renderer first where `auto_vulkan` allows it, a hardware device is there and so is a display), else the line prompt when dumbRule() says so, else the
+// terminal's cooked mode. `auto` is the GPU renderer, then the 2D window, where
+// the build has them and a display is there (a program started from a desktop launcher has no tty and is still a
+// window), else the line prompt when dumbRule() says so, else the
 // terminal. `rule` says why: "requested", "window and display", the dumbRule()
 // or "terminal".
 struct PlatformSelection {
@@ -76,7 +70,7 @@ BackendKind platformFromEnvironment(bool * understood = nullptr);
 
 // The backends to try, best first. A named backend is the only candidate, so
 // one that cannot start is an error and not a quiet change of look; `auto`
-// lists the GPU renderer where allowed (see BackendEnvironment), the window when the build has it and a display
+// lists the GPU renderer and the window when the build has them and a display
 // is there, then the terminal; the terminal is the line prompt where dumbRule() says it cannot be
 // addressed, whether it was asked for or not. The choice is made once, at start: nothing switches while the
 // program runs.

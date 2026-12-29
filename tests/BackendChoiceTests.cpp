@@ -174,33 +174,17 @@ TEST(backend_vulkan_is_named_and_parsed) {
   CHECK(std::string(backendName(BackendKind::VULKAN)) == "vulkan");
 }
 
-TEST(backend_auto_does_not_pick_vulkan_until_the_policy_says_so) {
+TEST(backend_auto_tries_vulkan_then_the_window_then_the_terminal) {
   BackendEnvironment environment;
   environment.window_built = true;
   environment.display = true;
   environment.vulkan_built = true;
-  environment.vulkan_device = true;
-  CHECK((backendCandidates(BackendKind::AUTO, environment) == std::vector{BackendKind::WINDOW, BackendKind::TERMINAL}));
-  CHECK(selectPlatform(BackendKind::AUTO, environment).kind == BackendKind::WINDOW);
-}
-
-TEST(backend_auto_tries_vulkan_first_where_allowed_a_display_and_a_hardware_device_are_there) {
-  BackendEnvironment environment;
-  environment.window_built = true;
-  environment.display = true;
-  environment.vulkan_built = true;
-  environment.vulkan_device = true;
-  environment.auto_vulkan = true;
   CHECK((backendCandidates(BackendKind::AUTO, environment) == std::vector{BackendKind::VULKAN, BackendKind::WINDOW, BackendKind::TERMINAL}));
   CHECK(selectPlatform(BackendKind::AUTO, environment).kind == BackendKind::VULKAN);
   // No display: nothing to show it on.
   BackendEnvironment headless = environment;
   headless.display = false;
   CHECK((backendCandidates(BackendKind::AUTO, headless) == std::vector{BackendKind::TERMINAL}));
-  // No hardware device (a CPU rasteriser, a driver on the known-bad list, none): the window as before.
-  BackendEnvironment no_device = environment;
-  no_device.vulkan_device = false;
-  CHECK((backendCandidates(BackendKind::AUTO, no_device) == std::vector{BackendKind::WINDOW, BackendKind::TERMINAL}));
   // A build without it.
   BackendEnvironment not_built = environment;
   not_built.vulkan_built = false;
@@ -255,13 +239,4 @@ TEST(backend_asking_for_vulkan_where_it_cannot_start_is_an_error_that_says_why) 
   // Never another backend in its place; the build with no Vulkan or no window host says so.
   CHECK(app == nullptr);
   CHECK(error.find("ulkan") != std::string::npos);
-}
-
-TEST(backend_the_environment_probe_leaves_vulkan_alone_while_auto_may_not_pick_it) {
-  for (BackendKind kind : {BackendKind::AUTO, BackendKind::VULKAN, BackendKind::TERMINAL, BackendKind::WINDOW}) {
-    BackendEnvironment environment = probeBackendEnvironment(kind);
-    CHECK(!environment.auto_vulkan);
-    // No loader was opened and no device looked at: a named vulkan checks them when it opens.
-    CHECK(!environment.vulkan_device);
-  }
 }

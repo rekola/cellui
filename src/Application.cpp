@@ -272,7 +272,7 @@ Application::Startup Application::start(ApplicationOptions options) {
   if ((!options.log_file.empty() || !options.pid_file.empty()) && !options.daemon) {
     return Startup::failed(std::move(options), "--log-file and --pid-file need --daemon");
   }
-  BackendEnvironment environment = probeBackendEnvironment(requested);
+  BackendEnvironment environment = probeBackendEnvironment();
   std::vector<BackendKind> candidates = backendCandidates(requested, environment);
   // Detached before any thread or descriptor of the program exists; the launching process waits for run() to say it is up.
   std::string detach;
@@ -284,8 +284,12 @@ Application::Startup Application::start(ApplicationOptions options) {
     if (auto backend = openOne(kind, options, dumbRule(environment).empty(), light, &why)) {
       std::string rule = source;
       if ((requested == BackendKind::TERMINAL || requested == BackendKind::LINE) && kind == BackendKind::LINE && !dumbRule(environment).empty()) rule = source + ": " + selectPlatform(requested, environment).rule;
-      if (requested == BackendKind::AUTO) rule = selectPlatform(BackendKind::AUTO, environment).kind == kind ? selectPlatform(BackendKind::AUTO, environment).rule : "the window could not start, so " + dumbRule(environment);
-      if (requested == BackendKind::AUTO && kind == BackendKind::TERMINAL) rule = "a terminal that can be addressed";
+      if (requested == BackendKind::AUTO) {
+        rule = kind == BackendKind::TERMINAL ? "a terminal that can be addressed"
+               : kind == BackendKind::LINE   ? dumbRule(environment)
+                                             : "built and a display is there";
+        if (!failure.empty()) rule += ", after " + failure;
+      }
       return {std::move(backend), {}, std::move(options), {kind, rule}, light, {}};
     }
     failure += (failure.empty() ? "" : "; ") + std::string(backendName(kind)) + ": " + why;

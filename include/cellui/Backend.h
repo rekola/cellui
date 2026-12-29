@@ -34,6 +34,8 @@ class Backend {
   virtual ~Backend() = default;
 
   virtual const DisplayInfo & display() const = 0;
+  // What draws, in one line for a log (a GPU and its driver); empty where there is nothing to say.
+  virtual std::string description() const { return {}; }
   // Create a renderer owned by the caller (the default is graphical). Separate instances may be used on
   // a worker thread with private planes; never share a mutable renderer across threads.
   virtual std::unique_ptr<Charts> createCharts() const;

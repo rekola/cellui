@@ -9,6 +9,7 @@
 // The objects are move-only and each must be destroyed before the Device that
 // made it.
 
+#include <chrono>
 #include <cellui/vulkan/Context.h>
 
 #include <volk.h>
@@ -308,10 +309,29 @@ class FrameRing {
   uint32_t next_ = 0;
 };
 
+// The Vulkan instance. Listing the devices of a new one opens every GPU of the machine, which can take seconds where one
+// has to wake up, so a start makes a single instance and asks it everything.
+struct Instance {
+  VkInstance handle = VK_NULL_HANDLE;
+  bool colorspace = false;  // VK_EXT_swapchain_colorspace is there
+  std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+  double devices_ms = 0;    // from `started` until its devices were first listed
+
+  Instance() = default;
+  Instance(const Instance &) = delete;
+  Instance & operator=(const Instance &) = delete;
+  ~Instance();
+  static std::shared_ptr<Instance> create(const std::vector<std::string> & extensions, std::string * error);
+  // Whether a device can run the renderer, a CPU rasteriser only where `allow_cpu`; says why not.
+  bool hasDevice(bool allow_cpu, std::string * error);
+  void listed();  // its devices were listed: keeps the time of the first
+};
+
 // What a window gives the device so frames can be shown: the instance extensions its surface needs, and how to make
 // and free the surface on the instance the device makes.
 struct SurfaceProvider {
   std::vector<std::string> instance_extensions;
+  std::shared_ptr<Instance> instance;  // made beforehand with those extensions; without it the device makes one
   std::function<VkSurfaceKHR(VkInstance, std::string *)> create;
   std::function<void(VkInstance, VkSurfaceKHR)> destroy;
 };
@@ -323,7 +343,10 @@ class Device {
   static std::unique_ptr<Device> create(bool allow_cpu, std::string * error, const SurfaceProvider * surface = nullptr);
 
   const DeviceInfo & info() const { return info_; }
-  VkInstance instance() const { return instance_; }
+  // The names of the devices that were not taken, in the system's order.
+  const std::vector<std::string> & otherDevices() const { return other_devices_; }
+  VkInstance instance() const { return instance_->handle; }
+  const Instance & instanceInfo() const { return *instance_; }
   VkPhysicalDevice physical() const { return physical_; }
   // The longest side a 2D image can have.
   int maxImageSize() const { return max_image_size_; }
@@ -358,7 +381,7 @@ class Device {
 
  private:
   Device() = default;
-  VkInstance instance_ = VK_NULL_HANDLE;
+  std::shared_ptr<Instance> instance_;
   VkSurfaceKHR surface_ = VK_NULL_HANDLE;
   bool google_display_timing_ = false;
   bool extended_colorspaces_ = false;
@@ -373,6 +396,7 @@ class Device {
   double timestamp_period_ns_ = 0;
   uint32_t timestamp_bits_ = 0;
   DeviceInfo info_;
+  std::vector<std::string> other_devices_;
 };
 
 }  // namespace cellui::vulkan

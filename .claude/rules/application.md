@@ -54,9 +54,9 @@ paths:
 
 - `--ui auto|terminal|window|vulkan|line|headless`, else `CELLUI_PLATFORM` with the same names. The choice is made once, and a
   named backend that cannot start is an error.
-- `auto` is the window where built and a display is there (`WAYLAND_DISPLAY`, `DISPLAY`), else the terminal, or the line
-  prompt where the terminal cannot be addressed (`no-screen.md`). It does not pick Vulkan yet
-  (`BackendEnvironment::auto_vulkan`).
+- `auto` is Vulkan where built, else the window, where a display is there (`WAYLAND_DISPLAY`, `DISPLAY`), else the terminal, or the line
+  prompt where the terminal cannot be addressed (`no-screen.md`). One that cannot start (no hardware
+  Vulkan device) gives way to the next.
 
 ## Cadence and quality
 

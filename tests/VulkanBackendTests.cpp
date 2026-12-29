@@ -49,6 +49,16 @@ struct Fixture {
 
 }  // namespace
 
+TEST(vulkan_backend_describes_its_device_and_driver) {
+  Fixture f;
+  if (!f.backend) return;
+  const DeviceInfo & info = f.backend->device().info();
+  const std::string text = f.backend->description();
+  CHECK(!info.driver.empty());
+  CHECK(text.find(info.name) != std::string::npos);
+  CHECK(text.find(info.driver) != std::string::npos);
+}
+
 TEST(vulkan_backend_says_what_it_can_do) {
   Fixture f;
   if (!f) return;
