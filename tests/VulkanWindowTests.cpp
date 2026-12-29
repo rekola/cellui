@@ -503,7 +503,7 @@ TEST(sdl_window_the_wheel_keeps_what_it_has_not_yet_made_into_a_notch) {
   CHECK((wheelButtons(w) == std::vector<int>{Key::Button5, Key::Button7, Key::Button7}));
 }
 
-TEST(sdl_window_a_flipped_wheel_goes_the_other_way) {
+TEST(sdl_window_a_flipped_wheel_keeps_the_system_direction) {
   namespace Key = cellui::Key;
   TestWindow w;
   if (!w) return;
@@ -513,7 +513,7 @@ TEST(sdl_window_a_flipped_wheel_goes_the_other_way) {
   e.wheel.y = -1.0f;
   e.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
   SDL_PushEvent(&e);
-  CHECK((wheelButtons(w) == std::vector<int>{Key::Button4}));
+  CHECK((wheelButtons(w) == std::vector<int>{Key::Button5}));
 }
 
 namespace {
