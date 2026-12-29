@@ -91,3 +91,5 @@ paths:
 - Windows keep full spatial fidelity at every level. Scrolling snaps from LOW, optional previews pause only at MINIMAL.
 - GTK pairs preparation with snapshot work; Win32 has preparation only. The terminal classifies its link separately
   (`terminal.md`). Hover and tooltips follow capabilities, not quality.
+- `CELLUI_LATENCY_STATS=<file>` has an `Application` append its latencies when it ends (`LatencyStats.h`): input and rendering
+  apart, each with its median, 99th percentile and maximum. An event's wait in the system's queue is not in them.

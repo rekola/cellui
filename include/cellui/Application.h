@@ -330,7 +330,7 @@ class Application {
 
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived).
-  void requestFrame() { backend_->requestFrame(); }
+  void requestFrame();
   // An animation, meter, scope or other optional update. Does not bypass
   // the backend's selected cadence; a pending explicit frame includes it.
   void requestAutonomousFrame() { backend_->requestAutonomousFrame(); }
@@ -493,6 +493,7 @@ class Application {
   Connection deadlines_;
   bool begun_ = false;
   size_t frames_presented_ = 0;
+  std::optional<std::chrono::steady_clock::time_point> frame_asked_;  // kept for LatencyStats
   Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.
   FrameRequests frame_requests_;

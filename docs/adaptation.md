@@ -229,3 +229,19 @@ Use the link-status callback for changes to either policy. Applications
 previously using the combined `LinkClass` API must migrate their quality
 and cadence settings independently. See [terminals.md](terminals.md)
 for terminal configuration and image-protocol support.
+
+## Measuring latency
+
+Set `CELLUI_LATENCY_STATS=<file>`, and a program built on `Application` appends these to the file when it ends, each with its
+count, median, 99th percentile and maximum in microseconds:
+
+| Line | From | To |
+| --- | --- | --- |
+| `input` | an input event is read | its handling begins |
+| `action` | the same | the program calls `InputLatency::mark()`, where the event took effect |
+| `frame_wait` | a frame is asked for at once | it begins |
+| `frame_step` | it begins | the application has drawn |
+| `render` | the application has drawn | the backend has taken the frame |
+
+An event's wait in the system's queue, before it was read, is not included. A terminal's bytes may still be queued when `render`
+ends. `LatencyStats` gives the same figures to the program itself.
