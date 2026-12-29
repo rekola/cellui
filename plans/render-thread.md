@@ -1,6 +1,6 @@
 # A render thread
 
-**Design proposal, second version, after a first review. Nothing here is built.** Split out of
+**Design proposal, after several rounds of review. Nothing here is built.** Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998` and the platforms' documentation; nothing was measured for it.
 
@@ -15,14 +15,15 @@ no panes. It is based on reading the sources at cellui `9066998` and the platfor
 | Can commits outrun the display? | Yes, and it does no harm: a commit never draws |
 | Must widgets wait for a frame to be shown before they draw again? | No |
 | What if rendering stalls? | Input goes on arriving and the application goes on running. What waits for the renderer is bounded by the size of the scene |
-| Which thread runs what? | cellui decides for each platform. An application gives `runApplication()` a function and is told nothing of it |
+| Which thread runs what? | The application stays on the thread that made it, `main()`'s in an ordinary program. cellui starts the others by itself |
+| What does a program have to change? | Nothing. `main()`, `Application app(argc, argv)` and `app.run()` are as before |
 
 ## The rules
 
 1. **The application thread never waits for output**: not for composing, a fence, a swapchain image, a compositor, or a terminal that does not read.
 2. **Collecting input never waits for rendering or the GPU.** The one exception is a toolkit that gives its input to the thread that draws (GTK).
 3. **Nothing the application does requires that a frame was shown.** What comes back from the renderer is information.
-4. **An application behaves the same on every backend.** Thread placement is not in the API.
+4. **Asynchronous rendering is automatic.** An ordinary sequential `main()` gets it on every backend, with no callback and nothing about threads in the API.
 5. **cellui adds no needless latency of its own**: not by preparing widgets, publishing to the scene, rendering, pacing, or waiting in a backend. How responsive its own handlers and drawing are is the
    application's affair, and what it needs depends on what it does.
 
@@ -49,7 +50,7 @@ input thread              application thread                 render worker
                             hit areas, frame report  <---    after composing, after showing
 ```
 
-Three roles. One thread can have two of them. Other threads (slot writers) commit as today.
+Three roles. One thread can have two of them, and the application's never has the drawing. Other threads (slot writers) commit as today.
 
 | | Application thread | Render worker | Input thread |
 |---|---|---|---|
@@ -62,46 +63,43 @@ Three roles. One thread can have two of them. Other threads (slot writers) commi
 
 ### Placement, inside cellui
 
-| Backend | Platform's rule | `main()`'s thread | Others |
+The application is on `main()`'s thread on **every** backend. What differs is what cellui starts beside it.
+
+| Backend | Platform's rule | The application's thread | Started by cellui |
 |---|---|---|---|
-| **Vulkan on SDL** | Creating, sizing and destroying windows, and waiting for events, "only on the main thread" [3]; `SDL_PushEvent()` from any | Window and input | Application; render worker |
-| **Terminal** | None | Application | Render worker, which has all writes; input thread, which has all reads |
+| **Vulkan on SDL** | Creating, sizing and destroying windows, and waiting for events, "only on the main thread" [3]; `SDL_PushEvent()` from any | Application, window, input | Render worker |
+| **Terminal** | None | Application | Render worker, which has all writes; a reader, which has all reads |
 | **Win32** | A window's messages go to the thread that created it, which must pump them [2]. That need not be the main thread | Application | Window thread: input and drawing |
-| **GTK** | All calls "from the same thread" that initialised it [1] | GTK: input and drawing | Application |
+| **GTK**, on Linux only | All calls from the thread that called `gtk_init()` [1] | Application | GTK's thread: input and drawing |
 
-The application is on `main()`'s thread where that is safe, and cellui says nowhere that it is.
+**Vulkan.** `SdlHost::show()` waits without a limit for a fence and for a swapchain image, so it goes to a render worker. For the rest two arrangements keep the rules above:
 
-**Vulkan.** What is required is a render worker: `SdlHost::show()` waits without a limit for a fence and for a swapchain image, so it cannot share a thread with
-SDL's events. The preferred arrangement has three threads. The main thread waits in `SDL_WaitEvent()`, which replaces both the display's descriptor and the 8 ms polling thread, and is woken by
-`SDL_PushEvent()` with an event of cellui's own (`SDL_RegisterEvents()`) when it is asked for something: full screen, clipboard, text input area, pointer shape, the end.
-
-**Two threads are equally acceptable**: SDL's events and the application on the main thread, and the same render worker. Both keep the rules above. Which one is built is decided when it is built, by what is simpler to carry
-out, to port and to end cleanly, and only one is maintained.
-
-| | Three threads | Two threads |
+| | Two threads | Three threads |
 |---|---|---|
 | Rendering and GPU waits hold up the application or input | Never | Never |
 | When an event is acted on | When the application's loop gets to it | The same |
-| When an event is collected | At once | When the application's loop gets to it. It waits in the system's queue, and its stamp has to come from SDL's event time |
-| Application on `main()`'s thread | No | Yes |
-| Window calls | Messages to the main thread | Direct |
-| Waiting | `SDL_WaitEvent()`, and the application's loop | One loop for SDL and the application's sources: the display's descriptor, or polling where there is none |
+| Where it waits until then | In the system's queue; its stamp comes from SDL's event time | In cellui's queue |
+| **A sequential `main()`** | **As before** | Impossible: SDL needs the main thread for itself, so the application has to start on another, from a callback |
+| Window calls | Direct | Messages to the main thread |
+| Lifetime of window and surface | On one thread with the application | Handed between three |
 
-An application that handles its events promptly has the same latency with either. A thread that only collects makes no slow handler faster: the event then waits in cellui's queue and not in the system's.
+**Two threads are the default**, as they keep programs simple and an event is acted on no later. Three stay possible behind an optional start function, if something ever needs it; they are not planned.
 
-Nothing outside `vulkan/` knows which it is: the API, the commits and the events, with their stamps, are the same.
+*Waiting for two things.* The application's loop has to wait for SDL and for the application's own sources. It waits in `SDL_WaitEvent()`, and a small helper thread waits for the sources' descriptors and wakes it with `SDL_PushEvent()`. The 8 ms
+polling goes. Waiting for the display's descriptor instead, as now, is no longer safe: the worker's Vulkan driver reads the same connection, and can move a key from the descriptor into SDL's queue while the application sleeps.
+SDL's own wait is made for that on Wayland (`wl_display_prepare_read()`). On X11 it looks at the queue only before it sleeps, so the worker also wakes the application after each wait of its own, and waits for an image in short slices.
+This is the riskiest detail of the step and has a test of its own.
 
-**Terminal.** Output is non-blocking already (`OutputQueue`), but encoding a frame, above all its pictures, runs on the UI thread, and so do pacing and everything
-that polls the descriptor until it can be written. The worker gets all writes, pointer shapes and modes included. Reading is on a thread of its own because it feeds
-two sides: keys go to the application, and replies go to the worker with **the time they were read**. If the application read them, a busy application would look
-like a slow link and lower the quality; if the worker did, a key would wait for a picture being encoded.
+**Terminal.** Output is non-blocking already (`OutputQueue`), but encoding a frame, above all its pictures, runs on the UI thread, and so do pacing and everything that polls the descriptor until it can be written. The worker gets all
+writes, pointer shapes and modes included. Reading is on a thread of its own because it feeds two sides: keys go to the application, and replies go to the worker with **the time they were read**. If the application read them, a busy
+application would look like a slow link and lower the quality; if the worker did, a key would wait for a picture being encoded.
 
-**GTK and Win32.** One thread both draws and gets the input, so rule 1 holds and rule 2 only in part: a key that arrives while the window draws is delivered after that
-draw. With GTK this cannot be avoided, as input and GSK nodes belong to the same thread; composing the cells could move to a worker before it, if that is a large
-part of a frame. Win32 could draw to its swapchain on a worker as Vulkan does; that is a later refinement.
+**GTK and Win32.** One thread both draws and gets the input, so a key that arrives while the window draws is delivered after that draw. With GTK this cannot be avoided, as input and GSK nodes belong to the same thread; composing the cells
+could move to a worker before it, if that is a large part of a frame. Win32 could draw to its swapchain on a worker as Vulkan does; that is a later refinement.
 
-GTK initialised on a thread other than `main()`'s, with the application on `main()`, may work on Linux. It would have to be tried, is not portable, and gains
-nothing that an application can see. Not planned.
+GTK's documentation calls the thread of `gtk_init()` "the main thread", but its rule is that it is always the same one. A small program with GTK 4.14 on X11 (Xvfb) had GTK on a second thread while `main()` was kept busy for three seconds: it drew about
+60 frames a second, got every key, and closed cleanly, in every run. **Wayland was not tried**, and is the first thing to do in GTK's step. cellui builds the GTK backend on Linux only, so macOS, where windows belong to the main thread, is not
+concerned. A program that uses GLib itself must leave the default main context to cellui's thread while the backend is GTK.
 
 ## When a frame is drawn
 
@@ -182,8 +180,8 @@ position, wheel steps are added up, and a held key's repeats are counted in one 
 - **Frame reports**: generation, time, period. Only the latest is kept.
 - **Size, focus, display, link status, failures**, as `BackendEvent`s. The application keeps the last values and answers `rows()`, `display()`, `linkStatus()` and `fullscreen()` from them.
 
-**Hit-testing goes by generation.** With three threads there is no order between an event from one and hit areas from another. The worker publishes the generation it has shown (an atomic
-number), the input thread stamps each pointer event with it, and the dispatcher tests the event against that generation's areas. The areas are sent first, so they are there. Those older than the
+**Hit-testing goes by generation.** There is no order between an event from one thread and hit areas from another. The worker publishes the generation it has shown (an atomic
+number), the input thread stamps each pointer event with it, and the dispatcher tests the event against that generation's areas. The areas are sent first, so they are there. Where the application collects its own input (SDL), a stamp put on then would be too late, so the event's own time is compared with the times at which the last generations were shown. Those older than the
 last event's are dropped; should very many pile up while the application is busy, the ones that no waiting event names go first. An area names its widget by an owner tag, which finds nothing once
 the widget is gone, and an open dialog refuses what is not its own, as now. Presented is not quite seen: FIFO can hold a frame for a refresh or two, and only presentation feedback would tell.
 
@@ -219,27 +217,54 @@ latency* is from a commit to the frame that shows it. They are counted separatel
 
 What does not change: how a widget is written, `Plane`'s drawing calls, `ImageSlotWriter`, `UiPoster`, `showModal()`, and that widgets, planes and cells belong to the application's thread.
 
-## Starting the application
+## The program
+
+The counter from `examples/`, before:
+
+```cpp
+int main(int argc, char ** argv) {
+  cellui::Application app(argc, argv);
+  cellui::Label value(app.screen(), "0");
+  value.place(1, 2);
+  cellui::Button button(app.screen(), "Count");
+  button.place(1, 10);
+  int count = 0;
+  auto counting = button.clicked.connect([&] { value.setText(std::to_string(++count)); });
+  return app.run();
+}
+```
+
+After: **the same, letter for letter**, with rendering on its own thread. For comparison, what three threads for SDL would have asked of every program:
 
 ```cpp
 int main(int argc, char ** argv) {
   return cellui::runApplication(argc, argv, [](cellui::Application & app) {
-    // what main() did before
+    cellui::Label value(app.screen(), "0");
+    // ...
     return app.run();
   });
 }
 ```
 
-`runApplication()` picks the backend, starts the threads it needs, calls the function on the application's thread and returns its result. It is the same on every backend, the ones without a screen
-included. The rules for the function are those of the strictest platform: it does not assume that it is on `main()`'s thread, and does before the call what has to be done there (signal masks, a
-toolkit of its own). An exception it throws is rethrown from `runApplication()`.
+It is one level deeper, has a reference to an object made elsewhere, and raises the question of which thread the function is on. Nothing in the platforms asks for it.
 
-The function is needed because a widget tree cannot change threads: widgets are found through a table of the thread that made them (`owners` in `Widget.cpp`). An `Application` made directly works as now, on
-one thread, while programs move, and after that only with a test backend.
+**The constructor** picks the backend, starts its threads and waits until the display is there, so `display()`, `rows()` and measuring text work at once, as now. Waiting here is no breach of rule 1: nothing runs yet. If the display cannot be opened, `run()`
+returns 1 and says why, as now. **The destructor** ends the threads (below).
+
+**What the platforms do ask for:**
+
+| Platform | Constraint | For the program |
+|---|---|---|
+| SDL | Made and run on the main thread | None if `Application` is made in `main()`. Made on another thread, the Vulkan backend says why it cannot start, and `auto` takes the next one |
+| A macOS window, if there is one later | The same | The same |
+| GTK, Win32, terminal | None | None |
+| All | Widgets belong to the thread that made the `Application`, as now (`owners` in `Widget.cpp`) | As now |
+
+A test backend given to `Application` composes on the calling thread, unless the test asks for a worker.
 
 ## Resizing
 
-The input thread reads the size and sends it by value to the application and to the worker. It waits for neither.
+The thread that has the window reads the size and sends it by value to the worker, and to the application where that is another thread. It waits for neither.
 
 - The worker makes a new swapchain for the new size, and shows the last scene in it until a commit for that size comes. At the edges this can be seen for a frame.
 - The application lays out and commits. The size is part of the commit (`scene::Display`), so a frame never mixes two.
@@ -247,18 +272,18 @@ The input thread reads the size and sends it by value to the application and to 
 
 ## Lifetime and shutting down
 
-**The native surface.** The main thread makes window and surface before the worker starts. The worker owns device and swapchain. A lost surface is made again by request: the worker destroys its swapchain, asks the
-main thread for a surface and goes on when it comes, while the main thread handles the request like any other event. The window outlives the surface, and the surface the swapchain.
+**The native surface.** With SDL the application's thread makes window and surface before the worker starts. The worker owns device and swapchain. A lost surface is made again by request: the worker destroys its swapchain, asks that
+thread for a surface and goes on when it comes, while the application handles other events. The window outlives the surface, and the surface the swapchain.
 
 **The order at the end:**
 
-1. The function returns or throws. The widget tree goes, on its thread, and slot writers find their nodes gone.
-2. The application's thread closes both queues: later commits do nothing, later events are dropped.
+1. `run()` has returned, or an exception passes. Widgets declared after the `Application` go first, as in any C++ program, and slot writers find their nodes gone.
+2. `~Application()` closes both queues: later commits do nothing, later events are dropped.
 3. The worker is told to stop. It finishes the frame it is in, waits for the device to be idle, and destroys swapchain and device. The terminal's worker writes what restores the screen and the modes.
-4. The input thread destroys the surface and then the window, or stops reading. All are joined and `runApplication()` returns.
+4. The thread that has the window destroys the surface and then the window, and the terminal's reader stops. All are joined and the destructor returns.
 
-**A worker that does not stop** is waited for two seconds. After that nothing it could be using is destroyed: no window, surface or device. The terminal's modes are restored directly, as the signal
-handler does now, and the process ends without joining it, with the function's result as its exit status. As the function has returned by then, what the application had to save is saved.
+**A worker that does not stop** is waited for two seconds. After that nothing it could be using is destroyed: window, surface and device are left to the end of the process, and the worker is detached and keeps its own hold on what it uses. The
+terminal's modes are restored directly, as the signal handler does now. The destructor returns, so `main()` goes on, saves what it saves after `run()`, and its return value is the exit status.
 
 **A display that fails** while running sends a fatal failure, as now, and the application decides. **A window closed by the person** is an event like any other.
 
@@ -279,7 +304,7 @@ mixed state in between is not a goal.
 | 2 | **One commit for each turn**; slots no longer count on being applied at once | `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*` |
 | 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
 | 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only commits and events. Two loops, animations on the application's clock, hit areas by generation | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
-| 5 | **The threads, on a test backend that can stall**: `runApplication()`, folding, shutting down | `scene/`, `Application.*`, tests |
+| 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, folding, shutting down | `scene/`, `Application.*`, tests |
 | 6 | **Vulkan** | `vulkan/` |
 | 7 | **Terminal** | `term/` |
 | 8 | **GTK**, then **Win32** | `gtk/`, `win32/` |
@@ -291,7 +316,7 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 
 **Stalls**
 - The renderer is held inside a frame. Keys and mouse buttons go on reaching the application, in order, press before release, each within a bound that does not depend on the hold. On the test backend, and with SDL under Xvfb with the
-  worker held in `show()`.
+  worker held in `show()`, and there also in the wait for an image, on X11 and Wayland, with nothing but the key to wake the application.
 - Held for a hundred thousand commits: the pending state stays bounded, and the first frame afterwards equals that of a run that was never held.
 - A terminal whose other end does not read: the application's loop goes on turning, and the newest state is shown when reading goes on.
 - The application is held: presses, releases and text come through complete and in order, and motion as its last position.
@@ -309,7 +334,8 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 - A slot attached and published to at once shows its picture without a second request.
 - Font metrics of the application's thread equal those the renderer draws with.
 - Resizing at every point of a frame; a surface lost while the application is busy.
-- Ending in each state: idle, drawing, stalled, hidden, a dialog open, the function throwing. A terminal has its modes back in all of them.
+- Every program in `examples/` runs unchanged on every backend, with frames made off its thread.
+- Ending in each state: idle, drawing, stalled, hidden, a dialog open, an exception. A terminal has its modes back in all of them.
 
 ## Relation to the views proposal
 
@@ -320,9 +346,9 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 ## Decided in review
 
 - Every interactive backend renders asynchronously, the terminal too, without a measurement as a condition.
-- SDL and Vulkan: rendering and GPU waits hold up neither the application nor SDL's input. Three threads are preferred and two are equally acceptable; one of them is built.
+- SDL and Vulkan: rendering and GPU waits hold up neither the application nor SDL's input. Two threads and three are equally acceptable for latency. *Proposed: two, as they leave `main()` as it is.*
 - Latency-critical applications are responsible for their own responsiveness, and cellui for adding none.
-- `runApplication()` for all backends, with the threads hidden inside cellui.
+- A sequential `main()` stays the ordinary way, with nothing about threads in the API. A function given to cellui to start the application may exist as an option, and is not planned.
 - Widgets do not wait for a frame to be taken before they draw.
 
 ## Open
