@@ -153,13 +153,10 @@ struct Display {
 enum class Drop { DEAD_NODE, NOT_CREATED, ROOT, CYCLE, PARENT_DEAD, NODE_LIMIT, FOREIGN, COUNT };
 const char * dropName(Drop reason);
 
-// What the scene did with the operations committed, by reason; `publish_dropped` counts publishes accepted at the
-// call that were dropped when applied because the node had died.
+// What the scene did with the operations committed, dropped ones by reason.
 struct Counters {
   uint64_t applied = 0;
   uint64_t dropped[static_cast<size_t>(Drop::COUNT)] = {};
-  uint64_t publish_dropped = 0;
-  uint64_t coalesced = 0;
   uint64_t total_dropped() const {
     uint64_t sum = 0;
     for (uint64_t n : dropped) sum += n;
@@ -195,9 +192,9 @@ class Publisher {
   // Content accepted and not yet taken by a frame, or cleared by the application and not yet shown.
   bool fresh() const;
   uint64_t published() const;  // accepted publishes
-  uint64_t taken() const;      // pictures a frame took (consume() of a node holding an Image)
-  // Swaps new content in. False when refused at the call (not ready, gone, not allowed or paused): nothing happens.
-  // True only says it was accepted; it is dropped when applied if the node has died by then (Counters::publish_dropped).
+  uint64_t taken() const;      // pictures a frame took (Owner::consume() of a node holding an Image)
+  // Swaps new content in and asks for a frame. False when refused (not ready, gone, not allowed or paused): nothing
+  // happens.
   bool publish(Content content);
 
  private:
@@ -239,6 +236,7 @@ struct Op {
   Position position;
   Size size;
   bool flag = false;    // SHOW
+  bool renew = false;   // SHOW: hidden and shown again within the transaction, so a writer has to draw again
   int order = 0;
   uint64_t tag = 0;  // opaque owner tag, zero for an unowned node
   Effects effects;
@@ -246,8 +244,6 @@ struct Op {
   std::optional<Caret> caret;
   Content content;
   Display display;
-  uint64_t publish = 0;  // CONTENT from a Publisher: its count, see consume()
-  bool by_application = false;  // CONTENT set through a Transaction: what a writer published before it is gone
   std::shared_ptr<detail::NodeState> state;  // the nodes the operation names, for apply (not part of the data)
   std::shared_ptr<detail::NodeState> parent_state;
 };
@@ -262,7 +258,8 @@ struct Commit {
 };
 
 // Collects changes on one thread and commits them. Move-only. A transaction dropped uncommitted does nothing (the
-// nodes it created are dead).
+// nodes it created are dead). It may stay open for long: past some hundred operations it drops those that later ones
+// replaced, and nodes both created and destroyed in it.
 class Transaction {
  public:
   Transaction(Transaction &&) noexcept;
@@ -283,9 +280,9 @@ class Transaction {
   void caret(const Node &, std::optional<Caret>);
   void tag(const Node &, uint64_t);
   void content(const Node &, Content);
-  // Takes the sequence number and appends the commit to the scene's queue in one critical section; never waits for
-  // the compositor. Asks for a frame. Returns the sequence number, 0 for an empty transaction or a gone scene.
-  // `ask_frame` false is for a change that shows nothing new by itself, or made while a frame is being composed.
+  // Applies the changes at once, under the scene's lock, which nothing holds while it composes or waits, and asks for a
+  // frame. Returns the commit's sequence number, 0 for an empty transaction or a gone scene. `ask_frame` false is for a
+  // change that shows nothing new by itself, or made while a frame is being composed.
   uint64_t commit(bool ask_frame = true);
 
  protected:
@@ -294,9 +291,12 @@ class Transaction {
   friend struct detail::Core;
   Transaction(std::shared_ptr<detail::Core> core, bool strict, std::string where);
   void add(Op op);
+  void compact();
+  static constexpr size_t kCompactAt = 256;
   std::shared_ptr<detail::Core> core_;
   Commit commit_;
   std::vector<std::shared_ptr<detail::NodeState>> created_;
+  size_t compact_at_ = kCompactAt;
 };
 
 // A transaction of the application's: the only one with display().
@@ -309,7 +309,7 @@ class OwnerTransaction : public Transaction {
   OwnerTransaction(std::shared_ptr<detail::Core> core, bool strict, std::string where) : Transaction(std::move(core), strict, std::move(where)) { }
 };
 
-// A node of the tree as the compositor sees it: plain data, for tests and the logs.
+// A node of the tree as a frame is composed from it: plain data.
 struct NodeInfo {
   uint64_t id = 0, parent = 0;
   std::vector<uint64_t> children;  // creation order
@@ -323,11 +323,19 @@ struct NodeInfo {
   Scroll scroll;
   std::optional<Caret> caret;
   Content content;
+  uint64_t content_version = 0;  // counts every content the node was given
+};
+
+// The whole scene at one moment, between two commits: what a frame is made from.
+struct SceneState {
+  uint64_t sequence = 0;  // of the last commit in it
+  Display display;
+  std::vector<NodeInfo> nodes;  // the live ones, by id
 };
 
 // Marks the transactions begun on this thread, while it lives, strict: an operation of one that is dropped is a bug
 // in the caller, and calls the scene's failure handler, which aborts unless another handler is installed.
-// If the handler returns, the remaining operations are applied; earlier operations are not rolled back.
+// It is called after the commit, whose other operations were applied, on the thread that committed.
 class StrictScope {
  public:
   StrictScope();
@@ -344,8 +352,8 @@ struct SceneOptions {
   FrameRequester frames;
 };
 
-// The application's end: the root, transactions with display(), and the compositor's side. A move-only token, made
-// with the scene and held by nobody else.
+// The application's end: the root, transactions with display(), and the compositor's side, whose calls any thread may
+// make while the owner lives. A move-only token, made with the scene and held by nobody else.
 class Owner {
  public:
   Owner(Owner &&) noexcept;
@@ -355,10 +363,15 @@ class Owner {
   Node root() const;
   OwnerTransaction begin(std::source_location where = std::source_location::current());
 
-  // The compositor's side. Applies every queued commit, in order, whether or not a frame is to be shown.
-  void drain();
-  // A frame stamped the node's content: the writer may draw again (unless more was published meanwhile).
-  void consume(const Node &);
+  // The compositor's side: a copy of the scene (the contents are shared), taken under its lock.
+  SceneState state() const;
+  // Of the last commit: another than a state's says that the scene has changed since.
+  uint64_t sequence() const;
+  // A frame showed the node as it was in its copy: the writer may draw again, unless more was published since.
+  void consume(const NodeInfo & shown);
+  // The node is about to be destroyed: its handles are dead and its writer is refused from now on, while what it shows
+  // stays until the destroy is committed.
+  void retire(const Node &);
   // What a publish or a commit asks a frame with; replaces the one given to makeScene() (any time, any thread).
   void setFrameRequester(FrameRequester frames);
   // A paused node keeps its content on screen, is not asked for another, and refuses publishes.
@@ -370,10 +383,10 @@ class Owner {
   // What the application last said of the display.
   Display display() const;
   size_t nodeCount() const;
-  size_t queued() const;
   // The live nodes by id.
   std::vector<NodeInfo> describe() const;
-  // Every applied commit, after coalescing, in the order applied.
+  // Every commit, once applied, on the thread that made it (those of several threads may come out of order: see
+  // Commit::sequence). None is being logged once this has returned.
   void setLog(std::function<void(const Commit &)> log);
   void setFailureHandler(std::function<void(const Failure &)> handler);
 

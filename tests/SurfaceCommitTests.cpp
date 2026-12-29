@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
-// What a plane tree commits to its scene: each call writes its own operation on its own node, a change of nothing
-// writes none, and what was drawn is frozen at refresh. No compositor: these are publication-only trees.
+// What a plane tree commits to its scene at refresh, in one commit: each call writes its own operation on its own node,
+// a change of nothing writes none, and what was drawn is frozen. No compositor: these are publication-only trees.
 
 using namespace cellui;
 using Kind = scene::Op::Kind;
@@ -80,11 +80,14 @@ TEST(commit_a_plane_is_created_with_its_place_size_and_order_and_destroyed_with_
   const uint64_t id = Recorded::id(plane);
   plane->resize(3, 5);
   plane->move(1, 2);
+  CHECK(s.node(id).id == 0);  // not before the refresh
+  s.root.refresh();
   const scene::NodeInfo info = s.node(id);
   CHECK(info.id == id && info.parent == s.root.sceneNode().id());
   CHECK(info.size == scene::Size({3, 5}) && info.position == scene::Position({1, 2}));
   s.ops.clear();
   plane.reset();
+  s.root.refresh();
   CHECK(s.take(id) == std::vector<Kind>{Kind::DESTROY});
   CHECK(s.node(id).id == 0);
 }
@@ -96,16 +99,22 @@ TEST(commit_each_setter_writes_its_own_operation_once_and_nothing_for_the_same_v
   const uint64_t id = Recorded::id(owned);
   auto once = [&](const std::function<void()> & set, Kind kind) {
     set();
+    CHECK(s.take(id) == kNone);
+    s.root.refresh();
     CHECK(s.take(id) == std::vector<Kind>{kind});
     set();
+    s.root.refresh();
     CHECK(s.take(id) == kNone);
-    CHECK(s.root.sceneOwner().queued() == 0);
   };
   once([&] { plane.move(2, 3); }, Kind::PLACE);
   once([&] { plane.setVisible(false); }, Kind::SHOW);
-  once([&] { plane.setScrollOffset(0.5, 0); }, Kind::SCROLL);
-  s.root.refresh();  // the row the scroll added is drawn
-  s.ops.clear();
+  // The row the scroll added is drawn with it.
+  plane.setScrollOffset(0.5, 0);
+  s.root.refresh();
+  CHECK(s.take(id) == (std::vector<Kind>{Kind::SCROLL, Kind::CONTENT}));
+  plane.setScrollOffset(0.5, 0);
+  s.root.refresh();
+  CHECK(s.take(id) == kNone);
   once([&] { plane.setCaret(scene::Caret{1, 1}); }, Kind::CARET);
   once([&] { plane.setElevation(2); }, Kind::EFFECTS);
   once([&] { plane.setCornerRadius(4); }, Kind::EFFECTS);
@@ -123,8 +132,10 @@ TEST(commit_each_setter_writes_its_own_operation_once_and_nothing_for_the_same_v
   once([&] { plane.clearBand(); }, Kind::EFFECTS);
   once([&] { plane.setBlend(BlendMode::MULTIPLY, 0.5f); }, Kind::EFFECTS);
   plane.setOwnerTag(7);
+  s.root.refresh();
   CHECK(s.take(id) == (std::vector<Kind>{Kind::TAG, Kind::EFFECTS}));
   plane.setOwnerTag(7);
+  s.root.refresh();
   CHECK(s.take(id) == kNone);
   const scene::NodeInfo info = s.node(id);
   CHECK(info.tag == 7 && info.effects.hit && !info.shown && info.effects.elevation == 2 && info.effects.label == "panel");
@@ -135,6 +146,7 @@ TEST(commit_raising_a_plane_orders_it_over_its_siblings) {
   auto first = s.child();
   auto second = s.child();
   first->moveToTop();
+  s.root.refresh();
   CHECK(s.take(Recorded::id(first)) == std::vector<Kind>{Kind::ORDER});
   CHECK(s.node(Recorded::id(first)).order > s.node(Recorded::id(second)).order);
 }
@@ -161,11 +173,10 @@ TEST(commit_what_is_drawn_is_frozen_at_refresh_and_the_same_cells_are_not_sent_a
   frozen([&] { plane->drawBorder(); });
   CHECK(s.text(id, 0, 1) == "╭");
   frozen([&] { plane->erase(); });
-  // A new size is written at once, the cells cut to it at the refresh.
+  // A new size goes with the cells cut to it.
   plane->resize(2, 6);
-  CHECK(s.take(id) == std::vector<Kind>{Kind::RESIZE});
   s.root.refresh();
-  CHECK(s.take(id) == std::vector<Kind>{Kind::CONTENT});
+  CHECK(s.take(id) == (std::vector<Kind>{Kind::RESIZE, Kind::CONTENT}));
 
   // Drawn again as it was.
   plane->putstr(0, 0, "same");
@@ -238,6 +249,7 @@ TEST(commit_a_plane_detached_by_its_parents_destruction_writes_nothing) {
   child->putstr(0, 0, "x");
   grandchild->putstr(0, 0, "y");
   parent.reset();
+  s.root.refresh();
   s.ops.clear();
   child->move(1, 1);
   child->setElevation(1);
@@ -248,12 +260,15 @@ TEST(commit_a_plane_detached_by_its_parents_destruction_writes_nothing) {
   CHECK(s.ops.empty());
 }
 
-TEST(commit_a_slot_is_applied_and_takes_a_picture_as_soon_as_it_is_made) {
+TEST(commit_a_slot_takes_a_picture_from_the_first_refresh_after_it_was_made) {
   Recorded s;
   auto plane = s.child();
   ImageSlot slot(*plane, 0, 0, 2, 4);
   slot.setAllowed(true);
   ImageSlotWriter writer = slot.writer();
+  CHECK(writer.open() && !writer.wanted());
+  CHECK(slot.allowed() && slot.geometry().width == 4 * 8);  // what was asked for
+  s.root.refresh();
   CHECK(writer.wanted());
   CHECK(writer.snapshot()->geometry.width == 4 * 8);
 }
@@ -268,4 +283,38 @@ TEST(commit_a_node_made_under_a_planes_node_is_the_scenes_as_much_as_the_planes_
   plane->putstr(0, 0, "x");
   s.root.refresh();
   CHECK(s.node(own.id()).parent == Recorded::id(plane));
+}
+
+TEST(commit_everything_written_between_two_refreshes_is_one_commit) {
+  Recorded s;
+  auto moved = s.child();
+  size_t commits = 0;
+  s.root.setSceneLog([&](const scene::Commit &) { commits++; });
+  moved->move(2, 3);
+  moved->putstr(0, 0, "x");
+  auto made = s.root.createChild();
+  made->putstr(0, 0, "y");
+  ImageSlot slot(*made, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  auto passing = s.root.createChild();
+  passing.reset();
+  CHECK(commits == 0);
+  s.root.refresh();
+  CHECK(commits == 1);
+  s.root.refresh();
+  CHECK(commits == 1);
+}
+
+TEST(commit_a_closed_slot_is_closed_for_its_writer_before_the_refresh) {
+  Recorded s;
+  auto plane = s.child();
+  auto inner = plane->createChild();
+  ImageSlot closed(*plane, 0, 0, 2, 4), of_plane(*plane, 0, 4, 2, 4), of_child(*inner, 0, 0, 2, 4);
+  ImageSlotWriter a = closed.writer(), b = of_plane.writer(), c = of_child.writer();
+  s.root.refresh();
+  CHECK(a.open() && b.open() && c.open());
+  closed.close();
+  CHECK(!a.open() && b.open());
+  plane.reset();
+  CHECK(!b.open() && !c.open() && !of_child.open());
 }

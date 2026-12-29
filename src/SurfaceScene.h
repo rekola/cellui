@@ -1,12 +1,12 @@
 #pragma once
 
 #include <cellui/SurfacePlane.h>
-#include <cellui/ImageSlot.h>
+#include <cellui/Slot.h>
 #include <cellui/scene/Scene.h>
 
-#include <functional>
-
 #include <cstddef>
+#include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -17,47 +17,59 @@ namespace scene {
 bool sameEffects(const Effects & a, const Effects & b);
 }  // namespace scene
 
-
-
-// The scene a plane tree draws into, made by the root plane: the writing side, which knows nothing of frames. A plane
-// writes its node's place, size, order and effects as they are set, each applied at once; at every refresh() what was
-// drawn since the last one is frozen into the scene. A PresentationHost composes frames from it.
+// The scene a plane tree draws into, made by the root plane: the writing side, which knows nothing of frames. What the
+// planes and slots change is collected in one open transaction, and update() commits it together with the cells drawn
+// since the last one, so no frame can show a plane at its new place with its old cells. A PresentationHost composes
+// frames from it.
 class SurfaceScene : public SlotHost {
  public:
-  SurfaceScene();
-  // Commits the display if it changed and what the written planes under `root` drew, and applies what is queued.
-  void update(SurfacePlane & root);
-  // A slot: a node under the plane's, for ImageSlot. Brings the scene up to the planes first, so the node is applied
-  // (a writer may publish to it) when this returns. Not allowed until the slot says so.
-  // A cell slot: a plain node under the plane's whose cells a writer publishes.
-  scene::Node attachCellSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
-  scene::Node attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
-  void destroy(const std::vector<scene::Node> & nodes);
+  explicit SurfaceScene(SurfacePlane & root);
+  // The frame step's commit: the display if it changed, everything written since the last, and the written planes' cells.
+  void update();
+  // The open transaction.
+  scene::OwnerTransaction & changes();
+  // A slot: a node under the plane's, for ImageSlot, and a plain one whose cells a writer publishes, for CellSlot. Not
+  // allowed until the slot says so.
+  scene::Node attachSlot(SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
+  scene::Node attachCellSlot(SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols);
   // A plane's node, made with the plane (the root's is the scene's own): under its parent's, at its place and size.
   scene::Node createPlane(const scene::Node & parent, scene::Position position, scene::Size size, int order);
   scene::Node rootNode() { return owner_.root(); }
-  void setFrameRequester(FrameRequester frame) { owner_.setFrameRequester(std::move(frame)); }
+  void setFrameRequester(FrameRequester frame);
   // The style the writers draw with has changed (SurfacePlane::restyleSlots()).
-  void restyle(SurfacePlane & root);
+  void restyle();
+  // Whether a slot was opened, closed or changed since the last commit: its writer waits for the next.
+  bool slotsChanged() const { return slots_changed_; }
   // The node of the slot whose pictures are placed under `key`, or null.
   const scene::Node * slotNode(uint64_t key) const {
     const auto found = slot_nodes_.find(key);
     return found == slot_nodes_.end() ? nullptr : &found->second;
   }
   scene::Owner & owner() { return owner_; }
-  void drain() override { owner_.drain(); }
+  const scene::Owner & owner() const { return owner_; }
+  void setLog(std::function<void(const scene::Commit &)> log) { owner_.setLog(std::move(log)); }
+
+  scene::Transaction & slotChanges() override;
+  uint64_t frameStep() const override { return step_; }
+  SlotGeometry geometry(scene::Size size) const override;
+  void retire(const scene::Node & node) override { owner_.retire(node); }
   void setPaused(const scene::Node & node, bool paused) override { owner_.setPaused(node, paused); }
   void setPauseUnderBackdrop(const scene::Node & node, bool on) override { owner_.setPauseUnderBackdrop(node, on); }
-  void setLog(std::function<void(const scene::Commit &)> log) { owner_.setLog(std::move(log)); }
-  const scene::Owner & owner() const { return owner_; }
 
  private:
-  std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
-  scene::Owner owner_;
-  scene::Size sent_size_{-1, -1};  // the screen's, as the display last sent says
+  scene::Node attach(SurfacePlane & plane, uint64_t key, scene::Position position, scene::Size size, const scene::Effects & effects);
   // The size of what the frame is composed into.
-  static scene::Size targetSize(const SurfacePlane & root);
-  void sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx);
+  scene::Size targetSize() const;
+  void sendDisplay();
+
+  SurfacePlane & root_;  // outlives it: the root owns it, and the slots hold it weakly
+  scene::Owner owner_;
+  std::optional<scene::OwnerTransaction> open_;
+  std::unordered_map<uint64_t, scene::Node> slot_nodes_;  // the slots, by the key their pictures are placed under
+  FrameRequester frame_;
+  uint64_t step_ = 1;
+  bool slots_changed_ = false;
+  scene::Size sent_size_{-1, -1};  // the screen's, as the display last sent says
 };
 
 }  // namespace cellui

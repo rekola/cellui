@@ -2,14 +2,13 @@
 
 #include <cellui/scene/Scene.h>
 
-#include <deque>
 #include <mutex>
 #include <unordered_map>
 
 namespace cellui::scene::detail {
 
-// The record every handle to a node shares with the compositor. The flags are atomics so that a writer's wanted()
-// and publish() read nothing else: they are written by the compositor (and by publish() for `unconsumed`).
+// The record every handle to a node shares with the scene. The flags are atomics so that a writer's wanted()
+// and publish() read nothing else: they are written under the scene's lock.
 struct NodeState {
   NodeState(uint64_t node_id, const Core * owner_core) : id(node_id), owner(owner_core) { }
 
@@ -31,12 +30,12 @@ struct NodeState {
   std::mutex mutex;  // held for a pointer swap or copy
   std::shared_ptr<const NodeSnapshot> snapshot;
 
-  // The compositor's only.
+  // Under the scene's lock.
   uint64_t generation = 0;
-  uint64_t applied_published = 0;
+  uint64_t taken_version = 0;  // of the last content a frame took
 };
 
-// A node as the compositor holds it.
+// A node as the scene holds it.
 struct TreeNode {
   std::shared_ptr<NodeState> state;
   uint64_t parent = 0;
@@ -50,52 +49,66 @@ struct TreeNode {
   Scroll scroll;
   std::optional<Caret> caret;
   Content content;
+  uint64_t content_version = 0;  // counts every content it was given
 };
 
 struct Core : std::enable_shared_from_this<Core> {
   explicit Core(SceneOptions options);
 
-  // The queue: one mutex, held for a counter, a map lookup and a deque append.
-  std::mutex queue_mutex;
-  std::deque<Commit> queue;
+  // Everything below that is not atomic, held while a commit is applied or the nodes are copied and never while anything
+  // is composed, waited for, freed or called back. The nodes' own mutexes are taken inside it.
+  mutable std::mutex mutex;
   uint64_t next_sequence = 0;
-  std::unordered_map<uint64_t, uint64_t> last_touch;  // node id -> sequence of the last queued commit that names it
-  size_t tombstones = 0;
   bool gone = false;  // the owner is gone
+  std::unordered_map<uint64_t, TreeNode> table;
+  std::shared_ptr<NodeState> root;
+  Display display;
+  std::function<void(const Failure &)> failure;
+
   std::atomic<uint64_t> next_id{ 2 };  // 1 is the root
 
   FrameRequester frames;  // under frames_mutex
   std::mutex frames_mutex;
   void requestFrame();
-  uint64_t max_nodes;
+  const uint64_t max_nodes;
 
-  // Counters (written by the compositor, and `coalesced` under the queue's mutex).
   std::atomic<uint64_t> applied{ 0 };
   std::atomic<uint64_t> dropped[static_cast<size_t>(Drop::COUNT)] = {};
-  std::atomic<uint64_t> publish_dropped{ 0 };
-  std::atomic<uint64_t> coalesced{ 0 };
 
-  // The compositor's side: touched only by the Owner's thread.
-  std::unordered_map<uint64_t, TreeNode> table;
-  std::shared_ptr<NodeState> root;
-  Display display;
+  // Held while the log is called, so that none is running once setLog() has returned.
+  std::recursive_mutex log_mutex;
   std::function<void(const Commit &)> log;
-  std::function<void(const Failure &)> failure;
+  std::atomic<bool> logging{ false };
 
-  // Takes a sequence number and appends, coalescing a pure-content commit into the last one for its node. 0: the
-  // scene is gone (nothing queued).
-  uint64_t append(Commit commit);
+  // What a commit put out of use, freed once the lock is let go, and the failures it has to report then.
+  struct Leftovers {
+    std::vector<TreeNode> nodes;
+    std::vector<Content> contents;
+    std::vector<std::shared_ptr<const StyleProvider>> styles;
+    std::vector<Failure> failures;
+  };
 
-  void drain();
-  void apply(Commit & commit);
+  // Applies the commit, whole, before another. 0: the scene is gone (nothing done).
+  uint64_t commit(Commit commit);
+  // Swaps a writer's content in. False when the node does not take any.
+  bool publish(const std::shared_ptr<NodeState> & state, Content content);
+  void retire(NodeState & state);
   void shutdown();
 
+ private:
+  void apply(Commit & commit, Leftovers & left);
+  void report(const Commit & commit);
+  void setContent(TreeNode & node, Content content, Leftovers & left);
+  void show(uint64_t id, bool shown);
+
   TreeNode * find(const std::shared_ptr<NodeState> & state, Drop & why);
-  void fail(Commit & commit, size_t index, Drop reason, uint64_t node);
-  void remove(uint64_t id);
+  void fail(const Commit & commit, size_t index, Drop reason, uint64_t node, Leftovers & left);
+  void remove(uint64_t id, Leftovers & left);
   void refreshAllowed(uint64_t id, bool parent_allowed);
-  void refreshSnapshot(TreeNode & node, bool bump);
   bool isAncestorOrSelf(uint64_t candidate, uint64_t of) const;
+
+ public:
+  void refreshSnapshot(TreeNode & node, bool bump);
 };
 
 }  // namespace cellui::scene::detail

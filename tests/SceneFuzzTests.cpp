@@ -19,9 +19,9 @@
 #include <stdexcept>
 #include <thread>
 
-// The proof of the scene's design: several threads change one scene at random while a compositor loop drains and
+// The proof of the scene's design: several threads change one scene at random while a compositor loop copies and
 // draws it, every frame is checked, and the commit log is replayed into a plain sequential model that must agree
-// with the real tree after every drain. CELLUI_FUZZ_SEEDS (default 6) and CELLUI_FUZZ_ITERATIONS (default 1200,
+// with every copy, whatever was committed while it was taken. CELLUI_FUZZ_SEEDS (default 6) and CELLUI_FUZZ_ITERATIONS (default 1200,
 // operations rounds for each thread) scale it; a failure prints the seed.
 
 using namespace cellui;
@@ -89,7 +89,22 @@ struct Run {
   std::atomic<uint64_t> ops_committed{0};  // operations in commits that took a sequence number
   std::atomic<bool> workers_done{false};
   std::atomic<uint64_t> frames{0};
+  std::mutex log_mutex;  // of the two below, which the committing threads write
+  std::map<uint64_t, Commit> commits;
   std::vector<Failure> failures;
+
+  // Brings the model to where the copy of the scene is. A commit is logged after it was applied, so it may be on its way.
+  void follow(Model & model, uint64_t sequence) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline) {
+      {
+        std::lock_guard<std::mutex> lock(log_mutex);
+        if (model.replayUpTo(commits, sequence)) return;
+      }
+      std::this_thread::yield();
+    }
+    problems.add("a commit that was never logged");
+  }
 };
 
 void worker(Run & run, int index) {
@@ -249,8 +264,7 @@ void compare(Run & run, const Model & model, const std::vector<NodeInfo> & real,
 }
 
 // What a frame must satisfy whatever the tree holds.
-void validate(Run & run, const std::vector<NodeInfo> & nodes, const SceneFrame & frame, const Display & display, size_t node_count) {
-  if (nodes.size() != node_count) run.problems.add("describe() and nodeCount() differ");
+void validate(Run & run, const std::vector<NodeInfo> & nodes, const SceneFrame & frame, const Display & display) {
   if (nodes.size() > run.max_nodes) run.problems.add("more nodes than the limit");
   std::map<uint64_t, const NodeInfo *> by_id;
   for (const NodeInfo & info : nodes) by_id[info.id] = &info;
@@ -284,18 +298,20 @@ void validate(Run & run, const std::vector<NodeInfo> & nodes, const SceneFrame &
   }
 }
 
-// Drains, draws and checks until the workers are done, then once more with nothing in flight.
+// Copies, draws and checks until the workers are done.
 void compositorLoop(Run & run, Model & model) {
   SceneCompositor compositor;
   std::mt19937 rng(run.seed + 99u);
-  auto check = [&](bool last) {
-    std::vector<NodeInfo> real = run.owner->describe();
-    const Display display = run.owner->display();
+  auto check = [&] {
+    const SceneState state = run.owner->state();
+    const std::vector<NodeInfo> & real = state.nodes;
+    const Display & display = state.display;
     SceneFrame frame = compositor.compose(real, display);
     run.frames++;
-    validate(run, real, frame, display, run.owner->nodeCount());
-    compare(run, model, real, last ? "at the end" : "after a drain");
-    if (last || run.frames % 4 == 0) {
+    validate(run, real, frame, display);
+    run.follow(model, state.sequence);
+    compare(run, model, real, "while they commit");
+    if (run.frames % 4 == 0) {
       // The same tree composes to the same frame.
       SceneCompositor again;
       SceneFrame expected = again.compose(model.infos(), display);
@@ -318,8 +334,7 @@ void compositorLoop(Run & run, Model & model) {
       tx.display(display);
       if (tx.commit(false) != 0) run.ops_committed.fetch_add(1);
     }
-    run.owner->drain();
-    check(false);
+    check();
     // Frames at random intervals, none for a while during a burst.
     const unsigned roll = static_cast<unsigned>(rng() % 10);
     if (roll == 0) std::this_thread::sleep_for(std::chrono::milliseconds(3));
@@ -340,9 +355,15 @@ void runOnce(unsigned seed, bool strict, bool compositor_thread) {
   run.root = run.owner->root();
   run.pool.push_back(run.root);
   Model model(run.max_nodes);
-  run.owner->setLog([&model](const Commit & commit) { model.replay(commit); });
+  run.owner->setLog([&run](const Commit & commit) {
+    std::lock_guard<std::mutex> lock(run.log_mutex);
+    run.commits.emplace(commit.sequence, commit);
+  });
   if (strict) {
-    run.owner->setFailureHandler([&run](const Failure & failure) { run.failures.push_back(failure); });
+    run.owner->setFailureHandler([&run](const Failure & failure) {
+      std::lock_guard<std::mutex> lock(run.log_mutex);
+      run.failures.push_back(failure);
+    });
   }
   {
     auto tx = run.owner->begin();
@@ -371,14 +392,15 @@ void runOnce(unsigned seed, bool strict, bool compositor_thread) {
   }
   joiner.join();
 
-  // Nothing in flight: one more drain, and the whole accounting.
-  run.owner->drain();
+  // Nothing in flight: once more, and the whole accounting.
   {
     SceneCompositor compositor;
     std::vector<NodeInfo> real = run.owner->describe();
     const Display display = run.owner->display();
     SceneFrame frame = compositor.compose(real, display);
-    validate(run, real, frame, display, run.owner->nodeCount());
+    validate(run, real, frame, display);
+    if (real.size() != run.owner->nodeCount()) run.problems.add("describe() and nodeCount() differ");
+    run.follow(model, run.owner->sequence());
     compare(run, model, real, "at the end");
     SceneCompositor again;
     SceneFrame expected = again.compose(model.infos(), display);
@@ -395,11 +417,10 @@ void runOnce(unsigned seed, bool strict, bool compositor_thread) {
     if (real.dropped[i] != want.dropped[i])
       run.problems.add(std::string("dropped (") + dropName(static_cast<Drop>(i)) + ") " + std::to_string(real.dropped[i]) + ", the model " + std::to_string(want.dropped[i]));
   }
-  if (real.publish_dropped != want.publish_dropped) run.problems.add("publish_dropped differs from the model");
-  // Every operation committed was applied, dropped for a reason, or coalesced.
-  const uint64_t accounted = real.applied + real.total_dropped() + real.publish_dropped + real.coalesced;
+  // Every operation committed was applied, or dropped for a reason.
+  const uint64_t accounted = real.applied + real.total_dropped();
   if (accounted != run.ops_committed.load())
-    run.problems.add("operations committed " + std::to_string(run.ops_committed.load()) + ", applied+dropped+coalesced " + std::to_string(accounted));
+    run.problems.add("operations committed " + std::to_string(run.ops_committed.load()) + ", applied+dropped " + std::to_string(accounted));
   if (strict) {
     // The failure handler was called exactly for the dropped operations, each with its reason and a node.
     uint64_t by_reason[static_cast<size_t>(Drop::COUNT)] = {};
@@ -415,8 +436,8 @@ void runOnce(unsigned seed, bool strict, bool compositor_thread) {
   if (!run.problems.empty()) run.problems.report(strict ? "strict" : compositor_thread ? "compositor thread" : "ui thread", seed);
   CHECK(run.problems.empty());
   if (std::getenv("CELLUI_FUZZ_VERBOSE")) {
-    std::fprintf(stderr, "seed %u: applied %llu dropped %llu publish_dropped %llu coalesced %llu committed %llu frames %llu\n", seed, (unsigned long long) real.applied,
-                 (unsigned long long) real.total_dropped(), (unsigned long long) real.publish_dropped, (unsigned long long) real.coalesced,
+    std::fprintf(stderr, "seed %u: applied %llu dropped %llu committed %llu frames %llu\n", seed, (unsigned long long) real.applied,
+                 (unsigned long long) real.total_dropped(),
                  (unsigned long long) run.ops_committed.load(), (unsigned long long) run.frames.load());
   }
   CHECK(real.applied > 0);
@@ -453,7 +474,7 @@ TEST(scene_fuzz_the_scene_destroyed_while_threads_hold_handles_and_a_transaction
     std::vector<std::thread> workers;
     for (int t = 0; t < 5; t++) workers.emplace_back(worker, std::ref(run), t);
     for (int i = 0; i < 40; i++) {
-      run.owner->drain();
+      (void) run.owner->state();
       std::this_thread::sleep_for(std::chrono::microseconds(300));
     }
     // The scene goes while the threads go on: every handle is dead, nothing crashes, a commit takes no sequence.
@@ -479,7 +500,6 @@ TEST(a_publisher_used_before_its_create_is_applied_is_refused_and_works_after) {
     display.cell_height = 16;
     tx.display(display);
     tx.commit();
-    owner.drain();
   }
   for (int attempt = 0; attempt < 20; attempt++) {
     auto tx = root.begin();
@@ -491,39 +511,33 @@ TEST(a_publisher_used_before_its_create_is_applied_is_refused_and_works_after) {
     std::thread user([&] {
       auto grid = CellGrid::make(1, 1, std::vector<CellBuffer::Cell>(1));
       while (!stop.load()) {
-        // While the compositor is held back the create is not applied: no snapshot, nothing
-        // wanted, a publish refused.
-        const bool held = true;
+        // The create is not committed: no snapshot, nothing wanted, a publish refused.
         const bool snap = publisher.snapshot() != nullptr;
         const bool want = publisher.wanted();
         const bool took = publisher.publish(Content(grid));
-        if (held && (snap || want || took)) bad++;
+        if (snap || want || took) bad++;
         rounds++;
       }
     });
     // The user thread has run at least a few rounds (a loaded machine may start it late) before the commit.
     for (int wait = 0; wait < 2000 && rounds.load() < 3; wait++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    tx.commit();
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));  // committed, queued, still not applied
     stop.store(true);
     user.join();
-    owner.drain();
+    tx.commit();
     CHECK(bad.load() == 0);
     CHECK(rounds.load() > 0);
     CHECK(publisher.snapshot() != nullptr);
     CHECK(publisher.wanted());
     CHECK(publisher.publish(Content(CellGrid::make(1, 1, std::vector<CellBuffer::Cell>(1)))));
-    owner.drain();
     CHECK(publisher.published() == 1);
     auto cleanup = root.begin();
     cleanup.destroy(node);
     cleanup.commit();
-    owner.drain();
     CHECK(!publisher.alive());
   }
 }
 
-TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_grow_the_queue_or_the_grids_alive) {
+TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_make_the_grids_alive_grow) {
   Owner owner = makeScene();
   Node root = owner.root();
   {
@@ -534,7 +548,6 @@ TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_grow_the_queue_or_the
     display.cell_height = 16;
     tx.display(display);
     tx.commit();
-    owner.drain();
   }
   // Two nodes: a writer that ignores wanted(), and one that respects it.
   auto tx = root.begin();
@@ -542,16 +555,6 @@ TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_grow_the_queue_or_the
   tx.resize(flat_out, {3, 10});
   tx.resize(polite, {3, 10});
   tx.commit();
-  owner.drain();
-  std::atomic<uint64_t> contents_applied_flat{0}, contents_applied_polite{0};
-  owner.setLog([&](const Commit & commit) {
-    for (const Op & op : commit.ops) {
-      if (op.kind != Op::Kind::CONTENT) continue;
-      if (op.node == flat_out.id()) contents_applied_flat++;
-      if (op.node == polite.id()) contents_applied_polite++;
-    }
-  });
-
   std::atomic<bool> stop{false};
   std::atomic<uint64_t> flat_published{0}, polite_published{0};
   std::mutex weak_mutex;
@@ -573,15 +576,15 @@ TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_grow_the_queue_or_the
       std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
   });
-  // A 15 Hz frame cap: each frame drains and the frame takes what the nodes hold.
+  // A 15 Hz frame cap: each frame takes what the nodes hold.
   constexpr int kFrames = 12;
-  size_t max_alive = 0, max_queued = 0;
+  size_t max_alive = 0;
   for (int frame = 0; frame < kFrames; frame++) {
     std::this_thread::sleep_for(std::chrono::milliseconds(66));
-    max_queued = std::max(max_queued, owner.queued());
-    owner.drain();
-    owner.consume(flat_out);
-    owner.consume(polite);
+    {
+      const SceneState state = owner.state();
+      for (const NodeInfo & info : state.nodes) owner.consume(info);
+    }
     size_t alive = 0;
     {
       std::lock_guard<std::mutex> lock(weak_mutex);
@@ -594,14 +597,8 @@ TEST(a_writer_that_ignores_wanted_under_a_frame_cap_cannot_grow_the_queue_or_the
   stop.store(true);
   flat.join();
   respectful.join();
-  owner.drain();
-  // Pure-content commits coalesce in the queue: at most one is applied for a node by each drain.
-  CHECK(contents_applied_flat.load() <= static_cast<uint64_t>(kFrames) + 1);
-  CHECK(flat_published.load() > contents_applied_flat.load() * 10);  // it really did publish flat out
-  CHECK(owner.counters().coalesced > 0);
-  // The queue held a bounded number of commits for it, however fast it published.
-  CHECK(max_queued <= 8);
-  // Grids alive: the queue's one, the node's, the frame's and the writer's current one; not one per publish.
+  CHECK(flat_published.load() > static_cast<uint64_t>(kFrames) * 10);  // it really did publish flat out
+  // Grids alive: the node's, the frame's, the writer's current one and the one it replaced; not one per publish.
   CHECK(max_alive <= 8);
   // The respectful writer drew about once for each frame shown.
   CHECK(polite_published.load() <= static_cast<uint64_t>(kFrames) + 2);

@@ -105,6 +105,7 @@ TEST(surfacescene_composes_pictures_and_slots) {
   ImageSlot empty(*host, 2, 0, 1, 3);
   with_picture.setAllowed(true);
   ImageSlotWriter writer = with_picture.writer();
+  root.refresh();
   CHECK(writer.publish(solidPicture(48, 32, 0xff112233u)));
   root.setSmoothScroll(true);
   auto scrolled = root.createChild();
@@ -114,6 +115,7 @@ TEST(surfacescene_composes_pictures_and_slots) {
   ImageSlot in_scrolled(*scrolled, 0, 0, 2, 5);
   in_scrolled.setAllowed(true);
   ImageSlotWriter scrolled_writer = in_scrolled.writer();
+  root.refresh();
   CHECK(scrolled_writer.publish(solidPicture(40, 32, 0xff445566u)));
   root.refresh();
   // The own picture, the shared one and the two slots that have one; the empty slot shows nothing.
@@ -136,7 +138,7 @@ TEST(surfacescene_composes_pictures_and_slots) {
   CHECK(root.images().size() == 2);
 }
 
-TEST(surfacescene_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_refresh) {
+TEST(surfacescene_scroll_and_raising_reach_the_nodes_at_the_next_refresh) {
   StyleProvider styles;
   CellBuffer b(20, 40);
   SurfacePlane root(b, styles);
@@ -147,7 +149,7 @@ TEST(surfacescene_scroll_and_raising_reach_the_nodes_when_set_not_at_the_next_re
   auto & a = static_cast<SurfacePlane &>(*first);
   auto & c = static_cast<SurfacePlane &>(*second);
   auto look = [&](const SurfacePlane & plane) {
-    const_cast<scene::Owner &>(root.sceneOwner()).drain();
+    root.refresh();
     for (const scene::NodeInfo & info : root.sceneOwner().describe()) {
       if (info.id == plane.sceneNode().id()) return info;
     }

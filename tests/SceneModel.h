@@ -63,6 +63,17 @@ class Model {
     display_ = display;
   }
 
+  // Commits, in any order of arrival, up to and including `sequence`. False when one of them is not there yet.
+  bool replayUpTo(std::map<uint64_t, Commit> & commits, uint64_t sequence) {
+    for (; replayed_ < sequence; replayed_++) {
+      auto next = commits.find(replayed_ + 1);
+      if (next == commits.end()) return false;
+      replay(next->second);
+      commits.erase(next);
+    }
+    return true;
+  }
+
   void replay(const Commit & commit) {
     for (const Op & op : commit.ops) apply(op);
   }
@@ -227,11 +238,6 @@ class Model {
       case Op::Kind::CONTENT: {
         const Why why = lookup(op.node);
         if (why != Why::OK) {
-          // A publish accepted at the call, for a node that has since died, is moot, not a drop.
-          if (op.kind == Op::Kind::CONTENT && op.publish != 0 && why == Why::DEAD) {
-            counters_.publish_dropped++;
-            return;
-          }
           drop(plain(why));
           return;
         }
@@ -252,6 +258,7 @@ class Model {
   }
 
   uint64_t max_nodes_;
+  uint64_t replayed_ = 0;
   std::map<uint64_t, Node> table_;
   std::set<uint64_t> closed_;  // ids that were created and removed, or whose create was dropped
   Size display_;

@@ -20,24 +20,24 @@ class PresentationHost : public Presenter {
  public:
   void present(SurfaceScene & surfaces, CellBuffer & target) override {
     scene::Owner & owner = surfaces.owner();
-    const auto current = owner.display().style;
-    if (!source_ || style_ != current) {
-      source_ = nextPresentationSource();
-      style_ = current;
-    }
     // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
     // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
-    const bool reuse = have_last_ && owner.counters().applied == last_applied_ && target.rows() == rows_ && target.cols() == cols_;
+    const bool reuse = have_last_ && owner.sequence() == last_sequence_ && target.rows() == rows_ && target.cols() == cols_;
     if (!reuse) {
-      scene::SceneFrame frame = compositor_.compose(owner.describe(), owner.display());
-      takeSlots(surfaces, frame);
+      const scene::SceneState state = owner.state();
+      if (!source_ || style_ != state.display.style) {
+        source_ = nextPresentationSource();
+        style_ = state.display.style;
+      }
+      scene::SceneFrame frame = compositor_.compose(state.nodes, state.display);
+      takeSlots(surfaces, state.nodes, frame);
       target = std::move(frame.cells);
       last_ = std::move(frame);  // the cells in it are gone: they are the target's
+      last_sequence_ = state.sequence;  // what a writer published meanwhile is for the next
     }
     have_last_ = true;
     rows_ = target.rows();
     cols_ = target.cols();
-    last_applied_ = owner.counters().applied;
     (reuse ? reuses_ : composes_)++;
 
     frame_.placements_ = last_.placements;
@@ -53,14 +53,15 @@ class PresentationHost : public Presenter {
   void forgetFrame() override { have_last_ = false; }
 
  private:
-  // The frame took what the slots hold; those whose picture lies under an active backdrop (`covered`, sorted) and that
-  // ask for it are paused, the others resumed.
-  void takeSlots(SurfaceScene & surfaces, const scene::SceneFrame & frame) {
+  // The frame took what the slots held in `nodes` (by id); those whose picture lies under an active backdrop (`covered`,
+  // sorted) and that ask for it are paused, the others resumed.
+  void takeSlots(SurfaceScene & surfaces, const std::vector<scene::NodeInfo> & nodes, const scene::SceneFrame & frame) {
     scene::Owner & owner = surfaces.owner();
     for (uint64_t key : frame.slots) {
       const scene::Node * node = surfaces.slotNode(key);
       if (!node) continue;
-      owner.consume(*node);
+      const auto shown = std::lower_bound(nodes.begin(), nodes.end(), node->id(), [](const scene::NodeInfo & info, uint64_t id) { return info.id < id; });
+      if (shown != nodes.end() && shown->id == node->id()) owner.consume(*shown);
       if (owner.pausesUnderBackdrop(*node)) owner.setPaused(*node, std::binary_search(frame.covered.begin(), frame.covered.end(), key));
     }
   }
@@ -70,7 +71,7 @@ class PresentationHost : public Presenter {
   std::shared_ptr<const StyleProvider> style_;
   scene::SceneFrame last_;
   bool have_last_ = false;
-  uint64_t last_applied_ = 0;
+  uint64_t last_sequence_ = 0;
   int rows_ = -1, cols_ = -1;
 };
 

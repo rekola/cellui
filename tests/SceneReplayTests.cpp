@@ -6,6 +6,7 @@
 #include <cellui/Application.h>
 #include <cellui/Button.h>
 #include <cellui/Checkbox.h>
+#include <cellui/CellSlot.h>
 #include <cellui/InfoModal.h>
 #include <cellui/Label.h>
 #include <cellui/Table.h>
@@ -39,11 +40,10 @@ struct Recorded {
 
   ~Recorded() { app->root().setSceneLog({}); }  // the app outlives the model in its destructor
 
-  // The model against the scene and the frames each composes, once the scene has nothing queued.
+  // The model against the scene and the frames each composes.
   void check(const char * when) {
-    app->root().flushScene();  // what was written since the last frame reaches the scene and is applied
+    app->root().flushScene();  // what was written since the last frame reaches the scene
     const scene::Owner & owner = app->root().sceneOwner();
-    if (owner.queued() != 0) return;
     checks++;
     const std::vector<scene::NodeInfo> real = owner.describe();
     const std::vector<scene::NodeInfo> want = model.infos();
@@ -140,4 +140,35 @@ TEST(scene_replay_a_modal_opening_and_closing_gives_the_scene_the_ui_has) {
   report(r);
   CHECK(r.problems.empty());
   CHECK(r.commits > before);
+}
+
+TEST(a_frame_hook_that_refuses_holds_back_what_was_drawn_but_not_a_slots_opening) {
+  auto owned = std::make_unique<test::TestBackend>(10, 30);
+  auto app = Application::adopt(std::move(owned));
+  Label label(app->screen(), "one");
+  label.resize(1, 10);
+  app->settle();
+  size_t commits = 0;
+  app->root().setSceneLog([&](const scene::Commit &) { commits++; });
+  int asked = 0;
+  app->setFrameHook([&] { asked++; return false; });
+
+  label.setText("two");
+  app->requestFrame();
+  app->settle();
+  CHECK(asked > 0 && commits == 0);
+
+  CellSlot slot(app->root(), 2, 0, 1, 4, app->frameRequester());
+  slot.setAllowed(true);
+  CellSlotWriter writer = slot.writer();
+  CHECK(!writer.wanted());
+  app->settle();
+  CHECK(writer.wanted());
+  CHECK(commits == 1);
+  // And then nothing more is asked for.
+  const int before = asked;
+  app->settle();
+  CHECK(asked == before && commits == 1);
+  slot.close();
+  app->root().setSceneLog({});
 }

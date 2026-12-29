@@ -164,6 +164,7 @@ add_library(cellui_widgets STATIC
   src/DropDown.cpp
   src/ImageSlot.cpp
   src/CellSlot.cpp
+  src/Slot.cpp
   src/ImageScale.cpp
   src/StyledText.cpp
   src/Completion.cpp

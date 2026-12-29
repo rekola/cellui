@@ -1,10 +1,10 @@
 ---
 paths:
   - "include/cellui/scene/**"
-  - "include/cellui/{ImageSlot,CellSlot,SlotGeometry,FrameRequest,FrameRequester,SurfacePlane}.h"
+  - "include/cellui/{Slot,ImageSlot,CellSlot,SlotGeometry,FrameRequest,FrameRequester,SurfacePlane}.h"
   - "src/scene/**"
   - "src/Surface*"
-  - "src/{ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,ImageVersion}.cpp"
+  - "src/{Slot,ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,ImageVersion}.cpp"
   - "tests/{Scene*,Surface*,ImageSlot,CellSlot,FrameRequest,CanvasThreads}Tests.cpp"
 ---
 
@@ -16,29 +16,33 @@ paths:
 
 - A tree any thread may change and none can break. The application has the `Owner`; a thread holds `Node` handles (never a
   pointer into the tree) and begins a `Transaction` from one.
-- `commit()` takes a sequence number and appends in one critical section. The owner's `drain()` applies commits in order,
-  each whole, at the start of every loop turn, whether or not a frame is shown.
+- `commit()` applies its operations at once, whole, on the thread that commits, under the scene's one lock. The compositor
+  holds that lock only to copy the nodes (`Owner::state()`); what a commit replaced is freed, and the log and the failure
+  handler are called, after it was let go.
+- A transaction may stay open for long: it drops what later operations replaced, and nodes both created and destroyed in it.
 - An operation on a dead, foreign, root or not yet created node, a cycle, or a create past `max_nodes` is dropped and counted
   (`Owner::counters()`), and from a `StrictScope` thread fails loudly.
 - Content is one immutable value, a `CellGrid` or a picture. `publish()` is refused at the call when not ready, gone, hidden or
-  paused. It raises `unconsumed`, which `Owner::consume()` lowers when a frame took the content.
+  paused. It raises `unconsumed`, which `Owner::consume()` lowers when a frame took that content: what came after the
+  frame's copy stays unconsumed.
 
 ## Composing a frame (`SurfacePlane::refresh()`)
 
-1. The root plane keeps a scene with a node for each plane (`src/SurfaceScene.cpp`). Place, size, shown, effects, scroll and
-   sibling order are committed and applied when they are set.
-2. At `refresh()` each plane written to since the last one (`touched()`) freezes its cells, text runs and pictures
-   (`src/SurfaceFreeze.cpp`), committed as one transaction and drained. Content is a whole grid, so it is not sent at every
-   write.
+1. The root plane keeps a scene with a node for each plane (`src/SurfaceScene.cpp`). What is set on planes and slots (place,
+   size, shown, effects, scroll, order, new and destroyed ones) is collected in **one open transaction**.
+2. `flushScene()`, the end of `Application`'s frame step and the first half of `refresh()`, freezes the cells, text runs and
+   pictures of each plane written to since the last one (`touched()`, `src/SurfaceFreeze.cpp`) into it and commits it. So a
+   frame never shows a plane at its new place with its old cells. A frame hook that refuses leaves it open.
 3. `scene::SceneCompositor`, held by `src/PresentationHost.cpp`, composes the frame from the nodes alone; the root hands out
    the layers, areas, hit areas, pictures and text runs through `take*()` (`FrameState`).
 
 - A picture or an image slot is a node under its plane, drawn with its parent's cells and under its other children.
 - What a plane last froze is its own (`published_`), and nothing is keyed by an address but the plane's owner tag (hit areas).
-- When nothing was applied since the last frame, the last one is handed out again (`sceneReuses()`), in microseconds;
+- When nothing was committed since the last frame, the last one is handed out again (`sceneReuses()`), in microseconds;
   `composeNextRefresh()` is for a caller that wrote over the cells it was given.
 - The writing side does not link the compositor. `tests/SurfaceCommitTests.cpp`, built without it, holds the contract: each
-  setter writes its operation once and nothing for the same value, and each way of drawing reaches the node at the next refresh.
+  setter writes its operation once and nothing for the same value, and all of it reaches the scene at the next refresh, in one
+  commit.
 
 ## Asking for a frame
 
@@ -47,7 +51,13 @@ after the application has gone.
 
 ## `ImageSlot`: a rectangle of a plane whose picture a writer thread draws
 
+`Slot` is what it shares with `CellSlot`.
+
 - The UI thread owns the handle (`setRect()`, `setAllowed()`, `clear()`, `fresh()`) and hands `writer()` to one thread.
+- Opening, `setAllowed()` and `setRect()` reach the writer with the next frame step, which they ask for and which comes even
+  if the frame hook refuses; a publish before that is refused, and the new generation makes the writer draw. The getters say
+  what was asked for. Closing (also by the plane's end), `clear()` and `setPaused()` are heard at once, so a program can close
+  a slot and join its writer.
 - `wanted()` says whether drawing is worth it: open, allowed, not paused, with pixels, and the last picture taken by a frame.
   So a writer draws at most one picture per composed frame, with no rate from the UI; it is a check, never a wait.
   `accepting()` is for keeping readings current while a picture waits.

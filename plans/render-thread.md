@@ -209,7 +209,7 @@ application is busy.
 A GPU driver, a compositor or a terminal can stop taking frames for seconds. Then:
 
 - **Nothing piles up.** `commit()` applies its operations to the scene at once, under the scene's lock, on the thread that commits. The scene holds one value of each kind for each live node, however many commits there were, and a node that is gone is gone.
-  The worker holds the lock only to copy the nodes (`Owner::describe()`), whose contents are shared pointers. That took 11 µs for 100 nodes and 0.12 ms for 1000. It composes and waits without it. What was replaced is freed after the lock was let go, and the log and the failure
+  The worker holds the lock only to copy the nodes (`Owner::state()`), whose contents are shared pointers. That took 11 µs for 100 nodes and 0.12 ms for 1000. It composes and waits without it. What was replaced is freed after the lock was let go, and the log and the failure
   handler are called then too.
 - **A frame says what it took.** After composing, the worker marks the contents that were in its copy, by their publish number. What was published meanwhile stays unconsumed.
 - **Slot writers** stop by themselves: `wanted()` is false while the last picture was not taken.
@@ -256,7 +256,7 @@ latency* is from a commit to the frame that shows it. They are counted separatel
 | Today | Then |
 |---|---|
 | `SurfaceScene` calls `drain()` after each commit of its own; others wait in the queue | `commit()` applies, under the scene's lock. The queue, `drain()` and the coalescing go |
-| Attaching a slot returns with its node applied, so a writer may publish at once | The node becomes ready with the commit of the next frame step, which opening or changing a slot asks for. It does not depend on the renderer. A publish before that is refused, as one to a hidden node is, and readiness raises the generation, which makes the writer draw again |
+| Attaching a slot returns with its node applied, so a writer may publish at once | The node becomes ready with the commit of the next frame step, which opening or changing a slot asks for. Closing one is heard by its writer at once, or a program that closes a slot and joins the writer would wait for ever. It does not depend on the renderer. A publish before that is refused, as one to a hidden node is, and readiness raises the generation, which makes the writer draw again |
 | `ImageSlot` and `CellSlot` read `allowed()` and `alive()` straight after changing them | They read what they last asked for |
 | `PresentationHost` belongs to the root plane; `SurfacePlane::take*()` hand out its frame | It belongs to the render worker. The root plane has no frame |
 | `FrameInfo::planes` and `focus` (diagnostics, for the backends that want them) | Sent with the commit |
@@ -357,7 +357,7 @@ mixed state in between is not a goal.
 | # | Step | Mostly in |
 |---|---|---|
 | 1 | **Instruments** (built): input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on. The time an event lies in the system's queue is not in them until a thread of its own reads it, or the display's time of it is used | `LatencyStats.h`, `Application.cpp` |
-| 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
+| 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once (built; the limits on how often a step is made come with the two loops of step 4) | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
 | 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
 | 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
 | 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
@@ -442,7 +442,7 @@ Small programs, not kept in the repository. All on software rendering, so they s
 | The same with a second thread reading the Wayland connection 25 000 times a second | 300 of 300 keys |
 | Idle | Less than one turn a second on both, 125 with the polling |
 | Key repeat; an application's descriptor written to by another thread | Repeats at the server's rate on both, none after the release. The descriptor's handler runs after 0.1 ms (median) |
-| Copy of a scene's nodes (`Owner::describe()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
+| Copy of a scene's nodes (`Owner::state()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
 
 None of this shows that a hardware driver cannot hold up the application on Wayland ([Acceptance](#acceptance)). Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE; an input method (on Wayland through D-Bus or `text-input-v3`).
 
