@@ -11,17 +11,19 @@ cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurre
 
 ## Why cellui?
 
-**One interface, many displays.** Shared widgets and commands work across text terminals and graphical windows, with presentation adapted to display capabilities.
+**One application, terminal or GUI.** The same widgets and commands work across backends, with presentation adapted to the chosen environment.
 
-**Commands are independent of presentation.** Named application commands can be invoked from a plain command prompt, keyboard shortcuts or graphical menus. With `TERM=dumb`, the command prompt provides an interface even on line-oriented terminals.
+**Commands are independent of presentation.** Named application commands work from graphical menus, keyboard shortcuts and a plain command prompt, even on line-oriented terminals (`TERM=dumb`).
 
-**Concurrency is part of the scene model.** Worker threads can submit ordered scene transactions and publish immutable content without directly mutating the compositor's tree. Node handles survive destruction safely, the compositor rejects invalid relationships such as cycles, and readers use immutable snapshots. This is stronger than asking every application to put the right lock around a mutable UI tree. The scene API is thread-safe; ordinary widget methods and signals still belong to the UI thread. See [Concurrent scene tree](docs/scene.md).
+**One extensible event loop.** Display input, application I/O (such as sockets and MIDI devices), timers and cross-thread wakeups share the same loop. Applications can add sources or drive the loop themselves. See [Events](docs/events.md).
 
-**Adapt to the connection, not just the screen.** A terminal backend measures its link; windows can measure delivered frame rates. cellui classifies available update capacity and exposes it to the application, so an application can reduce demanding effects or redraws as conditions deteriorate. See [Adaptive displays](docs/adaptation.md).
+**Concurrency by design.** Worker threads publish ordered scene transactions and immutable content; widgets stay on the application thread. The [render-thread plan](plans/render-thread.md) will move rendering off the application thread on every interactive backend—even terminals—drawing the newest state only when needed, without application-managed threads. See [Concurrent scene tree](docs/scene.md).
 
-**Keep the presentation testable.** A headless test backend accepts input and exposes the resulting frames, including cells, styles and images. Applications can test behaviour without opening a terminal or a window.
+**Adapt to the connection, not just the screen.** Terminals measure link capacity; graphical backends can measure delivered frame rates. Applications can adapt redraw cadence and demanding effects to available update capacity. See [Adaptive displays](docs/adaptation.md).
 
-**Use richer rendering when available.** Graphical backends can render pixel images, smooth scrolling, proportional text and visual effects. Colours are represented internally in linear Rec.2020, allowing HDR colours on capable backends. See [Backends and rendering](docs/backends.md).
+**Keep the presentation testable.** A headless test backend accepts input and exposes resulting cells, styles and images, so applications can test behaviour without a terminal or window.
+
+**Use richer rendering when available.** Graphical backends can render pixel images, smooth scrolling, proportional text and visual effects. Linear Rec.2020 colour enables HDR on capable backends. See [Backends and rendering](docs/backends.md).
 
 ## Build and try it
 
