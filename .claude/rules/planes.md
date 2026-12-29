@@ -41,6 +41,8 @@ paths:
   keeping its pictures, proportional text and shadows.
 - With reduced motion (a LOW link's too) nothing eases, but a drag still follows the pointer by parts of a cell
   (`setSmooth(smooth, eased)`).
+- A scrolled plane's pictures are placed in the plane's cells (`ScrollContent::cells`), not the screen's. Only a Sixel terminal may
+  hide pictures while they scroll.
 - Every window shifts a scrolled plane's pictures; GTK and Win32 by whole pixels (`shiftByPixels()`), so that pictures side by
   side show no seam.
 

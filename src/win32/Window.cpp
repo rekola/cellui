@@ -465,13 +465,14 @@ void Window::Impl::drawCells(const CellBuffer & cells, bool transparent, int ori
         brush->SetColor(colorOf(tinted(*cell.bg, x, y, w, h)));
         rt_->FillRectangle(D2D1::RectF(x, y, x + w, y + h), brush.get());
       }
+      // Its pictures are placed in `cells`, wherever those are on the screen.
       if (cell.image > 0 && static_cast<size_t>(cell.image) <= images.size()) {
         const ImagePlacement & p = images[static_cast<size_t>(cell.image - 1)];
         if (ID2D1Bitmap * bitmap = bitmapFor(p)) {
           const Image & image = *p.image;
           int lo_x, hi_x, lo_y, hi_y;
-          image.pixelSpan(origin_col + c - p.col, 1, cell_w, true, lo_x, hi_x);
-          image.pixelSpan(origin_row + r - p.row, 1, cell_h, false, lo_y, hi_y);
+          image.pixelSpan(c - p.col, 1, cell_w, true, lo_x, hi_x);
+          image.pixelSpan(r - p.row, 1, cell_h, false, lo_y, hi_y);
           if (hi_x > lo_x && hi_y > lo_y) {
             rt_->DrawBitmap(bitmap, D2D1::RectF(x, y, x + w, y + h), 1.0f,
                                image.stretched() ? D2D1_BITMAP_INTERPOLATION_MODE_LINEAR : D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,

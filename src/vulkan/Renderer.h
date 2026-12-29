@@ -83,6 +83,11 @@ class Renderer {
   // their own lightness and hue, light past white is compressed (the colour drifting toward white), and the
   // rounding is dithered by the pixel's place alone, so the same scene always gives the same bytes.
   bool toSdr(Image & scene, Image & out, std::string * error);
+  // The same recorded into the caller's commands, which nothing waits for: a host with frames in flight uses the next
+  // slot for each, and a slot again when its last commands are over. The images must pass checkSdr() first.
+  static constexpr size_t kOutputSlots = 2;
+  bool checkSdr(const Image & scene, const Image & out, std::string * error) const;
+  void recordSdr(VkCommandBuffer commands, size_t slot, Image & scene, Image & out);
 
   // Prepare the optional HDR10 pipeline before installing an HDR swapchain.
   bool prepareHdr10(std::string * error);
@@ -90,6 +95,9 @@ class Renderer {
   Image makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const;
   // Rec.2020 PQ in packed 10-bit UNORM, including the default background outside the scene.
   bool toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error);
+  // As for the 8-bit one.
+  bool checkHdr10(const Image & scene, const Image & out, float reference_white_nits, float headroom, std::string * error);
+  void recordHdr10(VkCommandBuffer commands, size_t slot, Image & scene, Image & out, float reference_white_nits, float headroom, Color background);
 
   // Optional scene-only timestamp queries. Rendering already waits for its
   // offscreen scene submission; reading the queries does not wait again.

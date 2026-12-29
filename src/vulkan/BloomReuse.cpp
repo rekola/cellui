@@ -63,6 +63,9 @@ std::unique_ptr<BloomReuse> BloomReuse::create(const Device & device) {
   layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
   layout_info.setLayoutCount = 1;
   layout_info.pSetLayouts = &reuse->set_layout_;
+  const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PixelRect)};
+  layout_info.pushConstantRangeCount = 1;
+  layout_info.pPushConstantRanges = &push;
   if (vkCreatePipelineLayout(device.vk(), &layout_info, nullptr, &reuse->layout_) != VK_SUCCESS) return nullptr;
   VkShaderModuleCreateInfo module_info{};
   module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -97,7 +100,7 @@ BloomReuse::~BloomReuse() {
 }
 
 bool BloomReuse::prepare(const Image & current, const Sampler & sampler, float core_sigma, float halo_sigma,
-                         const std::vector<uint64_t> & hdr_versions) {
+                         const std::vector<uint64_t> & hdr_versions, const std::vector<PixelRect> & regions) {
   if (attempted_width_ != current.width() || attempted_height_ != current.height()) {
     valid_ = false;
     previous_ = {};
@@ -109,10 +112,12 @@ bool BloomReuse::prepare(const Image & current, const Sampler & sampler, float c
           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT}, nullptr);
     }
   }
-  const bool compare_now = previous_ && valid_ && core_sigma_ == core_sigma && halo_sigma_ == halo_sigma && hdr_versions_ == hdr_versions;
+  const bool compare_now = previous_ && valid_ && core_sigma_ == core_sigma && halo_sigma_ == halo_sigma && hdr_versions_ == hdr_versions &&
+                           regions_ == regions;
   core_sigma_ = core_sigma;
   halo_sigma_ = halo_sigma;
   hdr_versions_ = hdr_versions;
+  regions_ = regions;
   valid_ = false;  // only a completed submission establishes a valid pair of blurs
   if (!compare_now) return false;
 
@@ -133,14 +138,17 @@ bool BloomReuse::prepare(const Image & current, const Sampler & sampler, float c
   return true;
 }
 
-void BloomReuse::compare(VkCommandBuffer commands, uint32_t width, uint32_t height) {
+void BloomReuse::compare(VkCommandBuffer commands) const {
   const VkDrawIndirectCommand initial{4, 0, 0, 0};
   vkCmdUpdateBuffer(commands, indirect_.vk(), 0, sizeof initial, &initial);
   bufferBarrier(commands, indirect_, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
   vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
   vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0, nullptr);
-  vkCmdDispatch(commands, (width + 7) / 8, (height + 7) / 8, 1);
+  for (const PixelRect & r : regions_) {
+    vkCmdPushConstants(commands, layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof r, &r);
+    vkCmdDispatch(commands, static_cast<uint32_t>(r.x1 - r.x0 + 7) / 8, static_cast<uint32_t>(r.y1 - r.y0 + 7) / 8, 1);
+  }
   bufferBarrier(commands, indirect_, VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,

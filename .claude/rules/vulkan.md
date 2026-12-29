@@ -16,6 +16,9 @@ paths:
   window, the input and the place a frame ends up. The renderer knows nothing of any of it. Window output is SDR.
 - The two atlases (`GlyphAtlas`, `RunAtlas`) are emptied when full, and then grow for a frame that needs more: how much text a
   frame has is no reason to fail it, since a run of failed frames ends the program. The run atlas is at least as wide as the frame.
+- One submission a frame waits for the GPU, the scene's. A new upload goes in its `UploadBatch`, a new output stage in the slot's
+  commands, never in a `submitAndWait()` of its own. A pass over the whole screen is cut to where it changes anything: bloom to
+  the rectangles in `LitRegions.h`, so what can be past white must be added there, or it does not glow.
 - The window's default colours are dark whatever the system's theme is, until the light look is finished.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.

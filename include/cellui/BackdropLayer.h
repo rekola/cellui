@@ -151,7 +151,8 @@ inline std::vector<BandBorderRect> bandBorderRects(const Band & band, double x, 
 }
 
 struct ScrollContent {
-  // The plane's cells, one row and one column more than it shows.
+  // The plane's cells, one row and one column more than it shows. The pictures they mark are placed in these cells, not
+  // the screen's.
   CellBuffer cells{ 0, 0 };
   // Where the plane is on the screen, and how much of its content shows.
   int row = 0, col = 0, rows = 0, cols = 0;

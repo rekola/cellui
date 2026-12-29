@@ -71,6 +71,8 @@ class Backend : public cellui::Backend {
   void retryShow(FrameGate::TimePoint now);
   bool submitScene();
   void fail(bool fatal);
+  // A frame begun at `start` was shown: how many a second there are goes in the link's description.
+  void measureFrame(FrameGate::TimePoint start);
 
   // Declared in the order they are made: they go the other way round, the host's images before the device.
   std::unique_ptr<Device> device_;
@@ -80,6 +82,15 @@ class Backend : public cellui::Backend {
   LinkMonitor link_{{}, graphicalCadence()};
   std::optional<RenderingCostSample> next_preparation_;
   Connection frames_hook_;
+  // What is known of the last frame the gate let through, for the rate.
+  struct ShownFrame {
+    FrameGate::TimePoint start, end;
+    bool more = false;  // another was wanted at once
+  };
+  FrameRateMeter frame_rate_;
+  std::optional<ShownFrame> last_shown_;
+  int64_t rate_told_us_ = 0;
+  bool shown_in_gate_ = false;
   DisplayInfo display_;
   FrameParams params_;
   Image scene_;

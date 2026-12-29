@@ -118,6 +118,26 @@ TEST(vulkan_backend_hands_out_a_frame_once_however_often_it_is_asked) {
   CHECK(frames == 2);
 }
 
+TEST(vulkan_backend_says_how_many_frames_a_second_it_shows) {
+  Fixture f;
+  if (!f) return;
+  CellBuffer frame(f.backend->rows(), f.backend->cols());
+  f.backend->setFrameHandler([&](int64_t) {
+    f.backend->requestAutonomousFrame();
+    f.backend->present(frame);
+  });
+  int told = 0;
+  f.backend->setLinkHandler([&](const cellui::LinkStatus &) { told++; });
+  f.backend->requestFrame();
+  const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (told == 0 && std::chrono::steady_clock::now() < end) {
+    f.backend->eventLoop().iterate(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK(told > 0);
+  CHECK(f.backend->linkStatus().description.ends_with(" fps"));
+}
+
 TEST(vulkan_backend_follows_the_hosts_size_and_draws_the_new_one) {
   Fixture f;
   if (!f) return;

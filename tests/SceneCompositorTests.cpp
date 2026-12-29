@@ -301,6 +301,16 @@ TEST(compositor_a_transparent_picture_on_a_shifted_plane_shows_what_is_below_whe
   CHECK(shown.at(0, 0).image == 1 && !shown.at(0, 0).see_through && shown.at(0, 0).bg == paint.bg);
 }
 
+TEST(compositor_a_shifted_planes_pictures_are_placed_in_its_own_cells) {
+  Shifted scene({ 1, 2 }, CellBuffer(2, 2));
+  scene.picture(1, 0, 8, 16);
+  const auto frame = scene.frame();
+  CHECK(frame.layers.size() == 1 && frame.layers[0].scroll.has_value());
+  if (frame.layers.size() != 1 || !frame.layers[0].scroll) return;
+  CHECK(frame.layers[0].scroll->row == 1 && frame.layers[0].scroll->col == 2);
+  CHECK(frame.placements.size() == 1 && frame.placements[0].row == 1 && frame.placements[0].col == 0);
+}
+
 TEST(compositor_a_shifted_plane_past_its_parents_upper_left_edge_is_shifted_too) {
   CellBuffer cells(4, 7);
   for (int r = 0; r < 4; r++) cells.write(r, 0, std::string("abcdefg").replace(static_cast<size_t>(r), 1, "#"), {});

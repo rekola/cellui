@@ -291,12 +291,12 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   return Result::OK;
 }
 
-bool RunAtlas::flush(std::string * error) {
+bool RunAtlas::flush(UploadBatch & uploads, std::string * error) {
   if (dirty_to_ <= dirty_from_) return true;
+  void * staged = uploads.stage(*device_, image_, dirty_from_, dirty_to_ - dirty_from_, error);
+  if (!staged) return false;
   const size_t row_bytes = static_cast<size_t>(limits_.width) * 4;
-  if (!device_->uploadRows(image_, dirty_from_, dirty_to_ - dirty_from_, pixels_.data() + static_cast<size_t>(dirty_from_) * row_bytes,
-                           static_cast<size_t>(dirty_to_ - dirty_from_) * row_bytes, error))
-    return false;
+  std::memcpy(staged, pixels_.data() + static_cast<size_t>(dirty_from_) * row_bytes, static_cast<size_t>(dirty_to_ - dirty_from_) * row_bytes);
   dirty_from_ = dirty_to_ = 0;
   return true;
 }
