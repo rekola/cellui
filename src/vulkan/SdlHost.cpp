@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <ctime>
 #include <limits>
@@ -83,18 +83,154 @@ int keyFor(SDL_Keycode key) {
   return static_cast<int>(key);
 }
 
-// The fd the display server's connection is on, so the loop wakes for its events: -1 where it is not one SDL shows.
-int displayFd(SDL_Window * window) {
-  const SDL_PropertiesID props = SDL_GetWindowProperties(window);
-  if (void * x = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
-    void * lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_NOLOAD);
-    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "XConnectionNumber")) : nullptr) return fn(x);
+// A function of a library SDL has loaded, null where there is none: nothing here is linked to X11 or Wayland.
+template <class Fn>
+Fn loaded(const char * library, const char * name) {
+  void * lib = dlopen(library, RTLD_LAZY | RTLD_NOLOAD);
+  return lib ? reinterpret_cast<Fn>(dlsym(lib, name)) : nullptr;
+}
+
+// How the loop waits for the display server without SDL_WaitEvent(), which cannot wait for anything else.
+//
+// X11: SDL reads its connection and nothing else does (the Vulkan surface has one of its own, see XcbSurface), so once
+// SDL has taken in all there is, the descriptor is readable exactly when more has come.
+//
+// Wayland: every thread of the process reads the one connection, a Vulkan driver's too, and sorts what it reads into
+// queues; one that read our events would leave the descriptor empty and us asleep. The library's protocol for this is to
+// announce the read before waiting (PreparedRead) and then to read or to call it off.
+//
+// Neither: a driver of SDL's that shows no connection is looked at every few milliseconds.
+struct DisplayWait {
+  enum class Kind { X11, WAYLAND, POLLED };
+  Kind kind = Kind::POLLED;
+  int fd = -1;
+  void * display = nullptr;
+  int (*prepare_read)(void *) = nullptr;
+  int (*read_events)(void *) = nullptr;
+  void (*cancel_read)(void *) = nullptr;
+  int (*flush)(void *) = nullptr;
+
+  explicit DisplayWait(SDL_Window * window) {
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    if (void * x = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
+      display = x;
+      if (auto number = loaded<int (*)(void *)>("libX11.so.6", "XConnectionNumber")) {
+        fd = number(x);
+        kind = Kind::X11;
+        flush = loaded<int (*)(void *)>("libX11.so.6", "XFlush");
+      }
+    } else if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
+      display = w;
+      const char * lib = "libwayland-client.so.0";
+      prepare_read = loaded<int (*)(void *)>(lib, "wl_display_prepare_read");
+      read_events = loaded<int (*)(void *)>(lib, "wl_display_read_events");
+      cancel_read = loaded<void (*)(void *)>(lib, "wl_display_cancel_read");
+      flush = loaded<int (*)(void *)>(lib, "wl_display_flush");
+      if (auto number = loaded<int (*)(void *)>(lib, "wl_display_get_fd"); number && prepare_read && read_events && cancel_read && flush) {
+        fd = number(w);
+        kind = Kind::WAYLAND;
+      }
+    }
   }
-  if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
-    void * lib = dlopen("libwayland-client.so.0", RTLD_LAZY | RTLD_NOLOAD);
-    if (auto fn = lib ? reinterpret_cast<int (*)(void *)>(dlsym(lib, "wl_display_get_fd")) : nullptr) return fn(w);
+};
+
+// The announcement of a read of a Wayland connection: other threads that read it wait for this one, so it is always
+// followed by the read or, whatever happens, called off.
+class PreparedRead {
+ public:
+  // None when events are already waiting to be dispatched.
+  static std::optional<PreparedRead> begin(const DisplayWait & wait) {
+    if (wait.prepare_read(wait.display) != 0) return std::nullopt;
+    return PreparedRead(wait);
   }
-  return -1;
+  PreparedRead(PreparedRead && other) noexcept : wait_(std::exchange(other.wait_, nullptr)) { }
+  PreparedRead & operator=(PreparedRead &&) = delete;
+  ~PreparedRead() {
+    if (wait_) wait_->cancel_read(wait_->display);
+  }
+  // Sorts what has come into its queues; SDL's next pump dispatches SDL's, and finds a connection that failed.
+  void read() {
+    if (const DisplayWait * wait = std::exchange(wait_, nullptr)) wait->read_events(wait->display);
+  }
+
+ private:
+  explicit PreparedRead(const DisplayWait & wait) : wait_(&wait) { }
+  const DisplayWait * wait_;
+};
+
+// A Vulkan surface on an X11 connection of its own. The driver waits for its frames' completions on the surface's
+// connection, from threads of its own, and while it does it takes in whatever else arrives there: on SDL's connection that
+// is input, moved out of the descriptor's sight.
+struct XcbSurface {
+  void * connection = nullptr;
+  bool shared = false;  // the surface had to be made on SDL's connection after all
+  ~XcbSurface() {
+    auto disconnect = loaded<void (*)(void *)>("libxcb.so.1", "xcb_disconnect");
+    if (connection && disconnect) disconnect(connection);
+  }
+  VkSurfaceKHR create(VkInstance instance, SDL_Window * window) {
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    void * display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
+    const Sint64 id = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    auto name = loaded<const char * (*)(void *)>("libX11.so.6", "XDisplayString");
+    auto sync = loaded<int (*)(void *, int)>("libX11.so.6", "XSync");
+    auto connect = loaded<void * (*)(const char *, int *)>("libxcb.so.1", "xcb_connect");
+    auto failed = loaded<int (*)(void *)>("libxcb.so.1", "xcb_connection_has_error");
+    // Not among the functions of volk's build here; null where the instance lacks the extension.
+    auto make = reinterpret_cast<VkResult (*)(VkInstance, const CreateInfo *, const VkAllocationCallbacks *, VkSurfaceKHR *)>(
+        vkGetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));
+    if (!display || !id || !name || !sync || !connect || !failed || !make) return VK_NULL_HANDLE;
+    sync(display, 0);  // the server has to know the window before another connection names it
+    connection = connect(name(display), nullptr);
+    if (!connection || failed(connection)) return VK_NULL_HANDLE;
+    CreateInfo info;
+    info.connection = connection;
+    info.window = static_cast<uint32_t>(id);
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    return make(instance, &info, nullptr, &surface) == VK_SUCCESS ? surface : VK_NULL_HANDLE;
+  }
+
+ private:
+  // VkXcbSurfaceCreateInfoKHR, whose header wants XCB's.
+  struct CreateInfo {
+    VkStructureType type = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR;
+    const void * next = nullptr;
+    VkFlags flags = 0;
+    void * connection = nullptr;
+    uint32_t window = 0;
+  };
+};
+
+// Whether the Vulkan library SDL loaded has an instance extension.
+bool instanceHas(const char * extension) {
+  auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+  auto list = proc ? reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(proc(nullptr, "vkEnumerateInstanceExtensionProperties")) : nullptr;
+  uint32_t count = 0;
+  if (!list || list(nullptr, &count, nullptr) != VK_SUCCESS) return false;
+  std::vector<VkExtensionProperties> all(count);
+  if (list(nullptr, &count, all.data()) != VK_SUCCESS) return false;
+  return std::any_of(all.begin(), all.end(), [&](const auto & e) { return std::strcmp(e.extensionName, extension) == 0; });
+}
+
+// Whether SDL talks to an input method over D-Bus, which has no descriptor to wait on. Without one in the environment
+// text input is the compositor's, on the Wayland connection.
+bool dbusInputMethod() {
+  const char * module = std::getenv("SDL_IM_MODULE");
+  const char * modifiers = std::getenv("XMODIFIERS");
+  for (const char * name : {"fcitx", "ibus"}) {
+    if ((module && std::strstr(module, name)) || (modifiers && std::strstr(modifiers, name))) return true;
+  }
+  return false;
+}
+
+// Whether a key that repeats is held. SDL makes the repeats on Wayland itself, each time it is pumped.
+bool repeatingKeyHeld() {
+  int count = 0;
+  const bool * keys = SDL_GetKeyboardState(&count);
+  for (int i = 0; i < count; i++) {
+    if (keys[i] && (i < SDL_SCANCODE_LCTRL || i > SDL_SCANCODE_RGUI)) return true;
+  }
+  return false;
 }
 
 VkResult queryOutputSupport(const Device & device, VkImageUsageFlags usage, OutputSupport & out, std::string * error) {
@@ -180,10 +316,15 @@ struct SdlHost::Impl {
   std::shared_ptr<Sdl> sdl;
   SDL_Window * window = nullptr;
   SurfaceProvider provider;
-  int display_fd = -1;
-  // Where the display's connection cannot be waited on, a thread wakes the loop often enough to read the events.
-  std::thread ticker;
-  std::atomic<bool> stop{false};
+  std::shared_ptr<XcbSurface> xcb = std::make_shared<XcbSurface>();
+  // The turn's part in the wait. `reading` goes before `waiting`, which it uses.
+  std::optional<DisplayWait> waiting;
+  std::optional<PreparedRead> reading;
+  bool input_method = false;
+  // Until when what follows an event of the display may still come up in a pump: a change of the focus on X11, which SDL
+  // settles a moment later, and an input method's answer to a key.
+  std::optional<EventSource::TimePoint> settle_at;
+  bool output_changed = false;  // poll() has news that is no event of SDL's
   HostMetrics m;
   double density = 1.0;  // pixels to a point
   std::deque<BackendEvent> queue;
@@ -550,7 +691,7 @@ bool SdlHost::Impl::recoverSlot(Slot & slot) {
 }
 
 void SdlHost::Impl::publishOutput(std::optional<OutputProfile> profile) {
-  if (output.install(profile)) owner->wake_.signal();
+  if (output.install(profile)) output_changed = true;
 }
 
 Host::OutputReady SdlHost::Impl::outputFailure(const char * what, VkResult result, std::string * error) {
@@ -728,8 +869,6 @@ Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
 SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
 
 SdlHost::~SdlHost() {
-  impl_->stop = true;
-  if (impl_->ticker.joinable()) impl_->ticker.join();
   if (impl_->device) {
     impl_->device->waitIdle(nullptr);
     for (Impl::Slot & slot : impl_->slots) {
@@ -763,17 +902,8 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   }
   s.hdr_preview = hdrPreviewRequested();
   s.measure();
-  s.display_fd = displayFd(s.window);
-  if (s.display_fd < 0) {
-    Wakeup * input = &host->input_;
-    std::atomic<bool> * stop = &s.stop;
-    s.ticker = std::thread([input, stop] {
-      while (!*stop) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
-        input->signal();
-      }
-    });
-  }
+  s.waiting.emplace(s.window);
+  s.input_method = dbusInputMethod();
   uint32_t count = 0;
   const char * const * names = SDL_Vulkan_GetInstanceExtensions(&count);
   if (!names) {
@@ -783,15 +913,23 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   for (uint32_t i = 0; i < count; i++) s.provider.instance_extensions.emplace_back(names[i]);
   SDL_Window * window = s.window;
   std::shared_ptr<Sdl> keep = s.sdl;
-  s.provider.create = [window](VkInstance instance, std::string * why) -> VkSurfaceKHR {
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
+  const bool x11 = s.waiting->kind == DisplayWait::Kind::X11;
+  // For XcbSurface; SDL itself may be content with Xlib's.
+  const std::string xcb_surface = "VK_KHR_xcb_surface";
+  auto & extensions = s.provider.instance_extensions;
+  if (x11 && std::find(extensions.begin(), extensions.end(), xcb_surface) == extensions.end() && instanceHas(xcb_surface.c_str()))
+    extensions.push_back(xcb_surface);
+  s.provider.create = [window, x11, xcb = s.xcb](VkInstance instance, std::string * why) -> VkSurfaceKHR {
+    VkSurfaceKHR surface = x11 ? xcb->create(instance, window) : VK_NULL_HANDLE;
+    if (surface) return surface;
+    xcb->shared = x11;
     if (!SDL_Vulkan_CreateSurface(window, instance, nullptr, &surface)) {
       if (why) *why = std::string("SDL cannot make a Vulkan surface: ") + SDL_GetError();
       return VK_NULL_HANDLE;
     }
     return surface;
   };
-  s.provider.destroy = [keep](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
+  s.provider.destroy = [keep, xcb = s.xcb](VkInstance instance, VkSurfaceKHR surface) { SDL_Vulkan_DestroySurface(instance, surface, nullptr); };
   return host;
 }
 
@@ -963,9 +1101,9 @@ bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & S
 void SdlHost::setTextCursor(bool visible, int row, int col) {
   Impl & s = *impl_;
   if (visible != s.text_input) {
-    s.text_input = visible;
-    if (visible) SDL_StartTextInput(s.window);
-    else SDL_StopTextInput(s.window);
+    // Refused by a Wayland compositor with no text input of its own: the keys are then taken as keys.
+    s.text_input = visible && SDL_StartTextInput(s.window);
+    if (!visible) SDL_StopTextInput(s.window);
   }
   if (!visible) return;
   // An input method's windows go by the cursor, in the window's points.
@@ -975,11 +1113,50 @@ void SdlHost::setTextCursor(bool visible, int row, int col) {
   SDL_SetTextInputArea(s.window, &area, 0);
 }
 
-int SdlHost::inputFd() const { return impl_->display_fd >= 0 ? impl_->display_fd : input_.fd(); }
+std::optional<EventSource::TimePoint> SdlHost::prepareWait(std::vector<Wait> & waits) {
+  using namespace std::chrono_literals;
+  using Kind = DisplayWait::Kind;
+  Impl & s = *impl_;
+  const auto now = std::chrono::steady_clock::now();
+  if (s.settle_at && now >= *s.settle_at) s.settle_at.reset();
+  // Everything the connection holds is taken in before anything is waited for.
+  SDL_PumpEvents();
+  if (s.output_changed || SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) return EventSource::TimePoint{};
+  if (s.waiting->kind == Kind::POLLED || s.xcb->shared) return now + 8ms;
+  if (s.waiting->kind == Kind::X11) {
+    if (s.waiting->flush) s.waiting->flush(s.waiting->display);  // what the pump asked for after its last look
+    waits.push_back({s.waiting->fd});
+  } else {
+    // Another thread has just read events of ours: round again, to have SDL take them.
+    if (auto read = PreparedRead::begin(*s.waiting)) s.reading.emplace(std::move(*read));
+    else return EventSource::TimePoint{};
+    const bool full = s.waiting->flush(s.waiting->display) < 0 && errno == EAGAIN;
+    waits.push_back({s.waiting->fd, full ? Ready::READ | Ready::WRITE : Ready::READ});
+    if (repeatingKeyHeld()) return now + 10ms;
+  }
+  // An input method answers a key with its text by a message of its own, which nothing here can wait for.
+  if (s.text_input && s.input_method) return now + (s.settle_at ? 8ms : 200ms);
+  return s.settle_at;
+}
+
+bool SdlHost::checkWait(std::span<const Wait> waits) {
+  Impl & s = *impl_;
+  const bool arrived = !waits.empty() && any(waits[0].ready);
+  if (s.reading) {
+    if (any(waits[0].ready & (Ready::READ | Ready::HANGUP | Ready::FAILED))) s.reading->read();
+    s.reading.reset();
+  }
+  if (arrived) {
+    SDL_PumpEvents();
+    if (s.waiting->kind == DisplayWait::Kind::X11 || s.input_method) s.settle_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+  }
+  return s.output_changed || SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+}
+
+void SdlHost::cancelWait() { impl_->reading.reset(); }
 
 std::vector<BackendEvent> SdlHost::poll() {
-  input_.drain();
-  wake_.drain();
+  impl_->output_changed = false;
   std::vector<SDL_Event> raw;
   SDL_Event event;
   while (SDL_PollEvent(&event)) raw.push_back(event);
@@ -1222,9 +1399,6 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     s.presented++;
     break;
   }
-  // The display's events may have come in while this was waiting for the screen, behind the descriptor's back.
-  SDL_PumpEvents();
-  if (SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) wake_.signal();
   if (shown) return Shown::SHOWN;
   // Out of date every time it was asked: another frame's try, a few times.
   if (retry) *retry = true;

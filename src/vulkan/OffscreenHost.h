@@ -6,7 +6,6 @@
 #include "Host.h"
 
 #include <cellui/PlatformEventLoop.h>
-#include <cellui/Wakeup.h>
 
 #include <deque>
 
@@ -18,12 +17,10 @@ class OffscreenHost : public Host {
 
   HostMetrics metrics() const override { return metrics_; }
   EventLoop & eventLoop() override { return loop_; }
-  int inputFd() const override { return input_.fd(); }
-  int wakeFd() const override { return wake_.fd(); }
-  std::vector<void *> inputHandles() const override {
-    if (!input_.handle()) return {};
-    return {input_.handle(), wake_.handle()};
+  std::optional<EventSource::TimePoint> prepareWait(std::vector<Wait> &) override {
+    return queue_.empty() ? std::nullopt : std::optional<EventSource::TimePoint>(EventSource::TimePoint{});
   }
+  bool checkWait(std::span<const Wait>) override { return !queue_.empty(); }
   std::vector<BackendEvent> poll() override;
   Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override;
 
@@ -31,7 +28,6 @@ class OffscreenHost : public Host {
   void push(const BackendEvent & event);
   // The display changes size; the next poll() reports it.
   void resize(int rows, int cols);
-  void wake() { wake_.signal(); }
 
   // What was shown last, as 8-bit sRGB, and how many times something was.
   Image & shown() { return shown_; }
@@ -40,7 +36,6 @@ class OffscreenHost : public Host {
  private:
   PlatformEventLoop loop_;
   HostMetrics metrics_;
-  Wakeup input_, wake_;
   std::deque<BackendEvent> queue_;
   Image shown_;
   size_t shown_count_ = 0;

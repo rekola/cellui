@@ -62,6 +62,9 @@ struct ApplicationOptions {
   std::optional<term::Dither::Method> dither;
 };
 
+// Whether Application::step() waits for something to happen.
+enum class StepMode { POLL, WAIT };
+
 // A program's whole connection to the display: it opens the backend (a
 // terminal or a window, whichever the machine and the command line ask for),
 // owns the screen-sized root plane, the input dispatcher and the loop, keeps
@@ -106,10 +109,9 @@ struct ApplicationOptions {
 // reads lines from stdin in the terminal's own cooked mode and runs each as a command
 // (LineShell.h), printing plain ASCII (print()).
 //
-// A program with a loop of its own (a tracker with audio and MIDI sources)
-// does not call run(): it uses the display's loop (backend().eventLoop()),
-// hands each Backend::poll() event to handle() and draws with present() from
-// its frame handler. The program's own colours, object and key handling go in
+// What a program waits for besides the display (audio or MIDI descriptors, sockets, timers) are sources of eventLoop(),
+// where the display's own input is one too. run() drives that loop; a program that wants to do it itself writes
+// `while (!app.quitting()) app.step(StepMode::WAIT);` instead. The program's own colours, object and key handling go in
 // through ApplicationOptions and setInputHook().
 class Application {
  public:
@@ -298,8 +300,8 @@ class Application {
   void setKeymapProfile(KeymapProfile profile);
 
   // Takes what the display says: an input, a resize, a paste, a change of
-  // display, the window's focus, the end. run() does it for its own events; a
-  // program with a loop of its own calls it for each event of backend().poll().
+  // display, the window's focus, the end. The loop does it for the display's
+  // events; a program or a test may hand it one of its own.
   void handle(const BackendEvent & event);
   // Draws what the tree shows and gives it to the display (a frame handler
   // does it). `before_refresh` runs first (raise popups); `focus_name` names
@@ -350,24 +352,30 @@ class Application {
   // Runs until quit() or the display closes. Returns the status given to quit(), 0 when the display closed.
   // A frame is asked for when the display reported something (an input, a resize); a source of the program's own
   // or a post from another thread (ThreadInbox) asks for one itself (requestFrame()) when it changed what shows.
-  // The program's own sources are added to backend().eventLoop() before run().
   int run();
-  // Steps the application without run(), for a test or a host with its own loop, through the same input pump,
-  // hooks and frame handler run() uses. step() is one turn that waits for nothing: it takes what the display has
+  // The loop everything runs on. The program's own sources and timers go here, before run() or at any time after; each lasts
+  // as long as the Connection it gives, which is best kept beside what the handler uses.
+  EventLoop & eventLoop() { return backend_->eventLoop(); }
+  // Steps the application without run(), for a test or a program that drives the loop itself, through the same sources,
+  // hooks and frame handler run() uses. step() is one turn, which waits for nothing unless told to: it takes what the display has
   // reported, runs the posts of other threads and presents the frame a turn before asked for; it says whether
   // anything was ready. settle() takes turns until one finds nothing to do and presents no frame (at most
-  // `max_turns`), and returns how many it took: push a click, settle(), and read the whole frame. A quit() has no
-  // run to end here; the status is the caller's to ask run() for.
-  bool step();
+  // `max_turns`), and returns how many it took: push a click, settle(), and read the whole frame. A turn that waits begins the
+  // application as run() does, if nothing has, and waits for nothing once quitting().
+  bool step(StepMode mode = StepMode::POLL);
   int settle(int max_turns = 100);
   // Ends run() with `status`, unwinding any modal runs open above it: one call suffices.
   void quit(int status = 0);
+  // Whether quit() was called (or the display closed, or none could be opened) since the application began, and with what status.
+  bool quitting() const { return quitting_; }
+  int exitStatus() const { return exit_status_; }
 
  private:
   Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light);
   void runLine(const std::string & line);
   // The loop's sources, hooks and frame handler: what run(), step() and settle() all go through.
   void wireLoop();
+  bool begin();
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
@@ -480,7 +488,10 @@ class Application {
   std::shared_ptr<UiPoster::State> poster_state_ = std::make_shared<UiPoster::State>();
   std::unique_ptr<ThreadInbox> inbox_;
   std::unique_ptr<Widget> screen_;
-  bool sources_added_ = false;
+  // The application's own deadlines (a held Escape, a tooltip, the prompt), all on the UI clock.
+  struct Deadlines;
+  Connection deadlines_;
+  bool begun_ = false;
   size_t frames_presented_ = 0;
   Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.

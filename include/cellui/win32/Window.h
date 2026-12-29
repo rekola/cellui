@@ -22,11 +22,8 @@ struct WindowOptions {
 // wheel and paste messages into BackendEvents. Per-monitor DPI aware: sizes
 // are pixels and display().display_scale follows the monitor.
 //
-// Single-threaded: everything but wake() belongs to the thread that opened
-// the window, which runs eventLoop().
-//
-// Windows has no file descriptors: inputFd() and wakeFd() are -1, and the
-// loop waits on inputHandle() and wakeHandle() (events) instead.
+// Single-threaded: everything belongs to the thread that opened the window,
+// which runs eventLoop().
 class Window : public Backend {
  public:
   // Opens a window; nullptr (with *error set) when Windows or Direct2D
@@ -41,9 +38,6 @@ class Window : public Backend {
   int cols() const override;
 
   EventLoop & eventLoop() override;
-  int inputFd() const override { return -1; }
-  int wakeFd() const override { return -1; }
-  std::optional<TimePoint> nextDeadline() const override;
   void requestFrame() override;
   void requestAutonomousFrame() override;
   void setFrameHandler(FrameHandler handler) override;
@@ -63,19 +57,15 @@ class Window : public Backend {
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
 
-  // Manual-reset events (HANDLEs), signalled while poll() has events to
-  // give and after wake(). poll() resets both.
-  std::vector<void *> inputHandles() const override { return { inputHandle(), wakeHandle() }; }
-  void * inputHandle() const;
-  void * wakeHandle() const;
-  // Signals wakeHandle(); any thread may call it.
-  void wake();
-
   // The window (an HWND), for tests and for dialogs owned by it.
   void * nativeHandle() const;
 
   // The window's state, private to the implementation.
   struct Impl;
+
+ protected:
+  std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override;
 
  private:
   Window();

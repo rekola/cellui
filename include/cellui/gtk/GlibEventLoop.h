@@ -2,26 +2,17 @@
 
 #include <cellui/EventLoop.h>
 
-#include <memory>
-
 namespace cellui::gtk {
 
-// An EventLoop on GLib's main context: a turn is one
-// g_main_context_iteration(), so the toolkit's own sources (windows, timers)
-// are served in the same turns as the application's descriptors.
+// An EventLoop that waits in GLib's main context, the default one: a turn is one iteration of it, with the loop's own handles
+// polled beside the context's, so the toolkit's sources (windows, timers) are served in the same turns.
 class GlibEventLoop : public EventLoop {
- public:
-  GlibEventLoop();
-  ~GlibEventLoop() override;
-  GlibEventLoop(const GlibEventLoop &) = delete;
-  GlibEventLoop & operator=(const GlibEventLoop &) = delete;
-
-  void addSource(const std::vector<int> & fds, Handler handler) override;
-  bool iterate(bool block) override;
+ protected:
+  void wait(std::span<Wait> waits, int timeout_ms) override;
+  bool serve() override;
 
  private:
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
+  bool found_ = false;  // the wait ended with sources of the context's ready
 };
 
 }  // namespace cellui::gtk

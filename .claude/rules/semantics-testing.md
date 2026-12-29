@@ -39,8 +39,7 @@ paths:
 ## `TestBackend` and the gallery
 
 - `TestBackend` has no tty or window: a test pushes input and reads each presented frame (`text()`, `frame()`, `info()`,
-  `cursor()`, `images()`). `emulateBackdrops(true)` shows backdrops as a terminal does. It builds everywhere; its
-  `inputFd()`/`wakeFd()` are descriptors on POSIX, `inputHandles()` events on Windows.
+  `cursor()`, `images()`). `emulateBackdrops(true)` shows backdrops as a terminal does. It builds everywhere.
 - Push a click, `settle()`, read the whole frame: the same path as `run()`.
 - The gallery (`Gallery.h`, `cellui_gallery`) is a golden text file in `tests/golden/`, rewritten with
   `CELLUI_UPDATE_GOLDEN=1`.

@@ -23,6 +23,12 @@ paths:
   commands, never in a `submitAndWait()` of its own. A pass over the whole screen is cut to where it changes anything: bloom to
   the rectangles in `LitRegions.h`, so what can be past white must be added there, or it does not glow.
 - The window's default colours are dark whatever the system's theme is, until the light look is finished.
+- The loop waits for the display server's connection itself, since `SDL_WaitEvent()` can wait for nothing else (`DisplayWait`
+  in `SdlHost.cpp`). Another thread must not read input out of the descriptor's sight: on X11 the Vulkan surface has a connection
+  of its own (`XcbSurface`), on Wayland each wait is announced with `wl_display_prepare_read()` (`PreparedRead`).
+- What has no descriptor gets a deadline, only while it matters: SDL's own key repeat on Wayland, an input method on D-Bus, a
+  change of the focus on X11. Any other SDL video driver, or an X11 surface that had to share SDL's connection, is looked at
+  every 8 ms.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
 - A window whose frames stop reaching the screen says so through `Backend::setFailureHandler()`.

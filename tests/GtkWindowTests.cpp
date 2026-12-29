@@ -266,8 +266,6 @@ TEST(gtk_window_reports_its_display_and_size) {
   CHECK(d.cell_px_height >= 8 && d.cell_px_width >= 4);
   CHECK(d.default_fg && d.default_bg);
   CHECK(d.display_scale == 1.0);
-  CHECK(!w->nextDeadline());
-  CHECK(w->inputFd() >= 0 && w->wakeFd() >= 0 && w->inputFd() != w->wakeFd());
 }
 
 TEST(gtk_window_draws_a_presented_frame) {
@@ -647,22 +645,6 @@ TEST(gtk_window_draws_a_blended_plane) {
   }
 }
 
-TEST(gtk_window_wake_is_its_own_fd) {
-  gtk::Window * w = theWindow();
-  if (!w) return;
-  w->poll();
-  struct pollfd p = { w->wakeFd(), POLLIN, 0 };
-  CHECK(::poll(&p, 1, 0) == 0);
-  w->wake();
-  p = { w->wakeFd(), POLLIN, 0 };
-  CHECK(::poll(&p, 1, 0) == 1);
-  struct pollfd q = { w->inputFd(), POLLIN, 0 };
-  CHECK(::poll(&q, 1, 0) == 0);
-  w->poll();
-  p = { w->wakeFd(), POLLIN, 0 };
-  CHECK(::poll(&p, 1, 0) == 0);
-}
-
 TEST(gtk_loop_runs_ready_sources_and_hooks) {
   if (!theWindow()) return;
   gtk::GlibEventLoop loop;
@@ -670,7 +652,7 @@ TEST(gtk_loop_runs_ready_sources_and_hooks) {
   CHECK(::pipe(fds) == 0);
   int ran = 0;
   std::string order;
-  loop.addSource({ fds[0] }, [&] {
+  auto source7 = loop.addSource(fds[0], [&] {
     ran++;
     char c;
     CHECK(::read(fds[0], &c, 1) == 1);
@@ -684,6 +666,58 @@ TEST(gtk_loop_runs_ready_sources_and_hooks) {
   CHECK(order == "btbR");
   ::close(fds[0]);
   ::close(fds[1]);
+}
+
+TEST(gtk_loop_reports_each_source_its_own_entries_beside_the_contexts) {
+  if (!theWindow()) return;
+  gtk::GlibEventLoop loop;
+  int a[2], b[2];
+  CHECK(::pipe(a) == 0 && ::pipe(b) == 0);
+  std::vector<Ready> got;
+  int second = 0;
+  auto both = loop.addSource(std::vector<Wait>{ { a[0] }, { b[1], Ready::WRITE }, { b[0] } }, [&](std::span<const Wait> waits) {
+    got.clear();
+    for (const Wait & w : waits) got.push_back(w.ready);
+  });
+  auto same = loop.addSource(a[0], [&] { second++; });
+  CHECK(::write(a[1], "x", 1) == 1);
+  CHECK(loop.iterate(true));
+  CHECK((got == std::vector<Ready>{ Ready::READ, Ready::WRITE, Ready::NONE }));
+  CHECK(second == 1);
+  for (int fd : { a[0], a[1], b[0], b[1] }) ::close(fd);
+}
+
+TEST(gtk_loop_dispatches_the_context_once_the_sources_are_checked) {
+  if (!theWindow()) return;
+  struct Checked : EventSource {
+    int prepared = 0, checked = 0;
+    bool given = false, ran = false;
+    std::optional<TimePoint> prepare(std::vector<Wait> &) override {
+      prepared++;
+      return std::nullopt;
+    }
+    bool check(std::span<const Wait>) override {
+      checked++;
+      return false;
+    }
+    bool pending() const override { return given; }
+    void dispatch() override {
+      ran = true;
+      given = false;
+    }
+  };
+  gtk::GlibEventLoop loop;
+  auto source = std::make_shared<Checked>();
+  auto added = loop.add(source);
+  g_idle_add_once(+[](void * data) {
+    auto & s = *static_cast<Checked *>(data);
+    CHECK(s.prepared > 0 && s.prepared == s.checked);
+    s.given = true;
+  }, source.get());
+  loop.setBefore([] { return 100; });
+  for (int turn = 0; turn < 10 && !source->ran; turn++) loop.iterate(true);
+  CHECK(source->ran);
+  CHECK(source->prepared == source->checked);
 }
 
 TEST(gtk_loop_idle_wait_sleeps_through_the_time_limit) {
@@ -705,7 +739,7 @@ TEST(gtk_loop_runs_nest_and_quit_ends_the_innermost) {
   CHECK(::pipe(outer) == 0 && ::pipe(inner) == 0);
   std::string log;
   int inner_depth = 0;
-  loop.addSource({ outer[0] }, [&] {
+  auto source8 = loop.addSource(outer[0], [&] {
     char c;
     CHECK(::read(outer[0], &c, 1) == 1);
     log += "o";
@@ -714,7 +748,7 @@ TEST(gtk_loop_runs_nest_and_quit_ends_the_innermost) {
     log += "O";
     loop.quit();
   });
-  loop.addSource({ inner[0] }, [&] {
+  auto source9 = loop.addSource(inner[0], [&] {
     char c;
     CHECK(::read(inner[0], &c, 1) == 1);
     log += "i";

@@ -297,6 +297,42 @@ std::unique_ptr<Application> Application::adopt(std::unique_ptr<Backend> backend
   return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {BackendKind::TERMINAL, "adopted"}, false));
 }
 
+struct Application::Deadlines final : EventSource {
+  Application & app;
+  explicit Deadlines(Application & a) : app(a) { }
+  std::optional<TimePoint> next() const {
+    std::optional<TimePoint> due;
+    auto sooner = [&](std::optional<TimePoint> at) {
+      if (at && (!due || *at < *due)) due = at;
+    };
+    if (!app.escape_echoed_) sooner(app.key_reader_.indicatorDue());
+    sooner(app.key_reader_.escapeDue());
+    if (!app.quitting_) sooner(app.prompt_due_);
+    sooner(app.tooltips_->due());
+    return due;
+  }
+  std::optional<TimePoint> prepare(std::vector<Wait> &) override {
+    const auto due = next();
+    return due ? std::optional<TimePoint>(app.eventLoop().systemTime(*due)) : std::nullopt;
+  }
+  bool check(std::span<const Wait>) override {
+    const auto due = next();
+    return due && app.now() >= *due;
+  }
+  // Each looks at its own time again: input that came in this turn may have settled it. The tooltip is looked at in every
+  // turn (what it is for may have changed), and is here only to end the wait.
+  void dispatch() override {
+    app.expireEscape();
+    app.echoEscape();
+    if (app.prompt_due_ && !app.quitting_ && app.now() >= *app.prompt_due_) {
+      app.prompt_due_.reset();
+      app.console_->showPrompt();
+    }
+  }
+  // A key it lets go may open a dialog, where Escape is waited for as well.
+  bool reentrant() const override { return true; }
+};
+
 Application::Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light)
     : backend_(std::move(backend)),
       arguments_(std::move(arguments)),
@@ -315,6 +351,11 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       app_version_(options.version),
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
   own_root_widget_.setUiContext(uiContext());
+  backend_->setEventHandler([this](const BackendEvent & event) {
+    handle(event);
+    backend_->requestFrame();
+  });
+  deadlines_ = backend_->eventLoop().add(std::make_shared<Deadlines>(*this));
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
   poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
   task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
@@ -1053,7 +1094,6 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
 }
 
 void Application::wireLoop() {
-  EventLoop & loop = backend_->eventLoop();
   syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
     const auto preparation_start = std::chrono::steady_clock::now();
@@ -1067,61 +1107,25 @@ void Application::wireLoop() {
       frames_presented_++;
     }
   });
-  // A wake with nothing from the display (another thread's post) asks for no frame by itself.
-  auto pump = [this] {
-    std::vector<BackendEvent> events = backend_->poll();
-    for (const BackendEvent & event : events) handle(event);
-    if (!events.empty()) backend_->requestFrame();
-  };
-  // A pending Escape that no key followed is held until the key reader says otherwise.
-  if (!sources_added_) {
-    sources_added_ = true;
-    loop.addSource({backend_->inputFd(), backend_->wakeFd()}, pump);
-    if (auto handles = backend_->inputHandles(); !handles.empty()) loop.addHandles(handles, pump);
-  }
-  // The backend's own clock: what the terminal's input holds of a sequence a read split (a lone ESC byte) is
-  // settled when its grace runs out, and a frame the pacer held back starts when it may; and the "ESC-" echo is
-  // due a moment into a bare Escape's wait.
-  using Clock = std::chrono::steady_clock;
-  // The backend's deadlines are on its own (real) clock, the UI's on the UI clock.
-  auto msUntil = [](Clock::time_point t, Clock::time_point from) {
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t - from).count() + 1;
-    return static_cast<int>(std::clamp<long long>(ms, 0, 60000));
-  };
-  loop.setBefore([this, msUntil] {
-    const auto ui_now = now();
+  EventLoop & loop = backend_->eventLoop();
+  loop.setBefore([this] {
     syncQualityMotion();
-    int wait = -1;
-    auto sooner = [&](int ms) { wait = wait < 0 ? ms : std::min(wait, ms); };
-    if (auto deadline = backend_->nextDeadline()) sooner(msUntil(*deadline, Clock::now()));
-    if (auto due = key_reader_.indicatorDue(); due && !escape_echoed_) sooner(msUntil(*due, ui_now));
-    if (auto due = key_reader_.escapeDue()) sooner(msUntil(*due, ui_now));
-    if (prompt_due_) sooner(msUntil(*prompt_due_, ui_now));
-    if (auto due = tooltips_->due()) sooner(msUntil(*due, ui_now));
-    if (before_turn_) {
-      if (int own = before_turn_(); own >= 0) sooner(own);
-    }
-    return wait;
+    return before_turn_ ? before_turn_() : -1;
   });
-  loop.setAfter([this, pump](bool woken) {
-    if (!woken) {
-      if (auto deadline = backend_->nextDeadline(); deadline && Clock::now() >= *deadline) pump();
-    }
-    expireEscape();
-    echoEscape();
+  loop.setAfter([this](bool woken) {
     tooltips_->tick(now());
-    if (prompt_due_ && !quitting_ && now() >= *prompt_due_) {
-      prompt_due_.reset();
-      console_->showPrompt();
-    }
     if (after_turn_) after_turn_(woken);
     syncQualityMotion();
   });
 }
 
-bool Application::step() {
-  wireLoop();
-  return backend_->eventLoop().iterate(false);
+bool Application::step(StepMode mode) {
+  if (mode == StepMode::WAIT && !begun_) {
+    if (!begin()) return false;
+  } else {
+    wireLoop();
+  }
+  return backend_->eventLoop().iterate(mode == StepMode::WAIT && !quitting_);
 }
 
 int Application::settle(int max_turns) {
@@ -1137,25 +1141,34 @@ int Application::settle(int max_turns) {
   return turns;
 }
 
-int Application::run() {
+bool Application::begin() {
   if (!error_.empty()) {
-    std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
-    return 1;
+    if (!quitting_) std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
+    exit_status_ = 1;
+    quitting_ = true;
+    return false;
   }
-  EventLoop & loop = backend_->eventLoop();
   wireLoop();
   backend_->requestFrame();
   exit_status_ = 0;
   quitting_ = false;
+  begun_ = true;
   // A daemon is up once it is about to wait for its first event.
   daemonStarted();
   if (shell_ && prompting_) {
     print(app_version_.empty() ? app_name_ + ": help lists the commands" : app_name_ + " " + app_version_ + ": help lists the commands");
     console_->showPrompt();
   }
+  return true;
+}
+
+int Application::run() {
+  if (!begin()) return exit_status_;
+  EventLoop & loop = backend_->eventLoop();
   loop.run();
   loop.setBefore(nullptr);
   loop.setAfter(nullptr);
+  begun_ = false;
   return exit_status_;
 }
 
@@ -1168,6 +1181,7 @@ void Application::clearEscapeEcho() {
 // A bare Escape no key followed in time is a lone Escape (KeyReader::setEscapeDeadline()).
 void Application::setClock(std::shared_ptr<UiClock> clock) {
   ui_context_->setClock(std::move(clock));
+  backend_->eventLoop().setClock(ui_context_->clock());
   clock_driven_ = dynamic_cast<ManualClock *>(ui_context_->clock().get()) != nullptr;
   key_reader_.now = [this] { return now(); };
 }

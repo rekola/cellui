@@ -42,7 +42,7 @@ struct FrameStats {
 // mouse, scroll and paste events into BackendEvents. A frame is rasterized
 // into one texture (CellRasterizer) when the widget draws.
 //
-// Single-threaded: everything but wake() belongs to the thread that opened
+// Single-threaded: everything belongs to the thread that opened
 // the window, which runs eventLoop().
 class Window : public Backend {
  public:
@@ -58,9 +58,6 @@ class Window : public Backend {
   int cols() const override;
 
   EventLoop & eventLoop() override;
-  int inputFd() const override;
-  int wakeFd() const override;
-  std::optional<TimePoint> nextDeadline() const override { return std::nullopt; }
   std::vector<BackendEvent> poll() override;
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
@@ -96,13 +93,14 @@ class Window : public Backend {
   // The width Pango gives the text in the proportional face, in cells.
   double textWidth(const std::string & text, const TextFace & face) const override;
 
-  // Makes wakeFd() readable; any thread may call it.
-  void wake();
-
   const FrameStats & stats() const;
 
   // The window's state, private to the implementation.
   struct Impl;
+
+ protected:
+  std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override;
 
  private:
   Window();

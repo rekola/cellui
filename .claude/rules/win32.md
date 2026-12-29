@@ -17,7 +17,8 @@ Direct2D and DirectWrite, built on Windows only.
   small and large again offscreen, a shadow as fading rings.
 - It draws cells itself, so `canvasRasterizer()` is null there. A face for another font weight is made on demand.
 - It lets go of held keys and buttons on focus loss.
-- `Win32EventLoop` waits on the message queue and handles.
+- `Win32EventLoop` waits on the message queue and up to 63 different handles; the newest beyond that are reported `INVALID`.
+  Events are manual-reset: a ready handle is looked at again after the wait, which would reset an automatic one.
 
 ## What is tested
 

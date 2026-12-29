@@ -51,9 +51,8 @@ class LineBackend : public NoScreenBackend, public LiveLine {
   void resume() override;
   void show() override;
 
-  std::optional<TimePoint> nextDeadline() const override;
-
  protected:
+  std::optional<TimePoint> inputDeadline() const override;
   void consume(const char * data, size_t size, std::vector<BackendEvent> & events) override;
   void inputEnded(std::vector<BackendEvent> & events) override;
   void settle(std::vector<BackendEvent> & events) override;

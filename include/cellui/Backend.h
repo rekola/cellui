@@ -40,18 +40,13 @@ class Backend {
   virtual int rows() const = 0;
   virtual int cols() const = 0;
 
-  // The loop the application runs on: it waits for either of these to be
-  // readable, or for nextDeadline(), then calls poll().
+  // The loop the application runs on, made by the backend because the platform decides what it waits in. The backend's own
+  // input is one source of it.
   virtual EventLoop & eventLoop() = 0;
-  virtual int inputFd() const = 0;
-  virtual int wakeFd() const = 0;
-  // Where a platform without descriptors has them: the waitable handles
-  // (events) that are signalled while poll() has something to give. Empty
-  // elsewhere.
-  virtual std::vector<void *> inputHandles() const { return {}; }
-  virtual std::optional<TimePoint> nextDeadline() const = 0;
-  // Every event available now, without blocking.
-  virtual std::vector<BackendEvent> poll() = 0;
+  // Who takes the events, one at a time and in order; the backend's source is on the loop while there is one. A handler may
+  // run the loop (a dialog): the events that follow are then delivered in there, before any newer ones.
+  using EventHandler = std::function<void(const BackendEvent &)>;
+  void setEventHandler(EventHandler handler);
 
   // Immediately before present(): time spent preparing this frame on the
   // UI thread (application hook, widget rendering and composition). Native
@@ -114,7 +109,7 @@ class Backend {
   virtual void releaseCapsLock() { }
   // Fills the screen with the window (no frame, no title bar) or goes back to its normal size; says whether
   // the display can, which a terminal cannot (its window is the user's to resize). The size reported
-  // through poll() follows once the display has changed.
+  // through the event handler follows once the display has changed.
   virtual bool setFullscreen(bool) { return false; }
   virtual bool fullscreen() const { return false; }
   // How wide `text` is when the display lays it out in `face` (Plane::putText() in a proportional face), in cells
@@ -129,6 +124,22 @@ class Backend {
   // nothing more. The default never fails.
   using FailureHandler = std::function<void(const std::string & message, bool fatal)>;
   virtual void setFailureHandler(FailureHandler) { }
+
+  // Every event available now, without blocking and without a turn of the loop: for a driver that hands them on itself. What
+  // it returns does not go to the event handler.
+  virtual std::vector<BackendEvent> poll() = 0;
+
+ protected:
+  // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do
+  // the display's own input and output, and says whether poll() has something to give; it is called with no waits to ask that
+  // again after the platform's handlers have run.
+  virtual std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) = 0;
+  virtual bool checkWait(std::span<const Wait> waits) = 0;
+  virtual void cancelWait() { }
+
+ private:
+  class InputSource;
+  Connection input_source_;
 };
 
 }  // namespace cellui

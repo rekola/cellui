@@ -56,9 +56,9 @@ struct SessionOptions {
 // everything put back on close, on exit, or when the process dies of a
 // signal. Single-threaded: one thread calls everything except wake().
 //
-// The caller's loop waits for inputFd() or wakeFd() to be readable, or for
-// nextDeadline(), then calls poll(), which returns every event available
-// without blocking.
+// The session is a source of its eventLoop(): what the terminal sends, a
+// signal or wake(), output it has room for again, and the deadlines of the
+// parser and the pacer.
 class TerminalSession : public Backend {
  public:
   using TimePoint = InputParser::TimePoint;
@@ -81,10 +81,6 @@ class TerminalSession : public Backend {
   int cols() const override { return cols_; }
 
   EventLoop & eventLoop() override { return loop_; }
-  int inputFd() const override { return fd_; }
-  int wakeFd() const override { return wake_read_; }
-  // The parser's deadline, and the moment the pacer lets the next frame start.
-  std::optional<TimePoint> nextDeadline() const override;
 
   // Frames are paced to the link: the handler is called when the pacer lets a
   // frame start, with the monotonic clock in microseconds. Without a handler
@@ -127,16 +123,22 @@ class TerminalSession : public Backend {
   // The pointer's shape the last frame asked for over the cell it is in.
   MouseCursor mouseCursor() const { return shown_cursor_; }
 
-  // Makes wakeFd() readable; any thread may call it, and so may a signal
-  // handler.
+  // Has the session look at its terminal again; any thread may call it, and
+  // so may a signal handler.
   void wake();
 
   // The bytes that undo the session's terminal modes, as close() sends
   // them.
   const std::string & restoreSequence() const { return restore_; }
 
+  // The session's part in a wait, for a program that takes pollTerm()'s events with a source of its own.
+  std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override;
+
  private:
   TerminalSession() = default;
+  // The parser's deadline, and the moment the pacer lets the next frame start.
+  std::optional<TimePoint> nextDeadline() const;
   bool start(SessionOptions & options, std::string * error);
   void negotiate(const Environment & env);
   void enterModes();
