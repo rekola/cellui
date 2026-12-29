@@ -1330,6 +1330,10 @@ TEST(application_that_could_not_start_returns_the_failure_from_run) {
   Button button(app.screen(), "Roll");
   button.place(2, 2);
   CHECK(app.command("roll", "Roll", {.terminal = "C-x r"}, [] {}));
+  // Nor does one that drives the loop itself wait for a display that is not there.
+  CHECK(!app.quitting());
+  app.step(StepMode::WAIT);
+  CHECK(app.quitting() && app.exitStatus() == 1);
   CHECK(app.run() == 1);
   std::string error;
   CHECK(Application::open(3, argv, &error) == nullptr);

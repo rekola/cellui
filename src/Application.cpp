@@ -1120,8 +1120,11 @@ void Application::wireLoop() {
 }
 
 bool Application::step(StepMode mode) {
-  if (mode == StepMode::WAIT && !begun_) begin();
-  else wireLoop();
+  if (mode == StepMode::WAIT && !begun_) {
+    if (!begin()) return false;
+  } else {
+    wireLoop();
+  }
   return backend_->eventLoop().iterate(mode == StepMode::WAIT && !quitting_);
 }
 
@@ -1138,7 +1141,13 @@ int Application::settle(int max_turns) {
   return turns;
 }
 
-void Application::begin() {
+bool Application::begin() {
+  if (!error_.empty()) {
+    if (!quitting_) std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
+    exit_status_ = 1;
+    quitting_ = true;
+    return false;
+  }
   wireLoop();
   backend_->requestFrame();
   exit_status_ = 0;
@@ -1150,15 +1159,12 @@ void Application::begin() {
     print(app_version_.empty() ? app_name_ + ": help lists the commands" : app_name_ + " " + app_version_ + ": help lists the commands");
     console_->showPrompt();
   }
+  return true;
 }
 
 int Application::run() {
-  if (!error_.empty()) {
-    std::fprintf(stderr, "%s: %s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), error_.c_str());
-    return 1;
-  }
+  if (!begin()) return exit_status_;
   EventLoop & loop = backend_->eventLoop();
-  begin();
   loop.run();
   loop.setBefore(nullptr);
   loop.setAfter(nullptr);

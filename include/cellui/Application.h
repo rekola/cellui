@@ -366,7 +366,7 @@ class Application {
   int settle(int max_turns = 100);
   // Ends run() with `status`, unwinding any modal runs open above it: one call suffices.
   void quit(int status = 0);
-  // Whether quit() was called (or the display closed) since the application began, and with what status.
+  // Whether quit() was called (or the display closed, or none could be opened) since the application began, and with what status.
   bool quitting() const { return quitting_; }
   int exitStatus() const { return exit_status_; }
 
@@ -375,7 +375,7 @@ class Application {
   void runLine(const std::string & line);
   // The loop's sources, hooks and frame handler: what run(), step() and settle() all go through.
   void wireLoop();
-  void begin();
+  bool begin();
   void startLinePrompt();
   LineShell::Host shellHost();
   void configurePlane();
