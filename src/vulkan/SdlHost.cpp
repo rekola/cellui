@@ -570,10 +570,10 @@ void SdlHost::Impl::motion(const SDL_MouseMotionEvent & e) {
 }
 
 void SdlHost::Impl::wheel(const SDL_MouseWheelEvent & e) {
-  // SDL counts notches, positive away from the person; the application's Button5 is down.
-  const float flip = e.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-  scroll_y -= static_cast<double>(e.y * flip);
-  scroll_x += static_cast<double>(e.x * flip);
+  // SDL counts notches, positive away from the person; the application's Button5 is down. The values already have
+  // the system's natural scrolling in them, so `direction`, which would take it out again, is not read.
+  scroll_y -= static_cast<double>(e.y);
+  scroll_x += static_cast<double>(e.x);
   const unsigned mods = modsFrom(SDL_GetModState());
   auto emit = [&](int button) {
     push(BackendEvent::makeInput(Input(button, last_row, last_col, mods & kModAlt, mods & kModShift, mods & kModCtrl, mods & (kModMeta | kModSuper), Input::Kind::PRESS)
