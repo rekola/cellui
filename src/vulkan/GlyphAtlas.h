@@ -15,10 +15,13 @@
 
 namespace cellui::vulkan {
 
+// An atlas that reaches `max_height` is emptied of what earlier frames left in it. One frame that needs more than that
+// makes it taller, up to `frame_height` or what the device can do.
 struct AtlasSize {
   int width = 1024;
   int initial_height = 512;
   int max_height = 4096;
+  int frame_height = 32768;
 };
 
 // Where a glyph's mask is in the atlas, in texels.
@@ -47,6 +50,8 @@ class GlyphAtlas {
   enum class Result { OK, FULL, FAILED };
   Result slot(const CellBuffer::Cell & cell, GlyphSlot & out, std::string * error);
 
+  // Says that a frame begins: until the next one, the atlas may grow past `max_height` once it has been emptied.
+  void beginFrame() { emptied_ = false; }
   // Forgets every glyph; the slots handed out are no longer good.
   void clear();
   // Puts what was drawn since the last call in the texture.
@@ -67,6 +72,7 @@ class GlyphAtlas {
   std::vector<uint8_t> pixels_;
   Image image_;
   bool dirty_ = false;
+  bool emptied_ = false;  // in this frame
   int next_x_ = 0, next_y_ = 0;
   std::unordered_map<std::string, GlyphSlot> slots_;
 };

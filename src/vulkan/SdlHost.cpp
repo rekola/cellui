@@ -291,13 +291,7 @@ void SdlHost::Impl::measure() {
   density = static_cast<double>(std::max(SDL_GetWindowPixelDensity(window), 0.1f));
   m.cell_w = std::max(static_cast<int>(std::lround(kCellW * m.scale)), 4);
   m.cell_h = std::max(static_cast<int>(std::lround(kCellH * m.scale)), 8);
-  if (SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT) {
-    m.default_fg = Color(30, 30, 30);
-    m.default_bg = Color(250, 250, 250);
-  } else {
-    m.default_fg = Color(230, 230, 230);
-    m.default_bg = Color(30, 30, 30);
-  }
+  // Dark whatever the system's theme is: the light look is not finished here. HostMetrics' own colours are the dark ones.
   int w = 0, h = 0;
   SDL_GetWindowSizeInPixels(window, &w, &h);
   setSize(w, h);
@@ -488,7 +482,6 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
         push(BackendEvent::makeDisplay());
       }
       break;
-    case SDL_EVENT_SYSTEM_THEME_CHANGED: measure(); push(BackendEvent::makeDisplay()); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: push(BackendEvent::makeFocus(true)); break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
       // Keys held when the focus goes would never be released.

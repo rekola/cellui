@@ -207,11 +207,16 @@ struct Renderer::Impl {
   std::string run_families;
   VkDescriptorSet run_set = VK_NULL_HANDLE;
 
-  // The run atlas for these cells and families, made if it is new.
-  bool runAtlasFor(const FrameParams & params, std::string * error) {
+  // The run atlas for these cells and families, made if it is new, with room for a box `box_w` pixels wide.
+  bool runAtlasFor(const FrameParams & params, int box_w, std::string * error) {
     const std::string families = params.family + '\n' + params.proportional_family;
-    if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families) return true;
-    run_atlas = RunAtlas::create(*device, params.cell_w, params.cell_h, params.proportional_family, params.family, options.atlas, error);
+    if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families &&
+        run_atlas->width() >= std::min(box_w, device->maxImageSize()))
+      return true;
+    AtlasSize size = options.atlas;
+    while (size.width < box_w) size.width *= 2;  // in steps, so a window being resized does not start over at each size
+    size.width = std::min(size.width, std::max(options.atlas.width, device->maxImageSize()));
+    run_atlas = RunAtlas::create(*device, params.cell_w, params.cell_h, params.proportional_family, params.family, size, error);
     run_families = families;
     return run_atlas != nullptr;
   }
@@ -220,7 +225,6 @@ struct Renderer::Impl {
   bool runQuads(const CellBuffer & marked, const FrameParams & params, const std::vector<TextRun> & text_runs, std::vector<RunQuad> & quads, bool & cleared,
                 std::string * error) {
     if (text_runs.empty()) return true;
-    if (!runAtlasFor(params, error)) return false;
     for (int attempt = 0; attempt < 2; attempt++) {
       quads.clear();
       bool full = false;
@@ -618,7 +622,7 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
 }
 
 double Renderer::textWidth(const std::string & text, const FrameParams & params, int weight, bool italic, TextFont font, std::string * error) {
-  if (!impl_->runAtlasFor(params, error)) return -1.0;
+  if (!impl_->runAtlasFor(params, 0, error)) return -1.0;
   return impl_->run_atlas->width(text, weight, italic, font);
 }
 
@@ -742,6 +746,14 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   // The layers, then the frame, then the scrolled planes of the layers (the shifted cells of a plane).
   std::vector<CellPass> passes(layers.size() + 1);
   std::vector<CellPass> scrolls(layers.size());
+  if (s.atlas) s.atlas->beginFrame();
+  if (!info.text_runs.empty()) {
+    int widest = frame.cols();  // no box is wider than the buffer it is in
+    for (const BackdropLayer & layer : layers)
+      if (layer.scroll) widest = std::max(widest, layer.scroll->cells.cols());
+    if (!s.runAtlasFor(params, widest * params.cell_w, error)) return false;
+    s.run_atlas->beginFrame();
+  }
   for (int attempt = 0;; attempt++) {
     bool again = false;
     for (size_t k = 0; k < passes.size() + scrolls.size() && !again; k++) {
@@ -781,8 +793,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       again = cleared && k > 0;
     }
     if (!again) break;
-    if (attempt == 1) {
-      if (error) *error = "the frame has more distinct glyphs than the atlas can hold";
+    if (attempt == 2) {  // each of the two atlases may have been emptied once
+      if (error) *error = "the frame has more distinct glyphs or runs of text than the atlases can hold";
       return false;
     }
   }
