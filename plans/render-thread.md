@@ -20,9 +20,11 @@ no panes. It is based on reading the sources at cellui `9066998` and the platfor
 ## The rules
 
 1. **The application thread never waits for output**: not for composing, a fence, a swapchain image, a compositor, or a terminal that does not read.
-2. **Collecting input never waits for output**, and where the platform allows it not for the application thread either.
+2. **Collecting input never waits for rendering or the GPU.** The one exception is a toolkit that gives its input to the thread that draws (GTK).
 3. **Nothing the application does requires that a frame was shown.** What comes back from the renderer is information.
 4. **An application behaves the same on every backend.** Thread placement is not in the API.
+5. **cellui adds no needless latency of its own**: not by preparing widgets, publishing to the scene, rendering, pacing, or waiting in a backend. How responsive its own handlers and drawing are is the
+   application's affair, and what it needs depends on what it does.
 
 Exceptions, as they present no frames: the line prompt and headless. The test driver and `TestBackend` compose on the calling thread, so that tests stay
 deterministic; the threaded arrangement has tests of its own.
@@ -47,7 +49,7 @@ input thread              application thread                 render worker
                             hit areas, frame report  <---    after composing, after showing
 ```
 
-Three roles. On some platforms one thread has two of them. Other threads (slot writers) commit as today.
+Three roles. One thread can have two of them. Other threads (slot writers) commit as today.
 
 | | Application thread | Render worker | Input thread |
 |---|---|---|---|
@@ -69,20 +71,23 @@ Three roles. On some platforms one thread has two of them. Other threads (slot w
 
 The application is on `main()`'s thread where that is safe, and cellui says nowhere that it is.
 
-**Vulkan.** Three threads. `SdlHost::show()` waits without a limit for a fence and for a swapchain image, so it cannot share a thread with
-`SDL_WaitEvent()`. The main thread waits in `SDL_WaitEvent()`, which replaces both the display's descriptor and the 8 ms polling thread, and is woken by
+**Vulkan.** What is required is a render worker: `SdlHost::show()` waits without a limit for a fence and for a swapchain image, so it cannot share a thread with
+SDL's events. The preferred arrangement has three threads. The main thread waits in `SDL_WaitEvent()`, which replaces both the display's descriptor and the 8 ms polling thread, and is woken by
 `SDL_PushEvent()` with an event of cellui's own (`SDL_RegisterEvents()`) when it is asked for something: full screen, clipboard, text input area, pointer shape, the end.
 
-*The alternative, kept open but not built:* two threads, with SDL's events and the application both on the main thread and the render worker as above. It is there in case carrying it out, porting it, or
-the lifetime of window and surface speaks against three. Only one of the two is made and maintained.
+**Two threads are equally acceptable**: SDL's events and the application on the main thread, and the same render worker. Both keep the rules above. Which one is built is decided when it is built, by what is simpler to carry
+out, to port and to end cleanly, and only one is maintained.
 
 | | Three threads | Two threads |
 |---|---|---|
 | Rendering and GPU waits hold up the application or input | Never | Never |
-| A long handler or widget redraw holds up collecting input | No | **Yes.** Events wait in the system's queue, are stamped late, and the input tap waits as well. Input latency must then be measured from SDL's own event time |
+| When an event is acted on | When the application's loop gets to it | The same |
+| When an event is collected | At once | When the application's loop gets to it. It waits in the system's queue, and its stamp has to come from SDL's event time |
 | Application on `main()`'s thread | No | Yes |
 | Window calls | Messages to the main thread | Direct |
-| Waiting | Two waits: `SDL_WaitEvent()` and the application's loop | One loop has to wait for SDL and for the application's sources: the display's descriptor, or polling where there is none |
+| Waiting | `SDL_WaitEvent()`, and the application's loop | One loop for SDL and the application's sources: the display's descriptor, or polling where there is none |
+
+An application that handles its events promptly has the same latency with either. A thread that only collects makes no slow handler faster: the event then waits in cellui's queue and not in the system's.
 
 Nothing outside `vulkan/` knows which it is: the API, the commits and the events, with their stamps, are the same.
 
@@ -141,6 +146,9 @@ shown, as today. This is right with one thread as well, and is done first.
 
 At the end of a turn in which something was invalidated, after **all** waiting events were handled, so a burst of them is drawn once. No answer from the renderer is needed.
 
+**Preparing does not hold up input.** Widgets are drawn one after another, and if an event arrives meanwhile it is handled before the next widget is drawn. The commit comes when all are done, so nothing half drawn is
+shown. A pass that has been put off for a whole refresh is finished first, so a stream of events cannot stop the picture. Only written planes are frozen, and the commit itself is an append to a queue.
+
 To save work, drawing is also limited by the application's own clock: not more often than the refresh interval last reported, and for autonomous changes the cadence last
 reported. The first change after a pause draws at once. Both are plain numbers with a default, so if the renderer never answers, nothing stops.
 
@@ -182,18 +190,14 @@ the widget is gone, and an open dialog refuses what is not its own, as now. Pres
 What is a call into the backend today (`setClipboardText()`, `setFullscreen()`, `releaseCapsLock()`, the pins, `setPointerDetail()`) becomes a message the other way. `setFullscreen()` answers at once from
 a capability, and the size follows as an event.
 
-## Input that must not wait for the application
+## Latency: whose it is
 
-Some input is worth more than the picture: a key that plays a note has to be scheduled within milliseconds. A render worker takes composing, encoding and showing out of its way, but not the
-application's own work: a widget redraw, a long handler. So it is **necessary and not enough**.
+| | Responsible |
+|---|---|
+| Preparing widgets, freezing and committing, composing, encoding, pacing, waiting for the GPU, a display or a terminal | cellui: rule 5 |
+| Handlers, hooks, drawing the application does itself, what it reads as sources of its loop | The application. One that needs low latency keeps them short, or moves long work to a thread of its own. One that does not may choose otherwise |
 
-- **Input from other devices** is not cellui's. An application that must not wait reads it on a thread of its own and hands it on without passing the application's loop. A device whose descriptor
-  is a source of that loop waits for whatever the loop is doing, before and after this change.
-- **Keys of the display** are collected by cellui. An application can set an **input tap**: a function called on the input thread for each key press and release, before it is queued. It must not block,
-  allocate much or touch a widget or a plane; it reads what the application published for it and pushes to a queue without locks. The key still arrives in the ordinary way, marked as tapped, so the
-  application can record and show it without playing it twice.
-- Whether a key is a note depends on the focus: in a text field it is text. So the application thread publishes, at the end of each turn, whether tapping is on. A focus that has just changed can be one turn old.
-- With GTK and Win32 the tap can still wait for a draw of the window, never for the application. In the two-thread alternative for Vulkan it waits for the application, and gains nothing.
+A render worker does its part by taking everything after the commit off the application's thread. It is no substitute for application code that is quick to respond, and neither is a third thread.
 
 **Measured apart.** Every event has the time it was collected. *Input latency* is from there to the application's own mark that it acted (`InputLatency::mark(event)`, for a note when it is scheduled), and *render
 latency* is from a commit to the frame that shows it. They are counted separately, with the worst case and not only the mean, since one hides the other in a sum.
@@ -279,8 +283,7 @@ mixed state in between is not a goal.
 | 6 | **Vulkan** | `vulkan/` |
 | 7 | **Terminal** | `term/` |
 | 8 | **GTK**, then **Win32** | `gtk/`, `win32/` |
-| 9 | **The input tap** | `Application.h`, the backends |
-| 10 | **Scrolling and fading on the render worker** | `scene/`, `ScrollView` and what else eases |
+| 9 | **Scrolling and fading on the render worker** | `scene/`, `ScrollView` and what else eases |
 
 ## Tests
 
@@ -292,7 +295,7 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 - Held for a hundred thousand commits: the pending state stays bounded, and the first frame afterwards equals that of a run that was never held.
 - A terminal whose other end does not read: the application's loop goes on turning, and the newest state is shown when reading goes on.
 - The application is held: presses, releases and text come through complete and in order, and motion as its last position.
-- The tap is called while the application's thread is held.
+- An event that arrives while many widgets are being drawn is handled before the next one, and the frame shown is still whole. Under a steady stream of events frames go on.
 
 **Frames**
 - Many commits before the gate opens give one frame, with the last state. None pending: no frame, and the ticks stop. A commit while a frame is composed is in the next one.
@@ -317,15 +320,14 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 ## Decided in review
 
 - Every interactive backend renders asynchronously, the terminal too, without a measurement as a condition.
-- Three threads for SDL and Vulkan, with the main thread for the window and events. Two, with the application on the main thread too, stay a fallback if there is a reason; not both.
-- What may not be given up in either: rendering and GPU waits hold up neither the application nor SDL's input.
+- SDL and Vulkan: rendering and GPU waits hold up neither the application nor SDL's input. Three threads are preferred and two are equally acceptable; one of them is built.
+- Latency-critical applications are responsible for their own responsiveness, and cellui for adding none.
 - `runApplication()` for all backends, with the threads hidden inside cellui.
 - Widgets do not wait for a frame to be taken before they draw.
 
 ## Open
 
-1. **The input tap** is the only new thing here that an application sees apart from `runApplication()`. Without it a key that plays a note still waits for a widget redraw. *Proposed: as described.*
-2. **Two seconds** for a worker that does not stop. *Proposed as a start.*
+1. **Two seconds** for a worker that does not stop. *Proposed as a start.*
 
 ## Sources
 
