@@ -1,6 +1,6 @@
 # A render thread
 
-**Design proposal, after several rounds of review. No thread is built.** What it needs of the event loop and of waiting for SDL is, on the branch `claude/elegant-euler-hv4chz`. Split out of
+**Design proposal, after several rounds of review. No thread is built.** What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -265,6 +265,7 @@ latency* is from a commit to the frame that shows it. They are counted separatel
 | The worker's part of `SdlHost` asks SDL for size, HDR state and refresh rate, and sets pointer and text area | Values sent to it, and values it sends back |
 | Signals are blocked by the thread that writes to the terminal | The handler and the writer agree through two flags |
 | `FrameStarted` is sent by the frame being made | Sent by the application's clock |
+| `Backend::poll()` is public, for a driver that hands events on itself | Protected: programs and their tests take events from the loop |
 | The backend makes the event loop that the application adds its sources to, and is a source of it | The same where the application's thread has the platform's input (Vulkan). Elsewhere the application's loop is a plain one, its source is the queue of events, and the platform's loop is the backend's affair |
 | `StageStats` measures one thread | Its stages are counted for each thread |
 
@@ -360,10 +361,33 @@ mixed state in between is not a goal.
 | 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
 | 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
 | 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
-| 6 | **Vulkan**. First: the second X connection with a hardware driver of Mesa and with NVIDIA's | `vulkan/` |
+| 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Terminal** | `term/` |
 | 8 | **GTK**, then **Win32** | `gtk/`, `win32/` |
 | 9 | **Scrolling and fading on the render worker** | `scene/`, `ScrollView` and what else eases |
+
+## Acceptance
+
+A backend's step is done when these hold. Each is measured with the instruments of step 1 as the **99th percentile and the maximum**, held up and not held up: the median hides just what is looked for.
+
+| Held up | Required |
+|---|---|
+| The renderer, for 100 ms at a time | Key and mouse handlers run as soon as without it |
+| A terminal's output: the other end does not read | The application's events and sources are served |
+| GTK's drawing | The application's events and sources are served. Its *input* waits for the draw, as GTK gives both to one thread |
+| Vulkan: `vkAcquireNextImageKHR()` and the fence, with a hardware driver, on X11 and on Wayland | The application's events and sources are served |
+| Any of these, with a descriptor of the application's (a MIDI device's) written to meanwhile | Its handler runs as soon as without it |
+| Nothing, and nothing changes | No frame, no polling, the loop asleep |
+
+**Wayland is the one that can fail.** `wl_display_read_events()` waits until every thread that has announced a read of the connection has read or called it off. The driver's thread announces reads of the same connection, so one that then waited for
+something else, a fence say, would hold up the application, in `checkWait()` or in SDL's own pump, which reads the same way (`Wayland_PumpEvents()`), and two threads would not be independent after all. A driver that only polls the connection between the two is woken by the same data and does no harm. The trials below had software rendering
+and a reader of our own that behaves, so they do not show it. It is tried first, before the rest of step 6 is built:
+
+- with a stand-in, which announces a read, waits 100 ms and calls it off: this has to show up in the measurement;
+- with Mesa's and NVIDIA's drivers, a hidden window and one that is covered, where compositors withhold the frame callbacks a FIFO acquire waits for.
+
+If a driver does it, there is no small remedy: a reader thread beside SDL would not help, since SDL's pump reads too, and a Wayland surface cannot be given a connection of its own. What is left is to give SDL and its window the main thread and the application
+another, for the programs and drivers concerned, by the optional start function above. That would change `main()` for them, so it has to be known before the rest of the step is built.
 
 ## Tests
 
@@ -420,7 +444,7 @@ Small programs, not kept in the repository. All on software rendering, so they s
 | Key repeat; an application's descriptor written to by another thread | Repeats at the server's rate on both, none after the release. The descriptor's handler runs after 0.1 ms (median) |
 | Copy of a scene's nodes (`Owner::describe()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
 
-Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE; an input method (on Wayland through D-Bus or `text-input-v3`).
+None of this shows that a hardware driver cannot hold up the application on Wayland ([Acceptance](#acceptance)). Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE; an input method (on Wayland through D-Bus or `text-input-v3`).
 
 ## Decided in review
 
