@@ -1,4 +1,5 @@
 #include <cellui/Application.h>
+#include <cellui/LatencyStats.h>
 #include <cellui/StageStats.h>
 #include <cellui/InfoModal.h>
 #include <cellui/FormModal.h>
@@ -355,16 +356,19 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       app_version_(options.version),
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
   own_root_widget_.setUiContext(uiContext());
+  if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) LatencyStats::enable();
   backend_->setEventHandler([this](const BackendEvent & event) {
+    std::optional<InputLatency> latency;
+    if (event.type == BackendEvent::Type::INPUT) latency.emplace(event.input.getTimestamp());
     handle(event);
-    backend_->requestFrame();
+    requestFrame();
   });
   deadlines_ = backend_->eventLoop().add(std::make_shared<Deadlines>(*this));
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
   poster_state_->sink = [this](std::function<void()> fn) { return inbox_->post(UiTask{std::move(fn)}); };
   task_handler_ = own_root_widget_.on<UiTask>([this](const UiTask & task, EventContext &) {
     task.fn();
-    backend_->requestFrame();
+    requestFrame();
     return Handled::yes;
   });
   styles_->quality_reduced_motion_ = renderingBudget().quality.reduced_motion;
@@ -408,7 +412,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   // resize that left debris), so the next frame is drawn whole, pictures included.
   commands_.defineBuiltin("redraw-screen", "Draw the whole screen again", [this] {
     backend_->redraw();
-    backend_->requestFrame();
+    requestFrame();
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
   // The default way to leave. A program's "quit" replaces it (to ask about unsaved work, say), and its own
@@ -639,7 +643,7 @@ void Application::installRootHandlers(Widget & root) {
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
   root_handlers.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
     if (rendering_frame_) backend_->requestAutonomousFrame();
-    else backend_->requestFrame();
+    else requestFrame();
     return Handled::no;
   }));
   root_handlers.push_back(root.on<KeyDown>([this, yes](const KeyDown & e, EventContext &) {
@@ -805,7 +809,18 @@ void Application::paletteResult(CommandPalette::Result result) {
   executeOrReport(command);
 }
 
+void Application::requestFrame() {
+  if (LatencyStats::enabled() && !frame_asked_) frame_asked_ = LatencyStats::Clock::now();
+  backend_->requestFrame();
+}
+
 Application::~Application() {
+  if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) {
+    if (FILE * out = std::fopen(path, "a")) {
+      std::fputs(LatencyStats::report().c_str(), out);
+      std::fclose(out);
+    }
+  }
   uiContext()->setCommandInvoker({});
   uiContext()->setCommandBindingProvider({});
   uiContext()->setCommandTextProvider({});
@@ -862,7 +877,7 @@ void Application::stylesChanged() {
   // Widgets that drew themselves from the style draw again, and a frame shows it.
   dispatcher_->broadcast(StylesChanged{});
   if (palette_.isOpen()) layoutPalette();
-  backend_->requestFrame();
+  requestFrame();
 }
 
 bool Application::setTheme(const std::string & name) {
@@ -973,7 +988,7 @@ void Application::handle(const BackendEvent & event) {
       tooltips_->pointerLeft();
       dispatcher_->pointerLeft();
       pointer_left.emit();
-      backend_->requestFrame();
+      requestFrame();
       break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
@@ -984,7 +999,7 @@ void Application::handle(const BackendEvent & event) {
 }
 
 void Application::makeTooltipService() {
-  tooltips_ = std::make_unique<TooltipService>(root_plane_, *dispatcher_, [this] { backend_->requestFrame(); });
+  tooltips_ = std::make_unique<TooltipService>(root_plane_, *dispatcher_, [this] { requestFrame(); });
 }
 
 // What the tooltips make of an input: the pointer at rest shows one, a key, a click or the wheel hides it.
@@ -1075,6 +1090,8 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
     if (palette_.animating()) backend_->requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
+  const auto committed = LatencyStats::Clock::now();
+  if (LatencyStats::enabled()) LatencyStats::add(Latency::FRAME_STEP, committed - preparation_start);
   root_plane_.refresh();
   dispatcher_->setHitAreas(root_plane_.takeHitAreas());
   CursorRequest cursor;
@@ -1095,12 +1112,14 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count(),
       std::nullopt, stages.costs()});
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
+  LatencyStats::addSince(Latency::RENDER, committed);
 }
 
 void Application::wireLoop() {
   syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
     const auto preparation_start = std::chrono::steady_clock::now();
+    if (const auto asked = std::exchange(frame_asked_, std::nullopt)) LatencyStats::add(Latency::FRAME_WAIT, preparation_start - *asked);
     FeatureStageCapture stages;
     RenderingFrame rendering(rendering_frame_);
     syncQualityMotion();
@@ -1153,7 +1172,7 @@ bool Application::begin() {
     return false;
   }
   wireLoop();
-  backend_->requestFrame();
+  requestFrame();
   exit_status_ = 0;
   quitting_ = false;
   begun_ = true;
@@ -1197,7 +1216,7 @@ void Application::expireEscape() {
   clearEscapeEcho();
   Input in(0, -1, -1, false, false, false, false);
   while (key_reader_.next(&in)) offerInput(in);
-  backend_->requestFrame();
+  requestFrame();
 }
 
 // Emacs's "ESC-" in the echo area while a bare Escape waits for the key it may be the Meta of.
@@ -1206,7 +1225,7 @@ void Application::echoEscape() {
   if (due && !escape_echoed_ && now() >= *due) {
     escape_echoed_ = true;
     message.emit("ESC-");
-    backend_->requestFrame();
+    requestFrame();
   }
 }
 

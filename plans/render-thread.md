@@ -248,7 +248,7 @@ a capability, and the size follows as an event.
 
 A render worker does its part by taking everything after the commit off the application's thread. It is no substitute for application code that is quick to respond, and neither is a third thread.
 
-**Measured apart.** Every event has the time it was collected. *Input latency* is from there to the application's own mark that it acted (`InputLatency::mark(event)`, for a note when it is scheduled), and *render
+**Measured apart.** Every event has the time it was collected. *Input latency* is from there to the application's own mark that it acted (`InputLatency::mark()`, for a note when it is scheduled), and *render
 latency* is from a commit to the frame that shows it. They are counted separately, with the worst case and not only the mean, since one hides the other in a sum.
 
 ## What has to change
@@ -356,7 +356,7 @@ mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 1 | **Instruments**: input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on | `StageStats.h`, `Application.cpp` |
+| 1 | **Instruments** (built): input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on. The time an event lies in the system's queue is not in them until a thread of its own reads it, or the display's time of it is used | `LatencyStats.h`, `Application.cpp` |
 | 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
 | 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
 | 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
