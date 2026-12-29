@@ -98,23 +98,10 @@ class StatusLine : public Widget {
     message_ = line.plain();
     semanticsChanged(SemanticChange::Value);
     erase();
-    const auto & styles = getPlane().getStyles();
-    std::string text;
-    TextEmphasis emphasis;
-    bool all_strong = true;
-    for (const StyledSpan & span : line.spans) {
-      const int from = static_cast<int>(text.size());
-      // One row: a newline is a space.
-      text += span.text;
-      std::replace(text.begin() + from, text.end(), '\n', ' ');
-      if (span.role == TextRole::PLAIN && !span.color) continue;
-      emphasis.ranges.emplace_back(from, static_cast<int>(text.size()));
-      emphasis.colors.push_back(span.color ? *span.color : roleLook(span.role, styles).has_fg ? roleLook(span.role, styles).fg : styles.window_fg_color);
-      all_strong = all_strong && span.role == TextRole::STRONG;
-    }
-    emphasis.fg = emphasis.colors.front();
-    emphasis.bold = all_strong;
-    putEmphasisedText(0, 0, getDim().second, text, TextStyle{font_, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT}, emphasis);
+    // One row: a newline is a space.
+    std::string text = message_;
+    std::replace(text.begin(), text.end(), '\n', ' ');
+    putEmphasisedText(0, 0, getDim().second, text, TextStyle{font_, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT}, emphasisOf(line, getPlane().getStyles()));
   }
 
   // The face a message is set in: the display's proportional one by default (a display that lays text out

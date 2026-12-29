@@ -84,14 +84,14 @@ struct Model : GraphModel {
   std::shared_ptr<const GraphTopology> graph;
   std::vector<std::string> labels;
   std::vector<uint64_t> keys;
-  TextEmphasis emphasis; // of every label
+  std::vector<StyledLine> styled;
   mutable size_t asked = 0;
   std::shared_ptr<const GraphTopology> topology() const override { return graph; }
   std::string label(uint32_t node) const override {
     asked++;
     return node < labels.size() ? labels[node] : "node" + std::to_string(node);
   }
-  TextEmphasis labelEmphasis(uint32_t) const override { return emphasis; }
+  StyledLine styledLabel(uint32_t node) const override { return node < styled.size() ? styled[node] : StyledLine(); }
   std::optional<uint64_t> nodeKey(uint32_t node) const override { return node < keys.size() ? std::optional(keys[node]) : std::nullopt; }
 };
 
@@ -561,8 +561,8 @@ TEST(graph_keeps_the_places_and_the_cursor_of_items_that_stay) {
 TEST(graph_a_label_has_parts_in_colours_of_their_own) {
   Fixture f;
   const Color ink(10, 200, 30);
-  f.model->emphasis = TextEmphasis{{{1, 2}}, ink};
-  f.model->emphasis.bold = false;
+  f.model->styled.resize(4);
+  f.model->styled[3] = StyledLine("n").add("o", TextRole::PLAIN, ink).add("rth");
   f.graph->modelChanged();
   f.app->settle();
   // The colour of a letter of the label drawn beside a node.

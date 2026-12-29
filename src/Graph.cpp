@@ -899,7 +899,7 @@ void Graph::paintLabels(const Area & area) {
       if (!discs && !mark_cells_.contains(cellId(box.row, c + area.col))) labels_->putstr(row, c, " ");
     }
     const bool held = pressed_ == box.node, on_cursor = cursor_ == box.node;
-    TextEmphasis emphasis = model_->labelEmphasis(box.node);
+    TextEmphasis emphasis = emphasisOf(model_->styledLabel(box.node), styles);
     if (on_cursor || held || hovered_ == box.node) {
       const bool cursor_ink = on_cursor && focused_ && !held;
       if (cursor_ink || held) emphasis.ranges.clear();

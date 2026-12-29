@@ -200,4 +200,20 @@ LineLook roleLook(TextRole role, const StyleProvider & styles) {
   return look;
 }
 
+TextEmphasis emphasisOf(const StyledLine & line, const StyleProvider & styles) {
+  TextEmphasis emphasis;
+  int at = 0;
+  for (const StyledSpan & span : line.spans) {
+    const int from = at;
+    at += static_cast<int>(span.text.size());
+    if (from == at || (span.role == TextRole::PLAIN && !span.color)) continue;
+    const LineLook look = roleLook(span.role, styles);
+    emphasis.ranges.emplace_back(from, at);
+    emphasis.colors.push_back(span.color ? *span.color : look.has_fg ? look.fg : styles.window_fg_color);
+    emphasis.bold = emphasis.bold && span.role == TextRole::STRONG;
+  }
+  if (!emphasis.colors.empty()) emphasis.fg = emphasis.colors.front();
+  return emphasis;
+}
+
 }  // namespace cellui

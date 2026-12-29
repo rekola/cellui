@@ -31,7 +31,7 @@ paths:
   from 600.
 - `TextFace::zoom` is how much larger the text is drawn, up to what the display allows; a terminal ignores it. Text written in
   one call scales as one piece, and `zoom_joined` joins a call to the one before it.
-- `putEmphasisedText()` has byte ranges with a weight, italics or colour of their own (`TextEmphasis`). The Vulkan window
+- `putEmphasisedText()` has byte ranges with a weight, italics or colour of their own (`TextEmphasis`); `emphasisOf()` makes them of a `StyledLine`. The Vulkan window
   draws only the first colour.
 - `utf8` does grapheme-aware width, truncation and padding, keeping flags and emoji ZWJ sequences whole. `markdown` is the info
   dialogs' tiny subset.
