@@ -7,11 +7,11 @@
 namespace cellui {
 
 // A lamp: an indicator light, one cell wide and one row tall. Where the display has pictures it is drawn in pixels,
-// a round glass with a glint on a base, both bordered in grey (StyleProvider::lampRimColor()), so that one that is off
-// still reads as a lamp. Off, the glass is colourless, a grey, so there is no doubt whether it is lit; lit it is the
-// theme's alarm colour (level_full_color) with a glow painted round it, the same on every display. Without pictures it
-// is a dot in the lamp's colour (StyleProvider::lampColor(): lit, well past white, which a terminal makes bold).
-// What lit means, and for how long, is the owner's to say.
+// seen from above: a round glass in a grey border (StyleProvider::lampRimColor()). Off, the glass is colourless, a
+// grey with a glint, so there is no doubt whether it is lit; lit it is the theme's alarm colour (level_full_color)
+// well past white (StyleProvider::lampColor()), in a float picture where the display takes one, which a display that
+// blooms light shows as a glow in the lamp's own hue. The picture holds no glow of its own. Without pictures it is a
+// dot in the lamp's colour, which a terminal makes bold. What lit means, and for how long, is the owner's to say.
 constexpr int kLampCols = 1;
 
 // The dot drawn where the display has no pictures. A bullet rather than a large circle, which some terminals draw two

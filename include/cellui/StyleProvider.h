@@ -141,13 +141,13 @@ class StyleProvider {
   Color levelLitColor(float fraction) const;
   static constexpr float kLevelHdrGain = 8.0f;
   // The colour of a Lamp (Lamp.h): colourless while off, a grey a little way from the background toward the text
-  // (so there is no doubt whether it is lit), and when lit the alarm colour well past white. It colours the dot of a
-  // display without pictures, and the glass of an unlit lamp's picture.
+  // (so there is no doubt whether it is lit), and when lit the alarm colour well past white, so it glows like an
+  // LED.
   Color lampColor(bool lit, const Color & background) const {
     return lit ? level_full_color * (1.0f + kLampGain) : background.blend(0.3f, window_fg_color);
   }
   static constexpr float kLampGain = 3.0f;
-  // The grey of a Lamp's border and base where it is drawn as a picture: further toward the text than the glass of
+  // The grey of a Lamp's border where it is drawn as a picture: further toward the text than the glass of
   // one that is off, so the outline shows round a dark lamp and a lit one.
   Color lampRimColor(const Color & background) const { return background.blend(0.6f, window_fg_color); }
   // The spectrum's colour at a level, 0 to 1: the ramp from line_low_color to line_high_color, whose top
