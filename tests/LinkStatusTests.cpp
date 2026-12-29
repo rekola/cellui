@@ -16,7 +16,7 @@ QualityClassifier::TimePoint at(int ms) { return t0 + Ms(ms); }
 
 }  // namespace
 
-TEST(graphical_quality_budget_is_temporal_and_independent_of_cadence) {
+TEST(each_quality_level_has_its_budget) {
   struct Expected {
     QualityLevel level;
     bool reduced_motion, previews;
@@ -32,22 +32,16 @@ TEST(graphical_quality_budget_is_temporal_and_independent_of_cadence) {
     {QualityLevel::MINIMAL, true, false, BackdropMode::STATIC, Ms(100), Ms(80), PreviewMode::PAUSED}
   };
   for (const auto & e : expected) {
-    for (bool pictures : {false, true}) {
-      for (double hz : {25., 30., 50., 59.997, 119.88, 120., 144., 240.}) {
-        for (unsigned divisor : {1u, 2u, 3u, 4u, 7u, 13u, 60u}) {
-          const RenderingBudget budget{graphicalCadence(hz, RefreshSource::MODE, divisor), qualityBudgetFor(e.level, pictures)};
-          CHECK(budget.quality.level == e.level);
-          CHECK(budget.quality.reduced_motion == e.reduced_motion);
-          CHECK(budget.quality.hover_previews == e.previews);
-          CHECK(budget.quality.pointer_shapes);
-          CHECK(budget.quality.picture_quality == PictureQuality::FULL);
-          CHECK(budget.quality.backdrop_mode == e.backdrop);
-          CHECK(budget.quality.decorative_update_interval == e.decorative);
-          CHECK(budget.quality.chart_update_interval == e.charts);
-          CHECK(budget.quality.optional_previews == e.optional);
-        }
-      }
-    }
+    const auto budget = qualityBudgetFor(e.level);
+    CHECK(budget.level == e.level);
+    CHECK(budget.reduced_motion == e.reduced_motion);
+    CHECK(budget.hover_previews == e.previews);
+    CHECK(budget.pointer_shapes);
+    CHECK(budget.picture_quality == PictureQuality::FULL);
+    CHECK(budget.backdrop_mode == e.backdrop);
+    CHECK(budget.decorative_update_interval == e.decorative);
+    CHECK(budget.chart_update_interval == e.charts);
+    CHECK(budget.optional_previews == e.optional);
   }
 }
 

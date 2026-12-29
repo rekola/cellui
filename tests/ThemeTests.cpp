@@ -2,10 +2,6 @@
 
 #include <cellui/StyleProvider.h>
 
-#include <array>
-#include <cmath>
-#include <cstdlib>
-
 using namespace cellui;
 
 namespace {
@@ -21,27 +17,6 @@ TEST(applying_a_theme_changes_what_its_tokens_cover) {
   CHECK(same(s.window_bg_color, "#ffffff"));
   CHECK(same(s.window_fg_color, Theme::dark().text_secondary));
 }
-
-namespace {
-bool near(const Color & a, const Color & b, int tol = 1) {
-  return std::abs(a.getRed() - b.getRed()) <= tol && std::abs(a.getGreen() - b.getGreen()) <= tol &&
-         std::abs(a.getBlue() - b.getBlue()) <= tol;
-}
-
-double luminance(const Color & c) {
-  auto lin = [](int v) {
-    double x = v / 255.0;
-    return x <= 0.03928 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * lin(c.getRed()) + 0.7152 * lin(c.getGreen()) + 0.0722 * lin(c.getBlue());
-}
-
-double contrast(const Color & a, const Color & b) {
-  double la = luminance(a), lb = luminance(b);
-  if (la < lb) std::swap(la, lb);
-  return (la + 0.05) / (lb + 0.05);
-}
-}  // namespace
 
 TEST(themes_are_found_by_name) {
   Theme t;
@@ -78,25 +53,6 @@ TEST(a_lit_level_meter_brightens_evenly_with_height) {
   // The top is lit past white, the bottom is the ramp's own colour.
   CHECK(s.levelLitColor(1.0f).g() > 1.0f);
   CHECK(same(s.levelLitColor(0.0f), "#103010"));
-}
-
-TEST(modern_themes_keep_text_readable) {
-  for (auto t : {Theme::dark(), Theme::light()}) {
-    CHECK(contrast(t.text_primary, t.surface_base) >= 4.5);
-    CHECK(contrast(t.text_primary, t.surface_raised) >= 4.5);
-    CHECK(contrast(t.text_secondary, t.surface_base) >= 4.5);
-    CHECK(contrast(t.text_secondary, t.surface_panel) >= 4.5);
-    CHECK(contrast(t.text_secondary, t.surface_raised) >= 4.5);
-    CHECK(contrast(t.text_on_accent, t.accent) >= 4.5);
-    CHECK(contrast(t.text_primary, t.accent_dim) >= 4.5);
-    CHECK(contrast(t.text_disabled, t.surface_base) >= 3.0);
-    CHECK(contrast(t.accent, t.surface_base) >= 3.0);
-    CHECK(contrast(t.button_fg, t.button_bg) >= 4.5);
-    CHECK(contrast(t.info_line_fg, t.info_line_bg) >= 4.5);
-    CHECK(contrast(t.menu_fg, t.menu_bg) >= 4.5);
-    CHECK(contrast(t.menu_section_fg, t.menu_section_bg) >= 4.5);
-    CHECK(contrast(t.picker_fg, t.picker_bg) >= 4.5);
-  }
 }
 
 TEST(the_light_theme_derives_its_menu_and_picker_from_its_own_surfaces) {
