@@ -84,12 +84,14 @@ struct Model : GraphModel {
   std::shared_ptr<const GraphTopology> graph;
   std::vector<std::string> labels;
   std::vector<uint64_t> keys;
+  TextEmphasis emphasis; // of every label
   mutable size_t asked = 0;
   std::shared_ptr<const GraphTopology> topology() const override { return graph; }
   std::string label(uint32_t node) const override {
     asked++;
     return node < labels.size() ? labels[node] : "node" + std::to_string(node);
   }
+  TextEmphasis labelEmphasis(uint32_t) const override { return emphasis; }
   std::optional<uint64_t> nodeKey(uint32_t node) const override { return node < keys.size() ? std::optional(keys[node]) : std::nullopt; }
 };
 
@@ -553,6 +555,30 @@ TEST(graph_keeps_the_places_and_the_cursor_of_items_that_stay) {
   f.graph->modelChanged();
   CHECK(!f.graph->cursor());
   CHECK(changes.size() == 1);
+}
+
+// A part of a label has its own colour, but for the label the focused cursor marks.
+TEST(graph_a_label_has_parts_in_colours_of_their_own) {
+  Fixture f;
+  const Color ink(10, 200, 30);
+  f.model->emphasis = TextEmphasis{{{1, 2}}, ink};
+  f.model->emphasis.bold = false;
+  f.graph->modelChanged();
+  f.app->settle();
+  // The colour of a letter of the label drawn beside a node.
+  const auto colorOf = [&](uint32_t node, const std::string & letter) -> std::optional<Color> {
+    const auto at = f.graph->cellOf(node);
+    CHECK(at.has_value());
+    for (int c = at ? at->second + 1 : 60; c < 60; c++) {
+      if (f.backend->frame().at(at->first, c).text == letter) return f.backend->frame().at(at->first, c).fg;
+    }
+    return std::nullopt;
+  };
+  CHECK(colorOf(3, "o") == ink);
+  CHECK(colorOf(3, "n").has_value() && colorOf(3, "n") != ink && colorOf(3, "r") == colorOf(3, "n"));
+  f.graph->setCursor(3u);
+  f.app->settle();
+  CHECK(colorOf(3, "o").has_value() && colorOf(3, "o") == colorOf(3, "n"));
 }
 
 TEST(graph_a_change_of_labels_moves_nothing) {

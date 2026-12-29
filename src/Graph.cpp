@@ -899,13 +899,15 @@ void Graph::paintLabels(const Area & area) {
       if (!discs && !mark_cells_.contains(cellId(box.row, c + area.col))) labels_->putstr(row, c, " ");
     }
     const bool held = pressed_ == box.node, on_cursor = cursor_ == box.node;
+    TextEmphasis emphasis = model_->labelEmphasis(box.node);
     if (on_cursor || held || hovered_ == box.node) {
       const bool cursor_ink = on_cursor && focused_ && !held;
+      if (cursor_ink || held) emphasis.ranges.clear();
       labels_->clearFrosted();
       labels_->setFgColor(cursor_ink ? styles.highlight_fg_color : held ? styles.window_fg_color : styles.window_accent_fg_color);
       labels_->setBgColor(held ? styles.row_pressed_bg_color : cursor_ink ? styles.highlight_bg_color : styles.highlight_unfocused_bg_color);
     }
-    labels_->putText(row, col, box.cols, box.text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, box.to_right ? TextAlign::LEFT : TextAlign::RIGHT});
+    labels_->putEmphasisedText(row, col, box.cols, box.text, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, box.to_right ? TextAlign::LEFT : TextAlign::RIGHT}, emphasis);
   };
   for (const LabelBox & box : label_boxes_) paint(box);
   // Those of the cursor's node and of the one under the pointer show whether or not there was room.
