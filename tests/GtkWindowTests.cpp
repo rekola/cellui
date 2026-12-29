@@ -758,14 +758,18 @@ TEST(gtk_window_input_from_the_display) {
     CHECK(got[1].input.getId() == 'a' && got[1].input.getKind() == Input::Kind::RELEASE);
   }
 
-  // Ctrl and Shift come with the key, and Shift+letter is the letter with Shift.
+  // Ctrl and Shift come with the key, and Shift+letter is the letter with Shift. Shift is also a key of its own.
   got.clear();
   xdotool("key ctrl+space shift+a Up");
-  CHECK(gather(6));
-  if (got.size() >= 6) {
+  CHECK(gather(8));
+  if (got.size() >= 8) {
     CHECK(got[0].input.getId() == ' ' && got[0].input.hasCtrl());
-    CHECK(got[2].input.getId() == 'a' && got[2].input.hasShift() && got[2].input.getTrueCaseId() == 'A');
-    CHECK(got[4].input.getId() == Key::Up);
+    CHECK(isShiftKey(got[2].input.getId()) && got[2].input.hasShift() && got[2].input.getKind() == Input::Kind::PRESS);
+    CHECK(got[3].input.getId() == 'a' && got[3].input.hasShift() && got[3].input.getTrueCaseId() == 'A');
+    // Which of the two goes up first is xdotool's own business.
+    const auto up = std::find_if(got.begin() + 4, got.begin() + 6, [](const auto & e) { return isShiftKey(e.input.getId()); });
+    CHECK(up != got.begin() + 6 && !up->input.hasShift() && up->input.getKind() == Input::Kind::RELEASE);
+    CHECK(got[6].input.getId() == Key::Up);
   }
 
   // A dead key joins the next key. On a Finnish layout ~ is AltGr and the dead diaeresis key, so

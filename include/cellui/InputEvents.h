@@ -16,7 +16,7 @@ struct Modifiers {
 
 // A key went down. `key` is a Key:: id; `text` is what typing it inserts, in
 // UTF-8, empty for a key that inserts nothing (arrows, or any shortcut with
-// Ctrl, Alt or Meta).
+// Ctrl, Alt or Meta). Shift is a key too (isShiftKey()) where DisplayInfo::key_release.
 struct KeyDown {
   int key = 0;
   Modifiers mods;

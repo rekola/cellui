@@ -616,6 +616,11 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   press(*f.app, 's', kModCtrl);  // C-x C-s is not bound: the prefix takes it, nothing runs
   CHECK(saves == 1 && said.back() == "C-x C-s is undefined");
   CHECK(f.app->bindingFor("quit") == "C-x C-c");
+  // A modifier going down on its own is not the second key.
+  press(*f.app, 'x', kModCtrl);
+  press(*f.app, Key::LeftShift, kModShift);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(quits == 2);
 }
 
 TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {

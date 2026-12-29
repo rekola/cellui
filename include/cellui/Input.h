@@ -164,6 +164,10 @@ constexpr int KpDivide = First + 900;
 constexpr int KpMultiply = First + 901;
 }  // namespace Key
 
+// A modifier as a key of its own, going down or up.
+inline bool isModifierKey(int key) { return key >= Key::LeftShift && key <= Key::Level5Shift; }
+inline bool isShiftKey(int key) { return key == Key::LeftShift || key == Key::RightShift; }
+
 
 class Input {
  public:

@@ -43,7 +43,7 @@ unsigned modsFrom(SDL_Keymod state) {
 }
 
 // The key id for an SDL keycode: a codepoint for a key that makes a character, a Key:: id for the others, 0 for one
-// that is ignored (a modifier on its own).
+// that is ignored (a modifier other than Shift on its own).
 int keyFor(SDL_Keycode key) {
   if (key >= SDLK_F1 && key <= SDLK_F12) return Key::F1 + static_cast<int>(key - SDLK_F1);
   if (key >= SDLK_F13 && key <= SDLK_F24) return Key::F13 + static_cast<int>(key - SDLK_F13);
@@ -72,6 +72,8 @@ int keyFor(SDL_Keycode key) {
     case SDLK_KP_MINUS: return '-';
     case SDLK_KP_PERIOD: return '.';
     case SDLK_CAPSLOCK: return Key::CapsLock;
+    case SDLK_LSHIFT: return Key::LeftShift;
+    case SDLK_RSHIFT: return Key::RightShift;
     case SDLK_PRINTSCREEN: return Key::PrintScreen;
     case SDLK_PAUSE: return Key::Pause;
     default: break;
@@ -330,6 +332,7 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
   }
   int key = keyFor(e.key);
   if (key == 0) return;
+  if (isShiftKey(key)) mods = pressed ? mods | kModShift : mods & ~kModShift;
   Input::Kind kind;
   if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
   else kind = Input::Kind::RELEASE;
