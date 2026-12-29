@@ -15,6 +15,8 @@ paths:
 - `KeyStroke::parse()` reads both spellings that `describe()` writes (`C-x`, `Ctrl+X`). `Keymap::bindingFor()` gives the
   simplest binding as a person reads it; `allBoundIn({&a, &b})` checks every bound name is in one of several registries.
 - There are two profiles, terminal (Emacs) and desktop (`KeymapProfile`).
+- A window and a terminal with the kitty protocol report Shift as a key of its own (`isShiftKey()`; the terminal the other
+  modifiers too). No modifier is a keystroke: it leaves a pending prefix as it is.
 
 ### Escape as Meta
 

@@ -661,7 +661,8 @@ uint64_t strokeOf(const KeyDown & e, KeymapProfile profile) {
 }  // namespace
 
 bool Application::prefixedKey(const KeyDown & e) {
-  if (!pending_prefix_) return false;
+  // The Shift of a sequence's second key comes ahead of it.
+  if (!pending_prefix_ || isModifierKey(e.key)) return false;
   uint64_t prefix = *pending_prefix_;
   pending_prefix_.reset();
   uint64_t stroke = strokeOf(e, profile());

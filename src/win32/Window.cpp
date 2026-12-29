@@ -89,8 +89,8 @@ unsigned currentMods() {
   return mods;
 }
 
-// The key id of a virtual key that makes no character, 0 for a modifier or
-// lock on its own, -1 for one that does (the caller asks the keyboard layout).
+// The key id of a virtual key that makes no character, 0 for a lock or a
+// modifier other than Shift on its own, -1 for one that does (the caller asks the keyboard layout).
 int specialKey(WPARAM vk, bool extended) {
   if (vk >= VK_F1 && vk <= VK_F24) return Key::F1 + static_cast<int>(vk - VK_F1);
   switch (vk) {
@@ -113,7 +113,9 @@ int specialKey(WPARAM vk, bool extended) {
     case VK_MULTIPLY: return Key::KpMultiply;
     case VK_PAUSE: return Key::Pause;
     case VK_SNAPSHOT: return Key::PrintScreen;
-    case VK_SHIFT: case VK_CONTROL: case VK_MENU: case VK_LSHIFT: case VK_RSHIFT: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_SHIFT: case VK_LSHIFT: return Key::LeftShift;
+    case VK_RSHIFT: return Key::RightShift;
+    case VK_CONTROL: case VK_MENU: case VK_LCONTROL: case VK_RCONTROL:
     case VK_LMENU: case VK_RMENU: case VK_LWIN: case VK_RWIN: case VK_CAPITAL: case VK_NUMLOCK: case VK_SCROLL:
       return 0;
     default: break;
@@ -934,8 +936,11 @@ bool Window::Impl::keyEvent(WPARAM vk, LPARAM lparam, bool pressed) {
     pasteClipboard();
     return true;
   }
+  // The message has one virtual key for both Shifts; the scan code tells them apart.
+  if (vk == VK_SHIFT && ((lparam >> 16) & 0xff) == 0x36) vk = VK_RSHIFT;
   int key = specialKey(vk, extended);
   if (key == 0) return false;
+  if (isShiftKey(key)) mods = pressed ? mods | kModShift : mods & ~kModShift;
   if (key < 0) {
     bool altgr = false;
     key = characterFor(vk, lparam, altgr);

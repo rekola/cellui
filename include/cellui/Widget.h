@@ -459,6 +459,8 @@ protected:
 
   // The same for a key that went down (KeyDown::key and ::mods).
   bool dispatchCommand(int key, const Modifiers & mods) {
+    // Alone it is no keystroke: the Shift of a sequence's second key leaves the prefix pending.
+    if (isModifierKey(key)) return false;
     auto stroke = KeyStroke::pack(key, mods);
 
     // Two-key Emacs-style prefix sequences (C-x C-s, C-x C-c, ...) - a

@@ -71,7 +71,7 @@ unsigned modsFrom(GdkModifierType state) {
 
 // The key id for a GDK keyval: a codepoint for a key that produces a
 // character, a Key:: id for the others, 0 for one that is ignored (a
-// modifier on its own).
+// modifier other than Shift on its own).
 int keyFor(guint keyval, unsigned & mods) {
   if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F35) return Key::F1 + static_cast<int>(keyval - GDK_KEY_F1);
   if (keyval >= GDK_KEY_KP_0 && keyval <= GDK_KEY_KP_9) return '0' + static_cast<int>(keyval - GDK_KEY_KP_0);
@@ -104,8 +104,10 @@ int keyFor(guint keyval, unsigned & mods) {
   }
   // A dead key makes no character of its own: the input method joins it to the next key.
   if (keyval >= GDK_KEY_dead_grave && keyval <= GDK_KEY_dead_greek) return 0;
-  // Caps Lock is a key of its own (an application may bind it); the other locks and modifiers are not.
+  // Caps Lock is a key of its own (an application may bind it), and Shift is one to hold; the other locks and modifiers are not.
   if (keyval == GDK_KEY_Caps_Lock) return Key::CapsLock;
+  if (keyval == GDK_KEY_Shift_L) return Key::LeftShift;
+  if (keyval == GDK_KEY_Shift_R) return Key::RightShift;
   // Modifiers, locks and the other keys that make no character.
   if (keyval >= GDK_KEY_Shift_L && keyval <= GDK_KEY_Hyper_R) return 0;
   if (keyval == GDK_KEY_ISO_Level3_Shift || keyval == GDK_KEY_ISO_Level5_Shift || keyval == GDK_KEY_Mode_switch) return 0;
@@ -2409,6 +2411,7 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
   if (typed && gdk_keyval_is_upper(keyval) != gdk_keyval_is_lower(keyval)) keyval = (state & GDK_SHIFT_MASK) ? gdk_keyval_to_upper(keyval) : gdk_keyval_to_lower(keyval);
   int key = keyFor(keyval, mods);
   if (key == 0) return false;
+  if (isShiftKey(key)) mods = pressed ? mods | kModShift : mods & ~kModShift; // GDK's state is the one before the event
   Input::Kind kind;
   if (pressed) kind = held_keys.insert(keycode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
   else {
