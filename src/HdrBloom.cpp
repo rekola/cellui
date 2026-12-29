@@ -56,11 +56,7 @@ float haloSigma(int cell_h, const BloomLook & look) { return look.halo_radius * 
 
 // The halo is smooth, so it is blurred on a grid `factor` times coarser (a power of two, which keeps
 // its blocks on the same pixels whatever part of a picture is cut out, so long as the part starts on one).
-int haloFactor(int cell_h, const BloomLook & look) {
-  int factor = 1;
-  while (factor < 8 && haloSigma(cell_h, look) / static_cast<float>(factor * 2) >= 2.0f) factor *= 2;
-  return factor;
-}
+int haloFactor(int cell_h, const BloomLook & look) { return haloGridFactor(haloSigma(cell_h, look)); }
 
 // The mean of each `factor` x `factor` block (the last ones are partial).
 std::vector<float> downsample(const std::vector<float> & plane, int width, int height, int factor, int & low_w, int & low_h) {
@@ -102,6 +98,12 @@ void addUpsampled(std::vector<float> & out, const std::vector<float> & low, int 
 }
 
 }  // namespace
+
+int haloGridFactor(float sigma) {
+  int factor = 1;
+  while (factor < 8 && sigma / static_cast<float>(factor * 2) >= 2.0f) factor *= 2;
+  return factor;
+}
 
 float ditherNoise(int x, int y, int channel) {
   // Interleaved gradient noise (Jimenez): a fixed function of the position, with each channel's pattern

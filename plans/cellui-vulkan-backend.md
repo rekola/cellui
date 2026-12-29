@@ -177,7 +177,8 @@ linear light, only when a cell colour or a float picture is past white, and only
 places that light reaches (`LitRegions.h`; the rest of the frame is untouched, so the result
 is that of blurring all of it): each pixel's excess is its hue times how far its strongest channel is over
 white, in units of the glow range; that is blurred tight and wide (sigma is the radius
-in cell heights over two, nothing beyond the screen edge) and added back times the
+in cell heights over two, nothing beyond the screen edge; the wide one on a grid 2, 4 or
+8 times coarser, `haloGridFactor()` as in the terminal's) and added back times the
 two gains, so the glow spills past the source and is the source's colour. The
 window's encoded-space glow is not reproduced; the terminal's model is.
 The output stage for an SDR display (`Renderer::toSdr()`, into an 8-bit

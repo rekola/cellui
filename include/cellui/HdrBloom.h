@@ -73,6 +73,10 @@ struct HdrFlattenState {
 
 Image flattenHdr(const Image & image, int cell_h, HdrFlattenState * state = nullptr, bool quantise = true);
 
+// How many times coarser than the pixels the grid is that a halo of deviation `sigma` (pixels) is blurred on: 1, 2,
+// 4 or 8, the largest that leaves the halo two samples of deviation. The CPU path and Vulkan share it.
+int haloGridFactor(float sigma);
+
 // How far, in pixels, the glow of one pixel reaches at this cell height.
 int hdrBloomReach(int cell_h);
 

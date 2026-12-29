@@ -14,6 +14,8 @@ struct PixelRect {
   bool empty() const { return x1 <= x0 || y1 <= y0; }
   bool overlaps(const PixelRect & o) const { return x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1; }
   PixelRect clippedTo(const PixelRect & o) const { return {std::max(x0, o.x0), std::max(y0, o.y0), std::min(x1, o.x1), std::min(y1, o.y1)}; }
+  // Grown outwards to multiples of `n`; for a rectangle that starts at or past 0.
+  PixelRect alignedTo(int32_t n) const { return {x0 / n * n, y0 / n * n, (x1 + n - 1) / n * n, (y1 + n - 1) / n * n}; }
   PixelRect grownBy(int32_t n) const { return {x0 - n, y0 - n, x1 + n, y1 + n}; }
   PixelRect joined(const PixelRect & o) const { return {std::min(x0, o.x0), std::min(y0, o.y0), std::max(x1, o.x1), std::max(y1, o.y1)}; }
 };
