@@ -433,7 +433,7 @@ scene. (Headless needs the values and draws nothing, as the notes decided.)
    shrink `HeadlessPlane`.
 7. **Open the scene to other threads** for plain nodes (a text scope: the
    "option (a)" case becomes a node with a grid, not a scratch plane).
-8. (Not planned) A compositor thread.
+8. A compositor thread: planned in [render-thread.md](render-thread.md).
 
 **Why shadow mode comes before the slots.** Folding the slots first leaves a gap:
 between that step and the switch nothing composes nodes, so the slot nodes would
