@@ -377,7 +377,7 @@ Only what is per *output* moves. The rest stays in `Application`, which is the s
 ### Threads
 
 Moved to [render-thread.md](render-thread.md), which is decided and built separately: the UI thread writes to the scene and handles events, and a render
-thread draws at a vsync when something was committed. What this proposal adds to it:
+thread draws, at most once for each refresh, when something was committed. What this proposal adds to it:
 
 - **Several outputs** each have a scene, a queue and a pacing of their own. With GTK they share GTK's thread, so a slow window can delay the others, but not
   the UI. With Win32 and Vulkan there can be a render thread for each.

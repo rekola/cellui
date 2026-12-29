@@ -1,261 +1,322 @@
 # A render thread
 
-**Design proposal, for review. Nothing here is built.** Split out of
-[views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be decided and built alone: it needs one
-output, one seat and no panes. It replaces that document's section "Threads" and its step 8. It is based on reading the sources
-at cellui `9066998`; nothing was measured for it except where it says so.
+**Design proposal, second version, after a first review. Nothing here is built.** Split out of
+[views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
+no panes. It is based on reading the sources at cellui `9066998` and the platforms' documentation; nothing was measured for it.
 
 ## Summary
 
 | Question | Answer |
 |---|---|
-| What is separated? | The **UI thread** runs events, application code and widgets, and writes to the scene. The **render thread** owns the scene, composes it and shows it |
-| What passes between them? | Commits one way, events the other. Neither waits for the other |
-| When is a frame drawn? | At each vsync the render thread looks whether anything was committed since the last frame. If so it applies all of it and draws **one** frame. If not it draws nothing |
-| Can commits outrun the display? | Yes, and it does no harm: a commit never draws, it only leaves something for the next vsync |
-| Which thread is `main()`'s? | The platform's: window, native events and, for GTK and Win32, drawing. The application's code runs on a second thread |
-| What does it buy? | Input and everything else on the UI loop stop waiting for composing, the GPU and the display |
-| What does it not buy? | A long handler or a long widget redraw on the UI thread still delays what comes after it |
+| What is separated? | The **application thread** runs events, application code and widgets, and writes to the scene. The **render worker** owns the scene, composes it and shows it |
+| For which backends? | **Every interactive one, the terminal included.** It is a rule, not something to be measured first |
+| What passes between them? | Commits one way, events the other. Neither side waits for the other |
+| When is a frame drawn? | At each opportunity the backend's frame gate gives, if anything was committed since the last frame: apply all of it, draw **one** frame. Else nothing |
+| Can commits outrun the display? | Yes, and it does no harm: a commit never draws |
+| Must widgets wait for a frame to be shown before they draw again? | No |
+| What if rendering stalls? | Input goes on arriving and the application goes on running. What waits for the renderer is bounded by the size of the scene |
+| Which thread runs what? | cellui decides for each platform. An application gives `runApplication()` a function and is told nothing of it |
+
+## The rules
+
+1. **The application thread never waits for output**: not for composing, a fence, a swapchain image, a compositor, or a terminal that does not read.
+2. **Collecting input never waits** for output or for the application thread.
+3. **Nothing the application does requires that a frame was shown.** What comes back from the renderer is information.
+4. **An application behaves the same on every backend.** Thread placement is not in the API.
+
+Exceptions, as they present no frames: the line prompt and headless. The test driver and `TestBackend` compose on the calling thread, so that tests stay
+deterministic; the threaded arrangement has tests of its own.
 
 ## Today
 
-One thread does all of it. `Application::presentFrame()` ticks the animations, lets widgets draw, refreshes the planes (freeze,
-commit, apply, compose) and calls `Backend::presentTaking()`, which draws and may wait for the GPU and the swapchain. An event
-that arrives meanwhile waits for the whole of it.
+One thread does all of it. `Application::presentFrame()` ticks the animations, lets widgets draw, refreshes the planes (freeze, commit, apply, compose) and
+calls `Backend::presentTaking()`, which draws and may wait for the GPU and the swapchain. An event that arrives meanwhile waits for the whole of it.
 
-The scene already has most of what is needed:
-
-- any thread commits, each commit is applied whole and in order, and content is immutable;
-- `SurfaceScene` (writes) and `PresentationHost` (composes) are separate, and the writing side does not link the compositor;
-- a frame is composed from the nodes alone, with no pointer into a widget.
+The scene has most of what is needed: any thread commits, each commit is applied whole and in order, content is immutable, a frame is composed from the
+nodes alone, and the writing side (`SurfaceScene`) does not link the compositor (`PresentationHost`).
 
 ## The threads
 
 ```
-UI thread                                   render thread
-  events -> handlers -> widgets draw
-  end of turn: one commit          ---->    queue
-                                            vsync: anything committed?
-                                              no:  nothing
-                                              yes: apply all, compose, show
-  hit areas, frame taken, tick     <----    after composing
-  input, size, display, link       <----    as the platform gives them
+input thread              application thread                 render worker
+  collect, stamp    --->    events -> handlers
+  never waits               widgets draw
+                            end of turn: one commit   --->   pending commits
+                                                             gate opens, something pending?
+                                                               apply all, compose, show
+                            hit areas, frame report  <---    after composing, after showing
 ```
 
-Other threads (slot writers) commit to the same queue, as today.
+Three roles. On some platforms one thread has two of them. Other threads (slot writers) commit as today.
 
-### Who owns what
+| | Application thread | Render worker | Input thread |
+|---|---|---|---|
+| Widgets, planes, focus, dialogs, commands, `UiClock` | all | | |
+| Event loop | posts, timers, the application's own sources | commits, the gate, output that can be written | the platform's |
+| Scene | `Node` handles, transactions | `scene::Owner`, compositor | |
+| Frame gate, cadence, link and quality measurements | the last values | the live ones | |
+| Window: size, scale, HDR state, full screen | the last values | the last values | the live ones |
+| Text measuring | its own font objects | its own fonts and atlases | |
 
-| | UI thread | Render thread |
-|---|---|---|
-| Widgets, planes, focus, dialogs, commands, `UiClock` | all | |
-| Event loop | the application's: posts, timers, the application's own sources | the platform's |
-| Scene | `Node` handles, transactions | `scene::Owner`: `drain()`, `consume()`, compose |
-| Frame pacing, cadence, quality, link measurements | the last values received | `FrameGate`, `NativeFrameGate`, `LinkMonitor`, `QualityClassifier` |
-| `DisplayInfo`, size, full screen | the last values received | the live ones |
-| Text measuring | its own fonts | its own fonts and atlases |
+### Placement, inside cellui
 
-### Which thread that is, for each backend
+| Backend | Platform's rule | `main()`'s thread | Others |
+|---|---|---|---|
+| **Vulkan on SDL** | Creating, sizing and destroying windows, and waiting for events, "only on the main thread" [3]; `SDL_PushEvent()` from any | Window and input | Application; render worker |
+| **Terminal** | None | Application | Render worker, which has all writes; input thread, which has all reads |
+| **Win32** | A window's messages go to the thread that created it, which must pump them [2]. That need not be the main thread | Application | Window thread: input and drawing |
+| **GTK** | All calls "from the same thread" that initialised it [1] | GTK: input and drawing | Application |
 
-| Backend | Platform's rule | Arrangement |
-|---|---|---|
-| GTK | All calls "from the same thread" that initialised it [1] | `main()`'s thread gets the input, composes and draws |
-| Win32 | A window's messages go to the thread that created it [2] | The same |
-| Vulkan on SDL | Windows and events belong to the main thread [3]. Vulkan itself has no such rule, but a swapchain must not be used by two threads at once | Three threads, see below |
-| Terminal | None | The render thread writes. Reading stays apart from writing, as a slow link blocks writes |
-| Line prompt, headless | No scene to show | No render thread |
-| `TestBackend`, driver | | Composes on the calling thread, as today: tests stay deterministic |
+The application is on `main()`'s thread where that is safe, and cellui says nowhere that it is.
 
-**Vulkan needs a thread between the two.** `SdlHost::show()` waits without a limit for a fence and for the next swapchain image, and
-with FIFO presentation that wait is up to a whole refresh, or longer with a slow GPU. On the main thread it would hold up
-`SDL_PollEvent()`, so keys would wait for the display just as now. So the main thread only waits for events and forwards them, and a
-render thread owns the device and swapchain. `SDL_WaitEvent()` can then replace the 8 ms polling thread that `SdlHost` starts where it
-has no descriptor to wait on. What `show()` asks SDL about the window (size, density, HDR state) becomes values sent by the main thread.
+**Vulkan.** Three threads. `SdlHost::show()` waits without a limit for a fence and for a swapchain image, so it cannot share a thread with
+`SDL_WaitEvent()`. The main thread waits in `SDL_WaitEvent()`, which replaces both the display's descriptor and the 8 ms polling thread, and is woken by
+`SDL_PushEvent()` with an event of cellui's own (`SDL_RegisterEvents()`) when it is asked for something: full screen, clipboard, text input area, pointer shape, the end.
 
-**GTK keeps the wait it has**: a key arriving while GTK draws is delivered after that draw. Composing could move to a thread between, but
-GSK nodes and the draw itself could not. Not planned; worth it only if composing is measured to be a large part of a frame.
+**Terminal.** Output is non-blocking already (`OutputQueue`), but encoding a frame, above all its pictures, runs on the UI thread, and so do pacing and everything
+that polls the descriptor until it can be written. The worker gets all writes, pointer shapes and modes included. Reading is on a thread of its own because it feeds
+two sides: keys go to the application, and replies go to the worker with **the time they were read**. If the application read them, a busy application would look
+like a slow link and lower the quality; if the worker did, a key would wait for a picture being encoded.
 
-**Input that does not come from the window** (another device's descriptor, a post) is a source of the UI loop and passes neither thread,
-so it is not delayed by drawing on any backend.
+**GTK and Win32.** One thread both draws and gets the input, so rule 1 holds and rule 2 only in part: a key that arrives while the window draws is delivered after that
+draw. With GTK this cannot be avoided, as input and GSK nodes belong to the same thread; composing the cells could move to a worker before it, if that is a large
+part of a frame. Win32 could draw to its swapchain on a worker as Vulkan does; that is a later refinement.
+
+GTK initialised on a thread other than `main()`'s, with the application on `main()`, may work on Linux. It would have to be tried, is not portable, and gains
+nothing that an application can see. Not planned.
 
 ## When a frame is drawn
 
-The render thread keeps one flag: *something was committed since the last frame*. At each vsync:
+The render worker keeps one flag: *something was committed since the last frame*. When the gate opens:
 
 1. The flag is clear: nothing is applied, composed or shown.
-2. It is set: clear it, apply every waiting commit in order, compose once, show once.
+2. It is set: clear it, apply every pending commit, compose once, show once.
 
-Ten commits between two vsyncs are one frame with the state of the last. A commit during step 2 sets the flag again and is shown at the
-next vsync. The frame rate is bounded by the display and never by the number of commits.
+Ten commits between two frames are one frame with the state of the last. A commit during step 2 is in the next frame. The rate is bounded by the display and
+never by the number of commits.
 
-**Idle.** Checking a flag costs little, but a tick that runs for ever keeps the CPU from sleeping. So after a few empty vsyncs the thread
-stops asking for ticks, and the next commit starts them again, as the GTK backend's tick callback does now (`kLingerTicks`). It changes
-nothing in what is shown or when: a commit that ends an idle period is drawn at the next vsync too.
+**The gate stays the one each backend has:**
 
-**Where the vsync comes from:**
-
-| Backend | Source |
+| Backend | Opportunity |
 |---|---|
-| GTK | The frame clock's tick |
-| Vulkan | Presentation is FIFO, so waiting for the next image follows the display. Take the commits **after** that wait, not before: otherwise a frame shows what was current one refresh earlier. The estimated clock of `FrameGate` stays for idle periods and as an upper bound |
-| Win32 | The estimated clock of `FrameGate`, as now |
-| Terminal | There is no vsync. The pacer says when the link can take a frame, and that is the opportunity |
+| GTK | The frame clock's tick (`NativeFrameGate`) |
+| Vulkan, Win32 | `FrameGate`: a schedule estimated from the refresh rate, with its hard minimum interval |
+| Terminal | `FramePacer`: the link can take a frame. There is no vsync |
 
-**Cadence** stays as it is and moves with the gate: autonomous work may use only every second or third opportunity, and what follows from
-input uses the next one. For this a commit says which it is; `commit(bool ask_frame)` becomes *none, autonomous, urgent*, and the most
-urgent one waiting counts.
+**Waiting for a FIFO swapchain image is not a vsync callback.** An image can be there at once when the queue is empty, and the wait says nothing of when a frame is
+seen. So the gate decides *whether and when* to draw, and the wait is only something the worker may have to go through. Pending commits are applied **after** the
+image was acquired, so that a frame that had to wait shows the newest state. Real presentation times (`VK_KHR_present_wait`) could improve the estimate later.
 
-**No vsync** (a hidden or minimised window, a stopped display). Commits must not pile up: without a frame clock the thread applies them when
-they arrive and shows nothing. The queue by itself merges only repeated publishes to one node, so it does not bound the rest.
+**Idle.** With nothing pending the worker sleeps, and a native clock's ticks stop after a few empty ones, as in the GTK backend now (`kLingerTicks`). The next commit
+starts them again.
 
-## The UI thread's side
+**Cadence and quality** keep their policy and move with the gate. Load is met first in time and then in space: autonomous frames become rarer (the cadence divisor)
+before anything is drawn with less, and frames that follow from input skip the divisor but never the hard limit. For this a commit says which it is:
+`commit(bool ask_frame)` becomes *none, autonomous* or *urgent*, and the most urgent one pending counts. The cost they judge is the render worker's alone. The
+application's time overlaps with it and is reported apart: a slow widget is not a reason to draw with less.
+
+## The application thread
 
 ### One commit for each turn
 
-Today a setter such as `Plane::setPosition()` commits and applies at once, and cells are frozen at `refresh()`. With a render thread, a vsync
-could fall between the two and show a plane at its new place with its old cells. So all that a turn of the UI loop writes goes into **one
-transaction**, committed at the end of the turn: first the properties, in the order they were set, then the frozen cells of planes that were
-written to. A turn of a nested loop (a dialog) ends in a commit too, so what its opener had drawn is shown, as today.
-
-This is right without threads as well, and can be done first.
+Today a setter such as `Plane::setPosition()` commits and applies at once, and cells are frozen at `refresh()`. With a render worker a frame could fall between the
+two and show a plane at its new place with its old cells. So all that a turn of the loop writes goes into **one transaction**, committed at the end of the turn: the
+properties in the order they were set, then the cells of the planes written to. A turn of a nested loop (a dialog) ends in a commit too, so what its opener had drawn is
+shown, as today. This is right with one thread as well, and is done first.
 
 ### When widgets draw
 
-Commits are free of the frame rate, but drawing widgets is not free of cost, and drawing five times for one frame is waste that delays the next
-event. So the UI thread draws when something is invalid **and the render thread has taken the last commit**. Otherwise it stays invalid, and
-draws when told that the commit was taken. That is the rule slot writers follow already (`wanted()`): a check, never a wait.
+At the end of a turn in which something was invalidated, after **all** waiting events were handled, so a burst of them is drawn once. No answer from the renderer is needed.
 
-- All waiting events are handled before widgets draw, so a burst is drawn once.
-- If the display is slow or hangs, the UI thread goes on handling events and draws less.
-- It is a rule for drawing, not for committing. Any thread may commit at any time.
+To save work, drawing is also limited by the application's own clock: not more often than the refresh interval last reported, and for autonomous changes the cadence last
+reported. The first change after a pause draws at once. Both are plain numbers with a default, so if the renderer never answers, nothing stops.
 
 ### Animations
 
-`FrameStarted` is sent while a frame is made. Instead the UI thread asks for a tick, and the render thread sends one, with the predicted time of
-the coming frame, at the next opportunity its cadence allows. The widgets step, draw and commit, and the next vsync shows it. An animation is
-then one frame behind, but as evenly spaced as the vsync.
+They are stepped by the application's clock and not by a frame being made. A frame report has the time and period of the display's refresh, and the timer adjusts its phase to them,
+so that steps fall evenly between frames. Without reports it runs on with the last values. A hidden window is reported as such and pauses them.
 
-Scrolling and fading are properties of a node (`Scroll`, `Effects`). A later step can let the render thread ease them by itself: the UI commits a
-target, and it stays smooth while the UI thread is busy.
+Scrolling and fading are properties of a node (`Scroll`, `Effects`). A later step lets the render worker ease them: the application commits a target, and it stays smooth while the
+application is busy.
 
-### What comes back
+## A stalled renderer
 
-One queue, in order, from the platform to the UI thread:
+A GPU driver, a compositor or a terminal can stop taking frames for seconds. Then:
 
-- **Hit areas**, with each frame that changed them. Since the queue is ordered, a click that came after a frame is handled after that frame's
-  areas were installed, so it is judged by what was on the screen, with no numbers to compare. An area names its widget by an owner tag, which
-  finds nothing once the widget is gone, as now.
-- **Taken**: the highest commit in the frame, for the rule above.
-- **Tick**, when asked for.
-- **Input, size, focus, display, link status, failures**, as `BackendEvent`s. The UI thread keeps the last values and answers `rows()`, `display()`,
-  `linkStatus()` and `fullscreen()` from them.
+- **Pending commits are folded.** The queue merges only repeated publishes to one node today. Beyond a fixed number of waiting commits, `append()` folds them into one
+  pending state: the last value of each property and content of each node, nodes that were created and destroyed again left out. It holds at most one value of each kind for each
+  node that lives or that the renderer still has to remove. Folding gives the state that applying them in order gives, and an operation is still judged, dropped and counted in that order.
+- **Slot writers** stop by themselves: `wanted()` is false while the last picture was not taken.
+- **Events to the application** are not affected.
+- **Requests** to the worker (a pin, a redraw) keep only the last of each kind.
+- The application hears that nothing was shown for a second, as link status, and can say so on another output or in its log. It recovers without help: the next frame has the newest state.
 
-What today is a call into the backend (`setClipboardText()`, `setFullscreen()`, `releaseCapsLock()`, the pins, `setPointerDetail()`) becomes a message the
-other way. `setFullscreen()` answers at once from a capability, and the size follows as an event.
+**A stalled application** is the other case. Input is kept in order. Presses, releases and text are never dropped or reordered. Between two of them, pointer motion keeps only the last
+position, wheel steps are added up, and a held key's repeats are counted in one event. The window shows its last scene again when it is exposed.
+
+## What comes back
+
+- **Input**, stamped when it was collected with the time and with the **generation** of the frame then on the screen.
+- **Hit areas**, with the generation of the frame they belong to, sent before that frame is shown and only when they changed.
+- **Frame reports**: generation, time, period. Only the latest is kept.
+- **Size, focus, display, link status, failures**, as `BackendEvent`s. The application keeps the last values and answers `rows()`, `display()`, `linkStatus()` and `fullscreen()` from them.
+
+**Hit-testing goes by generation.** With three threads there is no order between an event from one and hit areas from another. The worker publishes the generation it has shown (an atomic
+number), the input thread stamps each pointer event with it, and the dispatcher tests the event against that generation's areas. The areas are sent first, so they are there. Those older than the
+last event's are dropped; should very many pile up while the application is busy, the ones that no waiting event names go first. An area names its widget by an owner tag, which finds nothing once
+the widget is gone, and an open dialog refuses what is not its own, as now. Presented is not quite seen: FIFO can hold a frame for a refresh or two, and only presentation feedback would tell.
+
+What is a call into the backend today (`setClipboardText()`, `setFullscreen()`, `releaseCapsLock()`, the pins, `setPointerDetail()`) becomes a message the other way. `setFullscreen()` answers at once from
+a capability, and the size follows as an event.
+
+## Input that must not wait for the application
+
+Some input is worth more than the picture: a key that plays a note has to be scheduled within milliseconds. A render worker takes composing, encoding and showing out of its way, but not the
+application's own work: a widget redraw, a long handler. So it is **necessary and not enough**.
+
+- **Input from other devices** is not cellui's. An application that must not wait reads it on a thread of its own and hands it on without passing the application's loop. A device whose descriptor
+  is a source of that loop waits for whatever the loop is doing, before and after this change.
+- **Keys of the display** are collected by cellui. An application can set an **input tap**: a function called on the input thread for each key press and release, before it is queued. It must not block,
+  allocate much or touch a widget or a plane; it reads what the application published for it and pushes to a queue without locks. The key still arrives in the ordinary way, marked as tapped, so the
+  application can record and show it without playing it twice.
+- Whether a key is a note depends on the focus: in a text field it is text. So the application thread publishes, at the end of each turn, whether tapping is on. A focus that has just changed can be one turn old.
+- With GTK and Win32 the tap can still wait for a draw of the window, never for the application.
+
+**Measured apart.** Every event has the time it was collected. *Input latency* is from there to the application's own mark that it acted (`InputLatency::mark(event)`, for a note when it is scheduled), and *render
+latency* is from a commit to the frame that shows it. They are counted separately, with the worst case and not only the mean, since one hides the other in a sum.
 
 ## What has to change
 
 | Today | Then |
 |---|---|
-| `SurfaceScene` holds the `Owner` and calls `drain()` after each commit | The render thread holds it, and nobody else applies anything |
+| `SurfaceScene` holds the `Owner` and calls `drain()` after each commit | The render worker holds it, and nobody else applies anything |
 | Attaching a slot returns with its node applied, so a writer may publish at once | The node becomes ready later. A publish before that is refused, as one to a hidden node is, and readiness raises the generation, which makes the writer draw again |
 | `ImageSlot` and `CellSlot` read `allowed()` and `alive()` straight after changing them | They read what they last asked for |
-| `PresentationHost` belongs to the root plane; `SurfacePlane::take*()` hand out its frame | It belongs to the render thread. The root plane has no frame |
-| `scene::Effects::label` and `FrameInfo::planes`, `focus` (diagnostics, for the backends that want them) | Sent with the commit |
-| `Backend::textWidth()` uses the renderer's shaper (Vulkan) or the window's Pango context (GTK) | A `TextMeasure` made by the backend and used by the UI thread, with its own font objects and the same font and cell size (with Pango each thread has a font map of its own [4]). It is replaced when a `DISPLAY` event says the cell changed |
-| `recordFramePreparation()` adds the UI's time to the renderer's | The two overlap, so the longer one limits the rate, not the sum. Quality is judged by the render thread's cost, and the UI's time is only reported |
-| The backend owns the event loop that the application adds its sources to | Two loops. The application's is a plain one that waits on descriptors or handles. The platform's is the backend's own affair |
+| `PresentationHost` belongs to the root plane; `SurfacePlane::take*()` hand out its frame | It belongs to the render worker. The root plane has no frame |
+| `FrameInfo::planes` and `focus` (diagnostics, for the backends that want them) | Sent with the commit |
+| `Backend::textWidth()` uses the renderer's shaper (Vulkan) or the window's Pango context (GTK) | A `TextMeasure` made by the backend and used by the application thread, with font objects of its own and the same font and cell size (with Pango each thread has a font map of its own [4]). A `DISPLAY` event that says the cell changed brings a new one |
+| `recordFramePreparation()` adds the UI's time to the renderer's | Reported apart |
+| `FrameStarted` is sent by the frame being made | Sent by the application's clock |
+| The backend owns the event loop that the application adds its sources to | The application has a loop of its own. The platform's is the backend's affair |
 | `StageStats` measures one thread | Its stages are counted for each thread |
 
-What does not change: how a widget is written, `Plane`'s drawing calls, `ImageSlotWriter`, `UiPoster`, `showModal()`, and that widgets, planes and cells are
-UI-thread-only.
+What does not change: how a widget is written, `Plane`'s drawing calls, `ImageSlotWriter`, `UiPoster`, `showModal()`, and that widgets, planes and cells belong to the application's thread.
 
-### Starting the application
-
-SDL wants the main thread, and so does AppKit if there is a macOS window later. An `Application` is made in `main()` today, and widgets are found through a table of
-the thread that made them (`owners` in `Widget.cpp`), so a tree cannot be built on one thread and run on another. The application's code therefore has to
-*start* on the UI thread:
+## Starting the application
 
 ```cpp
 int main(int argc, char ** argv) {
   return cellui::runApplication(argc, argv, [](cellui::Application & app) {
-    // what main() does today; this is the UI thread
+    // what main() did before
     return app.run();
   });
 }
 ```
 
-`runApplication()` keeps the calling thread for the platform and runs the function on a new one. On a platform without a window it may run it on the
-calling thread. Making an `Application` directly goes on working, on one thread, so programs move when they want to.
+`runApplication()` picks the backend, starts the threads it needs, calls the function on the application's thread and returns its result. It is the same on every backend, the ones without a screen
+included. The rules for the function are those of the strictest platform: it does not assume that it is on `main()`'s thread, and does before the call what has to be done there (signal masks, a
+toolkit of its own). An exception it throws is rethrown from `runApplication()`.
 
-**Shutting down**: the function returns, the UI thread sends its last message and ends, and then the platform thread closes the window. A window that fails sends a
-fatal failure, as now, and the application decides. If the render thread hangs in a driver, the UI thread still runs, so the application can save; the process then
-ends without joining it.
+The function is needed because a widget tree cannot change threads: widgets are found through a table of the thread that made them (`owners` in `Widget.cpp`). An `Application` made directly works as now, on
+one thread, while programs move, and after that only with a test backend.
+
+## Resizing
+
+The input thread reads the size and sends it by value to the application and to the worker. It waits for neither.
+
+- The worker makes a new swapchain for the new size, and shows the last scene in it until a commit for that size comes. At the edges this can be seen for a frame.
+- The application lays out and commits. The size is part of the commit (`scene::Display`), so a frame never mixes two.
+- While a window is dragged, Windows and macOS keep the pump inside the platform's own loop. An event watch (`SDL_AddEventWatch()`) forwards sizes from there. Only the latest size counts.
+
+## Lifetime and shutting down
+
+**The native surface.** The main thread makes window and surface before the worker starts. The worker owns device and swapchain. A lost surface is made again by request: the worker destroys its swapchain, asks the
+main thread for a surface and goes on when it comes, while the main thread handles the request like any other event. The window outlives the surface, and the surface the swapchain.
+
+**The order at the end:**
+
+1. The function returns or throws. The widget tree goes, on its thread, and slot writers find their nodes gone.
+2. The application's thread closes both queues: later commits do nothing, later events are dropped.
+3. The worker is told to stop. It finishes the frame it is in, waits for the device to be idle, and destroys swapchain and device. The terminal's worker writes what restores the screen and the modes.
+4. The input thread destroys the surface and then the window, or stops reading. All are joined and `runApplication()` returns.
+
+**A worker that does not stop** is waited for two seconds. After that nothing it could be using is destroyed: no window, surface or device. The terminal's modes are restored directly, as the signal
+handler does now, and the process ends without joining it, with the function's result as its exit status. As the function has returned by then, what the application had to save is saved.
+
+**A display that fails** while running sends a fatal failure, as now, and the application decides. **A window closed by the person** is an event like any other.
 
 ## What it costs
 
-- **Latency of a frame**: the change is committed, then drawn at the next vsync. Now a frame starts at the opportunity and draws the current state. A key that arrives shortly before a
-  vsync can miss it, where the present design would draw it late instead.
-- **Resizing**: until the UI has laid out for the new size, the last scene is shown in the new window, as Vulkan does now for a repaint. At the edges it can be seen for a frame.
+- **A frame of latency at worst**: a change committed just after the gate opened is shown at the next opportunity.
 - **Memory**: a second set of font objects, and for a moment two versions of what changed.
-- **Complexity**: errors of order and lifetime that one thread cannot have. The thread sanitizer and the rule "commits one way, events the other" are the defence.
+- **Complexity**: errors of order and lifetime that one thread cannot have. The thread sanitizer and "commits one way, events the other" are the defence.
 
 ## Steps
 
-Each leaves everything working, and the first three are worth having with one thread.
+Each leaves everything working. A backend whose step has not come yet runs on one thread, as after step 4. The work is finished when **every** interactive backend has its step, and the
+mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 1 | **Measure**: how long an event waits, and for what: handlers, widget drawing, freezing, composing, drawing, waiting for the display. On a real GPU | `StageStats.h`, `Application.cpp` |
+| 1 | **Instruments**: input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on | `StageStats.h`, `Application.cpp` |
 | 2 | **One commit for each turn**; slots no longer count on being applied at once | `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*` |
-| 3 | **The UI asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
-| 4 | **Cut `presentFrame()` in two**: UI half (draw, commit) and render half (apply, compose, show), still on one thread, exchanging only commits and events. Two loops | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
-| 5 | **The threaded arrangement on a test backend**, under the thread sanitizer; `runApplication()` | tests, `Application.*` |
-| 6 | **Vulkan**: main, render and UI thread | `vulkan/` |
-| 7 | **GTK**, then the terminal, then Win32 | `gtk/`, `term/`, `win32/` |
-| 8 | **Scrolling and fading on the render thread** | `scene/`, `ScrollView` and what else eases |
-
-Vulkan comes first: it has the longest waits, and `auto` picks it only where a program allows it, so a fault there costs least. Until its step is done a backend runs both halves on one
-thread, which is step 4's state.
-
-Step 1 can change the rest. If most of the wait is widget drawing, a render thread will not help much, and drawing less is the better work.
+| 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
+| 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only commits and events. Two loops, animations on the application's clock, hit areas by generation | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
+| 5 | **The threads, on a test backend that can stall**: `runApplication()`, folding, shutting down | `scene/`, `Application.*`, tests |
+| 6 | **Vulkan** | `vulkan/` |
+| 7 | **Terminal** | `term/` |
+| 8 | **GTK**, then **Win32** | `gtk/`, `win32/` |
+| 9 | **The input tap** | `Application.h`, the backends |
+| 10 | **Scrolling and fading on the render worker** | `scene/`, `ScrollView` and what else eases |
 
 ## Tests
 
-In CI, without a display, unless it says otherwise.
+In CI, without a display and under the thread sanitizer, unless it says otherwise.
 
-- Many commits between two vsyncs give one frame, with the last state.
-- Nothing committed: vsyncs draw nothing, and after a few the ticks stop. A commit starts them again.
-- A commit while a frame is composed is in the next frame, and none is lost.
-- A turn that moves a plane and writes its cells is never seen half done, with a vsync forced between any two calls.
-- The render thread hangs: the UI loop goes on handling events, and does not draw or queue without end.
-- No vsync at all: the queue stays bounded, and the first frame afterwards has the newest state.
-- A click while a new layout waits to be shown goes to what was on the screen.
-- A slot attached and published to at once shows its picture without a second request.
-- Font metrics of the UI thread equal those the renderer draws with.
+**Stalls**
+- The renderer is held inside a frame. Keys and mouse buttons go on reaching the application, in order, press before release, each within a bound that does not depend on the hold. On the test backend, and with SDL under Xvfb with the
+  worker held in `show()`.
+- Held for a hundred thousand commits: the pending state stays bounded, and the first frame afterwards equals that of a run that was never held.
+- A terminal whose other end does not read: the application's loop goes on turning, and the newest state is shown when reading goes on.
+- The application is held: presses, releases and text come through complete and in order, and motion as its last position.
+- The tap is called while the application's thread is held.
+
+**Frames**
+- Many commits before the gate opens give one frame, with the last state. None pending: no frame, and the ticks stop. A commit while a frame is composed is in the next one.
+- A turn that moves a plane and writes its cells is never seen half done, with a frame forced between any two calls.
+- Folding equals applying in order, for random sequences of operations, invalid ones included.
+- Under rising load the cadence goes down before the quality.
 - The final frame equals the driver's, which has no threads, for the gallery's pages.
-- Quitting in each state: idle, drawing, hidden, a dialog open.
-- With SDL under Xvfb: a key is delivered while the renderer is held in `show()`.
+
+**Order and lifetime**
+- A click while a new layout waits to be shown goes to what was on the screen, also when the hit areas and the click come from different threads.
+- A slot attached and published to at once shows its picture without a second request.
+- Font metrics of the application's thread equal those the renderer draws with.
+- Resizing at every point of a frame; a surface lost while the application is busy.
+- Ending in each state: idle, drawing, stalled, hidden, a dialog open, the function throwing. A terminal has its modes back in all of them.
 
 ## Relation to the views proposal
 
-- Panes and views (its steps 1 to 5) neither need this nor are needed by it.
-- Its step 6, "the loop is the application's", is part of step 4 here.
-- Its step 7 (`Presentation`, several outputs) is easier afterwards: an output is then a render half with a scene, a queue and a gate. Until then there is one.
+- Panes and views (its steps 1 to 5) neither need this nor are needed by it. Its step 6, "the loop is the application's", is part of step 4 here.
+- Its step 7 (`Presentation`, several outputs) is easier afterwards: an output is then a render worker with a scene, pending commits and a gate. Until then there is one.
 - The VR host and remote sessions use the same cut: commits one way and events the other.
 
-## Questions for the review
+## Decided in review
 
-1. **`runApplication()`**, or an `Application` that starts the platform's thread itself? The second keeps every `main()` as it is and is enough for GTK on Linux, Win32 and the
-   terminal, but SDL says that its window belongs on the main thread. *Proposed: the first, for all.*
-2. **Three threads for Vulkan**, or drawing on the main thread with waits that have no more than a short limit? *Proposed: three; a limit on the waits does not help when the drawing itself is slow.*
-3. **Should widgets wait to draw until the last commit was taken?** The alternative is to draw at the end of every turn, which is simpler and can be up to a refresh fresher, and
-   costs a drawing for each event in a burst. *Proposed: wait.*
-4. **Does the terminal need it?** Its frames are cheap to compose, and writes to a slow link are paced already. *Proposed: last, and only if step 1 shows a reason.*
+- Every interactive backend renders asynchronously, the terminal too, without a measurement as a condition.
+- Three threads for SDL and Vulkan, with the main thread for the window and events.
+- `runApplication()` for all backends, with the threads hidden inside cellui.
+- Widgets do not wait for a frame to be taken before they draw.
+
+## Open
+
+1. **The input tap** is the only new thing here that an application sees apart from `runApplication()`. Without it a key that plays a note still waits for a widget redraw. *Proposed: as described.*
+2. **Two seconds** for a worker that does not stop. *Proposed as a start.*
 
 ## Sources
 
 1. GTK 4, [questions about GTK](https://docs.gtk.org/gtk4/question_index.html)
 2. Win32, [messages and message queues](https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues)
-3. SDL 3, [`SDL_CreateWindow()`](https://wiki.libsdl.org/SDL3/SDL_CreateWindow) and [`SDL_PumpEvents()`](https://wiki.libsdl.org/SDL3/SDL_PumpEvents)
+3. SDL 3, [`SDL_CreateWindow()`](https://wiki.libsdl.org/SDL3/SDL_CreateWindow), [`SDL_WaitEvent()`](https://wiki.libsdl.org/SDL3/SDL_WaitEvent), [`SDL_PushEvent()`](https://wiki.libsdl.org/SDL3/SDL_PushEvent) and
+   [`SDL_AddEventWatch()`](https://wiki.libsdl.org/SDL3/SDL_AddEventWatch)
 4. PangoCairo, [the default font map](https://docs.gtk.org/PangoCairo/type_func.FontMap.get_default.html)
