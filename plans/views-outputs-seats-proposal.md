@@ -20,7 +20,7 @@ says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md)
 | When is a display divided? | When its panes would be large enough both in **cells** (the content fits) and in **millimetres** (it can be read, and one view would waste the width) |
 | When a display is plugged in | The layout is worked out again, and is rebuilt if the new one is better. Views may move |
 | What is a seat? | **A UI thread with its own stack of event loops, its own widget tree and its own outputs.** It is what `Application` is today |
-| Who draws? | **A render thread**, which sleeps until the scene changes. With GTK it is GTK's own thread, elsewhere there is one for each output. The UI thread sends commits and never waits for a display |
+| Who draws? | **A render thread**, planned in [render-thread.md](render-thread.md). The UI thread sends commits and never waits for a display |
 | Several applications in one VR world | Each stays a process of its own and gets its panels from a **host** process, which has the headset |
 | Where is state? | Shared: in the model. One person's: in their widget tree, where it is now. No widget has to know about seats |
 | Dialogs | Nested loops stay. Each seat has its own stack, so nobody waits for another's dialog |
@@ -376,52 +376,14 @@ Only what is per *output* moves. The rest stays in `Application`, which is the s
 
 ### Threads
 
-Today one thread does everything for a display: it runs the widgets, composes the scene, makes the frame and calls the toolkit. The scene was
-made so that this can be divided, and the scene proposal left the compositor thread as "not planned". It is planned here:
+Moved to [render-thread.md](render-thread.md), which is decided and built separately: the UI thread writes to the scene and handles events, and a render
+thread draws at a vsync when something was committed. What this proposal adds to it:
 
-```
-UI thread (one per seat)          render thread
-  events -> widgets -> commit  ->   woken by the commit
-                                    takes all commits waiting
-                                    composes one frame and shows it
-  events <-  input, size, frame shown
-```
-
-- **The render thread sleeps until something changes.** A commit wakes it. If ten commits wait, it applies them all and composes once. With
-  nothing changed there is no frame and no tick.
-- **The UI thread never waits for a display.**
-- **The render thread is the thread that owns the toolkit**, where a toolkit has a rule about that:
-
-| Platform | Render thread |
-|---|---|
-| GTK | One, GTK's own, for all windows: all calls must come "from the same thread" in which it was initialized [17]. It composes the scenes, makes the GSK nodes and gets the input |
-| Win32 | One for each window is possible: a window's input goes to the thread that created it [19] |
-| SDL | One: `SDL_CreateWindow()` "should only be called on the main thread" [7]. The program's `main()` is on that thread, so the UI has to be started on another |
-| Terminal, OpenXR | One for each terminal or session |
-
-- **With GTK, what matters is that the UI leaves GTK's thread.** To compose on a thread between the two was considered. It would take the cells off GTK's
-  thread and leave the GSK nodes there, for one more handover in each frame. It is worth adding only if composing is measured to be a large part of a frame,
-  and it can be added later without a change to the UI. The price of one thread is that all GTK windows share it, so a slow one can delay the others, but not
-  the UI.
+- **Several outputs** each have a scene, a queue and a pacing of their own. With GTK they share GTK's thread, so a slow window can delay the others, but not
+  the UI. With Win32 and Vulkan there can be a render thread for each.
 - **Two seats with GTK windows** need nothing more: both commit, and GTK's thread shows both.
-
-What has to change for it. Each of these is a place where the UI thread uses the display as if it were its own:
-
-| Today | Then |
-|---|---|
-| `Application::presentFrame()` ticks the animations, refreshes the planes, takes the hit areas and presents, in one call | Two halves. *UI*: tick, draw what changed, one commit. *Render*: apply, compose, present |
-| Planes are written at any time and refreshed when a frame is made | **One commit for each turn of the UI loop**, so that a half-changed screen is never composed |
-| `FrameStarted` is sent by the frame being made | The render thread asks for the next tick after a frame was shown, and only while an animation runs. An animation is then one frame behind; scrolling and fading could later move to the render thread, as `Scroll` and `Effects` are properties of a node |
-| Hit areas are taken from the frame just composed | They come back with the frame's sequence number, so that a click is judged by what was on the screen |
-| `textWidth()` asks the backend during layout | Font metrics on the UI thread. With Pango each thread has a font map of its own [20] |
-| `rows()`, `cols()`, `display()`, `linkStatus()`, `fullscreen()` ask the backend | The UI keeps the values from the last event |
-| `SceneMirror` holds the scene's `Owner` and applies its own commits at once (`owner_.drain()` after `commit()`) | The render thread holds the `Owner`, and nobody else applies anything |
-
-The line prompt has no scene, and no render thread. The test driver composes on the calling thread as today, so that tests stay deterministic; the
-threaded arrangement has tests of its own.
-
-This cut is worth more than smooth drawing. When all that passes between the UI and an output is *commits one way and events the other*, the output can be
-on another thread, in another process (the VR host, section 6) or on another machine (section 7) with the same UI code.
+- All that passes between the UI and an output is *commits one way and events the other*, so the output can be on another thread, in another process (the VR
+  host, section 6) or on another machine (section 7) with the same UI code.
 
 ### Focus and the platform's focus
 
@@ -755,16 +717,16 @@ removed when both have moved.
 | 3 | **Contexts as views**, each with its table and tags; loading by union. One pane: looks as before | — | — | `Browser.*` divided; `TopPage.*`, tests |
 | 4 | **stocks uses panes. First useful version** | — | — | `Browser.*`, `main.cpp`, guide |
 | 5 | **synth's views**: two pattern editors, visualization in a view of its own | — | `InteractiveUI.*` divided; `PatternEditor.*` (`setLiveMode()` goes), `UI.*`, the slot sinks, `ScopePanel.h` | — |
-| 6 | **The loop is the application's.** A backend is given it | `EventLoop.h`, `PlatformEventLoop.h`, `Backend.h`, `Application.*`, `term/TerminalSession.*`, `gtk/Window.*`, `gtk/GlibEventLoop.*`, `win32/`, `vulkan/`, `LineBackend.h`, `NoScreenBackend.h`, `TestBackend.h` | `InteractiveUI.cpp`, `WaitSources.h` | `main.cpp`, `Browser.cpp` |
+| 6 | **The loop is the application's.** Step 4 of [render-thread.md](render-thread.md) | — | — | — |
 | 7 | **`Presentation`**, then several. Root plane, hit areas, theme, charts and frame tick for each; a view handed from one to another; the primary output | new `Presentation.*`; `Application.*`, `SurfacePlane.*`, `SceneMirror.*`, `StyleProvider.h`, `InputDispatcher.h`, `ImageSlot.*` | the slot sinks open again after a move | — |
-| 8 | **Render thread**: UI and output exchange only commits and events | `Application.*`, `Backend.h`, `Presentation.*`, `SceneMirror.*`, `InputDispatcher.h`, `scene/`, `gtk/Window.*`, `vulkan/`, `win32/`, `term/`, a font measure for the UI thread | `InteractiveUI.*`: what it does in frame hooks | — |
+| 8 | **Render thread**: [render-thread.md](render-thread.md), at any time; best before step 7 | — | — | — |
 | 9 | **Output provider**: hot-plug, *all displays*. GTK first, then Win32, SDL. **Several monitors** | new `OutputProvider.h`; `gtk/Window.*`, `win32/`, `vulkan/SdlHost.*` | — | — |
 | 10 | **VR, one application**: Vulkan to an image; an OpenXR provider in the process; rays | `vulkan/`, new `xr/` | — | — |
 | 11 | **VR host**: the provider of step 10 in a process of its own; the protocol; stocks and synth in one world | `xr/`, new `host/`; `scene/`, `ImageSlot.*` | an option to connect | an option to connect |
 | 12 | **Two people editing in synth**: a thread that owns the model; the UI reads snapshots | — | `Controller.*`, `model/`, then all that calls `getSong()` | — |
 
 Steps 1, 3 and 4 are the first version. Step 2 depends on nothing and has to be done before 6. Step 5 needs step 1, and is independent of 6 to 9.
-Steps 8 and 9 could be exchanged; in this order the providers for monitors are written once, against the threads they will have. Step 12 needs step 2 only, and
+With step 8 done before step 9 the providers for monitors are written once, against the threads they will have. Step 12 needs step 2 only, and
 can be done by parts at any time after it.
 
 Three habits help from now on: no new process-wide state in cellui; no new call in layout or drawing that asks the backend and waits; and in synth no new state in
@@ -777,7 +739,6 @@ Three habits help from now on: no new process-wide state in cellui; no new call 
   Step 7 here needs a subtree of planes to change scene. If the write-through step is written as "a plane's nodes belong to a scene it
   can be taken out of", this follows; if not, it is undone. It rewrites `SurfacePlane` and `SceneMirror` as step 7 does, so the two
   must not be in work at once.
-- **The render thread comes after the write-through surface.** The mirror applies commits on the UI thread; without a mirror there is less to undo.
 - **`MenuBarWidget`** takes keys through capture handlers on the root. The menu belongs to the application and not to a view, so with
   several views its root is the application's.
 
@@ -799,7 +760,7 @@ In CI, with no display, on `ManualClock` and the real scene.
 | **Wishes not granted** | The provider puts the window elsewhere, or not at all: no view is lost and none is shown twice |
 | **A view changes scene** | An open inline edit survives with its text; the table's top key is on top; no node is left in the old scene; the slot's worker goes on in the new one |
 | **Several outputs** | Each has its own frame tick; one stops taking frames: the other's count is as without it, and on resuming it gets the newest and not the old ones |
-| **Render thread** | Under the thread sanitizer. Many commits before a frame give one frame with the last state. Nothing changed: no frame and no tick. A turn that changes two widgets is never seen half done. A render thread that hangs: the UI loop goes on turning. A click while a new layout waits to be shown goes to what was on the screen. The final frame equals that of the driver without threads |
+| **Render thread** | In [render-thread.md](render-thread.md) |
 | **Host** | Two applications in two processes and a flat host: each has its panels; one killed, the other goes on; the host killed, a local program ends and a server stays; the keyboard goes to one of them only. A commit written, read and applied gives the same frame |
 | **Dialog, several outputs** | It is on the output with the focus; the others go on updating and refuse clicks |
 | **Primary output** | The status line stays there when the focus goes elsewhere; unplug it and another has it |
@@ -844,9 +805,9 @@ applications, probably started and stopped independently, hence the host process
 14. Win32, [Raw Input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) and [keyboard input](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input)
 15. [OpenXR 1.1](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html), and `openxr.h`
 16. [Monado](https://monado.freedesktop.org/), and [developing with it](https://monado.freedesktop.org/developing-with-monado.html)
-17. GTK 4, [questions about GTK](https://docs.gtk.org/gtk4/question_index.html)
+17. Now in [render-thread.md](render-thread.md).
 18. Win32, [`GetDeviceCaps()`](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-getdevicecaps) and [`GetDpiForMonitor()`](https://learn.microsoft.com/en-us/windows/win32/api/shellscalingapi/nf-shellscalingapi-getdpiformonitor)
-19. Win32, [messages and message queues](https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues)
-20. PangoCairo, [the default font map](https://docs.gtk.org/PangoCairo/type_func.FontMap.get_default.html)
+19. Now in [render-thread.md](render-thread.md).
+20. Now in [render-thread.md](render-thread.md).
 21. Collabora, [multi-application support in Monado](https://www.collabora.com/news-and-blog/news-and-events/monado-multi-application-support-with-xr-extx-overlay.html), and a Khronos forum thread on [simultaneous applications](https://community.khronos.org/t/better-support-for-mutliple-simultaneous-applications/108932)
 22. [WayVR](https://github.com/wayvr-org/wayvr) and the [Stardust XR server](https://github.com/StardustXR/server)
