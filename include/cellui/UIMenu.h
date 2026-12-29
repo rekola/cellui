@@ -47,6 +47,10 @@ class UIMenu : public Widget {
   // implementation's job.
   virtual std::string takeActivatedCommand() = 0;
 
+  // A section is still opening or closing, and `tick()` moves it along; the owner calls it each frame while this is true.
+  virtual bool animating() const { return false; }
+  virtual void tick() { }
+
   // A section is unrolled and its dropdown showing.
   virtual bool isOpen() const { return false; }
 

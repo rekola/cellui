@@ -32,6 +32,7 @@ Input click(int y, int x) { return Input(cellui::Key::Button1, y, x, false, fals
 
 TEST(menubar_header_and_open_section) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
@@ -67,6 +68,7 @@ TEST(menubar_header_and_open_section) {
 
 TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 40);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
@@ -105,6 +107,7 @@ TEST(menubar_displays_effective_command_bindings_in_the_current_profile) {
 
 TEST(menubar_mouse) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
@@ -127,6 +130,7 @@ TEST(menubar_mouse) {
 
 TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(4, 12);
   SurfacePlane root(b, styles);
   root.setBgColor(0x80, 0x80, 0x80);
@@ -147,6 +151,7 @@ TEST(menubar_panel_stays_on_screen_and_is_opaque_without_a_border) {
 
 TEST(menubar_open_section_floats_over_the_planes_below) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
@@ -171,6 +176,7 @@ TEST(menubar_open_section_floats_over_the_planes_below) {
 
 TEST(menubar_describes_its_sections_and_acts_on_them_by_id) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   CellBuffer b(8, 30);
   SurfacePlane root(b, styles);
   auto plane = root.createChild();
@@ -196,6 +202,7 @@ TEST(menubar_describes_its_sections_and_acts_on_them_by_id) {
 
 TEST(menubar_wheel_leaves_the_highlight_and_scrolls_only_an_overflowing_section) {
   StyleProvider styles;
+  styles.reduced_motion = true;
   for (const int screen_rows : {8, 4}) {
     CellBuffer b(screen_rows, 30);
     SurfacePlane root(b, styles);
@@ -211,4 +218,64 @@ TEST(menubar_wheel_leaves_the_highlight_and_scrolls_only_an_overflowing_section)
     const bool scrolled = b.toPlainText().find("One") == std::string::npos;
     CHECK(scrolled == (screen_rows == 4));
   }
+}
+
+TEST(menubar_section_grows_out_of_its_name_and_shrinks_back_into_it) {
+  StyleProvider styles;
+  CellBuffer b(8, 30);
+  SurfacePlane root(b, styles);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(offer(menu, key('f', true)));
+  CHECK(menu.animating());
+  root.refresh();
+  // Begun: only the header and a sliver of the panel under the name.
+  CHECK(b.toPlainText().find("Open") == std::string::npos);
+  menu.tick(start + std::chrono::milliseconds(80));
+  root.refresh();
+  CHECK(menu.animating());
+  menu.tick(start + std::chrono::seconds(1));
+  root.refresh();
+  CHECK(!menu.animating());
+  CHECK(b.toPlainText() == "  File  Help\n   Open\n   ────\n   Quit\n");
+  // Closing keeps the panel on the way down and then removes it; the section reads as closed at once.
+  const auto closing = std::chrono::steady_clock::now();
+  offer(menu, key(cellui::Key::Escape));
+  CHECK(!menu.isOpen() && menu.animating());
+  menu.tick(closing + std::chrono::seconds(1));
+  root.refresh();
+  CHECK(!menu.animating());
+  CHECK(b.toPlainText() == "  File  Help\n");
+  // Moving to the next section does not animate.
+  offer(menu, key('f', true));
+  menu.tick(std::chrono::steady_clock::now() + std::chrono::seconds(1));
+  offer(menu, key(cellui::Key::Right));
+  CHECK(!menu.animating());
+}
+
+TEST(menubar_does_not_activate_clipped_items_and_uses_the_ui_clock) {
+  StyleProvider styles;
+  CellBuffer buffer(8, 30);
+  SurfacePlane root(buffer, styles);
+  auto clock = std::make_shared<ManualClock>();
+  root.uiContext()->setClock(clock);
+  auto plane = root.createChild();
+  MenuBar menu(*plane);
+  menu.setSections(sections());
+  menu.layout(30);
+  menu.open(0);
+  CHECK(menu.animating());
+  CHECK(!menu.mouseUp(1, menu.sectionColumn(0)));
+  CHECK(!menu.takeActivated());
+  clock->advance(std::chrono::milliseconds(80));
+  menu.tick();
+  CHECK(menu.animating());
+  styles.reduced_motion = true;
+  menu.tick();
+  CHECK(!menu.animating() && menu.isOpen());
+  menu.close();
+  CHECK(!menu.animating());
 }

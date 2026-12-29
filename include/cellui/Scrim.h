@@ -17,6 +17,7 @@ class Scrim {
   // backdrop shows nothing.
   void show(Plane & parent, int rows, int cols, const Backdrop & backdrop);
   void close() { plane_.reset(); }
+  Plane * plane() const { return plane_.get(); }
   void raise() {
     if (plane_) plane_->moveToTop();
   }
