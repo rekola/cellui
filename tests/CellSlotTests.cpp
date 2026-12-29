@@ -33,6 +33,7 @@ TEST(cellslot_is_worth_drawing_where_there_are_no_pictures_once_allowed) {
   CHECK(w.open());
   CHECK(!w.wanted());
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.wanted());
   auto snapshot = w.snapshot();
   CHECK(snapshot->size.rows == 2 && snapshot->size.cols == 5);
@@ -44,6 +45,7 @@ TEST(cellslot_shows_a_grid_another_thread_publishes_and_lets_it_draw_again_once_
   s.root.putstr(1, 2, "abcdefg");
   CellSlot slot(s.root, 1, 2, 1, 5);
   slot.setAllowed(true);
+  s.root.refresh();
   CellSlotWriter w = slot.writer();
   std::atomic<bool> published{false};
   std::thread writer([&] { published = w.publish(bar(1, 5, "#")); });
@@ -68,15 +70,18 @@ TEST(cellslot_disallowed_clears_and_refuses_and_the_plane_closes_it) {
   child->resize(3, 10);
   CellSlot slot(*child, 0, 0, 1, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   CellSlotWriter w = slot.writer();
   CHECK(w.publish(bar(1, 4, "#")));
   s.root.refresh();
   CHECK(s.cells.at(0, 0).text == "#");
   slot.setAllowed(false);
+  s.root.refresh();
   CHECK(!w.publish(bar(1, 4, "#")));
   s.root.refresh();
   CHECK(s.cells.at(0, 0).text != "#");
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.publish(bar(1, 4, "#")));
   child.reset();
   s.root.refresh();
@@ -88,6 +93,7 @@ TEST(cellslot_has_a_writer_key_but_no_widget_owner_tag) {
   Screen s;
   CellSlot slot(s.root, 0, 0, 1, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   auto writer = slot.writer();
   CHECK(writer.publish(bar(1, 4, "#")));
   s.root.refresh();

@@ -42,7 +42,10 @@ class SurfacePlane : public Plane {
   SurfacePlane(CellBuffer & target, std::shared_ptr<UiContext> context, const StyleProvider & styles);
   // A real, publication-only surface tree; refresh flushes its scene without composing.
   SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context = {});
+  // Commits what was written since the last call to the scene, whole: a frame step's end. refresh() calls it.
   void flushScene();
+  // Whether a slot on the tree was opened, closed or changed since then, so that its writer waits for a frame step.
+  bool slotsChanged() const;
   void setSceneLog(std::function<void(const scene::Commit &)> log);
   ~SurfacePlane() override;
   SurfacePlane(const SurfacePlane &) = delete;
@@ -279,7 +282,7 @@ class SurfacePlane : public Plane {
   // The frame is composed from a scene (cellui/scene/Scene.h) holding a node for each plane, which the setters write
   // and every refresh() freezes what was drawn into.
   // This plane's node, and the scene it is in (the root's; nodes applied so far). A plane's place, size and whether it is
-  // shown reach the node when set, not at the next refresh().
+  // shown reach the node at the next refresh(), with the cells.
   const scene::Node & sceneNode() const { return node_; }
   const scene::Owner & sceneOwner() const;
   // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
@@ -318,17 +321,9 @@ class SurfacePlane : public Plane {
   // Writes what was drawn (the cells and runs, and the pictures, a node each) to the scene, leaving out what the last
   // freeze already sent. The cell size is the display's.
   void freeze(scene::Transaction & tx, int cell_height, int cell_width);
-  // A change to this plane's node, committed and applied at once: it shows at the next frame, and asks for none. A plane detached
-  // by its parent's destruction has no node to change.
-  template <class F>
-  void writeThrough(F && edit) {
-    if (!node_ || !surfaceScene()) return;
-    scene::Transaction tx = node_.begin();
-    edit(tx);
-    tx.commit(false);
-    drainScene();
-  }
-  void drainScene();
+  // The scene's open transaction, for a change to this plane's node: it is committed with the next frame step, and asks
+  // for none. Null for a plane detached by its parent's destruction, which has no node to change.
+  scene::Transaction * changes();
   // A setting of the display's (root only), sent with the next freeze.
   template <class T>
   void setDisplayValue(T & field, const T & value) {
@@ -410,6 +405,7 @@ class SurfacePlane : public Plane {
   };
   // The nodes of the slots of this plane's cells that other threads draw (ImageSlot.h); they go with the plane.
   std::vector<scene::Node> slot_nodes_;
+  void retireSlots(SurfaceScene & scene);
   // The style the scene's writers draw with: a snapshot of the provider, made again by restyleSlots() (root only).
   std::shared_ptr<const StyleProvider> style_snapshot_;
   // The pictures of drawSharedImageAt(), by key and size (root only).

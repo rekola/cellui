@@ -1090,6 +1090,7 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
     if (palette_.animating()) backend_->requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
+  root_plane_.flushScene();
   const auto committed = LatencyStats::Clock::now();
   if (LatencyStats::enabled()) LatencyStats::add(Latency::FRAME_STEP, committed - preparation_start);
   root_plane_.refresh();
@@ -1123,9 +1124,10 @@ void Application::wireLoop() {
     FeatureStageCapture stages;
     RenderingFrame rendering(rendering_frame_);
     syncQualityMotion();
-    // A program that skips frames with nothing new still shows a tooltip that opened or closed.
+    // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
+    // opened or changed gets its commit, without which its writer would wait.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_) {
+    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_ || root_plane_.slotsChanged()) {
       presentFrame(frame_time_us, preparation_start, stages);
       frames_presented_++;
     }

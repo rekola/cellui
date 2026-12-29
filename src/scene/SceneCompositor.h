@@ -32,7 +32,7 @@ struct SceneFrame {
   std::vector<uint64_t> slots;    // the keys of the slots' pictures on the nodes that were composed (the frame took what they hold)
 };
 
-// Composes the nodes of a scene (Owner::describe()) at a display's size into a frame. It reads the nodes and writes
+// Composes the nodes of a scene (Owner::state()) at a display's size into a frame. It reads the nodes and writes
 // nothing to them. Planes of one height are drawn in the order of their nodes' `order`, then creation order.
 class SceneCompositor {
  public:

@@ -4,11 +4,8 @@
 
 #include <cellui/SurfacePlane.h>
 
-#include <algorithm>
 #include <cstdint>
-#include <cstdio>
-#include <climits>
-#include <cstdlib>
+#include <utility>
 
 namespace cellui {
 
@@ -26,107 +23,106 @@ bool sameEffects(const scene::Effects & a, const scene::Effects & b) {
 
 }  // namespace scene
 
-SurfaceScene::SurfaceScene() : owner_(scene::makeScene()) { }
+SurfaceScene::SurfaceScene(SurfacePlane & root) : root_(root), owner_(scene::makeScene()) { }
 
-void SurfaceScene::update(SurfacePlane & root) {
-  for (auto it = slot_nodes_.begin(); it != slot_nodes_.end();) it = it->second.alive() ? std::next(it) : slot_nodes_.erase(it);
-  auto tx = owner_.begin();
-  if (root.display_dirty_ || !(targetSize(root) == sent_size_)) sendDisplay(root, tx);
-  std::vector<SurfacePlane *> dirty = std::move(root.dirty_planes_);
-  root.dirty_planes_.clear();
+scene::OwnerTransaction & SurfaceScene::changes() {
+  if (!open_) open_.emplace(owner_.begin());
+  return *open_;
+}
+
+scene::Transaction & SurfaceScene::slotChanges() {
+  if (!std::exchange(slots_changed_, true)) frame_.request();
+  return changes();
+}
+
+void SurfaceScene::setFrameRequester(FrameRequester frame) {
+  frame_ = frame;
+  owner_.setFrameRequester(std::move(frame));
+}
+
+void SurfaceScene::update() {
+  std::erase_if(slot_nodes_, [](const auto & slot) { return !slot.second.alive(); });
+  if (root_.display_dirty_ || !(targetSize() == sent_size_)) sendDisplay();
+  std::vector<SurfacePlane *> dirty = std::exchange(root_.dirty_planes_, {});
   for (SurfacePlane * plane : dirty) {
     plane->dirty_ = false;
-    plane->freeze(tx, root.cell_px_h_, root.cell_px_w_);
+    plane->freeze(changes(), root_.cell_px_h_, root_.cell_px_w_);
   }
-  tx.commit(false);
-  owner_.drain();
+  step_++;
+  slots_changed_ = false;
+  if (auto tx = std::exchange(open_, std::nullopt)) tx->commit(false);
 }
 
-scene::Size SurfaceScene::targetSize(const SurfacePlane & root) {
-  return root.target_ ? scene::Size{root.target_->rows(), root.target_->cols()} : scene::Size{root.getDim().first, root.getDim().second};
+scene::Size SurfaceScene::targetSize() const {
+  return root_.target_ ? scene::Size{root_.target_->rows(), root_.target_->cols()} : scene::Size{root_.getDim().first, root_.getDim().second};
 }
 
-void SurfaceScene::sendDisplay(SurfacePlane & root, scene::OwnerTransaction & tx) {
+SlotGeometry SurfaceScene::geometry(scene::Size size) const {
+  SlotGeometry geometry;
+  geometry.cell_width = root_.cell_px_w_;
+  geometry.cell_height = root_.cell_px_h_;
+  geometry.width = size.cols * root_.cell_px_w_;
+  geometry.height = size.rows * root_.cell_px_h_;
+  geometry.scale = root_.display_scale_;
+  geometry.hdr = root_.hdr_pictures_;
+  return geometry;
+}
+
+void SurfaceScene::sendDisplay() {
   scene::Display display;
-  display.size = targetSize(root);
-  display.cell_width = root.cell_px_w_;
-  display.cell_height = root.cell_px_h_;
-  display.scale = root.display_scale_;
-  display.hdr = root.hdr_pictures_;
-  display.default_fg = root.default_fg_;
-  display.default_bg = root.default_bg_;
-  display.smooth_scroll = root.smooth_scroll_;
-  if (!root.style_snapshot_) root.style_snapshot_ = root.getStyles().snapshot();
-  display.style = root.style_snapshot_;
-  tx.display(display);
+  display.size = targetSize();
+  display.cell_width = root_.cell_px_w_;
+  display.cell_height = root_.cell_px_h_;
+  display.scale = root_.display_scale_;
+  display.hdr = root_.hdr_pictures_;
+  display.default_fg = root_.default_fg_;
+  display.default_bg = root_.default_bg_;
+  display.smooth_scroll = root_.smooth_scroll_;
+  if (!root_.style_snapshot_) root_.style_snapshot_ = root_.getStyles().snapshot();
+  display.style = root_.style_snapshot_;
+  changes().display(display);
   sent_size_ = display.size;
-  root.display_dirty_ = false;
+  root_.display_dirty_ = false;
 }
 
-void SurfaceScene::restyle(SurfacePlane & root) {
-  auto tx = owner_.begin();
-  sendDisplay(root, tx);
-  tx.commit(false);
-  owner_.drain();
+void SurfaceScene::restyle() {
+  sendDisplay();
+  if (!slot_nodes_.empty()) slotChanges();
 }
 
-scene::Node SurfaceScene::attachSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
-  update(root);
+scene::Node SurfaceScene::attach(SurfacePlane & plane, uint64_t key, scene::Position position, scene::Size size, const scene::Effects & effects) {
   if (!plane.node_) return {};
-  auto tx = owner_.begin();
+  scene::Transaction & tx = slotChanges();
   scene::Node node = tx.create(plane.node_);
-  tx.place(node, scene::Position{row, col});
-  tx.resize(node, scene::Size{rows, cols});
+  tx.place(node, position);
+  tx.resize(node, size);
   // Pictures are drawn in their order, a slot's after the plane's own.
   tx.order(node, 1 << 20);
-  scene::Effects effects;
-  effects.picture = scene::PicturePlacement{key, {}, INT_MIN, INT_MAX, rows, cols, true};
   tx.effects(node, effects);
   tx.show(node, false);
-  tx.commit(false);
-  owner_.drain();
   slot_nodes_[key] = node;
   return node;
 }
 
-scene::Node SurfaceScene::attachCellSlot(SurfacePlane & root, SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
-  update(root);
-  if (!plane.node_) return {};
-  auto tx = owner_.begin();
-  scene::Node node = tx.create(plane.node_);
-  tx.place(node, scene::Position{row, col});
-  tx.resize(node, scene::Size{rows, cols});
-  tx.order(node, 1 << 20);
+scene::Node SurfaceScene::attachSlot(SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
+  return attach(plane, key, {row, col}, {rows, cols}, pictureSlotEffects(key, {rows, cols}));
+}
+
+scene::Node SurfaceScene::attachCellSlot(SurfacePlane & plane, uint64_t key, int row, int col, int rows, int cols) {
   scene::Effects effects;
   effects.writer = true;
   effects.writer_key = key;
-  tx.effects(node, effects);
-  tx.show(node, false);
-  tx.commit(false);
-  owner_.drain();
-  slot_nodes_[key] = node;
-  return node;
+  return attach(plane, key, {row, col}, {rows, cols}, effects);
 }
 
 scene::Node SurfaceScene::createPlane(const scene::Node & parent, scene::Position position, scene::Size size, int order) {
-  auto tx = owner_.begin();
-  scene::Node node = parent ? tx.create(parent) : owner_.root();
-  if (parent) {
-    if (!(position == scene::Position{})) tx.place(node, position);
-    tx.resize(node, size);
-    tx.order(node, order);
-  }
-  tx.commit(false);
-  owner_.drain();
+  if (!parent) return owner_.root();
+  scene::Transaction & tx = changes();
+  scene::Node node = tx.create(parent);
+  if (!(position == scene::Position{})) tx.place(node, position);
+  tx.resize(node, size);
+  tx.order(node, order);
   return node;
 }
 
-void SurfaceScene::destroy(const std::vector<scene::Node> & nodes) {
-  auto tx = owner_.begin();
-  for (const scene::Node & node : nodes) tx.destroy(node);
-  tx.commit(false);
-  owner_.drain();
-}
-
 }  // namespace cellui
-

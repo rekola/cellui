@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <unordered_set>
 
 namespace cellui::scene {
 
@@ -107,15 +109,7 @@ bool Publisher::publish(Content content) {
   NodeState & s = *state_;
   if (!s.ready.load(std::memory_order_acquire) || s.closed.load() || !s.allowed.load() || s.paused.load()) return false;
   std::shared_ptr<Core> core = s.core.lock();
-  if (!core) return false;
-  Commit commit;
-  Op op;
-  op.kind = Op::Kind::CONTENT;
-  op.node = s.id;
-  op.state = state_;
-  op.content = std::move(content);
-  commit.ops.push_back(std::move(op));
-  if (core->append(std::move(commit)) == 0) return false;
+  if (!core || !core->publish(state_, std::move(content))) return false;
   core->requestFrame();
   return true;
 }
@@ -137,7 +131,7 @@ Transaction::Transaction(std::shared_ptr<Core> core, bool strict, std::string wh
 }
 
 Transaction::Transaction(Transaction && other) noexcept
-  : core_(std::move(other.core_)), commit_(std::move(other.commit_)), created_(std::move(other.created_)) {
+  : core_(std::move(other.core_)), commit_(std::move(other.commit_)), created_(std::move(other.created_)), compact_at_(other.compact_at_) {
   other.core_.reset();
   other.commit_.ops.clear();
   other.created_.clear();
@@ -149,6 +143,7 @@ Transaction & Transaction::operator=(Transaction && other) noexcept {
   core_ = std::move(other.core_);
   commit_ = std::move(other.commit_);
   created_ = std::move(other.created_);
+  compact_at_ = other.compact_at_;
   other.core_.reset();
   other.commit_.ops.clear();
   other.created_.clear();
@@ -160,7 +155,51 @@ Transaction::~Transaction() {
   for (auto & state : created_) state->closed.store(true);
 }
 
-void Transaction::add(Op op) { commit_.ops.push_back(std::move(op)); }
+void Transaction::add(Op op) {
+  commit_.ops.push_back(std::move(op));
+  if (commit_.ops.size() < compact_at_) return;
+  compact();
+  compact_at_ = std::max(kCompactAt, commit_.ops.size() * 2);
+}
+
+void Transaction::compact() {
+  std::vector<Op> & ops = commit_.ops;
+  // What was made and destroyed within the transaction never comes to be. (Not where a node changed parents: one that
+  // exists may have been put under a new one, and goes with it.)
+  std::unordered_set<uint64_t> never;
+  if (std::none_of(ops.begin(), ops.end(), [](const Op & op) { return op.kind == Op::Kind::REPARENT; })) {
+    std::unordered_set<uint64_t> destroyed;
+    for (const Op & op : ops) if (op.kind == Op::Kind::DESTROY) destroyed.insert(op.node);
+    for (const Op & op : ops) {
+      if (op.kind != Op::Kind::CREATE || !(destroyed.contains(op.node) || never.contains(op.parent))) continue;
+      never.insert(op.node);
+      op.state->closed.store(true);
+    }
+    std::erase_if(created_, [&](const std::shared_ptr<NodeState> & state) { return never.contains(state->id); });
+  }
+  // Of the values of one kind for one node the last counts.
+  std::map<std::pair<uint64_t, Op::Kind>, size_t> last;
+  std::vector<bool> keep(ops.size(), true);
+  for (size_t i = ops.size(); i-- > 0;) {
+    const Op & op = ops[i];
+    if (never.contains(op.node)) {
+      keep[i] = false;
+      continue;
+    }
+    if (op.kind == Op::Kind::CREATE || op.kind == Op::Kind::DESTROY || op.kind == Op::Kind::REPARENT) continue;
+    const auto [at, first] = last.try_emplace({ op.node, op.kind }, i);
+    if (first) continue;
+    keep[i] = false;
+    if (op.kind == Op::Kind::SHOW && (!op.flag || op.renew)) ops[at->second].renew = true;
+  }
+  size_t out = 0;
+  for (size_t i = 0; i < ops.size(); i++) {
+    if (!keep[i]) continue;
+    if (out != i) ops[out] = std::move(ops[i]);
+    out++;
+  }
+  ops.erase(ops.begin() + static_cast<std::ptrdiff_t>(out), ops.end());
+}
 
 Node Transaction::create(const Node & parent) {
   auto state = std::make_shared<NodeState>(core_ ? core_->next_id.fetch_add(1) : 0, core_.get());
@@ -247,7 +286,6 @@ void Transaction::tag(const Node & node, uint64_t tag) {
 void Transaction::content(const Node & node, Content content) {
   SCENE_ON(CONTENT)
   op.content = std::move(content);
-  op.by_application = true;
   add(std::move(op));
 }
 #undef SCENE_ON
@@ -268,7 +306,8 @@ uint64_t Transaction::commit(bool ask_frame) {
   commit_.where = commit.where;
   std::vector<std::shared_ptr<NodeState>> created = std::move(created_);
   created_.clear();
-  const uint64_t sequence = core_->append(std::move(commit));
+  compact_at_ = kCompactAt;
+  const uint64_t sequence = core_->commit(std::move(commit));
   if (sequence == 0) {
     for (auto & state : created) state->closed.store(true);
     return 0;
@@ -283,7 +322,7 @@ StrictScope::StrictScope() : previous_(g_strict) { g_strict = true; }
 StrictScope::~StrictScope() { g_strict = previous_; }
 bool StrictScope::active() { return g_strict; }
 
-// Core: the queue.
+// Core.
 
 void Core::requestFrame() {
   FrameRequester frame;
@@ -296,60 +335,73 @@ void Core::requestFrame() {
 
 Core::Core(SceneOptions options) : frames(std::move(options.frames)), max_nodes(std::max<uint64_t>(options.max_nodes, 1)) { }
 
-uint64_t Core::append(Commit commit) {
-  std::lock_guard<std::mutex> lock(queue_mutex);
-  if (gone) return 0;
-  // Number publications in queue order, before the compositor can take them.
-  if (commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT && !commit.ops[0].by_application) {
-    Op & op = commit.ops[0];
-    NodeState & state = *op.state;
-    op.publish = state.published.fetch_add(1) + 1;
-    state.unconsumed.store(true);
-    state.fresh.store(true);
+uint64_t Core::commit(Commit commit) {
+  Leftovers left;
+  std::function<void(const Failure &)> handler;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (gone) return 0;
+    commit.sequence = ++next_sequence;
+    apply(commit, left);
+    if (!left.failures.empty()) handler = failure;
   }
-  const uint64_t sequence = ++next_sequence;
-  commit.sequence = sequence;
-  const bool pure_content = commit.ops.size() == 1 && commit.ops[0].kind == Op::Kind::CONTENT;
-  if (pure_content) {
-    auto touched = last_touch.find(commit.ops[0].node);
-    if (touched != last_touch.end()) {
-      auto old = std::lower_bound(queue.begin(), queue.end(), touched->second, [](const Commit & c, uint64_t seq) { return c.sequence < seq; });
-      if (old != queue.end() && old->sequence == touched->second && old->ops.size() == 1 && old->ops[0].kind == Op::Kind::CONTENT &&
-          old->ops[0].node == commit.ops[0].node) {
-        // Superseded before it was applied: its content goes, and its place in the queue stays as an empty commit
-        // until the queue is next compacted.
-        // What it published still counts as applied, for what the writer is waiting on.
-        commit.ops[0].publish = std::max(commit.ops[0].publish, old->ops[0].publish);
-        old->ops.clear();
-        tombstones++;
-        coalesced.fetch_add(1);
-      }
+  report(commit);
+  for (const Failure & f : left.failures) {
+    if (handler) {
+      handler(f);
+      continue;
     }
+    std::fprintf(stderr, "scene: dropped operation %zu of commit %llu on node %llu: %s (%s)\n", f.operation, static_cast<unsigned long long>(f.sequence),
+                 static_cast<unsigned long long>(f.node), dropName(f.reason), f.where.c_str());
+    std::abort();
   }
-  for (const Op & op : commit.ops) {
-    if (op.node) last_touch[op.node] = sequence;
-    if (op.parent) last_touch[op.parent] = sequence;
-  }
-  queue.push_back(std::move(commit));
-  if (tombstones > 64 && tombstones * 2 > queue.size()) {
-    queue.erase(std::remove_if(queue.begin(), queue.end(), [](const Commit & c) { return c.ops.empty(); }), queue.end());
-    tombstones = 0;
-  }
-  return sequence;
+  return commit.sequence;
 }
 
-void Core::drain() {
-  std::deque<Commit> work;
+bool Core::publish(const std::shared_ptr<NodeState> & state, Content content) {
+  Leftovers left;
+  Commit logged;
+  if (logging.load()) {
+    Op op;
+    op.kind = Op::Kind::CONTENT;
+    op.node = state->id;
+    op.state = state;
+    op.content = content;
+    logged.ops.push_back(std::move(op));
+  }
   {
-    std::lock_guard<std::mutex> lock(queue_mutex);
-    work.swap(queue);
-    last_touch.clear();
-    tombstones = 0;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (gone || state->closed.load() || !state->allowed.load() || state->paused.load()) return false;
+    Drop why = Drop::DEAD_NODE;
+    TreeNode * node = find(state, why);
+    if (!node) return false;
+    logged.sequence = ++next_sequence;
+    setContent(*node, std::move(content), left);
+    state->published.fetch_add(1);
+    state->unconsumed.store(true);
+    applied.fetch_add(1);
   }
-  for (Commit & commit : work) {
-    if (commit.ops.empty()) continue;
-    apply(commit);
-  }
+  if (!logged.ops.empty()) report(logged);
+  return true;
+}
+
+void Core::report(const Commit & commit) {
+  if (!logging.load()) return;
+  std::lock_guard<std::recursive_mutex> lock(log_mutex);
+  if (log) log(commit);
+}
+
+void Core::setContent(TreeNode & node, Content content, Leftovers & left) {
+  std::swap(node.content, content);
+  left.contents.push_back(std::move(content));
+  node.content_version++;
+  node.state->fresh.store(true);
+}
+
+void Core::retire(NodeState & state) {
+  std::lock_guard<std::mutex> lock(mutex);
+  state.closed.store(true);
+  state.allowed.store(false);
 }
 
 // Core: the tree.
@@ -371,17 +423,9 @@ TreeNode * Core::find(const std::shared_ptr<NodeState> & state, Drop & why) {
   return &it->second;
 }
 
-void Core::fail(Commit & commit, size_t index, Drop reason, uint64_t node) {
+void Core::fail(const Commit & commit, size_t index, Drop reason, uint64_t node, Leftovers & left) {
   dropped[static_cast<size_t>(reason)].fetch_add(1);
-  if (!commit.strict) return;
-  Failure failure_info{ reason, node, commit.sequence, index, commit.where };
-  if (failure) {
-    failure(failure_info);
-    return;
-  }
-  std::fprintf(stderr, "scene: dropped operation %zu of commit %llu on node %llu: %s (%s)\n", index, static_cast<unsigned long long>(commit.sequence),
-               static_cast<unsigned long long>(node), dropName(reason), commit.where.c_str());
-  std::abort();
+  if (commit.strict) left.failures.push_back(Failure{ reason, node, commit.sequence, index, commit.where });
 }
 
 bool Core::isAncestorOrSelf(uint64_t candidate, uint64_t of) const {
@@ -432,18 +476,27 @@ void Core::refreshAllowed(uint64_t id, bool parent_allowed) {
   for (uint64_t child : children) refreshAllowed(child, allowed);
 }
 
-void Core::remove(uint64_t id) {
+void Core::show(uint64_t id, bool shown) {
+  TreeNode & node = table.at(id);
+  if (node.shown == shown) return;
+  node.shown = shown;
+  auto parent = table.find(node.parent);
+  refreshAllowed(id, parent != table.end() && parent->second.state->allowed.load());
+}
+
+void Core::remove(uint64_t id, Leftovers & left) {
   auto it = table.find(id);
   if (it == table.end()) return;
   const std::vector<uint64_t> children = it->second.children;
-  for (uint64_t child : children) remove(child);
+  for (uint64_t child : children) remove(child, left);
   it = table.find(id);
   it->second.state->closed.store(true);
   it->second.state->allowed.store(false);
+  left.nodes.push_back(std::move(it->second));
   table.erase(it);
 }
 
-void Core::apply(Commit & commit) {
+void Core::apply(Commit & commit, Leftovers & left) {
   for (size_t index = 0; index < commit.ops.size(); index++) {
     Op & op = commit.ops[index];
     Drop why = Drop::DEAD_NODE;
@@ -452,14 +505,14 @@ void Core::apply(Commit & commit) {
       case Op::Kind::CREATE: {
         if (table.size() >= max_nodes) {
           op.state->closed.store(true);
-          fail(commit, index, Drop::NODE_LIMIT, op.node);
+          fail(commit, index, Drop::NODE_LIMIT, op.node, left);
           ok = false;
           break;
         }
         TreeNode * parent = find(op.parent_state, why);
         if (!parent) {
           op.state->closed.store(true);
-          fail(commit, index, why == Drop::DEAD_NODE || why == Drop::NOT_CREATED ? Drop::PARENT_DEAD : why, op.node);
+          fail(commit, index, why == Drop::DEAD_NODE || why == Drop::NOT_CREATED ? Drop::PARENT_DEAD : why, op.node, left);
           ok = false;
           break;
         }
@@ -480,12 +533,12 @@ void Core::apply(Commit & commit) {
         if (!node) {
           // Gone already (its parent went first, say): nothing to do.
           if (why == Drop::DEAD_NODE) break;
-          fail(commit, index, why, op.node);
+          fail(commit, index, why, op.node, left);
           ok = false;
           break;
         }
         if (op.node == kRootId) {
-          fail(commit, index, Drop::ROOT, op.node);
+          fail(commit, index, Drop::ROOT, op.node, left);
           ok = false;
           break;
         }
@@ -494,30 +547,30 @@ void Core::apply(Commit & commit) {
           auto & siblings = parent->second.children;
           siblings.erase(std::remove(siblings.begin(), siblings.end(), op.node), siblings.end());
         }
-        remove(op.node);
+        remove(op.node, left);
         break;
       }
       case Op::Kind::REPARENT: {
         TreeNode * node = find(op.state, why);
         if (!node) {
-          fail(commit, index, why, op.node);
+          fail(commit, index, why, op.node, left);
           ok = false;
           break;
         }
         if (op.node == kRootId) {
-          fail(commit, index, Drop::ROOT, op.node);
+          fail(commit, index, Drop::ROOT, op.node, left);
           ok = false;
           break;
         }
         TreeNode * parent = find(op.parent_state, why);
         if (!parent) {
-          fail(commit, index, why == Drop::DEAD_NODE || why == Drop::NOT_CREATED ? Drop::PARENT_DEAD : why, op.node);
+          fail(commit, index, why == Drop::DEAD_NODE || why == Drop::NOT_CREATED ? Drop::PARENT_DEAD : why, op.node, left);
           ok = false;
           break;
         }
         const uint64_t parent_id = op.parent_state->id;
         if (isAncestorOrSelf(op.node, parent_id)) {
-          fail(commit, index, Drop::CYCLE, op.node);
+          fail(commit, index, Drop::CYCLE, op.node, left);
           ok = false;
           break;
         }
@@ -539,12 +592,12 @@ void Core::apply(Commit & commit) {
       case Op::Kind::ORDER: {
         TreeNode * node = find(op.state, why);
         if (!node) {
-          fail(commit, index, why, op.node);
+          fail(commit, index, why, op.node, left);
           ok = false;
           break;
         }
         if (op.node == kRootId) {
-          fail(commit, index, Drop::ROOT, op.node);
+          fail(commit, index, Drop::ROOT, op.node, left);
           ok = false;
           break;
         }
@@ -554,11 +607,8 @@ void Core::apply(Commit & commit) {
           node->size = { clamp(op.size.rows, 0, kSizeLimit), clamp(op.size.cols, 0, kSizeLimit) };
           refreshSnapshot(*node, false);
         } else if (op.kind == Op::Kind::SHOW) {
-          if (node->shown != op.flag) {
-            node->shown = op.flag;
-            auto parent = table.find(node->parent);
-            refreshAllowed(op.node, parent != table.end() && parent->second.state->allowed.load());
-          }
+          if (op.renew) show(op.node, false);
+          show(op.node, op.flag);
         } else {
           node->order = op.order;
         }
@@ -571,13 +621,7 @@ void Core::apply(Commit & commit) {
       case Op::Kind::CONTENT: {
         TreeNode * node = find(op.state, why);
         if (!node) {
-          // A writer's publish, accepted at the call, for a node that has since died: the reading is moot.
-          if (op.kind == Op::Kind::CONTENT && op.publish != 0 && why == Drop::DEAD_NODE) {
-            publish_dropped.fetch_add(1);
-            ok = false;
-            break;
-          }
-          fail(commit, index, why, op.node);
+          fail(commit, index, why, op.node, left);
           ok = false;
           break;
         }
@@ -590,13 +634,9 @@ void Core::apply(Commit & commit) {
           case Op::Kind::CARET: node->caret = op.caret; break;
           case Op::Kind::TAG: node->tag = op.tag; break;
           default:
-            node->content = op.content;  // kept in the op too: the log shows what was applied
-            if (op.publish > node->state->applied_published) node->state->applied_published = op.publish;
-            if (op.by_application) {
-              // Set by the application: what was published is gone, so there is nothing waiting for a frame.
-              node->state->fresh.store(true);
-              if (node->state->published.load() == node->state->applied_published) node->state->unconsumed.store(false);
-            }
+            // What a writer published before is gone, so nothing waits for a frame. (The log shows the op, so it keeps its content.)
+            setContent(*node, op.content, left);
+            node->state->unconsumed.store(false);
             break;
         }
         break;
@@ -604,6 +644,7 @@ void Core::apply(Commit & commit) {
       case Op::Kind::DISPLAY: {
         const bool same = display.size == op.display.size && display.cell_width == op.display.cell_width && display.cell_height == op.display.cell_height &&
                           display.scale == op.display.scale && display.hdr == op.display.hdr && display.style == op.display.style;
+        left.styles.push_back(std::move(display.style));
         display = op.display;
         auto root_it = table.find(kRootId);
         if (root_it != table.end()) root_it->second.size = display.size;
@@ -615,26 +656,17 @@ void Core::apply(Commit & commit) {
     }
     if (ok) applied.fetch_add(1);
   }
-  if (log) log(commit);
 }
 
 void Core::shutdown() {
-  {
-    std::lock_guard<std::mutex> lock(queue_mutex);
-    gone = true;
-    for (Commit & commit : queue) {
-      for (Op & op : commit.ops) {
-        if (op.kind == Op::Kind::CREATE && op.state) op.state->closed.store(true);
-      }
-    }
-    queue.clear();
-    last_touch.clear();
-  }
+  std::unordered_map<uint64_t, TreeNode> nodes;
+  std::lock_guard<std::mutex> lock(mutex);
+  gone = true;
   for (auto & [id, node] : table) {
     node.state->closed.store(true);
     node.state->allowed.store(false);
   }
-  table.clear();
+  nodes.swap(table);  // freed after the lock was let go
 }
 
 // Owner.
@@ -669,21 +701,21 @@ Node Owner::root() const { return Node(core_->root); }
 
 OwnerTransaction Owner::begin(std::source_location where) { return OwnerTransaction(core_, g_strict, whereOf(where)); }
 
-void Owner::drain() { core_->drain(); }
-
-void Owner::consume(const Node & node) {
-  if (!node.state_ || node.state_->owner != core_.get()) return;
-  NodeState & s = *node.state_;
-  // Cleared only when everything published has been applied: more may be on its way in the queue.
+void Owner::consume(const NodeInfo & shown) {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  auto it = core_->table.find(shown.id);
+  if (it == core_->table.end()) return;
+  NodeState & s = *it->second.state;
+  const auto * image = std::get_if<std::shared_ptr<const Image>>(&shown.content);
+  if (image && *image && shown.content_version > s.taken_version) s.taken.fetch_add(1);
+  s.taken_version = std::max(s.taken_version, shown.content_version);
+  if (it->second.content_version != shown.content_version) return;  // more came after the frame's copy
   s.unconsumed.store(false);
   s.fresh.store(false);
-  if (s.published.load() != s.applied_published) {
-    s.unconsumed.store(true);
-    s.fresh.store(true);
-  }
-  auto it = core_->table.find(node.id());
-  if (it != core_->table.end() && std::holds_alternative<std::shared_ptr<const Image>>(it->second.content) && std::get<std::shared_ptr<const Image>>(it->second.content))
-    s.taken.fetch_add(1);
+}
+
+void Owner::retire(const Node & node) {
+  if (node.state_ && node.state_->owner == core_.get()) core_->retire(*node.state_);
 }
 
 void Owner::setFrameRequester(FrameRequester frames) {
@@ -693,6 +725,7 @@ void Owner::setFrameRequester(FrameRequester frames) {
 
 void Owner::setPaused(const Node & node, bool paused) {
   if (!node.state_ || node.state_->owner != core_.get()) return;
+  std::lock_guard<std::mutex> lock(core_->mutex);
   const bool was = node.state_->paused.exchange(paused);
   if (was && !paused) {
     auto it = core_->table.find(node.id());
@@ -712,24 +745,32 @@ Counters Owner::counters() const {
   Counters c;
   c.applied = core_->applied.load();
   for (size_t i = 0; i < static_cast<size_t>(Drop::COUNT); i++) c.dropped[i] = core_->dropped[i].load();
-  c.publish_dropped = core_->publish_dropped.load();
-  c.coalesced = core_->coalesced.load();
   return c;
 }
 
-Display Owner::display() const { return core_->display; }
-
-size_t Owner::nodeCount() const { return core_->table.size(); }
-
-size_t Owner::queued() const {
-  std::lock_guard<std::mutex> lock(core_->queue_mutex);
-  size_t live = 0;
-  for (const Commit & commit : core_->queue) if (!commit.ops.empty()) live++;
-  return live;
+Display Owner::display() const {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  return core_->display;
 }
 
-std::vector<NodeInfo> Owner::describe() const {
-  std::vector<NodeInfo> out;
+size_t Owner::nodeCount() const {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  return core_->table.size();
+}
+
+uint64_t Owner::sequence() const {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  return core_->next_sequence;
+}
+
+std::vector<NodeInfo> Owner::describe() const { return state().nodes; }
+
+SceneState Owner::state() const {
+  SceneState state;
+  std::vector<NodeInfo> & out = state.nodes;
+  std::unique_lock<std::mutex> lock(core_->mutex);
+  state.sequence = core_->next_sequence;
+  state.display = core_->display;
   out.reserve(core_->table.size());
   for (const auto & [id, node] : core_->table) {
     NodeInfo info;
@@ -746,13 +787,22 @@ std::vector<NodeInfo> Owner::describe() const {
     info.scroll = node.scroll;
     info.caret = node.caret;
     info.content = node.content;
+    info.content_version = node.content_version;
     out.push_back(std::move(info));
   }
+  lock.unlock();
   std::sort(out.begin(), out.end(), [](const NodeInfo & a, const NodeInfo & b) { return a.id < b.id; });
-  return out;
+  return state;
 }
 
-void Owner::setLog(std::function<void(const Commit &)> log) { core_->log = std::move(log); }
-void Owner::setFailureHandler(std::function<void(const Failure &)> handler) { core_->failure = std::move(handler); }
+void Owner::setLog(std::function<void(const Commit &)> log) {
+  std::lock_guard<std::recursive_mutex> lock(core_->log_mutex);
+  core_->logging.store(static_cast<bool>(log));
+  core_->log = std::move(log);
+}
+void Owner::setFailureHandler(std::function<void(const Failure &)> handler) {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  core_->failure = std::move(handler);
+}
 
 }  // namespace cellui::scene

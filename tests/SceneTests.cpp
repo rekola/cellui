@@ -28,7 +28,7 @@ Display screen(int rows = 24, int cols = 80) {
   return d;
 }
 
-// A scene with a display that has pixels, drained.
+// A scene with a display that has pixels.
 struct Fixture {
   Owner owner = makeScene();
   Node root = owner.root();
@@ -36,14 +36,14 @@ struct Fixture {
     auto tx = owner.begin();
     tx.display(screen());
     tx.commit();
-    owner.drain();
   }
+  // A frame that shows the node as it is.
+  void show(const Node & node) { owner.consume(*infoOf(owner.describe(), node)); }
   Node make(const Node & parent, Size size = { 3, 10 }) {
     auto tx = root.begin();
     Node node = tx.create(parent);
     tx.resize(node, size);
     tx.commit();
-    owner.drain();
     return node;
   }
 };
@@ -61,8 +61,6 @@ TEST(a_node_is_usable_at_once_and_exists_in_the_tree_once_its_commit_is_applied)
   CHECK(node.alive());
   CHECK(!node.snapshot());
   CHECK(tx.commit() != 0);
-  CHECK(f.owner.queued() == 1);
-  f.owner.drain();
   auto all = f.owner.describe();
   const NodeInfo * info = infoOf(all, node);
   CHECK(info != nullptr);
@@ -82,7 +80,6 @@ TEST(a_transaction_dropped_uncommitted_does_nothing_and_its_nodes_are_dead) {
     tx.place(node, { 1, 1 });
   }
   CHECK(!node.alive());
-  f.owner.drain();
   CHECK(f.owner.nodeCount() == 1);
 }
 
@@ -90,7 +87,6 @@ TEST(an_empty_transaction_commits_nothing) {
   Fixture f;
   auto tx = f.root.begin();
   CHECK(tx.commit() == 0);
-  CHECK(f.owner.queued() == 0);
 }
 
 TEST(commits_are_applied_in_the_order_they_were_committed_and_the_last_wins) {
@@ -101,7 +97,6 @@ TEST(commits_are_applied_in_the_order_they_were_committed_and_the_last_wins) {
   a.place(node, { 1, 1 });
   b.place(node, { 2, 2 });
   CHECK(b.commit() < a.commit());
-  f.owner.drain();
   CHECK(infoOf(f.owner.describe(), node)->position == Position(1, 1));
 }
 
@@ -113,7 +108,6 @@ TEST(destroying_a_node_takes_its_subtree_and_destroying_a_gone_node_is_no_drop) 
   tx.destroy(a);
   tx.destroy(c);
   tx.commit();
-  f.owner.drain();
   CHECK(!a.alive() && !b.alive() && !c.alive());
   CHECK(f.owner.nodeCount() == 1);
   CHECK(f.owner.counters().total_dropped() == 0);
@@ -130,7 +124,6 @@ TEST(the_root_cannot_be_destroyed_moved_or_resized) {
   tx.show(f.root, false);
   tx.order(f.root, 3);
   tx.commit();
-  f.owner.drain();
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::ROOT)] == 6);
   CHECK(f.root.alive());
   CHECK(infoOf(f.owner.describe(), f.root)->size == Size(24, 80));
@@ -145,7 +138,6 @@ TEST(reparenting_moves_a_subtree_and_a_cycle_is_dropped_while_the_rest_of_the_co
   tx.reparent(c, b);   // fine
   tx.place(b, { 5, 5 });
   tx.commit();
-  f.owner.drain();
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::CYCLE)] == 2);
   auto all = f.owner.describe();
   CHECK(infoOf(all, c)->parent == b.id());
@@ -159,12 +151,10 @@ TEST(creating_or_reparenting_under_a_dead_node_is_dropped_and_the_new_node_is_de
   auto kill = f.root.begin();
   kill.destroy(dead);
   kill.commit();
-  f.owner.drain();
   auto tx = f.root.begin();
   Node child = tx.create(dead);
   tx.reparent(other, dead);
   tx.commit();
-  f.owner.drain();
   CHECK(!child.alive());
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::PARENT_DEAD)] == 2);
   CHECK(infoOf(f.owner.describe(), other)->parent == f.root.id());
@@ -176,12 +166,10 @@ TEST(an_operation_on_a_dead_node_is_dropped_and_counted) {
   auto kill = f.root.begin();
   kill.destroy(node);
   kill.commit();
-  f.owner.drain();
   auto tx = f.root.begin();
   tx.place(node, { 1, 1 });
   tx.content(node, grid(1, 1));
   tx.commit();
-  f.owner.drain();
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::DEAD_NODE)] == 2);
 }
 
@@ -193,7 +181,6 @@ TEST(an_operation_on_a_node_whose_create_is_not_applied_yet_is_dropped) {
   other.place(node, { 1, 1 });
   other.commit();
   maker.commit();
-  f.owner.drain();
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::NOT_CREATED)] == 1);
   CHECK(infoOf(f.owner.describe(), node)->position == Position(0, 0));
 }
@@ -205,7 +192,6 @@ TEST(a_node_of_another_scene_is_foreign) {
   tx.place(g.root, { 1, 1 });
   Node child = tx.create(g.root);
   tx.commit();
-  f.owner.drain();
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::FOREIGN)] == 2);
   CHECK(!child.alive());
 }
@@ -217,7 +203,6 @@ TEST(place_and_resize_are_clamped_and_show_decides_what_is_allowed_below) {
   tx.place(a, { -2000000000, 2000000000 });
   tx.resize(a, { -5, 2000000000 });
   tx.commit();
-  f.owner.drain();
   auto info = *infoOf(f.owner.describe(), a);
   CHECK(info.position.row > -2000000000 && info.position.col < 2000000000);
   CHECK(info.size.rows == 0 && info.size.cols < 2000000000 && info.size.cols > 0);
@@ -225,7 +210,6 @@ TEST(place_and_resize_are_clamped_and_show_decides_what_is_allowed_below) {
   auto hide = f.root.begin();
   hide.show(a, false);
   hide.commit();
-  f.owner.drain();
   CHECK(!infoOf(f.owner.describe(), a)->allowed);
   CHECK(!infoOf(f.owner.describe(), b)->allowed);
   CHECK(!b.publisher().publish(grid(1, 1)));
@@ -249,7 +233,6 @@ TEST(order_effects_scroll_caret_tag_and_content_are_stored_and_replaced_whole) {
   tx.tag(node, 9);
   tx.content(node, grid(2, 2));
   tx.commit();
-  f.owner.drain();
   auto info = *infoOf(f.owner.describe(), node);
   CHECK(info.order == -3);
   CHECK(info.effects.elevation == 2.5f && info.effects.hit && info.effects.bands.size() == 1);
@@ -262,7 +245,6 @@ TEST(order_effects_scroll_caret_tag_and_content_are_stored_and_replaced_whole) {
   clear.caret(node, std::nullopt);
   clear.content(node, Content{});
   clear.commit();
-  f.owner.drain();
   info = *infoOf(f.owner.describe(), node);
   CHECK(info.effects.bands.empty() && !info.caret);
   CHECK(std::holds_alternative<std::monostate>(info.content));
@@ -274,9 +256,8 @@ TEST(a_resize_and_new_content_in_one_commit_are_seen_together) {
   auto tx = f.root.begin();
   tx.resize(node, { 5, 6 });
   tx.content(node, grid(5, 6));
+  CHECK(infoOf(f.owner.describe(), node)->size == Size(2, 2));  // nothing before the commit
   tx.commit();
-  CHECK(infoOf(f.owner.describe(), node)->size == Size(2, 2));
-  f.owner.drain();
   auto info = *infoOf(f.owner.describe(), node);
   CHECK(info.size == Size(5, 6));
   CHECK(std::get<std::shared_ptr<const CellGrid>>(info.content)->rows() == 5);
@@ -292,8 +273,6 @@ TEST(a_publisher_before_its_create_is_applied_sees_nothing_and_publishes_nothing
   CHECK(!p.wanted());
   CHECK(!p.publish(grid(1, 1)));
   tx.commit();
-  CHECK(!p.snapshot() && !p.wanted());
-  f.owner.drain();
   CHECK(p.snapshot() != nullptr);
   CHECK(p.wanted());
   CHECK(p.publish(grid(1, 1)));
@@ -306,24 +285,22 @@ TEST(a_publish_raises_unconsumed_at_once_and_only_a_frame_that_took_it_lowers_it
   CHECK(p.wanted());
   CHECK(p.publish(grid(3, 10)));
   CHECK(!p.wanted());  // before anything was applied
-  f.owner.drain();     // applying is not consuming: no frame was shown
   CHECK(!p.wanted());
-  f.owner.consume(node);
+  f.show(node);
   CHECK(p.wanted());
 }
 
-TEST(consuming_leaves_unconsumed_up_while_a_later_publish_is_still_queued) {
+TEST(a_frame_takes_only_what_was_in_its_copy_of_the_scene) {
   Fixture f;
   Node node = f.make(f.root);
   Publisher p = node.publisher();
   p.publish(grid(1, 1));
-  f.owner.drain();
-  p.publish(grid(2, 2));  // a writer that ignored wanted()
-  f.owner.consume(node);   // the frame took the first
-  CHECK(!p.wanted());
-  f.owner.drain();
-  f.owner.consume(node);
-  CHECK(p.wanted());
+  const NodeInfo copy = *infoOf(f.owner.describe(), node);
+  p.publish(grid(2, 2));  // while the frame is composed
+  f.owner.consume(copy);
+  CHECK(!p.wanted() && p.fresh());
+  f.show(node);
+  CHECK(p.wanted() && !p.fresh());
 }
 
 TEST(a_publish_is_refused_at_the_call_when_paused_hidden_or_gone) {
@@ -335,82 +312,95 @@ TEST(a_publish_is_refused_at_the_call_when_paused_hidden_or_gone) {
   CHECK(!p.publish(grid(1, 1)));
   f.owner.setPaused(node, false);
   CHECK(p.publish(grid(1, 1)));
-  f.owner.drain();
-  f.owner.consume(node);
+  f.show(node);
   auto kill = f.root.begin();
   kill.destroy(node);
   kill.commit();
-  f.owner.drain();
   CHECK(!p.alive() && !p.wanted());
   CHECK(!p.publish(grid(1, 1)));
 }
 
-TEST(a_publish_accepted_before_the_node_dies_is_dropped_when_applied_and_counted) {
+TEST(a_retired_node_is_dead_to_its_handles_and_stays_on_show_until_it_is_destroyed) {
   Fixture f;
   Node node = f.make(f.root);
   Publisher p = node.publisher();
+  CHECK(p.publish(grid(1, 1)));
+  f.owner.retire(node);
+  CHECK(!node.alive() && !p.wanted() && !p.publish(grid(2, 2)));
+  CHECK(std::get<std::shared_ptr<const CellGrid>>(infoOf(f.owner.describe(), node)->content)->rows() == 1);
   auto kill = f.root.begin();
   kill.destroy(node);
   kill.commit();
-  CHECK(p.publish(grid(1, 1)));  // the destroy is queued, not applied: the node still looks alive
-  f.owner.drain();
-  CHECK(f.owner.counters().publish_dropped == 1);
+  CHECK(f.owner.nodeCount() == 1);
   CHECK(f.owner.counters().total_dropped() == 0);
 }
 
-TEST(publishing_flat_out_coalesces_into_the_last_content_and_one_queued_commit) {
+TEST(publishing_flat_out_leaves_the_last_content_and_nothing_else) {
   Fixture f;
   Node node = f.make(f.root);
   Publisher p = node.publisher();
-  for (int i = 1; i <= 1000; i++) p.publish(grid(1, i));
-  CHECK(f.owner.queued() == 1);
-  CHECK(f.owner.counters().coalesced == 999);
-  f.owner.drain();
-  CHECK(std::get<std::shared_ptr<const CellGrid>>(infoOf(f.owner.describe(), node)->content)->cols() == 1000);
-}
-
-TEST(coalescing_does_not_cross_a_commit_that_names_the_node) {
-  Fixture f;
-  Node node = f.make(f.root);
-  Publisher p = node.publisher();
-  p.publish(grid(1, 1));
-  auto tx = f.root.begin();
-  tx.resize(node, { 9, 9 });
-  tx.commit();
-  p.publish(grid(1, 2));
-  CHECK(f.owner.queued() == 3);
-  CHECK(f.owner.counters().coalesced == 0);
-}
-
-TEST(the_queue_stays_in_sequence_order_when_commits_are_coalesced_between_others) {
-  Fixture f;
-  Node a = f.make(f.root), b = f.make(f.root);
-  std::vector<uint64_t> seen;
-  f.owner.setLog([&](const Commit & c) { seen.push_back(c.sequence); });
-  Publisher pa = a.publisher();
-  for (int i = 0; i < 300; i++) {
-    pa.publish(grid(1, 1));
-    auto tx = f.root.begin();
-    tx.place(b, { i, i });
-    tx.commit();
+  std::vector<std::weak_ptr<const CellGrid>> made;
+  for (int i = 1; i <= 1000; i++) {
+    auto next = grid(1, i);
+    made.push_back(next);
+    p.publish(next);
   }
-  f.owner.drain();
-  CHECK(std::is_sorted(seen.begin(), seen.end()));
-  CHECK(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
+  CHECK(std::get<std::shared_ptr<const CellGrid>>(infoOf(f.owner.describe(), node)->content)->cols() == 1000);
+  CHECK(std::count_if(made.begin(), made.end(), [](const auto & weak) { return !weak.expired(); }) == 1);
 }
 
-TEST(the_log_holds_applied_commits_after_coalescing) {
+TEST(a_transaction_open_for_long_holds_only_the_last_value_of_each_kind) {
+  Fixture f;
+  Node node = f.make(f.root);
+  size_t committed = 0;
+  f.owner.setLog([&](const Commit & c) { committed = c.ops.size(); });
+  auto tx = f.root.begin();
+  Node first;
+  for (int i = 1; i <= 10000; i++) {
+    tx.place(node, { i, i });
+    tx.resize(node, { 2, i });
+    Node passing = tx.create(node);
+    Node on_it = tx.create(passing);
+    tx.content(on_it, grid(1, 1));
+    tx.destroy(passing);
+    if (i == 1) first = on_it;
+  }
+  CHECK(!first.alive());
+  tx.commit();
+  CHECK(committed < 1000);
+  const NodeInfo info = *infoOf(f.owner.describe(), node);
+  CHECK(info.position == Position(10000, 10000) && info.size == Size(2, 10000));
+  CHECK(info.children.empty() && f.owner.nodeCount() == 2);
+  CHECK(f.owner.counters().total_dropped() == 0);
+}
+
+TEST(a_node_hidden_and_shown_again_in_a_long_transaction_still_gets_a_new_generation) {
+  Fixture f;
+  Node node = f.make(f.root);
+  const uint64_t before = node.snapshot()->generation;
+  auto tx = f.root.begin();
+  tx.show(node, false);
+  tx.show(node, true);
+  for (int i = 0; i < 2000; i++) tx.place(node, { i, i });
+  tx.commit();
+  CHECK(node.snapshot()->generation > before);
+  CHECK(node.publisher().wanted());
+}
+
+TEST(the_log_holds_every_commit_and_publish_in_order) {
   Fixture f;
   Node node = f.make(f.root);
   std::vector<Commit> log;
   f.owner.setLog([&](const Commit & c) { log.push_back(c); });
   Publisher p = node.publisher();
   p.publish(grid(1, 1));
+  auto tx = f.root.begin();
+  tx.place(node, { 1, 1 });
+  tx.commit();
   p.publish(grid(1, 2));
-  p.publish(grid(1, 3));
-  f.owner.drain();
-  CHECK(log.size() == 1);
+  CHECK(log.size() == 3);
   CHECK(log[0].ops.size() == 1 && log[0].ops[0].node == node.id());
+  CHECK(log[0].sequence < log[1].sequence && log[1].sequence < log[2].sequence);
 }
 
 TEST(a_create_past_the_node_limit_is_dropped_and_counted) {
@@ -421,7 +411,6 @@ TEST(a_create_past_the_node_limit_is_dropped_and_counted) {
   std::vector<Node> nodes;
   for (int i = 0; i < 6; i++) nodes.push_back(tx.create(owner.root()));
   tx.commit();
-  owner.drain();
   CHECK(owner.nodeCount() == 4);
   CHECK(owner.counters().dropped[static_cast<size_t>(Drop::NODE_LIMIT)] == 3);
   CHECK(nodes[0].alive() && !nodes[5].alive());
@@ -465,7 +454,6 @@ TEST(display_is_only_on_the_owners_transaction_and_makes_new_snapshots_for_every
   d.scale = 2.0;
   tx.display(d);
   tx.commit();
-  f.owner.drain();
   auto after = node.snapshot();
   CHECK(after != before);
   CHECK(after->generation > before->generation);
@@ -485,12 +473,10 @@ TEST(a_snapshot_is_made_again_only_when_something_in_it_changes) {
   auto same = f.owner.begin();
   same.display(screen());
   same.commit();
-  f.owner.drain();
   CHECK(node.snapshot() == first);
   auto size = f.root.begin();
   size.resize(node, { 4, 4 });
   size.commit();
-  f.owner.drain();
   CHECK(node.snapshot() != first);
 }
 
@@ -506,12 +492,10 @@ TEST(a_node_resumed_from_a_pause_or_shown_again_gets_a_new_generation) {
   auto hide = f.root.begin();
   hide.show(node, false);
   hide.commit();
-  f.owner.drain();
   CHECK(node.snapshot()->generation == g1);
   auto show = f.root.begin();
   show.show(node, true);
   show.commit();
-  f.owner.drain();
   CHECK(node.snapshot()->generation > g1);
 }
 
@@ -524,7 +508,6 @@ TEST(a_node_with_no_pixels_to_draw_in_is_not_wanted) {
   Node node = tx.create(owner.root());
   tx.resize(node, { 3, 10 });
   tx.commit();
-  owner.drain();
   CHECK(!node.publisher().wanted());
 }
 
@@ -546,7 +529,6 @@ TEST(a_strict_transaction_reports_a_dropped_operation_with_its_reason_node_and_c
     tx.place(node, { 1, 1 });
     sequence = tx.commit();
   }
-  f.owner.drain();
   CHECK(failures.size() == 1);
   CHECK(failures[0].reason == Drop::DEAD_NODE);
   CHECK(failures[0].node == node.id());
@@ -569,7 +551,6 @@ TEST(a_strict_commit_drops_an_invalid_reparent_without_rolling_back_or_skipping_
     tx.resize(child, { 6, 7 });
     sequence = tx.commit();
   }
-  f.owner.drain();
   CHECK(failures.size() == 1);
   if (failures.size() == 1) {
     CHECK(failures[0].reason == Drop::CYCLE);
@@ -594,7 +575,6 @@ TEST(a_transaction_not_begun_in_a_strict_scope_fails_quietly) {
   kill.destroy(node);
   kill.place(node, { 1, 1 });
   kill.commit();
-  f.owner.drain();
   CHECK(calls == 0);
   CHECK(f.owner.counters().dropped[static_cast<size_t>(Drop::DEAD_NODE)] == 1);
 }
@@ -686,7 +666,6 @@ TEST(threads_changing_the_scene_at_random_leave_a_consistent_tree) {
   }
   size_t drains = 0;
   while (true) {
-    f.owner.drain();
     drains++;
     bool running = false;
     for (auto & thread : threads) running = running || thread.joinable();
@@ -694,7 +673,6 @@ TEST(threads_changing_the_scene_at_random_leave_a_consistent_tree) {
     std::this_thread::sleep_for(std::chrono::microseconds(200));
   }
   for (auto & thread : threads) thread.join();
-  f.owner.drain();
   auto all = f.owner.describe();
   CHECK(all.size() == f.owner.nodeCount());
   // Every live node's parent is live and lists it, and walking up always reaches the root.
@@ -736,8 +714,7 @@ TEST(publication_numbers_follow_commit_order_for_concurrent_writers) {
   b.join();
   CHECK(accepted.load() == 2000);
   CHECK(p.published() == 2000);
-  f.owner.drain();
-  f.owner.consume(node);
+  f.show(node);
   CHECK(p.wanted());
 }
 

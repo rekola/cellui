@@ -32,7 +32,7 @@ uint64_t nextKey() {
 
 SurfacePlane::SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context)
   : Plane(styles, context ? std::move(context) : std::make_shared<UiContext>()), local_(rows, cols) {
-  scene_ = std::make_shared<SurfaceScene>();
+  scene_ = std::make_shared<SurfaceScene>(*this);
   setDim(std::pair(rows, cols));
   setPosition(std::pair(0, 0));
   node_ = scene_->createPlane(scene::Node(), {}, {}, 0);
@@ -53,14 +53,11 @@ SurfacePlane::SurfacePlane(SurfacePlane & parent)
 }
 
 SurfacePlane::~SurfacePlane() {
-  // A writer that still holds a slot sees it closed; nothing of the plane is reachable from it.
-  if (!slot_nodes_.empty()) {
-    if (SurfacePlane * top = parent_ ? &root() : nullptr; top && top->scene_) top->scene_->destroy(slot_nodes_);
-  }
-  if (node_ && parent_) {
-    if (SurfaceScene * scene = surfaceScene()) {
-      scene->destroy({node_});
-    }
+  // A writer that still holds a slot of this plane, or of one that is detached with it, sees it closed at once; nothing
+  // of the plane is reachable from it. The nodes go with the next frame step.
+  if (scene::Transaction * tx = parent_ ? changes() : nullptr) {
+    retireSlots(*surfaceScene());
+    tx->destroy(node_);
   }
   // Neither this plane nor one that is detached with it stays on the root's list of written planes.
   if (parent_) {
@@ -90,7 +87,7 @@ void SurfacePlane::resize(int rows, int cols) {
   touched();
   const bool same = getDim() == std::pair(rows, cols);
   Plane::resize(rows, cols);
-  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.resize(node_, {rows, cols}); });
+  if (auto * tx = !same && parent_ ? changes() : nullptr) tx->resize(node_, {rows, cols});
 }
 
 scene::Effects SurfacePlane::effectsNow() const {
@@ -119,7 +116,7 @@ void SurfacePlane::effectsChanged() {
   if (!node_ || !surfaceScene()) return;
   scene::Effects now = effectsNow();
   if (scene::sameEffects(now, effects_sent_)) return;
-  writeThrough([&](scene::Transaction & tx) { tx.effects(node_, now); });
+  if (auto * tx = changes()) tx->effects(node_, now);
   effects_sent_ = std::move(now);
 }
 
@@ -128,10 +125,9 @@ void SurfacePlane::setOwnerTag(uint64_t tag) {
   Plane::setOwnerTag(tag);
   if (!node_ || !surfaceScene()) return;
   auto now = effectsNow();
-  writeThrough([&](scene::Transaction & tx) {
-    tx.tag(node_, tag);
-    tx.effects(node_, now);
-  });
+  scene::Transaction * tx = changes();
+  tx->tag(node_, tag);
+  tx->effects(node_, now);
   effects_sent_ = std::move(now);
 }
 
@@ -140,13 +136,13 @@ const scene::Owner & SurfacePlane::sceneOwner() const { return root().scene_->ow
 void SurfacePlane::move(int y, int x) {
   const bool same = getPosition() == std::pair(y, x);
   Plane::move(y, x);
-  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.place(node_, {y, x}); });
+  if (auto * tx = !same && parent_ ? changes() : nullptr) tx->place(node_, {y, x});
 }
 
 void SurfacePlane::setVisible(bool visible) {
   const bool same = visible_ == visible;
   visible_ = visible;
-  if (!same && parent_) writeThrough([&](scene::Transaction & tx) { tx.show(node_, visible); });
+  if (auto * tx = !same && parent_ ? changes() : nullptr) tx->show(node_, visible);
 }
 
 void SurfacePlane::setScrollOffset(double rows, double cols) {
@@ -166,7 +162,7 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
   scroll_cols_ = cols;
   const scene::Scroll scroll{scroll_rows_, scroll_cols_};
   if (!(scroll == scroll_sent_) && node_) {
-    writeThrough([&](scene::Transaction & tx) { tx.scroll(node_, scroll); });
+    if (auto * tx = changes()) tx->scroll(node_, scroll);
     scroll_sent_ = scroll;
   }
 }
@@ -176,7 +172,7 @@ void SurfacePlane::moveToTop() {
   auto & siblings = parent_->children_;
   siblings.erase(std::remove(siblings.begin(), siblings.end(), this), siblings.end());
   siblings.push_back(this);
-  writeThrough([&](scene::Transaction & tx) { tx.order(node_, ++parent_->next_child_order_); });
+  if (auto * tx = changes()) tx->order(node_, ++parent_->next_child_order_);
 }
 
 void SurfacePlane::putstr(int y, int x, const std::string & s, const TextFace & face) {
@@ -291,7 +287,7 @@ bool SurfacePlane::attachImageSlot(int row, int col, int rows, int cols, FrameRe
   if (!top.scene_) return false;
   if (frame) top.scene_->setFrameRequester(std::move(frame));
   link.key = nextKey();
-  link.node = top.scene_->attachSlot(top, *this, link.key, row, col, rows, cols);
+  link.node = top.scene_->attachSlot(*this, link.key, row, col, rows, cols);
   if (!link.node) return false;
   link.host = top.scene_;
   std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
@@ -303,8 +299,7 @@ bool SurfacePlane::attachCellSlot(int row, int col, int rows, int cols, FrameReq
   SurfacePlane & top = root();
   if (!top.scene_) return false;
   if (frame) top.scene_->setFrameRequester(std::move(frame));
-  link.key = nextKey();
-  link.node = top.scene_->attachCellSlot(top, *this, link.key, row, col, rows, cols);
+  link.node = top.scene_->attachCellSlot(*this, nextKey(), row, col, rows, cols);
   if (!link.node) return false;
   link.host = top.scene_;
   std::erase_if(slot_nodes_, [](const scene::Node & n) { return !n.alive(); });
@@ -315,7 +310,7 @@ bool SurfacePlane::attachCellSlot(int row, int col, int rows, int cols, FrameReq
 void SurfacePlane::restyleSlots() {
   SurfacePlane & top = root();
   top.style_snapshot_ = top.getStyles().snapshot();
-  if (top.scene_) top.scene_->restyle(top);
+  if (top.scene_) top.scene_->restyle();
 }
 
 void SurfacePlane::drawBorder() {
@@ -338,7 +333,23 @@ void SurfacePlane::setSceneLog(std::function<void(const scene::Commit &)> log) {
 void SurfacePlane::flushScene() {
   if (parent_) { root().flushScene(); return; }
   if (!scene_) return;
-  scene_->update(*this);
+  scene_->update();
+}
+
+bool SurfacePlane::slotsChanged() const { return root().scene_ && root().scene_->slotsChanged(); }
+
+scene::Transaction * SurfacePlane::changes() {
+  SurfaceScene * scene = node_ ? surfaceScene() : nullptr;
+  return scene ? &scene->changes() : nullptr;
+}
+
+void SurfacePlane::retireSlots(SurfaceScene & scene) {
+  for (const scene::Node & node : slot_nodes_) {
+    if (!node.alive()) continue;
+    scene.retire(node);
+    scene.slotChanges();
+  }
+  for (SurfacePlane * child : children_) child->retireSlots(scene);
 }
 
 void SurfacePlane::refresh() {
@@ -621,12 +632,8 @@ bool SurfacePlane::shown() const {
 
 void SurfacePlane::setCaret(std::optional<scene::Caret> caret) {
   if (!node_ || caret == caret_) return;
-  writeThrough([&](scene::Transaction & tx) { tx.caret(node_, caret); });
+  if (auto * tx = changes()) tx->caret(node_, caret);
   caret_ = caret;
-}
-
-void SurfacePlane::drainScene() {
-  if (SurfaceScene * scene = surfaceScene()) scene->drain();
 }
 
 void SurfacePlane::composeNextRefresh() {

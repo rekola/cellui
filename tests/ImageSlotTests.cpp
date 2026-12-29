@@ -48,6 +48,7 @@ TEST(slot_geometry_is_the_rectangle_in_pixels_at_the_displays_scale) {
   CHECK(g.width == 5 * kCellW && g.height == 3 * kCellH);
   CHECK(g.scale == 2.0 && g.hdr);
   slot.setRect(1, 2, 2, 4);
+  s.root.refresh();
   CHECK(slot.geometry().width == 4 * kCellW && slot.geometry().height == 2 * kCellH);
 }
 
@@ -58,10 +59,13 @@ TEST(slot_is_worth_drawing_only_when_open_allowed_and_there_are_pixels) {
   CHECK(w.open());
   CHECK(!w.wanted());  // the UI has not said scopes are allowed
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.wanted());
   slot.setAllowed(false);
+  s.root.refresh();
   CHECK(!w.wanted());
   slot.setAllowed(true);
+  s.root.refresh();
   slot.close();
   CHECK(!w.open() && !w.wanted());
 
@@ -71,6 +75,7 @@ TEST(slot_is_worth_drawing_only_when_open_allowed_and_there_are_pixels) {
   ImageSlot flat(none.root, 0, 0, 2, 4);
   ImageSlotWriter fw = flat.writer();
   flat.setAllowed(true);
+  none.root.refresh();
   CHECK(fw.open() && !fw.wanted() && fw.snapshot()->geometry.empty());
 }
 
@@ -97,6 +102,7 @@ TEST(slot_picture_is_placed_as_an_ordinary_image_and_the_latest_wins) {
   child->move(2, 3);
   ImageSlot slot(*child, 1, 2, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
 
   s.root.refresh();
@@ -128,6 +134,7 @@ TEST(slot_picture_is_cut_off_at_its_rectangle_and_a_smaller_one_leaves_the_rest)
   Screen s;
   ImageSlot slot(s.root, 0, 0, 2, 3);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   // Twice as large as the rectangle, from its corner: only its 2 x 3 cells are marked.
   CHECK(w.publish(solid(6 * kCellW, 4 * kCellH, 5)));
@@ -146,6 +153,7 @@ TEST(slot_shows_nothing_when_cleared_or_when_its_plane_is_hidden) {
   child->resize(4, 8);
   ImageSlot slot(*child, 0, 0, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 5)));
   s.root.refresh();
@@ -166,6 +174,7 @@ TEST(slot_is_not_allowed_while_a_plane_above_it_is_hidden_and_is_again_when_it_i
   child->resize(4, 8);
   ImageSlot slot(*child, 0, 0, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   s.root.refresh();
   CHECK(slot.allowed() && w.wanted());
@@ -187,6 +196,7 @@ TEST(slot_is_closed_when_its_plane_is_destroyed_and_the_handle_may_outlive_it) {
   child->resize(4, 8);
   ImageSlot slot(*child, 0, 0, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   CHECK(w.publish(solid(8, 16, 1)));
   child.reset();
@@ -195,6 +205,7 @@ TEST(slot_is_closed_when_its_plane_is_destroyed_and_the_handle_may_outlive_it) {
   CHECK(!slot.open());
   slot.setAllowed(false);  // the plane is gone: none of these may touch it
   slot.setRect(0, 0, 1, 1);
+  s.root.refresh();
   slot.clear();
   slot.close();
   s.root.refresh();
@@ -207,6 +218,7 @@ TEST(slot_is_closed_and_detached_when_its_handle_is_destroyed) {
   {
     ImageSlot slot(s.root, 0, 0, 2, 4);
     slot.setAllowed(true);
+    s.root.refresh();
     w = slot.writer();
     CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 3)));
     s.root.refresh();
@@ -253,14 +265,21 @@ TEST(slot_publish_asks_for_a_frame_and_coalesces) {
   ImageSlotWriter w = slot.writer();
   CHECK(!w.publish(solid(8, 16, 1)));  // not allowed: refused, no frame
   loop.iterate(false);
-  CHECK(wanted == 0);
+  CHECK(wanted == 1);  // the frame step the new slot waits for
+  s.root.refresh();
   slot.setAllowed(true);
+  slot.setRect(0, 0, 3, 4);
   loop.iterate(false);
-  CHECK(wanted == 0);  // nothing to show yet: no frame for that
+  CHECK(wanted == 2);  // one for both changes
+  s.root.refresh();
+  slot.setAllowed(true);
+  slot.setRect(0, 0, 3, 4);
+  loop.iterate(false);
+  CHECK(wanted == 2);  // no changes
   for (int i = 0; i < 100; i++) CHECK(w.publish(solid(8, 16, static_cast<uint32_t>(i))));
   loop.iterate(false);
-  CHECK(wanted == 1);  // one wake for a hundred publishes
-  CHECK(requests.wakes() == 1);
+  CHECK(wanted == 3);  // one wake for a hundred publishes
+  CHECK(requests.wakes() == 3);
 }
 
 TEST(slot_disallowed_is_cleared_and_shows_nothing_until_the_next_publish) {
@@ -271,6 +290,7 @@ TEST(slot_disallowed_is_cleared_and_shows_nothing_until_the_next_publish) {
   ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
   s.root.refresh();
   CHECK(s.root.images().size() == 1);
@@ -295,6 +315,7 @@ TEST(slot_is_fresh_from_a_publish_until_the_compositor_has_shown_it) {
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(!slot.fresh());
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
   CHECK(slot.fresh());
@@ -312,6 +333,7 @@ TEST(slot_paused_keeps_its_picture_and_refuses_publishes_until_resumed) {
   ImageSlot slot(s.root, 0, 0, 2, 4, requests.requester());
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.wanted());
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
   slot.setPaused(true);
@@ -337,6 +359,7 @@ TEST(slot_pauses_under_a_backdrop_when_asked_and_resumes_when_it_goes) {
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   slot.setPauseUnderBackdrop(true);
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 1)));
   auto scrim = s.root.createChild();
@@ -354,6 +377,7 @@ TEST(slot_pauses_under_a_backdrop_when_asked_and_resumes_when_it_goes) {
   // A slot that did not ask is left alone under the same backdrop.
   ImageSlot other(s.root, 3, 0, 2, 4);
   other.setAllowed(true);
+  s.root.refresh();
   CHECK(other.writer().publish(solid(4 * kCellW, 2 * kCellH, 5)));
   scrim->setBackdrop(Backdrop{ 2, 0.3f });
   for (int r = 0; r < s.root.getDim().first; r++) scrim->putstr(r, 0, std::string(static_cast<size_t>(s.root.getDim().second), ' '));
@@ -369,18 +393,22 @@ TEST(slot_snapshot_holds_geometry_style_and_a_generation_that_changes_with_eithe
   Screen s;
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
+  s.root.refresh();
   auto first = w.snapshot();
   CHECK(first->style && first->geometry.width == 4 * kCellW);
   CHECK(w.snapshot()->generation == first->generation);  // nothing changed: the same snapshot
   slot.setRect(0, 0, 2, 4);
+  s.root.refresh();
   CHECK(w.snapshot()->generation == first->generation);  // same rectangle: not a change
   slot.setRect(0, 0, 3, 4);
+  s.root.refresh();
   auto second = w.snapshot();
   CHECK(second->generation > first->generation && second->geometry.height == 3 * kCellH);
   CHECK(first->geometry.height == 2 * kCellH);  // a snapshot held does not change
 
   s.styles.window_bg_color = Color("#00ff00");
   s.root.restyleSlots();
+  s.root.refresh();
   auto third = w.snapshot();
   CHECK(third->generation > second->generation);
   CHECK(third->style.get() != second->style.get());
@@ -392,6 +420,7 @@ TEST(slot_geometry_change_keeps_the_picture_until_the_writer_redraws) {
   Screen s;
   ImageSlot slot(s.root, 0, 0, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   CHECK(w.publish(solid(4 * kCellW, 2 * kCellH, 7)));
   s.root.refresh();
@@ -406,6 +435,7 @@ TEST(slot_resume_and_allowing_again_are_new_generations) {
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   uint64_t g = w.snapshot()->generation;
   slot.setPaused(true);
   CHECK(w.snapshot()->generation == g);
@@ -416,6 +446,7 @@ TEST(slot_resume_and_allowing_again_are_new_generations) {
   CHECK(w.snapshot()->generation == g);
   slot.setAllowed(false);
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.snapshot()->generation > g);
 }
 
@@ -426,6 +457,7 @@ TEST(slot_a_slot_made_after_a_style_change_gets_the_current_style_and_closed_slo
   s.styles.window_bg_color = Color("#00ff00");
   s.root.restyleSlots();
   ImageSlot b(s.root, 0, 0, 2, 4);
+  s.root.refresh();
   CHECK(b.writer().snapshot()->style->window_bg_color == s.styles.window_bg_color);
   CHECK(a.writer().snapshot()->style->window_bg_color == s.styles.window_bg_color);
   a.close();
@@ -437,6 +469,7 @@ TEST(slot_a_theme_change_while_the_writer_publishes) {
   Screen s;
   ImageSlot slot(s.root, 0, 0, 2, 4);
   slot.setAllowed(true);
+  s.root.refresh();
   ImageSlotWriter w = slot.writer();
   std::atomic<bool> stop{ false };
   std::atomic<uint64_t> seen_changes{ 0 };
@@ -453,14 +486,16 @@ TEST(slot_a_theme_change_while_the_writer_publishes) {
       w.publish(std::move(p));
     }
   });
-  for (int i = 0; i < 200; i++) {
+  // For as long as it takes the writer to have drawn with two of them: a busy machine may start it late.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  for (int i = 0; i < 200 || (seen_changes.load() < 2 && std::chrono::steady_clock::now() < deadline); i++) {
     s.styles.applyTheme(i % 2 ? Theme::dark() : Theme::light());
     s.root.restyleSlots();
     s.root.refresh();
   }
   stop = true;
   writer.join();
-  CHECK(seen_changes.load() >= 1);
+  CHECK(seen_changes.load() >= 2);
 }
 
 TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_the_middle) {
@@ -473,6 +508,7 @@ TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_
   child->move(1, 1);
   ImageSlot slot(*child, 0, 0, 4, 8, requests.requester());
   slot.setAllowed(true);
+  s.root.refresh();
 
   std::atomic<uint64_t> published{ 0 }, refused{ 0 };
   std::atomic<bool> writer_stopped{ false };
@@ -523,7 +559,8 @@ TEST(slot_publishing_thread_and_composing_ui_thread_with_the_plane_destroyed_in_
   CHECK(published.load() >= 50);
   CHECK(frames_wanted.load() > 0);
   // The writer draws once for each frame composed: coalescing is by consumption now, so no wake is lost to a flood.
-  CHECK(requests.wakes() <= published.load());
+  // (And once for the slot opened, once for its plane gone.)
+  CHECK(requests.wakes() <= published.load() + 2);
   CHECK(published.load() <= slot.loads() + 2);
 }
 
@@ -532,6 +569,7 @@ TEST(slot_wants_another_picture_only_once_the_compositor_has_taken_the_last) {
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.wanted() && w.accepting());
   CHECK(w.publish(solid(32, 32, 0xff0000ffu)));
   CHECK(!w.wanted() && w.accepting());  // waiting for a frame: keep readings, draw nothing
@@ -547,12 +585,14 @@ TEST(slot_waiting_picture_is_forgotten_when_cleared_disallowed_or_paused_and_res
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   w.publish(solid(32, 32, 1));
   slot.clear();
   CHECK(w.wanted());
   w.publish(solid(32, 32, 2));
   slot.setAllowed(false);
   slot.setAllowed(true);
+  s.root.refresh();
   CHECK(w.wanted());  // nothing is waiting for a picture that is gone
   // A paused slot still loads each frame, so the picture that waited is taken and resuming leaves nothing stuck.
   w.publish(solid(32, 32, 3));
@@ -568,12 +608,13 @@ TEST(slot_new_geometry_while_a_picture_waits_is_drawn_after_one_frame_of_the_old
   ImageSlot slot(s.root, 0, 0, 2, 4);
   ImageSlotWriter w = slot.writer();
   slot.setAllowed(true);
+  s.root.refresh();
   w.publish(solid(32, 32, 1));
   const uint64_t before = w.snapshot()->generation;
   slot.setRect(0, 0, 3, 5);
-  CHECK(w.snapshot()->generation != before);
   CHECK(!w.wanted());
   s.root.refresh();
+  CHECK(w.snapshot()->generation != before);
   CHECK(w.wanted());
 }
 
@@ -582,6 +623,7 @@ TEST(optional_producer_tag_follows_published_picture) {
   ImageSlot scope(s.root, 0, 0, 2, 4), meter(s.root, 3, 0, 2, 4);
   scope.setAllowed(true);
   meter.setAllowed(true);
+  s.root.refresh();
   auto scope_writer = scope.writer(OptionalFeature::PREVIEWS);
   auto meter_writer = meter.writer();
   CHECK(scope_writer.publish(solid(4 * kCellW, 2 * kCellH, 5)));

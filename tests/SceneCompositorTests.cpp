@@ -37,7 +37,6 @@ TEST(compositor_draws_clipped_nodes_in_order_and_reports_opaque_tags) {
   decoration.write(0, 3, "E", {});
   tx.content(upper, CellGrid::make(decoration));
   tx.commit();
-  owner.drain();
 
   SceneCompositor compositor;
   const auto frame = compositor.compose(owner.describe(), display);
@@ -77,7 +76,6 @@ TEST(compositor_reports_writer_slot_keys_separately_from_owner_tags) {
   tx.effects(control, hit);
   tx.content(control, CellGrid::make(CellBuffer(1, 2)));
   tx.commit();
-  owner.drain();
   SceneCompositor compositor;
   const auto frame = compositor.compose(owner.describe(), display);
   CHECK(frame.slots == std::vector<uint64_t>{77});
@@ -106,7 +104,6 @@ TEST(compositor_transforms_and_clips_a_node_caret) {
   tx.content(field, CellGrid::make(CellBuffer(1, 4)));
   tx.caret(field, Caret{0, 1, CaretShape::BLOCK});
   tx.commit();
-  owner.drain();
 
   SceneCompositor compositor;
   auto compose = [&] { return compositor.compose(owner.describe(), display); };
@@ -114,23 +111,19 @@ TEST(compositor_transforms_and_clips_a_node_caret) {
   auto clipped = owner.begin();
   clipped.caret(field, Caret{0, 2});
   clipped.commit();
-  owner.drain();
   CHECK(!compose().caret);
   auto hidden = owner.begin();
   hidden.caret(field, Caret{0, 0});
   hidden.show(parent, false);
   hidden.commit();
-  owner.drain();
   CHECK(!compose().caret);
   auto shown = owner.begin();
   shown.show(parent, true);
   shown.commit();
-  owner.drain();
   CHECK((compose().caret == Caret{2, 4}));
   auto cleared = owner.begin();
   cleared.caret(field, std::nullopt);
   cleared.commit();
-  owner.drain();
   CHECK(!compose().caret);
 }
 
@@ -155,7 +148,6 @@ TEST(compositor_preserves_offscreen_elevation_outline_without_extending_hits) {
   tx.effects(card, effects);
   tx.tag(card, 72);
   tx.commit();
-  owner.drain();
 
   SceneCompositor compositor;
   const auto frame = compositor.compose(owner.describe(), display);
@@ -204,7 +196,6 @@ TEST(compositor_hatches_only_unwritten_cells_and_borders_the_rim_where_cells_are
   mark.write(0, 0, "x", {});
   tx.content(over, CellGrid::make(mark));
   tx.commit();
-  owner.drain();
 
   SceneCompositor compositor;
   const auto frame = compositor.compose(owner.describe(), display);
@@ -276,7 +267,6 @@ struct Shifted {
     tx.commit();
   }
   SceneFrame frame() {
-    owner.drain();
     SceneCompositor compositor;
     return compositor.compose(owner.describe(), display);
   }
