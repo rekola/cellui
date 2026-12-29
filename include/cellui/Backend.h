@@ -131,7 +131,8 @@ class Backend {
 
  protected:
   // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do
-  // the display's own input and output, and says whether poll() has something to give.
+  // the display's own input and output, and says whether poll() has something to give; it is called with no waits to ask that
+  // again after the platform's handlers have run.
   virtual std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) = 0;
   virtual bool checkWait(std::span<const Wait> waits) = 0;
   virtual void cancelWait() { }

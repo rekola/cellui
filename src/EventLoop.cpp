@@ -11,9 +11,8 @@ struct EventLoop::Slot {
   uint64_t id;
   std::shared_ptr<EventSource> source;
   bool alive = true;
-  const Turn * prepared = nullptr;  // the turn that called prepare(), until it is followed by check() or cancel()
-  bool ready = false;               // the last check() said so, and no turn has dispatched it since
-  int running = 0;                  // dispatch()es under way
+  bool ready = false;  // the last check() said so, and no turn has dispatched it since
+  int running = 0;     // dispatch()es under way
 };
 
 struct EventLoop::Sources : detail::SignalCore {
@@ -39,7 +38,7 @@ class EventLoop::Turn {
  public:
   explicit Turn(const Sources & sources) {
     entries_.reserve(sources.slots.size());
-    for (const auto & slot : sources.slots) entries_.push_back({slot});
+    for (const auto & slot : sources.slots) entries_.emplace_back().slot = slot;
   }
   ~Turn() {
     for (Entry & entry : entries_) settle(entry);
@@ -49,38 +48,49 @@ class EventLoop::Turn {
 
   // The last source added goes first and the first last: the display's, which every program has, is prepared when nothing
   // else of the turn will run before the wait, and is checked at once after it.
-  std::optional<Clock::time_point> prepare() {
-    std::optional<Clock::time_point> due;
+  // Returns whether a source was removed meanwhile.
+  bool prepare() {
     std::vector<Wait> own;
     for (size_t i = entries_.size(); i-- > 0;) {
       Entry & entry = entries_[i];
       Slot & slot = *entry.slot;
       if (!slot.alive || (slot.running && !slot.source->reentrant())) continue;
       own.clear();
-      // A turn further out is in its wait, and what the platform ran there runs this one: the source is this turn's now.
-      if (std::exchange(slot.prepared, nullptr)) slot.source->cancel();
-      slot.prepared = this;
-      entry.taking_part = true;
-      const auto at = slot.source->prepare(own);
-      if (at && (!due || *at < *due)) due = at;
+      entry.prepared = entry.taking_part = true;
+      entry.due = slot.source->prepare(own);
       entry.first = waits_.size();
       entry.count = own.size();
       for (Wait & wait : own) wait.ready = Ready::NONE;
       waits_.insert(waits_.end(), own.begin(), own.end());
     }
-    return due;
+    return dropRemoved();
+  }
+  // When the wait must end at the latest.
+  std::optional<Clock::time_point> due() const {
+    std::optional<Clock::time_point> first;
+    for (const Entry & entry : entries_) {
+      if (entry.prepared && entry.due && (!first || *entry.due < *first)) first = entry.due;
+    }
+    return first;
   }
   std::span<Wait> waits() { return waits_; }
   void check() {
     for (Entry & entry : entries_) {
       Slot & slot = *entry.slot;
-      if (!entry.taking_part || slot.prepared != this) continue;
+      if (!entry.prepared) continue;
       if (!slot.alive) {
         settle(entry);
         continue;
       }
-      slot.prepared = nullptr;
+      entry.prepared = false;
       slot.ready = slot.source->check(std::span<const Wait>(waits_).subspan(entry.first, entry.count));
+    }
+  }
+  // The platform's callbacks have run: a source may have been given something by them.
+  void askAgain() {
+    for (Entry & entry : entries_) {
+      Slot & slot = *entry.slot;
+      if (entry.taking_part && slot.alive && !slot.ready) slot.ready = slot.source->pending();
     }
   }
   bool dispatch() {
@@ -105,12 +115,29 @@ class EventLoop::Turn {
   struct Entry {
     std::shared_ptr<Slot> slot;
     size_t first = 0, count = 0;
+    std::optional<Clock::time_point> due;
     bool taking_part = false;
+    bool prepared = false;  // and neither checked nor cancelled yet
   };
   void settle(Entry & entry) {
-    if (entry.slot->prepared != this) return;
-    entry.slot->prepared = nullptr;
-    entry.slot->source->cancel();
+    if (std::exchange(entry.prepared, false)) entry.slot->source->cancel();
+  }
+  // Sources that were removed by the prepare() of another: the turn must not wait for them, and their handles may be closed
+  // already, or be something else's by now.
+  bool dropRemoved() {
+    const auto removed = [](const Entry & entry) { return entry.prepared && !entry.slot->alive; };
+    if (std::none_of(entries_.begin(), entries_.end(), removed)) return false;
+    // Again from the start after each: a cancel() may remove others.
+    for (auto it = entries_.begin(); (it = std::find_if(entries_.begin(), entries_.end(), removed)) != entries_.end();) settle(*it);
+    std::vector<Wait> kept;
+    for (Entry & entry : entries_) {
+      if (!entry.prepared) continue;
+      const auto own = std::span<const Wait>(waits_).subspan(entry.first, entry.count);
+      entry.first = kept.size();
+      kept.insert(kept.end(), own.begin(), own.end());
+    }
+    waits_ = std::move(kept);
+    return true;
   }
   std::vector<Entry> entries_;
   std::vector<Wait> waits_;
@@ -220,9 +247,12 @@ bool EventLoop::iterate(bool block) {
   bool ran = false;
   {
     Turn turn(*sources_);
-    const auto due = turn.prepare();
-    // Asked after the hooks: one of them may have ended the run, and the turn then does not wait.
-    if (!block || quitting()) {
+    const uint64_t last = sources_->last_id;
+    const bool changed = turn.prepare() || sources_->last_id != last;
+    const auto due = turn.due();
+    // Asked after the hooks: one of them may have ended the run, and the turn then does not wait. Nor does it when a prepare()
+    // added or removed a source: the next turn waits for those there are.
+    if (!block || quitting() || changed) {
       limit = 0;
     } else if (due) {
       using std::chrono::milliseconds;
@@ -232,6 +262,8 @@ bool EventLoop::iterate(bool block) {
     }
     wait(turn.waits(), limit);
     turn.check();
+    // Only now that nothing is prepared: what the platform calls may use what a source had taken hold of, or run the loop.
+    if (serve()) turn.askAgain();
     ran = turn.dispatch();
   }
   if (after_) after_(ran);

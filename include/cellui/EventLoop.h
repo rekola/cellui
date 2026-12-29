@@ -118,9 +118,13 @@ class EventLoop {
 
  protected:
   // The platform's wait: until one of `waits` is ready or `timeout_ms` has passed (negative: no limit), setting `ready` in
-  // each entry; entries may name the same handle. It also serves whatever queue of its own the platform has (a toolkit's
-  // events, window messages). A wait that a signal ends or that fails leaves every entry NONE.
+  // each entry; entries may name the same handle. Where the platform has a queue of its own (a toolkit's events, window
+  // messages) the wait ends for that too, but calls none of its handlers: the sources are prepared. A wait that a signal ends
+  // or that fails leaves every entry NONE.
   virtual void wait(std::span<Wait> waits, int timeout_ms) = 0;
+  // Serves that queue, after every source was checked and before any is dispatched. Its handlers may do what a source's may,
+  // running the loop included. Returns whether there was anything.
+  virtual bool serve() { return false; }
 
  private:
   struct Slot;

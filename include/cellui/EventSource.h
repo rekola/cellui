@@ -40,7 +40,8 @@ struct Wait {
 // EventLoop::addSource() and addTimer() make the usual ones. Every call is on the loop's thread.
 //
 // In each turn: prepare(); one wait for all the sources; check(); and dispatch() if check() said so. Each prepare() is
-// followed by exactly one check() or cancel(). None of prepare(), check() and cancel() may run the loop.
+// followed by exactly one check() or cancel(), and between them only other sources' are called: no handler, of the
+// application's or the platform's. None of prepare(), check() and cancel() may run the loop.
 class EventSource {
  public:
   using TimePoint = std::chrono::steady_clock::time_point;
@@ -56,6 +57,9 @@ class EventSource {
   virtual bool check(std::span<const Wait> waits) = 0;
   // Instead of check(), when the turn is given up or the source was removed before it: undo what prepare() began.
   virtual void cancel() { }
+  // Asked of a source that check() found not ready, once the platform has run handlers of its own (EventLoop::serve()): whether
+  // these have given it something, which is then dispatched in the same turn.
+  virtual bool pending() const { return false; }
   virtual void dispatch() = 0;
 
   // Whether the source takes part in the turns of a loop run from inside its own dispatch() (a modal dialog its handler

@@ -57,11 +57,13 @@ paths:
 - One turn: every source says what it waits for (`prepare()`), one wait for them all, `check()`, `dispatch()` in the order they
   were added. Each gets its own `Wait` entries back; several sources may watch one descriptor.
 - A source is in the loop while its `Connection` lives: keep it. Removing one in a handler, its own too, is safe.
-- What was prepared is checked or cancelled, whatever ends the turn (`Turn`, by its destructor).
+- What was prepared is checked or cancelled, whatever ends the turn (`Turn`, by its destructor). A source removed by another's
+  `prepare()` is out of the wait.
 - A handler may `run()` a nested loop for a modal. A source whose handler is running is left out of it unless it is
   `reentrant()`, which the backend's input, the wakeup and the application's deadlines are.
 - Timers go by the UI clock. A repeating one keeps its phase and skips what it missed.
-- A platform's loop overrides `wait()` alone. A new kind of thing to wait for is a source, not a new virtual.
+- A platform's loop overrides `wait()`, which calls no handler, and `serve()` where it has a queue of its own (GLib's context,
+  window messages): that runs once every source is checked, and what it gave one (`pending()`) goes out in the same turn. A new kind of thing to wait for is a source, not a new virtual.
 
 ## Choosing one (`BackendChoice.h`)
 

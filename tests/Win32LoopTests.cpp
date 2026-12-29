@@ -35,6 +35,62 @@ TEST(win32_loop_run_ends_on_quit_and_waits_no_longer_than_before_says) {
   CHECK(turns == 3);
 }
 
+TEST(win32_loop_reports_a_handle_it_may_not_wait_on_and_waits_for_the_others) {
+  win32::Win32EventLoop loop;
+  HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr), limited = nullptr;
+  // Open, but without SYNCHRONIZE.
+  CHECK(DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &limited, EVENT_MODIFY_STATE, FALSE, 0));
+  Ready got = Ready::NONE;
+  int runs = 0;
+  auto good = loop.addSource(event, [&] { runs++; });
+  auto bad = loop.addSource(std::vector<Wait>{ { limited } }, [&](std::span<const Wait> waits) { got = waits[0].ready; });
+  CHECK(loop.iterate(true));
+  CHECK(got == Ready::INVALID);
+  CHECK(runs == 0);
+  SetEvent(event);
+  CHECK(loop.iterate(true));
+  CHECK(runs == 1);
+  bad.disconnect();
+  ResetEvent(event);
+  // With it gone the loop sleeps again.
+  loop.setBefore([] { return 60; });
+  const auto start = EventLoop::Clock::now();
+  CHECK(!loop.iterate(true));
+  CHECK(EventLoop::Clock::now() - start >= std::chrono::milliseconds(40));
+  CloseHandle(limited);
+  CloseHandle(event);
+}
+
+TEST(win32_loop_dispatches_messages_once_the_sources_are_checked) {
+  struct Checked : EventSource {
+    int prepared = 0, checked = 0;
+    std::optional<TimePoint> prepare(std::vector<Wait> &) override {
+      prepared++;
+      return std::nullopt;
+    }
+    bool check(std::span<const Wait>) override {
+      checked++;
+      return false;
+    }
+    void dispatch() override { }
+  };
+  static std::shared_ptr<Checked> source;
+  static int called = 0;
+  source = std::make_shared<Checked>();
+  win32::Win32EventLoop loop;
+  auto added = loop.add(source);
+  // A timer's procedure is called by DispatchMessage().
+  const UINT_PTR timer = SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR, DWORD) {
+    called++;
+    CHECK(source->prepared == source->checked);
+  });
+  loop.setBefore([] { return 500; });
+  for (int turn = 0; turn < 10 && !called; turn++) loop.iterate(true);
+  CHECK(called > 0);
+  KillTimer(nullptr, timer);
+  source.reset();
+}
+
 TEST(win32_loop_takes_one_handle_for_two_sources_and_reports_a_handle_too_many) {
   win32::Win32EventLoop loop;
   HANDLE event = CreateEventW(nullptr, TRUE, TRUE, nullptr);

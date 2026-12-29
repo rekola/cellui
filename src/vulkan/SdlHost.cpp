@@ -1126,17 +1126,17 @@ std::optional<EventSource::TimePoint> SdlHost::prepareWait(std::vector<Wait> & w
   if (s.waiting->kind == Kind::X11) {
     if (s.waiting->flush) s.waiting->flush(s.waiting->display);  // what the pump asked for after its last look
     waits.push_back({s.waiting->fd});
-    return s.settle_at;
+  } else {
+    // Another thread has just read events of ours: round again, to have SDL take them.
+    if (auto read = PreparedRead::begin(*s.waiting)) s.reading.emplace(std::move(*read));
+    else return EventSource::TimePoint{};
+    const bool full = s.waiting->flush(s.waiting->display) < 0 && errno == EAGAIN;
+    waits.push_back({s.waiting->fd, full ? Ready::READ | Ready::WRITE : Ready::READ});
+    if (repeatingKeyHeld()) return now + 10ms;
   }
-  // Another thread has just read events of ours: round again, to have SDL take them.
-  if (auto read = PreparedRead::begin(*s.waiting)) s.reading.emplace(std::move(*read));
-  else return EventSource::TimePoint{};
-  const bool full = s.waiting->flush(s.waiting->display) < 0 && errno == EAGAIN;
-  waits.push_back({s.waiting->fd, full ? Ready::READ | Ready::WRITE : Ready::READ});
-  if (repeatingKeyHeld()) return now + 10ms;
   // An input method answers a key with its text by a message of its own, which nothing here can wait for.
   if (s.text_input && s.input_method) return now + (s.settle_at ? 8ms : 200ms);
-  return std::nullopt;
+  return s.settle_at;
 }
 
 bool SdlHost::checkWait(std::span<const Wait> waits) {

@@ -35,7 +35,7 @@ struct Pipe {
 // Counts the calls of the protocol, and can be told what to answer.
 struct Probe : EventSource {
   int prepared = 0, checked = 0, cancelled = 0, dispatched = 0;
-  bool ready = false, nests = false;
+  bool ready = false, nests = false, late = false;
   std::function<void()> on_prepare, on_check, on_dispatch;
   std::optional<TimePoint> prepare(std::vector<Wait> &) override {
     prepared++;
@@ -52,6 +52,7 @@ struct Probe : EventSource {
     dispatched++;
     if (on_dispatch) on_dispatch();
   }
+  bool pending() const override { return late; }
   bool reentrant() const override { return nests; }
   bool settled() const { return prepared == checked + cancelled; }
 };
@@ -356,13 +357,14 @@ TEST(eventloop_a_handler_is_not_entered_again_by_a_loop_it_runs_unless_it_asks_f
   CHECK(once->settled() && nesting->settled());
 }
 
-TEST(eventloop_a_loop_run_from_inside_the_platforms_wait_has_all_the_sources) {
-  // As a toolkit does whose wait calls the application (a frame's tick), and that opens a dialog.
+TEST(eventloop_the_platforms_handlers_run_with_nothing_prepared_and_may_run_the_loop) {
+  // As a toolkit's queue that calls the application (a frame's tick), and that opens a dialog.
   struct Toolkit : PollEventLoop {
     std::function<void()> tick;
-    void wait(std::span<Wait> waits, int timeout_ms) override {
-      if (auto fn = std::exchange(tick, nullptr)) fn();
-      PollEventLoop::wait(waits, timeout_ms);
+    bool serve() override {
+      auto fn = std::exchange(tick, nullptr);
+      if (fn) fn();
+      return fn != nullptr;
     }
   } loop;
   Pipe p;
@@ -375,12 +377,67 @@ TEST(eventloop_a_loop_run_from_inside_the_platforms_wait_has_all_the_sources) {
     loop.quit();
   });
   loop.tick = [&] {
+    CHECK(probe->checked == 1);
     p.raise();
     loop.run();
   };
   loop.iterate(false);
   CHECK(read == 1);
-  CHECK(probe->cancelled == 1 && probe->settled());
+  CHECK(probe->cancelled == 0 && probe->settled());
+  // What a handler gives a source is dispatched in the turn it ran in.
+  loop.tick = [&] { probe->late = true; };
+  CHECK(loop.iterate(false));
+  CHECK(probe->dispatched == 1);
+}
+
+TEST(eventloop_does_not_wait_for_a_source_that_was_removed_while_the_turn_was_prepared) {
+  struct Watching : PollEventLoop {
+    std::function<void(std::span<const Wait>, int)> waiting;
+    void wait(std::span<Wait> waits, int timeout_ms) override {
+      if (waiting) waiting(waits, timeout_ms);
+      PollEventLoop::wait(waits, timeout_ms);
+    }
+  } loop;
+  Pipe p, kept;
+  // Prepared last to first: `fd` is, when `remover` takes it out.
+  auto remover = std::make_shared<Probe>(), held = std::make_shared<Probe>();
+  auto a = loop.add(remover);
+  auto b = loop.addSource(kept.fds[0], [] { });
+  auto c = loop.add(held);
+  auto fd = loop.addSource(p.fds[0], [] { });
+  const int gone = p.fds[0], stays = kept.fds[0];
+  bool asked = false;
+  loop.waiting = [&](std::span<const Wait> waits, int timeout_ms) {
+    asked = true;
+    CHECK(timeout_ms == 0);
+    CHECK(held->cancelled == 1);
+    CHECK(std::none_of(waits.begin(), waits.end(), [&](const Wait & w) { return w.handle == gone; }));
+    CHECK(std::any_of(waits.begin(), waits.end(), [&](const Wait & w) { return w.handle == stays; }));
+  };
+  loop.setBefore([] { return 1000; });  // so that a failure is one, and no hang
+  remover->on_prepare = [&] {
+    c.disconnect();
+    fd.disconnect();
+  };
+  CHECK(!loop.iterate(true));
+  CHECK(asked && held->settled());
+}
+
+TEST(eventloop_a_source_added_while_a_turn_was_prepared_is_not_slept_past) {
+  PollEventLoop loop;
+  auto first = std::make_shared<Probe>(), added = std::make_shared<Probe>();
+  added->ready = true;
+  auto a = loop.add(first);
+  Connection b;
+  first->on_prepare = [&] {
+    if (!b.connected()) b = loop.add(added);
+  };
+  loop.setBefore([] { return 1000; });
+  const auto start = EventLoop::Clock::now();
+  loop.iterate(true);
+  CHECK(loop.iterate(true));
+  CHECK(EventLoop::Clock::now() - start < milliseconds(500));
+  CHECK(added->dispatched == 1);
 }
 
 TEST(eventloop_what_a_nested_turn_has_served_is_not_run_again_outside) {

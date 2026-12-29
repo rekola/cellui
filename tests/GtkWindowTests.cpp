@@ -687,6 +687,39 @@ TEST(gtk_loop_reports_each_source_its_own_entries_beside_the_contexts) {
   for (int fd : { a[0], a[1], b[0], b[1] }) ::close(fd);
 }
 
+TEST(gtk_loop_dispatches_the_context_once_the_sources_are_checked) {
+  if (!theWindow()) return;
+  struct Checked : EventSource {
+    int prepared = 0, checked = 0;
+    bool given = false, ran = false;
+    std::optional<TimePoint> prepare(std::vector<Wait> &) override {
+      prepared++;
+      return std::nullopt;
+    }
+    bool check(std::span<const Wait>) override {
+      checked++;
+      return false;
+    }
+    bool pending() const override { return given; }
+    void dispatch() override {
+      ran = true;
+      given = false;
+    }
+  };
+  gtk::GlibEventLoop loop;
+  auto source = std::make_shared<Checked>();
+  auto added = loop.add(source);
+  g_idle_add_once(+[](void * data) {
+    auto & s = *static_cast<Checked *>(data);
+    CHECK(s.prepared > 0 && s.prepared == s.checked);
+    s.given = true;
+  }, source.get());
+  loop.setBefore([] { return 100; });
+  for (int turn = 0; turn < 10 && !source->ran; turn++) loop.iterate(true);
+  CHECK(source->ran);
+  CHECK(source->prepared == source->checked);
+}
+
 TEST(gtk_loop_idle_wait_sleeps_through_the_time_limit) {
   if (!theWindow()) return;
   gtk::GlibEventLoop loop;

@@ -35,9 +35,11 @@ struct Root : Widget {
 // No backend or compositor: just the existing synchronous modal loop contract.
 struct OneTurn : EventLoop {
   std::function<void()> script;
-  void wait(std::span<Wait>, int) override {
+  void wait(std::span<Wait>, int) override { }
+  bool serve() override {
     if (script) { auto fn = std::move(script); fn(); }
     quit();
+    return true;
   }
 };
 struct Dialog : ModalDialog {

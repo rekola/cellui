@@ -9,6 +9,10 @@ namespace cellui::gtk {
 class GlibEventLoop : public EventLoop {
  protected:
   void wait(std::span<Wait> waits, int timeout_ms) override;
+  bool serve() override;
+
+ private:
+  bool found_ = false;  // the wait ended with sources of the context's ready
 };
 
 }  // namespace cellui::gtk

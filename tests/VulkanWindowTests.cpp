@@ -60,6 +60,7 @@ TEST(sdl_window_an_idle_loop_sleeps_and_an_applications_descriptor_wakes_it) {
   if (!w) return;
   using namespace std::chrono_literals;
   cellui::EventLoop & loop = w.backend->eventLoop();
+  w.backend->setEventHandler([](const cellui::BackendEvent &) { });
   int turns = 0;
   loop.setAfter([&](bool) { turns++; });
   // What opening the window brings is over.
@@ -88,6 +89,38 @@ TEST(sdl_window_an_idle_loop_sleeps_and_an_applications_descriptor_wakes_it) {
   CHECK(read == 1);
   ::close(fds[0]);
   ::close(fds[1]);
+}
+
+// An input method on D-Bus commits its text by a message that no descriptor of ours shows.
+TEST(sdl_window_looks_for_an_input_methods_text_while_a_text_cursor_is_shown) {
+  const char * had = std::getenv("XMODIFIERS");
+  const std::string before = had ? had : "";
+  ::setenv("XMODIFIERS", "@im=ibus", 1);
+  {
+    TestWindow w;
+    if (w) {
+      using namespace std::chrono_literals;
+      cellui::EventLoop & loop = w.backend->eventLoop();
+      w.backend->setEventHandler([](const cellui::BackendEvent &) { });
+      int turns = 0;
+      loop.setAfter([&](bool) { turns++; });
+      auto turnsIn = [&](std::chrono::milliseconds time) {
+        turns = 0;
+        auto end = loop.addTimer(cellui::EventLoop::Clock::now() + time, [&] { loop.quit(); });
+        loop.run();
+        return turns;
+      };
+      turnsIn(1s);  // what opening the window brings is over
+      const int without = turnsIn(1s);
+      w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()), cellui::CursorRequest{ true, 1, 1 });
+      turnsIn(500ms);
+      const int with = turnsIn(1s);
+      CHECK(with >= without + 3);
+      CHECK(with < 60);  // and is not looking every few milliseconds with no key pressed
+    }
+  }
+  if (had) ::setenv("XMODIFIERS", before.c_str(), 1);
+  else ::unsetenv("XMODIFIERS");
 }
 
 TEST(sdl_window_input_that_comes_while_a_frame_is_held_up_is_all_there_after_it) {

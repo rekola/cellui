@@ -5,11 +5,14 @@
 #include <glib.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace cellui::gtk {
 
-// The steps of g_main_context_iteration(), with our descriptors after the context's own in one poll.
+// The steps of g_main_context_iteration(), with our descriptors after the context's own in one poll, and the last of them, its
+// dispatch, in serve().
 void GlibEventLoop::wait(std::span<Wait> waits, int timeout_ms) {
+  found_ = false;
   GMainContext * context = g_main_context_default();
   if (!g_main_context_acquire(context)) return;
   int priority = 0;
@@ -27,8 +30,17 @@ void GlibEventLoop::wait(std::span<Wait> waits, int timeout_ms) {
     for (GPollFD & p : polled) p.revents = 0;
   }
   for (size_t i = 0; i < waits.size(); i++) waits[i].ready = pollReady(static_cast<short>(polled[static_cast<size_t>(count) + i].revents));
-  if (g_main_context_check(context, priority, polled.data(), count)) g_main_context_dispatch(context);
+  found_ = g_main_context_check(context, priority, polled.data(), count) != 0;
   g_main_context_release(context);
+}
+
+bool GlibEventLoop::serve() {
+  GMainContext * context = g_main_context_default();
+  // Taken first: a callback may run the loop.
+  if (!std::exchange(found_, false) || !g_main_context_acquire(context)) return false;
+  g_main_context_dispatch(context);
+  g_main_context_release(context);
+  return true;
 }
 
 }  // namespace cellui::gtk

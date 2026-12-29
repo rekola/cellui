@@ -14,6 +14,7 @@ class Backend::InputSource final : public EventSource {
   }
   bool check(std::span<const Wait> waits) override { return backend_.checkWait(waits) || !queue_.empty(); }
   void cancel() override { backend_.cancelWait(); }
+  bool pending() const override { return !queue_.empty() || backend_.checkWait({}); }
   // The queue is the source's and not the call's: a dialog that an event opens takes the ones behind it from here.
   void dispatch() override {
     for (BackendEvent & event : backend_.poll()) queue_.push_back(std::move(event));
