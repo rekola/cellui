@@ -20,8 +20,6 @@ TestBackend::TestBackend(int rows, int cols, DisplayInfo display)
 TestBackend::~TestBackend() = default;
 
 std::vector<BackendEvent> TestBackend::poll() {
-  input_.drain();
-  wake_.drain();
   std::vector<BackendEvent> out(queue_.begin(), queue_.end());
   queue_.clear();
   return out;
@@ -29,7 +27,6 @@ std::vector<BackendEvent> TestBackend::poll() {
 
 void TestBackend::push(const BackendEvent & event) {
   queue_.push_back(event);
-  input_.signal();
 }
 
 void TestBackend::pushText(const std::string & text) {
@@ -67,10 +64,6 @@ void TestBackend::pushWindowFocus(bool focused) {
 
 void TestBackend::pushEnd() {
   push(BackendEvent::makeClose());
-}
-
-void TestBackend::wake() {
-  wake_.signal();
 }
 
 void TestBackend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images,

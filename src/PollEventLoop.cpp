@@ -1,59 +1,30 @@
 #include <cellui/PollEventLoop.h>
 
-#include <poll.h>
+#include "PollReady.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace cellui {
 
-void PollEventLoop::addSource(const std::vector<int> & fds, Handler handler) {
-  sources_.push_back({ fds, std::move(handler) });
-}
-
-void PollEventLoop::addWriteSource(int fd, std::function<bool()> wanted, Handler handler) {
-  write_sources_.push_back({ fd, std::move(wanted), std::move(handler) });
-}
-
-bool PollEventLoop::iterate(bool block) {
-  int timeout = beforeTurn();
-  if (!block) timeout = 0;
+void PollEventLoop::wait(std::span<Wait> waits, int timeout_ms) {
+  // Each descriptor once: macOS reports one that is listed twice only in the last of its entries.
   std::vector<pollfd> polled;
-  for (const Source & source : sources_) {
-    for (int fd : source.fds) polled.push_back({ fd, POLLIN, 0 });
+  std::vector<size_t> at;  // each wait's place in `polled`
+  polled.reserve(waits.size());
+  at.reserve(waits.size());
+  for (const Wait & w : waits) {
+    auto it = std::find_if(polled.begin(), polled.end(), [&](const pollfd & p) { return p.fd == w.handle; });
+    if (it == polled.end()) it = polled.insert(it, { w.handle, 0, 0 });
+    it->events = static_cast<short>(it->events | pollEvents(w.wanted));
+    at.push_back(static_cast<size_t>(it - polled.begin()));
   }
-  size_t read_count = polled.size();
-  std::vector<size_t> writing;  // the write sources waited on
-  for (size_t i = 0; i < write_sources_.size(); i++) {
-    if (!write_sources_[i].wanted()) continue;
-    writing.push_back(i);
-    polled.push_back({ write_sources_[i].fd, POLLOUT, 0 });
+  if (::poll(polled.data(), static_cast<nfds_t>(polled.size()), timeout_ms) <= 0) return;
+  for (size_t i = 0; i < waits.size(); i++) {
+    // What another entry asked of the same descriptor is not this one's.
+    const Ready own = waits[i].wanted | Ready::HANGUP | Ready::FAILED | Ready::INVALID;
+    waits[i].ready = pollReady(polled[at[i]].revents) & own;
   }
-  bool polled_any = ::poll(polled.data(), polled.size(), timeout) > 0;
-  // A write source becoming ready is not a wake for the application.
-  bool any = false;
-  for (size_t i = 0; polled_any && i < read_count; i++) any |= polled[i].revents != 0;
-  // Which sources are ready is settled before any handler runs, which may
-  // add sources.
-  std::vector<char> ready(sources_.size(), 0);
-  if (any) {
-    size_t at = 0;
-    for (size_t i = 0; i < sources_.size(); i++) {
-      for (size_t k = 0; k < sources_[i].fds.size(); k++, at++) {
-        if (polled[at].revents) ready[i] = 1;
-      }
-    }
-  }
-  for (size_t i = 0; i < ready.size(); i++) {
-    if (!ready[i]) continue;
-    // Copied: a handler may add a source, moving the vector.
-    Handler handler = sources_[i].handler;
-    handler();
-  }
-  for (size_t k = 0; k < writing.size(); k++) {
-    if (!polled_any || !polled[read_count + k].revents) continue;
-    Handler handler = write_sources_[writing[k]].handler;
-    handler();
-  }
-  afterTurn(any);
-  return any;
 }
 
 }  // namespace cellui

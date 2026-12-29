@@ -36,15 +36,6 @@ class NoScreenBackend : public Backend {
   int rows() const override { return 0; }
   int cols() const override { return 0; }
   EventLoop & eventLoop() override { return loop_; }
-#ifdef _WIN32
-  int inputFd() const override { return -1; }
-  int wakeFd() const override { return -1; }
-  std::vector<void *> inputHandles() const override { return {wake_.handle()}; }
-#else
-  int inputFd() const override { return command_channel_ ? fd_ : -1; }
-  int wakeFd() const override { return wake_.fd(); }
-#endif
-  std::optional<TimePoint> nextDeadline() const override { return std::nullopt; }
   std::vector<BackendEvent> poll() override;
   void present(const CellBuffer &, const CursorRequest &, const std::vector<ImagePlacement> &, const FrameInfo *) override { }
   void redraw() override { }
@@ -59,7 +50,11 @@ class NoScreenBackend : public Backend {
   void requestClose();
 
  protected:
+  std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override;
 #ifndef _WIN32
+  // When poll() has something to settle with nothing read.
+  virtual std::optional<TimePoint> inputDeadline() const { return std::nullopt; }
   // What the bytes read from the input become: by default lines (the terminal's cooked mode hands one at a time,
   // a pipe whatever it holds). A platform that does its own editing (LineBackend) reads keys instead.
   virtual void consume(const char * data, size_t size, std::vector<BackendEvent> & events);
@@ -87,9 +82,6 @@ class NoScreenBackend : public Backend {
   std::shared_ptr<Channel> channel_;
 #else
   std::string pending_;  // the start of a line not yet complete
-  int idle_write_fd_ = -1;
-  // After the end of input the descriptor is made one that is never ready, so the loop's source for it does not spin.
-  void quiesceInput();
 #endif
 };
 

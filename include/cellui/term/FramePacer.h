@@ -61,6 +61,11 @@ struct PacerConfig {
   // the link's. A probe frame with S/B at least the floor is probe-grade. An app-limited sample can only raise the
   // estimate. (0.75: as specified; pacing checks 10 and 11 and the unit tests hold it.)
   double saturation_fraction = 0.75;
+  // The frames of a sample lower the estimate only if the terminal was taking them in, each from the reply to its lead
+  // fence to its own, for at least this share of the sample's time. Small frames overlap in flight on any link with some
+  // delay; the rest of the time is then how late this side sent them, and the estimate would follow that down.
+  // (0.5: a link that is full is at it nearly all the time, small frames on a fast one hardly at all.)
+  double busy_share = 0.5;
   // Whatever B*D says, fewer bytes in flight than this is never a full pipe: on a terminal that answers in
   // 0.2 ms, 0.75*B*D is a few hundred bytes, and every small frame would count as saturation-grade. On a slow
   // link the whole window is smaller than this, so the floor is also at most `saturation_fraction` of `sample_floor` of data at B
@@ -215,12 +220,13 @@ class FramePacer {
   struct Acked {
     TimePoint ack, lead_ack, started;
     double payload = 0;
+    double own = 0;  // seconds from the reply to its lead fence to its own
     bool saturated = false;
   };
   std::deque<Acked> acked_;
   struct Sample {
     double rate = 0;
-    bool may_lower = false;  // saturation- or probe-grade
+    bool may_lower = false;  // saturation- or probe-grade, and the link was busy with it
   };
   std::deque<Sample> samples_;
   std::optional<TimePoint> lead_ack_;  // when the lead fence of the frame now to be answered was

@@ -166,7 +166,6 @@ struct Window::Impl {
   HWND hwnd = nullptr;
   HMONITOR cadence_monitor = nullptr;
   void refreshCadence(bool force = false);
-  HANDLE input_event = nullptr, wake_event = nullptr;
 
   Com<ID2D1Factory> d2d;
   Com<IDWriteFactory> dwrite;
@@ -218,10 +217,7 @@ struct Window::Impl {
   double wheel_x = 0, wheel_y = 0;
   bool tracking = false;
 
-  void push(BackendEvent event) {
-    queue.push_back(std::move(event));
-    SetEvent(input_event);
-  }
+  void push(BackendEvent event) { queue.push_back(std::move(event)); }
   // The position under a pixel in cells, with the fraction, clamped to the grid.
   void cellPosition(int x, int y, float & fy, float & fx) const {
     float max_x = std::max(0.0f, static_cast<float>(cols) - 0.001f), max_y = std::max(0.0f, static_cast<float>(rows) - 0.001f);
@@ -1253,8 +1249,6 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   Impl & impl = *w->impl_;
   impl.owner = w.get();
   impl.options = options;
-  impl.input_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  impl.wake_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!impl.createDevice()) return fail("Direct2D or DirectWrite is not available");
 
   std::wstring title = widen(options.title);
@@ -1316,7 +1310,9 @@ Window::Window() : impl_(new Impl) {
   impl_->frames_hook = impl_->loop.onFrame([this] { impl_->gate.run(FrameGate::Clock::now()); });
 }
 
-std::optional<Backend::TimePoint> Window::nextDeadline() const { return impl_->gate.deadline(); }
+// The window's messages come in while the loop waits on the thread's queue; what they left is here.
+std::optional<Backend::TimePoint> Window::prepareWait(std::vector<Wait> &) { return impl_->queue.empty() ? impl_->gate.deadline() : TimePoint{}; }
+bool Window::checkWait(std::span<const Wait>) { return !impl_->queue.empty(); }
 void Window::requestFrame() { impl_->gate.request(); }
 void Window::requestAutonomousFrame() { impl_->gate.requestAutonomous(); }
 void Window::setFrameHandler(FrameHandler handler) { impl_->gate.setHandler(std::move(handler)); }
@@ -1334,22 +1330,15 @@ Window::~Window() {
     SetWindowLongPtrW(impl_->hwnd, GWLP_USERDATA, 0);
     DestroyWindow(impl_->hwnd);
   }
-  if (impl_->input_event) CloseHandle(impl_->input_event);
-  if (impl_->wake_event) CloseHandle(impl_->wake_event);
 }
 
 const DisplayInfo & Window::display() const { return impl_->display_info; }
 int Window::rows() const { return impl_->rows; }
 int Window::cols() const { return impl_->cols; }
 EventLoop & Window::eventLoop() { return impl_->loop; }
-void * Window::inputHandle() const { return impl_->input_event; }
-void * Window::wakeHandle() const { return impl_->wake_event; }
 void * Window::nativeHandle() const { return impl_->hwnd; }
-void Window::wake() { SetEvent(impl_->wake_event); }
 
 std::vector<BackendEvent> Window::poll() {
-  ResetEvent(impl_->input_event);
-  ResetEvent(impl_->wake_event);
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;

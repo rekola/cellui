@@ -157,6 +157,28 @@ TEST(pacer_a_saturated_slow_window_pulls_the_estimate_down_gradually) {
   CHECK(last < 0.7 * before && last > 300000);
 }
 
+// Small frames, two or three of them in flight, each started late: `taking` ms of every reply to the next is the link's.
+static double estimateAfterLateFrames(int taking) {
+  FramePacer p(true);
+  startUp(p, 2000, 40, 1);
+  constexpr int kEvery = 24, kDelay = 40;
+  int acked = 0;
+  for (int i = 0; i < 100; i++) {
+    const int now = 200 + i * kEvery;
+    for (; 200 + acked * kEvery + kDelay + taking <= now; acked++) {
+      const int lead = 200 + acked * kEvery + kDelay;
+      ack(p, lead, lead + taking);
+    }
+    send(p, 2000, now);
+  }
+  return p.stats(at(3000)).bandwidth;
+}
+
+TEST(pacer_frames_started_late_are_not_a_slower_link) {
+  CHECK(estimateAfterLateFrames(1) >= 2000 / 0.016 * 0.99);       // what the first frame showed at least
+  CHECK_NEAR(estimateAfterLateFrames(23), 2000 / 0.024, 2000.0);  // the link takes all that time: it is that slow
+}
+
 TEST(pacer_a_link_of_30_kB_a_second_is_found_by_frames_of_7_5_kB) {
   // The picture quality a slow link gets makes frames of this size; they must be enough to find it.
   PacerConfig cfg;

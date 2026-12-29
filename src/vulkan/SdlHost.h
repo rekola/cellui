@@ -5,7 +5,6 @@
 
 #include "Host.h"
 
-#include <cellui/Wakeup.h>
 #include <cellui/PlatformEventLoop.h>
 
 #include <deque>
@@ -53,8 +52,10 @@ class SdlHost final : public Host {
   // The shape the pointer shows now.
   MouseCursor shownCursor() const;
   EventLoop & eventLoop() override { return loop_; }
-  int inputFd() const override;
-  int wakeFd() const override { return wake_.fd(); }
+  // See DisplayWait in SdlHost.cpp.
+  std::optional<EventSource::TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override;
+  void cancelWait() override;
   std::vector<BackendEvent> poll() override;
   Shown show(Renderer & renderer, Image & scene, std::string * error, bool * retry) override;
   bool takeRepaint() override;
@@ -65,7 +66,6 @@ class SdlHost final : public Host {
   SdlHost();
   std::unique_ptr<Impl> impl_;
   PlatformEventLoop loop_;
-  Wakeup input_, wake_;
 };
 
 }  // namespace cellui::vulkan

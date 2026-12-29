@@ -153,6 +153,11 @@ std::optional<Backend::TimePoint> Backend::nextDeadline() const {
   return at;
 }
 
+std::optional<Backend::TimePoint> Backend::prepareWait(std::vector<Wait> & waits) {
+  const auto host = host_->prepareWait(waits), frame = nextDeadline();
+  return host && frame ? std::min(*host, *frame) : host ? host : frame;
+}
+
 void Backend::retryShow(FrameGate::TimePoint now) {
   if (!retry_at_ || now < *retry_at_ || !scene_ || dead_) return;
   retry_at_.reset();

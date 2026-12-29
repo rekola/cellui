@@ -839,7 +839,7 @@ TEST(application_loop_asks_no_frame_for_a_wake_with_nothing_from_the_display) {
   f.app->setBeforeTurn([] { return 5; });
   f.app->setAfterTurn([&](bool) {
     turns++;
-    if (turns == 2) f.backend->wake();         // another thread's post
+    if (turns == 2) f.app->eventLoop().wake();       // another thread's post
     if (turns == 4) f.backend->pushKey('a');  // an input
     if (turns == 7) f.app->quit();
   });
@@ -1330,6 +1330,10 @@ TEST(application_that_could_not_start_returns_the_failure_from_run) {
   Button button(app.screen(), "Roll");
   button.place(2, 2);
   CHECK(app.command("roll", "Roll", {.terminal = "C-x r"}, [] {}));
+  // Nor does one that drives the loop itself wait for a display that is not there.
+  CHECK(!app.quitting());
+  app.step(StepMode::WAIT);
+  CHECK(app.quitting() && app.exitStatus() == 1);
   CHECK(app.run() == 1);
   std::string error;
   CHECK(Application::open(3, argv, &error) == nullptr);

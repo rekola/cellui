@@ -170,24 +170,17 @@ int main(int argc, char ** argv) {
   auto end = start + std::chrono::microseconds(static_cast<long long>(seconds * 1e6));
   int phase = 0;
   double next_tick = 1.0;
-  auto readInput = [&] {
-    for (const BackendEvent & e : session->poll()) {
-      if (e.type != BackendEvent::Type::INPUT) continue;
-      std::fprintf(log, "KEY %lld %d\n", epochMicros(), e.input.getId());
-    }
-  };
-  loop.addSource({ session->inputFd(), session->wakeFd() }, readInput);
+  session->setEventHandler([&](const BackendEvent & e) {
+    if (e.type == BackendEvent::Type::INPUT) std::fprintf(log, "KEY %lld %d\n", epochMicros(), e.input.getId());
+  });
   loop.setBefore([&]() -> int {
     auto now = Clock::now();
     long long wait = std::chrono::duration_cast<std::chrono::milliseconds>(end - now).count() + 1;
     if (!churn) wait = std::min<long long>(wait, 50);
-    if (auto d = session->nextDeadline()) wait = std::min<long long>(wait, std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(*d - now).count() + 1));
     return static_cast<int>(std::max<long long>(wait, 0));
   });
   loop.setAfter([&](bool) {
     auto now = Clock::now();
-    // As the application does: what the parser holds is settled when its time is up.
-    if (auto d = session->nextDeadline(); d && now >= *d) readInput();
     double t = std::chrono::duration<double>(now - start).count();
     if (!churn) {
       if (phase == 0 && t > 1.5) {

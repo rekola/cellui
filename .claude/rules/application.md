@@ -17,11 +17,11 @@ paths:
   `resized`, and calls `run()`.
 - `quit(status)` ends the application's run and every modal run open above it (`EventLoop::quitAll()`); `EventLoop::quit()`
   only the innermost.
-- `run()` waits for the backend's `nextDeadline()` too, so a lone ESC byte or a frame the pacer held back needs no further
-  input. It asks for a frame when the display reported something, never for a bare wake.
-- A program with work of its own adds sources to `backend().eventLoop()` before `run()` and sets `setBeforeTurn()` (its longest
-  wait), `setAfterTurn()` and `setFrameHook()` (draws, and says whether the frame is shown).
-- `step()` is one turn that waits for nothing and `settle()` turns until nothing is left to do, on the same path as `run()`.
+- `run()` asks for a frame when the display reported something, never for a bare wake.
+- A program with work of its own adds sources and timers to `eventLoop()`; `setBeforeTurn()`, `setAfterTurn()` and
+  `setFrameHook()` (draws, and says whether the frame is shown) are for what belongs to every turn.
+- `step()` is one turn, `step(StepMode::WAIT)` one that sleeps until there is something to do: with `quitting()` and
+  `exitStatus()` a program can drive the loop `run()` drives. `settle()` turns until nothing is left to do.
 - `frame_started` says how long since the last frame.
 
 ## Commands and keys
@@ -46,9 +46,24 @@ paths:
 - `TerminalSession`, the `Window`s, the Vulkan `Backend`, `NoScreenBackend` and `test::TestBackend` implement it.
 - One that fails while it runs says so through `setFailureHandler()`, each message once; `Application` prints it and ends with
   status 1 when it is `fatal`.
-- `Backend::eventLoop()` gives the `EventLoop`: `PollEventLoop` (the terminal, `TestBackend`), `GlibEventLoop`,
-  `Win32EventLoop` (handles, no descriptors: `inputFd()`/`wakeFd()` are -1). It is re-entrant: a handler may `run()` a nested
-  one for a modal.
+- `Backend::eventLoop()` gives the `EventLoop`: `PollEventLoop` (the terminal, `TestBackend`, Vulkan), `GlibEventLoop`,
+  `Win32EventLoop`.
+- A backend is a source of its loop like any other: it implements `prepareWait()`, `checkWait()`, `cancelWait()` and `poll()`,
+  and its events go to `setEventHandler()` one at a time, so that those behind the one that opened a dialog reach the dialog.
+  What it waits for and how is known to nothing else.
+
+## The event loop (`EventLoop.h`, `EventSource.h`)
+
+- One turn: every source says what it waits for (`prepare()`), one wait for them all, `check()`, `dispatch()` in the order they
+  were added. Each gets its own `Wait` entries back; several sources may watch one descriptor.
+- A source is in the loop while its `Connection` lives: keep it. Removing one in a handler, its own too, is safe.
+- What was prepared is checked or cancelled, whatever ends the turn (`Turn`, by its destructor). A source removed by another's
+  `prepare()` is out of the wait.
+- A handler may `run()` a nested loop for a modal. A source whose handler is running is left out of it unless it is
+  `reentrant()`, which the backend's input, the wakeup and the application's deadlines are.
+- Timers go by the UI clock. A repeating one keeps its phase and skips what it missed.
+- A platform's loop overrides `wait()`, which calls no handler, and `serve()` where it has a queue of its own (GLib's context,
+  window messages): that runs once every source is checked, and what it gave one (`pending()`) goes out in the same turn. A new kind of thing to wait for is a source, not a new virtual.
 
 ## Choosing one (`BackendChoice.h`)
 

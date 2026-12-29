@@ -142,6 +142,20 @@ void setNonblocking(int fd) {
   if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+int openControllingTerminal() {
+  constexpr int flags = O_RDWR | O_NOCTTY | O_CLOEXEC;
+#ifdef __APPLE__
+  // poll() refuses /dev/tty there, and a loop would never sleep: the terminal is opened by its own name. Only the controlling
+  // terminal tells its foreground process group.
+  for (int fd : { STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO }) {
+    char name[1024];
+    if (tcgetpgrp(fd) < 0 || ttyname_r(fd, name, sizeof name) != 0) continue;
+    if (int own = ::open(name, flags); own >= 0) return own;
+  }
+#endif
+  return ::open("/dev/tty", flags);
+}
+
 }  // namespace
 
 std::unique_ptr<TerminalSession> TerminalSession::open(SessionOptions options, std::string * error) {
@@ -164,7 +178,7 @@ bool TerminalSession::start(SessionOptions & options, std::string * error) {
   if (options.fd >= 0) {
     fd_ = options.fd;
   } else {
-    fd_ = ::open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    fd_ = openControllingTerminal();
     own_fd_ = true;
     if (fd_ < 0) return fail(std::string("no terminal: ") + std::strerror(errno));
   }
@@ -183,7 +197,6 @@ bool TerminalSession::start(SessionOptions & options, std::string * error) {
     fcntl(fd, F_SETFD, FD_CLOEXEC);
   }
   setNonblocking(fd_);
-  loop_.addWriteSource(fd_, [this] { return !out_.empty(); }, [this] { flushOutput(); });
   line_signals_ = options.line_signals;
   mouse_ = options.mouse;
   dither_ = options.dither;
@@ -792,6 +805,25 @@ void TerminalSession::updateMouseCursor() {
   if (cursor == shown_cursor_) return;
   shown_cursor_ = cursor;
   write(std::string("\x1b]22;") + mouseCursorName(cursor) + "\x1b\\");
+}
+
+std::optional<TerminalSession::TimePoint> TerminalSession::prepareWait(std::vector<Wait> & waits) {
+  // A terminal that has gone is readable for ever, and says nothing more.
+  if (open_ && !ended_) waits.push_back({fd_, out_.empty() ? Ready::READ : Ready::READ | Ready::WRITE});
+  waits.push_back({wake_read_});
+  return pending_.empty() ? nextDeadline() : TimePoint{};
+}
+
+bool TerminalSession::checkWait(std::span<const Wait> waits) {
+  bool input = !pending_.empty();
+  for (const Wait & wait : waits) {
+    // Room for more output is the session's own business, and nothing for the application. A terminal that cannot be waited on
+    // never says there is room, so output is tried whatever came.
+    if (wait.handle == fd_ && any(wait.ready) && !out_.empty()) flushOutput();
+    if (any(wait.ready & (Ready::READ | Ready::HANGUP | Ready::FAILED | Ready::INVALID))) input = true;
+  }
+  const auto due = parser_.nextDeadline();
+  return input || (due && InputParser::Clock::now() >= *due);
 }
 
 std::vector<BackendEvent> TerminalSession::poll() {
