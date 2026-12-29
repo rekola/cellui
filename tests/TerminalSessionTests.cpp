@@ -4,6 +4,7 @@
 #include <cellui/term/TerminalSession.h>
 
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <fcntl.h>
 #include <fstream>
@@ -224,6 +225,30 @@ TEST(session_takes_part_in_its_loop_and_a_wake_or_a_key_ends_the_wait) {
   term.type("\x1b");
   for (int turn = 0; turn < 10 && keys.size() < 2; turn++) loop.iterate(true);
   CHECK(keys.size() == 2);
+}
+
+TEST(session_sleeps_when_idle_on_the_terminal_it_opened_itself) {
+  FakeTerminal term(readFixture("xterm"));
+  pid_t child = fork();
+  if (child == 0) {
+    // The pty is the child's controlling terminal and its standard input, as under a shell.
+    if (setsid() < 0 || ioctl(term.slave(), TIOCSCTTY, 0) != 0 || dup2(term.slave(), 0) < 0) _exit(2);
+    auto session = TerminalSession::open(testOptions(-1));
+    if (!session) _exit(3);
+    session->setEventHandler([](const BackendEvent &) { });
+    EventLoop & loop = session->eventLoop();
+    for (int turn = 0; turn < 100 && loop.iterate(false); turn++) { }
+    loop.setBefore([] { return 200; });
+    const auto start = std::chrono::steady_clock::now();
+    loop.iterate(true);
+    const bool slept = std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(150);
+    session.reset();
+    _exit(slept ? 0 : 4);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  CHECK(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
 }
 
 TEST(session_restores_the_terminal_when_killed) {
