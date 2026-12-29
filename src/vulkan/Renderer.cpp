@@ -1141,14 +1141,15 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   Buffer shadow_buffer, shape_buffer;
   if (!upload(shadow_quads.data(), shadow_quads.size() * sizeof(ShadowQuad), shadow_buffer)) return false;
   if (!upload(shape_quads.data(), shape_quads.size() * sizeof(ShapeQuad), shape_buffer)) return false;
-  if (any_blend) {
+  // Shadows need it too: what they fall on is put back from it where it stands as high.
+  if (any_blend || !shadow_quads.empty()) {
     for (Image * image : {&s.snapshot, &s.plane_layer}) {
       if (*image && image->width() == target.width() && image->height() == target.height()) continue;
       ImageDesc desc;
       desc.width = target.width();
       desc.height = target.height();
       desc.format = kTargetFormat;
-      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+      desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
       *image = Image::create(*s.device, desc, error);
       if (!*image) return false;
     }
@@ -1511,6 +1512,34 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
         }
         drawCells();
+        // The pixels of the areas from `first` on, from one image to the other; ends with the target being drawn
+        // into. An area's cells may be in a layer below the frame, so what is composed is copied, not drawn again.
+        std::vector<VkImageCopy> area_copies;
+        auto copyAreas = [&](size_t first, Image & from, Image & to) {
+          area_copies.clear();
+          for (size_t j = first; j < areas.size(); j++) {
+            if (areas[j].scrim) continue;
+            const std::array<float, 4> & r = ops[j].rect;
+            const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+            const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+            const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+            if (x1 <= x0 || y1 <= y0) continue;
+            VkImageCopy copy{};
+            copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.dstSubresource = copy.srcSubresource;
+            copy.srcOffset = copy.dstOffset = {x0, y0, 0};
+            copy.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0), 1};
+            area_copies.push_back(copy);
+          }
+          if (area_copies.empty()) return;
+          Image::endRendering(commands);
+          from.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          to.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          vkCmdCopyImage(commands, from.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         static_cast<uint32_t>(area_copies.size()), area_copies.data());
+          target.beginRendering(commands, false);
+        };
+        if (!shadow_quads.empty()) copyAreas(0, target, s.snapshot);
         for (const Level & level : levels) {
           bool any_shadow = false;
           for (size_t k = level.first; k < level.last; k++) {
@@ -1518,15 +1547,8 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
             drawShadow(ops[k].shadow);
             any_shadow = true;
           }
-          // Each area at this height or above again, so a shadow falls only on what is lower.
-          if (any_shadow) {
-            for (size_t j = level.first; j < areas.size(); j++) {
-              if (areas[j].scrim || areas[j].see_through) continue;
-              if (!scissorTo(ops[j].rect)) continue;
-              drawCellsIn(ops[j].rect);
-            }
-            vkCmdSetScissor(commands, 0, 1, &whole);
-          }
+          // Each area at this height or above as it was, so a shadow falls only on what is lower.
+          if (any_shadow) copyAreas(level.first, s.snapshot, target);
           for (size_t k = level.first; k < level.last; k++) {
             const AreaOps & op = ops[k];
             if (op.ears >= 0) {
