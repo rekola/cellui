@@ -2,6 +2,7 @@
 
 #include <cellui/Color.h>
 #include <cellui/LineSyntax.h>
+#include <cellui/TextStyle.h>
 
 #include <optional>
 #include <string>
@@ -61,6 +62,10 @@ std::vector<StyledLine> alignColumns(const std::vector<std::vector<StyledLine>> 
 
 // How a role is shown, from the theme.
 LineLook roleLook(TextRole role, const StyleProvider & styles);
+
+// The line's styling over its plain() text, for Plane::putEmphasisedText(): a range for each span that has a role or a colour. They are
+// bold where all of them are STRONG, since the weight is one setting for all.
+TextEmphasis emphasisOf(const StyledLine & line, const StyleProvider & styles);
 
 // The line as rows of at most `columns` columns: a new row at each newline in the text, and where a row is full
 // (cut between characters, never in one). Every row keeps its spans' roles and colours; an empty line is one empty row.
