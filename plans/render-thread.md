@@ -1,6 +1,6 @@
 # A render thread
 
-**Design proposal, after several rounds of review. Nothing here is built.** Split out of
+**Design proposal, after several rounds of review. No thread is built.** What it needs of the event loop and of waiting for SDL is, on the branch `claude/elegant-euler-hv4chz`. Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -86,10 +86,12 @@ The application is on `main()`'s thread on **every** backend. What differs is wh
 
 **Two threads are the default**, as they keep programs simple and an event is acted on no later. Three stay possible behind an optional start function, if something ever needs it; they are not planned.
 
-*Waiting for two things.* The application's loop has to wait for SDL and for the application's own sources. It waits in `SDL_WaitEvent()`, and a small helper thread waits for the sources' descriptors and wakes it with `SDL_PushEvent()`. The 8 ms
-polling goes. The sources are level-triggered, so after one wake the helper waits until the loop has run the handlers and arms it again; otherwise it would fill SDL's queue while a descriptor is still unread.
+*Waiting for two things* (built). The application's loop has to wait for SDL and for the application's own sources. `SDL_WaitEvent()` waits for nothing but SDL, so the loop does not call it: the backend is a source of the loop like any other, gives it the
+descriptor of the display server's connection, and pumps SDL when that can be read. There is one wait for everything, no helper thread, and the 8 ms polling is gone. Before each wait SDL has taken in all that its connection holds, so an empty descriptor
+means that nothing is there. On Wayland any thread may read the connection, so each wait is announced (`wl_display_prepare_read()`) and followed by the read or its cancellation. What SDL does by the clock and shows on no descriptor gets a deadline, only while it matters:
+its own key repeat on Wayland, an input method on D-Bus, a late change of the focus on X11. Should a compositor or driver turn up with which this fails, `SDL_WaitEvent()` with a small thread that waits for the descriptors can take its place inside the backend.
 
-*X11: a second connection for Vulkan.* A Vulkan driver reads the connection its surface was made with, and not only while cellui is inside a call: Mesa has a thread of its own for each swapchain (`x11_manage_event_queue()`), which waits there for each
+*X11: a second connection for Vulkan* (built). A Vulkan driver reads the connection its surface was made with, and not only while cellui is inside a call: Mesa has a thread of its own for each swapchain (`x11_manage_event_queue()`), which waits there for each
 present to complete. If it reads a key, the key lies in xcb's queue while SDL sleeps on a socket that is empty. Waking the application after the worker's own waits does not help, as the worker is not the one that waits. So on X11 cellui makes the surface with
 `vkCreateXcbSurfaceKHR()`, on a connection of its own and with the number of SDL's window. Nobody but SDL then reads SDL's connection, and no wake or sliced wait is needed. The connection is opened after `SDL_SyncWindow()`, when the server has the window, and
 is closed after the surface and before the window. On Wayland a surface cannot be shared between connections, and need not be: `wl_display_prepare_read()`, which SDL and the drivers use, is made for several readers.
@@ -191,8 +193,8 @@ Nothing here changes for a program that has none of them. For one that does:
 | `setBeforeTurn()`, `setAfterTurn()` | Unchanged, for each turn |
 | `present()` | A frame step at once. It returns when the commit is made, not when the frame was shown |
 | `step()`, `settle()` | One turn. With a test backend that composes on the calling thread they present as now; otherwise they end with the commit |
-| `backend().eventLoop()` | Becomes the application's own loop (`Application::eventLoop()`), and the old name forwards to it. Sources are added to it as now |
-| `backend().poll()` with a loop of one's own | Goes. Such a program calls `step()` |
+| `eventLoop()` | The application's own loop, with its sources and timers as now. `backend().eventLoop()` is the same one |
+| A loop of one's own | `step(StepMode::WAIT)` until `quitting()`, as now |
 
 ### Animations
 
@@ -263,7 +265,7 @@ latency* is from a commit to the frame that shows it. They are counted separatel
 | The worker's part of `SdlHost` asks SDL for size, HDR state and refresh rate, and sets pointer and text area | Values sent to it, and values it sends back |
 | Signals are blocked by the thread that writes to the terminal | The handler and the writer agree through two flags |
 | `FrameStarted` is sent by the frame being made | Sent by the application's clock |
-| The backend owns the event loop that the application adds its sources to | The application has a loop of its own. The platform's is the backend's affair |
+| The backend makes the event loop that the application adds its sources to, and is a source of it | The same where the application's thread has the platform's input (Vulkan). Elsewhere the application's loop is a plain one, its source is the queue of events, and the platform's loop is the backend's affair |
 | `StageStats` measures one thread | Its stages are counted for each thread |
 
 What does not change: how a widget is written and when it draws, `Plane`'s drawing calls, `ImageSlotWriter`, `UiPoster`, `showModal()`, and that widgets, planes and cells belong to the application's thread.
@@ -412,9 +414,13 @@ Small programs, not kept in the repository. All on software rendering, so they s
 | Vulkan surface on a connection of its own, with SDL's window (llvmpipe) | 400 frames presented without an error. This driver does not wait for completions, so it shows only that the surface works |
 | Two keys that waited 301 and 151 ms for the application, X11 | SDL's times were 301 and 151 ms late. The server's times, through the hook, were 150 ms apart, as they were sent |
 | GTK 4.14 on a second thread, `main()` busy for 3 s, Wayland (Weston 13) | Three runs: 179 or 180 frames, 20 of 20 keys, closed cleanly |
+| The waiting as built, SDL 3.4.2, on X11 (Xvfb) and Wayland (Weston 13): a frame every refresh, or each held up for 100 ms; 100 to 300 keys | All of them, in order, on both. While frames are made half arrive within 1 ms; behind a stall they wait for its end, as there is one thread |
+| The same with a second thread reading the Wayland connection 25 000 times a second | 300 of 300 keys |
+| Idle | Less than one turn a second on both, 125 with the polling |
+| Key repeat; an application's descriptor written to by another thread | Repeats at the server's rate on both, none after the release. The descriptor's handler runs after 0.1 ms (median) |
 | Copy of a scene's nodes (`Owner::describe()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
 
-Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE.
+Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE; an input method (on Wayland through D-Bus or `text-input-v3`).
 
 ## Decided in review
 
@@ -428,7 +434,7 @@ Not tried: hardware drivers, NVIDIA's among them; GNOME and KDE.
 
 1. **Two seconds** for a worker that does not stop. *Proposed as a start.*
 2. **How often urgent frame steps are made**: a quarter of the refresh interval and half of the thread's time. *Proposed, to be checked with step 1's instruments.*
-3. **A driver that refuses a surface on another connection than the window's.** *Proposed: the 8 ms wake stays as the fallback there.*
+3. **A driver that refuses a surface on another connection than the window's.** *Built so: the surface is then made on SDL's connection, which is looked at every 8 ms.*
 
 ## Sources
 
