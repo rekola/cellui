@@ -115,10 +115,12 @@ TEST(sdl_window_reports_keys_as_the_application_reads_them) {
   pushKey(SDLK_UP, SDL_SCANCODE_UP, true);
   pushKey(SDLK_UP, SDL_SCANCODE_UP, false);
   pushKey(SDLK_F5, SDL_SCANCODE_F5, true, false, SDL_KMOD_LCTRL);
+  pushKey(SDLK_LCTRL, SDL_SCANCODE_LCTRL, true); // not reported on its own, Shift is
   pushKey(SDLK_LSHIFT, SDL_SCANCODE_LSHIFT, true);
+  pushKey(SDLK_LSHIFT, SDL_SCANCODE_LSHIFT, false);
   auto events = w.events();
-  CHECK(events.size() == 6);
-  if (events.size() != 6) {
+  CHECK(events.size() == 8);
+  if (events.size() != 8) {
     for (const auto & e : events) std::printf("  event type %d id %d\n", static_cast<int>(e.type), e.input.getId());
     return;
   }
@@ -128,6 +130,8 @@ TEST(sdl_window_reports_keys_as_the_application_reads_them) {
   CHECK(events[2].input.getKind() == Kind::RELEASE);
   CHECK(events[3].input.getId() == cellui::Key::Up);
   CHECK(events[5].input.getId() == cellui::Key::F5 && events[5].input.hasCtrl());
+  CHECK(events[6].input.getId() == cellui::Key::LeftShift && events[6].input.getKind() == Kind::PRESS && events[6].input.hasShift());
+  CHECK(events[7].input.getId() == cellui::Key::LeftShift && events[7].input.getKind() == Kind::RELEASE && !events[7].input.hasShift());
 }
 
 namespace {
