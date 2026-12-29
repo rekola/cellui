@@ -125,14 +125,16 @@ class Backend {
   using FailureHandler = std::function<void(const std::string & message, bool fatal)>;
   virtual void setFailureHandler(FailureHandler) { }
 
+  // Every event available now, without blocking and without a turn of the loop: for a driver that hands them on itself. What
+  // it returns does not go to the event handler.
+  virtual std::vector<BackendEvent> poll() = 0;
+
  protected:
   // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do
   // the display's own input and output, and says whether poll() has something to give.
   virtual std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) = 0;
   virtual bool checkWait(std::span<const Wait> waits) = 0;
   virtual void cancelWait() { }
-  // Every event available now, without blocking.
-  virtual std::vector<BackendEvent> poll() = 0;
 
  private:
   class InputSource;
