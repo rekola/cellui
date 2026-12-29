@@ -24,11 +24,13 @@ struct Fixture {
   Fixture() {
     std::string error;
     device = Device::create(true, &error);
-    if (device) renderer = Renderer::create(*device, &error);
-    if (!renderer) {
+    if (!device) {
       vulkanFixtureUnavailable("no Vulkan device", error.c_str());
-      device.reset();
+      return;
     }
+    renderer = Renderer::create(*device, &error);
+    CHECK(renderer != nullptr);  // a device that is there must be one the renderer works on
+    if (!renderer) std::printf("  %s\n", error.c_str());
   }
   explicit operator bool() const { return renderer != nullptr; }
 };

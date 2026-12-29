@@ -173,6 +173,7 @@ class SamplerSets {
   static SamplerSets create(const Device & device, uint32_t bindings, uint32_t max_sets, std::string * error);
   VkDescriptorSetLayout layout() const { return layout_; }
   explicit operator bool() const { return layout_ != VK_NULL_HANDLE; }
+  // Null past `max_sets` on every driver: some only refuse the set their memory has no room for.
   VkDescriptorSet allocate(std::string * error);
   // The image must be in SHADER_READ_ONLY_OPTIMAL when the set is used.
   void write(VkDescriptorSet set, uint32_t binding, const Image & image, const Sampler & sampler) const;
@@ -182,6 +183,7 @@ class SamplerSets {
   VkDevice device_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
   VkDescriptorPool pool_ = VK_NULL_HANDLE;
+  uint32_t left_ = 0;
 };
 
 struct PipelineDesc {

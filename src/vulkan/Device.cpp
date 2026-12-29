@@ -652,6 +652,7 @@ SamplerSets & SamplerSets::operator=(SamplerSets && other) noexcept {
     device_ = std::exchange(other.device_, VK_NULL_HANDLE);
     layout_ = std::exchange(other.layout_, VK_NULL_HANDLE);
     pool_ = std::exchange(other.pool_, VK_NULL_HANDLE);
+    left_ = std::exchange(other.left_, 0);
   }
   return *this;
 }
@@ -694,11 +695,17 @@ SamplerSets SamplerSets::create(const Device & device, uint32_t bindings, uint32
   if (r != VK_SUCCESS) {
     if (error) *error = failure("vkCreateDescriptorPool", r);
     sets.reset();
+    return sets;
   }
+  sets.left_ = max_sets;
   return sets;
 }
 
 VkDescriptorSet SamplerSets::allocate(std::string * error) {
+  if (left_ == 0) {
+    if (error) *error = "more descriptor sets than the pool was made for";
+    return VK_NULL_HANDLE;
+  }
   VkDescriptorSetAllocateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
   info.descriptorPool = pool_;
@@ -710,6 +717,7 @@ VkDescriptorSet SamplerSets::allocate(std::string * error) {
     if (error) *error = failure("vkAllocateDescriptorSets", r);
     return VK_NULL_HANDLE;
   }
+  left_--;
   return set;
 }
 
