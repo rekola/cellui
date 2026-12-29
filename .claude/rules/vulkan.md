@@ -12,6 +12,9 @@ paths:
 
 - `--ui vulkan` where built (`CELLUI_ENABLE_VULKAN`); `auto` does not pick it yet. `vulkan::openBackend()` is the way in, and
   needs a hardware device (`CELLUI_VULKAN_ALLOW_CPU` accepts a software one).
+- The device is the first usable one in the system's order, never chosen by type: Mesa's device-select layer puts the one that
+  drives the display first, and `MESA_VK_DEVICE_SELECT` or `DRI_PRIME` override it.
+  `CELLUI_VULKAN_DEVICE` (part of a name) picks another; it still loads every driver, which `VK_DRIVER_FILES` does not.
 - `Backend` draws a presented frame with the `Renderer` into an FP16 linear Rec.2020 scene and hands it to a `Host`, which has the
   window, the input and the place a frame ends up. The renderer knows nothing of any of it. Window output is SDR.
 - The two atlases (`GlyphAtlas`, `RunAtlas`) are emptied when full, and then grow for a frame that needs more: how much text a
