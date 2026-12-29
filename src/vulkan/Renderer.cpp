@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "BloomReuse.h"
+#include "OldPath.h"
 #include "LitRegions.h"
 #include "BlurKernel.h"
 
@@ -31,6 +32,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -480,6 +483,16 @@ size_t Renderer::pictureTextures() const { return impl_->textures.size(); }
 size_t Renderer::atlasGlyphs() const { return impl_->atlas ? impl_->atlas->glyphs() : 0; }
 
 std::unique_ptr<Renderer> Renderer::create(const Device & device, const RendererOptions & options, std::string * error) {
+  if (const char * set = std::getenv("CELLUI_VULKAN_OLD")) {
+    VkPhysicalDeviceVulkan12Properties driver{};
+    driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    VkPhysicalDeviceProperties2 props{};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props.pNext = &driver;
+    vkGetPhysicalDeviceProperties2(device.physical(), &props);
+    std::fprintf(stderr, "cellui Vulkan: %s, %s %s, push constants %u bytes, old: %s\n", props.properties.deviceName, driver.driverName,
+                 driver.driverInfo, props.properties.limits.maxPushConstantsSize, set);
+  }
   std::unique_ptr<Renderer> renderer(new Renderer);
   Impl & s = *renderer->impl_;
   s.device = &device;
@@ -1238,7 +1251,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     std::erase_if(lit, [](const PixelRect & r) { return r.empty(); });
   }
   const bool light_possible = !lit.empty();
-  const bool bloom_on = params.bloom && light_possible;
+  const bool bloom_on = params.bloom && light_possible && !oldPath("nobloom");
   if (any_blur || bloom_on) {
     if (!s.scratch || s.scratch.width() != target.width() || s.scratch.height() != target.height()) {
       ImageDesc desc;
@@ -1262,6 +1275,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     const PixelRect everything{0, 0, static_cast<int32_t>(target.width()), static_cast<int32_t>(target.height())};
     for (const PixelRect & r : lit) glow.push_back(r.grownBy(reach).clippedTo(everything));
     glow = disjoint(glow);
+    if (oldPath("bloom")) glow = {everything};
     for (Image * image : {&s.excess, &s.core_blur, &s.halo_blur}) {
       if (*image && image->width() == target.width() && image->height() == target.height()) continue;
       if (s.bloom_reuse) s.bloom_reuse->invalidate();
@@ -1276,7 +1290,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     s.blur_sets.write(s.blur_from_excess, 0, s.excess, s.linear);
     s.pair_sets.write(s.pair_set, 0, s.core_blur, s.linear);
     s.pair_sets.write(s.pair_set, 1, s.halo_blur, s.linear);
-    if (params.reuse_bloom) {
+    if (params.reuse_bloom && !oldPath("compare")) {
       if (!s.bloom_reuse_tried) {
         s.bloom_reuse_tried = true;
         s.bloom_reuse = BloomReuse::create(*s.device);
@@ -1295,6 +1309,13 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     }
   }
 
+  if (oldPath("uploads")) {
+    s.settleUploads();
+    if (!s.atlas) {
+      if (error) *error = "the uploads failed";
+      return false;
+    }
+  }
   if (!s.uploads.flush(error)) return false;
   const bool ok = s.device->submitAndWait(
       [&](VkCommandBuffer commands) {
@@ -1318,6 +1339,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         auto drawPass = [&](const CellPass & pass, float top = -std::numeric_limits<float>::max(), float bottom = std::numeric_limits<float>::max()) {
           const float row = static_cast<float>(params.cell_h);
           auto drawRows = [&](const auto & quads) {
+            if (oldPath("cull")) {
+              vkCmdDraw(commands, 4, static_cast<uint32_t>(quads.size()), 0, 0);
+              return;
+            }
             const auto first = std::partition_point(quads.begin(), quads.end(), [&](const auto & q) { return q.y + row <= top; });
             const auto last = std::partition_point(first, quads.end(), [&](const auto & q) { return q.y < bottom; });
             if (last != first) vkCmdDraw(commands, 4, static_cast<uint32_t>(last - first), 0, static_cast<uint32_t>(first - quads.begin()));
@@ -1634,7 +1659,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   if (ok) s.uploads.clear();
   double gpu_ms = 0;
   if (ok && s.scene_timing && s.scene_timing.elapsedMs(0, 1, gpu_ms)) s.last_scene_gpu_ms = gpu_ms;
-  if (bloom_on && params.reuse_bloom && s.bloom_reuse) {
+  if (bloom_on && params.reuse_bloom && !oldPath("compare") && s.bloom_reuse) {
     if (ok && compare_bloom) s.bloom_comparisons++;
     if (s.bloom_reuse->finish(s.excess, compare_bloom, ok)) s.bloom_reuses++;
   }

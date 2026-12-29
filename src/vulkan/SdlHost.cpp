@@ -1,4 +1,5 @@
 #include "SdlHost.h"
+#include "OldPath.h"
 #include "Output.h"
 
 #include <cellui/CadenceBudget.h>
@@ -1029,7 +1030,12 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       slot.encoded = native_hdr ? renderer.makeHdr10Target(width, height, error) : renderer.makeSdrTarget(scene, error);
       if (!slot.encoded) return Shown::FAILED;
     }
-    if (!(native_hdr ? renderer.checkHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, error)
+    const bool own_output = oldPath("output");
+    if (own_output) {
+      if (!(native_hdr ? renderer.toHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, s.m.default_bg, error)
+                       : renderer.toSdr(scene, slot.encoded, error)))
+        return Shown::FAILED;
+    } else if (!(native_hdr ? renderer.checkHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, error)
                      : renderer.checkSdr(scene, slot.encoded, error)))
       return Shown::FAILED;
     uint32_t index = 0;
@@ -1082,7 +1088,8 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdPipelineBarrier2(commands, &dep);
     };
     const VkImageLayout scene_layout = scene.layout();  // put back if the commands never run
-    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg);
+    if (own_output) {}
+    else if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg);
     else renderer.recordSdr(commands, s.next_slot, scene, slot.encoded);
     slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
