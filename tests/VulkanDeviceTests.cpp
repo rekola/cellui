@@ -98,6 +98,18 @@ TEST(vulkan_image_upload_and_download_round_trip) {
   CHECK(!error.empty());
 }
 
+TEST(vulkan_sampler_sets_refuse_more_than_they_were_made_for) {
+  auto device = makeDevice();
+  if (!device) return;
+  std::string error;
+  SamplerSets sets = SamplerSets::create(*device, 1, 2, &error);
+  CHECK(sets.allocate(&error) != VK_NULL_HANDLE);
+  CHECK(sets.allocate(&error) != VK_NULL_HANDLE);
+  CHECK(error.empty());
+  CHECK(sets.allocate(&error) == VK_NULL_HANDLE);
+  CHECK(!error.empty());
+}
+
 TEST(vulkan_a_sampled_texture_reaches_the_target) {
   auto device = makeDevice();
   if (!device) return;

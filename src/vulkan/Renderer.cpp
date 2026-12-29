@@ -605,7 +605,7 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.bloom_composite = Pipeline::create(device, composite, error);
   if (!s.bloom_composite) return nullptr;
 
-  s.output_sets = SamplerSets::create(device, 1, 1, error);
+  s.output_sets = SamplerSets::create(device, 1, kOutputSlots, error);
   if (!s.output_sets) return nullptr;
   for (VkDescriptorSet & set : s.output_set) {
     set = s.output_sets.allocate(error);

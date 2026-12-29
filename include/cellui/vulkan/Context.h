@@ -35,10 +35,12 @@ struct Capabilities {
   uint32_t instance_version = 0;
   // A swap chain can be given an HDR colour space (VK_EXT_swapchain_colorspace).
   bool swapchain_colorspace = false;
-  std::vector<DeviceInfo> devices;
+  std::vector<DeviceInfo> devices;  // in the system's order
 
-  // The device the renderer would use: the best usable one, a CPU rasteriser
-  // only when `allow_cpu`. Null when there is none.
+  // The device the renderer would use: the first usable one in the system's
+  // order, a CPU rasteriser only when `allow_cpu` and there is no other. Null
+  // when there is none. CELLUI_VULKAN_DEVICE, part of a name, leaves only the
+  // devices it fits.
   const DeviceInfo * best(bool allow_cpu) const;
 };
 

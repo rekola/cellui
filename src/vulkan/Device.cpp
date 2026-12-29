@@ -1,9 +1,12 @@
 #include "Device.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 #include <utility>
 
 namespace cellui::vulkan {
@@ -29,15 +32,27 @@ DeviceInfo::Type typeOf(VkPhysicalDeviceType t) {
   }
 }
 
-int rank(DeviceInfo::Type t) {
-  switch (t) {
-    case DeviceInfo::Type::DISCRETE: return 4;
-    case DeviceInfo::Type::INTEGRATED: return 3;
-    case DeviceInfo::Type::VIRTUAL: return 2;
-    case DeviceInfo::Type::OTHER: return 1;
-    case DeviceInfo::Type::CPU: return 0;
+// Whether CELLUI_VULKAN_DEVICE, part of a device's name in any case, leaves the device to be used; unset it leaves all.
+bool wantedDevice(const DeviceInfo & info) {
+  const char * wanted = std::getenv("CELLUI_VULKAN_DEVICE");
+  if (!wanted || !*wanted) return true;
+  const std::string_view part = wanted;
+  const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+  return std::search(info.name.begin(), info.name.end(), part.begin(), part.end(), same) != info.name.end();
+}
+
+// The first usable device in the system's order, which puts the one that drives the display first where it knows it (and
+// the one a person asks for by environment). Its type says nothing of that. A CPU rasteriser only when nothing else is.
+template <typename Devices, typename InfoOf>
+auto preferred(const Devices & all, bool allow_cpu, InfoOf infoOf) -> decltype(all.data()) {
+  for (const bool cpu : {false, true}) {
+    if (cpu && !allow_cpu) break;
+    for (const auto & d : all) {
+      const DeviceInfo & info = infoOf(d);
+      if (info.usable && info.hardware() != cpu && wantedDevice(info)) return &d;
+    }
   }
-  return 0;
+  return nullptr;
 }
 
 // An instance, and the device that is to be used on it.
@@ -79,6 +94,9 @@ bool createInstance(VkInstance & instance, uint32_t & version, bool & colorspace
   if (colorspace && !wanted.empty() &&
       std::find(wanted.begin(), wanted.end(), VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == wanted.end())
     names.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+  // Mesa puts the X display's own device first only for an instance that has the XCB extension, whatever draws the window.
+  const auto has = [&](const char * name) { return std::find(wanted.begin(), wanted.end(), name) != wanted.end(); };
+  if (has("VK_KHR_xlib_surface") && !has("VK_KHR_xcb_surface") && hasExtension(extensions, "VK_KHR_xcb_surface")) names.push_back("VK_KHR_xcb_surface");
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &app;
@@ -160,12 +178,7 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
 }
 
 const Candidate * pick(const std::vector<Candidate> & all, bool allow_cpu) {
-  const Candidate * best = nullptr;
-  for (const Candidate & c : all) {
-    if (!c.info.usable || (!allow_cpu && !c.info.hardware())) continue;
-    if (!best || rank(c.info.type) > rank(best->info.type)) best = &c;
-  }
-  return best;
+  return preferred(all, allow_cpu, [](const Candidate & c) -> const DeviceInfo & { return c.info; });
 }
 
 VkShaderModule makeShader(VkDevice device, const uint32_t * code, size_t bytes, std::string * error) {
@@ -200,12 +213,7 @@ uint32_t pixelBytes(VkFormat format) {
 // ---------------------------------------------------------------- capabilities
 
 const DeviceInfo * Capabilities::best(bool allow_cpu) const {
-  const DeviceInfo * best = nullptr;
-  for (const DeviceInfo & d : devices) {
-    if (!d.usable || (!allow_cpu && !d.hardware())) continue;
-    if (!best || rank(d.type) > rank(best->type)) best = &d;
-  }
-  return best;
+  return preferred(devices, allow_cpu, [](const DeviceInfo & d) -> const DeviceInfo & { return d; });
 }
 
 Capabilities query() {
@@ -248,7 +256,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   if (!chosen) {
     if (error) {
       *error = candidates.empty() ? "no Vulkan device" : "no usable " + std::string(allow_cpu ? "" : "hardware ") + "Vulkan device";
-      for (const Candidate & c : candidates) *error += "; " + c.info.name + ": " + (c.info.usable ? "a CPU rasteriser" : c.info.reason);
+      for (const Candidate & c : candidates) *error += "; " + c.info.name + ": " + (!wantedDevice(c.info) ? "not the one CELLUI_VULKAN_DEVICE names" : c.info.usable ? "a CPU rasteriser" : c.info.reason);
     }
     return nullptr;
   }
@@ -652,6 +660,7 @@ SamplerSets & SamplerSets::operator=(SamplerSets && other) noexcept {
     device_ = std::exchange(other.device_, VK_NULL_HANDLE);
     layout_ = std::exchange(other.layout_, VK_NULL_HANDLE);
     pool_ = std::exchange(other.pool_, VK_NULL_HANDLE);
+    left_ = std::exchange(other.left_, 0);
   }
   return *this;
 }
@@ -694,11 +703,17 @@ SamplerSets SamplerSets::create(const Device & device, uint32_t bindings, uint32
   if (r != VK_SUCCESS) {
     if (error) *error = failure("vkCreateDescriptorPool", r);
     sets.reset();
+    return sets;
   }
+  sets.left_ = max_sets;
   return sets;
 }
 
 VkDescriptorSet SamplerSets::allocate(std::string * error) {
+  if (left_ == 0) {
+    if (error) *error = "more descriptor sets than the pool was made for";
+    return VK_NULL_HANDLE;
+  }
   VkDescriptorSetAllocateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
   info.descriptorPool = pool_;
@@ -710,6 +725,7 @@ VkDescriptorSet SamplerSets::allocate(std::string * error) {
     if (error) *error = failure("vkAllocateDescriptorSets", r);
     return VK_NULL_HANDLE;
   }
+  left_--;
   return set;
 }
 

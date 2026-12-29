@@ -4,6 +4,9 @@
 #include <cellui/vulkan/Context.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <optional>
+#include <string>
 
 using namespace cellui::vulkan;
 
@@ -24,6 +27,38 @@ TEST(vulkan_query_reports_a_loader_or_says_why_not) {
   if (const DeviceInfo * d = caps.best(true)) CHECK(d->usable);
   // Without CPU rasterisers allowed, the best device is a real one.
   if (const DeviceInfo * d = caps.best(false)) CHECK(d->hardware());
+}
+
+TEST(vulkan_the_first_usable_device_of_the_system_is_used_whatever_its_type) {
+  const auto device = [](const char * name, DeviceInfo::Type type, bool usable = true) {
+    DeviceInfo d;
+    d.name = name;
+    d.type = type;
+    d.usable = usable;
+    return d;
+  };
+  const DeviceInfo cpu = device("cpu", DeviceInfo::Type::CPU), card = device("card", DeviceInfo::Type::DISCRETE),
+                   built_in = device("built in", DeviceInfo::Type::INTEGRATED), old = device("old", DeviceInfo::Type::DISCRETE, false);
+  const auto chosen = [](std::vector<DeviceInfo> devices, bool allow_cpu) {
+    Capabilities caps;
+    caps.devices = std::move(devices);
+    const DeviceInfo * best = caps.best(allow_cpu);
+    return best ? best->name : std::string();
+  };
+  CHECK(chosen({built_in, card}, false) == "built in");
+  CHECK(chosen({card, built_in}, false) == "card");
+  CHECK(chosen({old, built_in}, false) == "built in");
+  CHECK(chosen({cpu, card}, true) == "card");
+  CHECK(chosen({cpu}, true) == "cpu");
+  CHECK(chosen({cpu}, false).empty());
+  // The environment names another one.
+  const char * before = std::getenv("CELLUI_VULKAN_DEVICE");
+  const std::optional<std::string> kept = before ? std::optional<std::string>(before) : std::nullopt;
+  setenv("CELLUI_VULKAN_DEVICE", "CARD", 1);
+  CHECK(chosen({built_in, card}, false) == "card");
+  CHECK(chosen({built_in}, false).empty());
+  if (kept) setenv("CELLUI_VULKAN_DEVICE", kept->c_str(), 1);
+  else unsetenv("CELLUI_VULKAN_DEVICE");
 }
 
 TEST(vulkan_fp16_target_keeps_values_above_one) {

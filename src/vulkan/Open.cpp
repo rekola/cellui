@@ -25,7 +25,12 @@ std::unique_ptr<cellui::Backend> open(const std::string & title, std::string * e
   const char * cpu = std::getenv("CELLUI_VULKAN_ALLOW_CPU");
   const bool allow_cpu = cpu && *cpu && *cpu != '0';
   if (!caps.best(allow_cpu)) {
-    if (error) *error = "no hardware Vulkan device that can run the renderer";
+    if (error) {
+      const char * wanted = std::getenv("CELLUI_VULKAN_DEVICE");
+      *error = "no hardware Vulkan device that can run the renderer";
+      if (wanted && *wanted) *error += std::string(" and is named like CELLUI_VULKAN_DEVICE, ") + wanted;
+      for (const DeviceInfo & d : caps.devices) *error += "; there is " + d.name;
+    }
     return nullptr;
   }
 #ifdef CELLUI_HAS_SDL
