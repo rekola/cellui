@@ -1029,8 +1029,9 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       slot.encoded = native_hdr ? renderer.makeHdr10Target(width, height, error) : renderer.makeSdrTarget(scene, error);
       if (!slot.encoded) return Shown::FAILED;
     }
-    if (!(native_hdr ? renderer.checkHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, error)
-                     : renderer.checkSdr(scene, slot.encoded, error)))
+    // Waited for on its own, not part of the submission that nothing waits for.
+    if (!(native_hdr ? renderer.toHdr10(scene, slot.encoded, profile.reference_white_nits, profile.headroom, s.m.default_bg, error)
+                     : renderer.toSdr(scene, slot.encoded, error)))
       return Shown::FAILED;
     uint32_t index = 0;
     VkResult r;
@@ -1081,9 +1082,6 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       dep.pImageMemoryBarriers = &b;
       vkCmdPipelineBarrier2(commands, &dep);
     };
-    const VkImageLayout scene_layout = scene.layout();  // put back if the commands never run
-    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg);
-    else renderer.recordSdr(commands, s.next_slot, scene, slot.encoded);
     slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     if (native_hdr) {
@@ -1117,7 +1115,6 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
     if (const VkResult ended = vkEndCommandBuffer(commands); ended != VK_SUCCESS) {
       if (error) *error = failure("vkEndCommandBuffer", ended);
-      scene.restoreLayout(scene_layout);
       const bool recovered = s.recoverSlot(slot);
       s.dirty = true;
       slot.encoded = Image();
@@ -1150,7 +1147,6 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     r = s.faults.submit != VK_SUCCESS ? std::exchange(s.faults.submit, VK_SUCCESS) : vkQueueSubmit2(s.device->queue(), 1, &submit, slot.done);
     if (r != VK_SUCCESS) {
       if (error) *error = failure("vkQueueSubmit2", r);
-      scene.restoreLayout(scene_layout);
       // The acquire's image and signal are the slot's still: take the signal back, and let the swap chain go with
       // the image.
       const bool recovered = s.recoverSlot(slot);
