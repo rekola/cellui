@@ -165,7 +165,7 @@ void LineBackend::settle(std::vector<BackendEvent> & events) {
   drain(events);
 }
 
-std::optional<Backend::TimePoint> LineBackend::nextDeadline() const {
+std::optional<Backend::TimePoint> LineBackend::inputDeadline() const {
   std::optional<TimePoint> due = parser_.nextDeadline();
   if (auto escape = keys_.escapeDue(); escape && (!due || *escape < *due)) due = *escape;
   return due;

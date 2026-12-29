@@ -839,7 +839,7 @@ TEST(application_loop_asks_no_frame_for_a_wake_with_nothing_from_the_display) {
   f.app->setBeforeTurn([] { return 5; });
   f.app->setAfterTurn([&](bool) {
     turns++;
-    if (turns == 2) f.backend->wake();         // another thread's post
+    if (turns == 2) f.app->eventLoop().wake();       // another thread's post
     if (turns == 4) f.backend->pushKey('a');  // an input
     if (turns == 7) f.app->quit();
   });

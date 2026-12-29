@@ -111,7 +111,7 @@ TEST(on_frame_runs_in_nested_runs_too) {
   Pipe p;
   std::vector<int> depths;
   Connection hook = loop.onFrame([&] { depths.push_back(loop.depth()); });
-  loop.addSource({ p.fds[0] }, [&] {
+  auto source1 = loop.addSource(p.fds[0], [&] {
     p.drain();
     loop.run();  // nested
   });
@@ -334,7 +334,7 @@ TEST(delete_later_waits_for_the_end_of_the_turn) {
   PollEventLoop loop;
   Pipe p;
   std::string log;
-  loop.addSource({ p.fds[0] }, [&] {
+  auto source2 = loop.addSource(p.fds[0], [&] {
     p.drain();
     loop.deleteLater(std::make_unique<Logged>(&log, "w"));
     log += "handler ";
@@ -353,14 +353,14 @@ TEST(delete_later_in_a_nested_run_is_destroyed_at_the_end_of_that_turn) {
   PollEventLoop loop;
   Pipe outer, inner;
   std::string log;
-  loop.addSource({ outer.fds[0] }, [&] {
+  auto source3 = loop.addSource(outer.fds[0], [&] {
     outer.drain();
     log += "A ";
     inner.raise();
     loop.run();
     log += "A-resumed ";
   });
-  loop.addSource({ inner.fds[0] }, [&] {
+  auto source4 = loop.addSource(inner.fds[0], [&] {
     inner.drain();
     loop.deleteLater(std::make_unique<Logged>(&log, "w"));
     log += "B ";
@@ -383,7 +383,7 @@ TEST(delete_later_keeps_the_opener_of_a_run_until_its_turn_is_over) {
   std::string log;
   auto dialog = std::make_unique<Logged>(&log, "dialog");
   Logged * raw = dialog.get();
-  loop.addSource({ outer.fds[0] }, [&] {
+  auto source5 = loop.addSource(outer.fds[0], [&] {
     outer.drain();
     log += "A ";
     inner.raise();
@@ -391,7 +391,7 @@ TEST(delete_later_keeps_the_opener_of_a_run_until_its_turn_is_over) {
     // The dialog was given up in the run, and is still here.
     log += "A-resumed(" + raw->name + ") ";
   });
-  loop.addSource({ inner.fds[0] }, [&] {
+  auto source6 = loop.addSource(inner.fds[0], [&] {
     inner.drain();
     loop.deleteLater(std::move(dialog));
     log += "B ";

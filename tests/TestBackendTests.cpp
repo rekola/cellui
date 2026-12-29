@@ -4,27 +4,10 @@
 #include <cellui/SurfacePlane.h>
 #include <cellui/TestBackend.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <poll.h>
-#endif
-
 using namespace cellui;
 using cellui::test::TestBackend;
 
 namespace {
-
-// Whether the backend's input (or wake) signal is ready: a descriptor
-// polled, or on Windows a handle waited on.
-bool ready(const TestBackend & t, bool wake) {
-#ifdef _WIN32
-  return WaitForSingleObject(t.inputHandles()[wake ? 1 : 0], 0) == WAIT_OBJECT_0;
-#else
-  struct pollfd p = { wake ? t.wakeFd() : t.inputFd(), POLLIN, 0 };
-  return ::poll(&p, 1, 0) > 0;
-#endif
-}
 
 // What an application does with a terminal: draw on a root plane, present.
 void draw(TestBackend & t, SurfacePlane & root, CellBuffer & screen, const std::string & focus = "") {
@@ -54,29 +37,34 @@ TEST(testbackend_fullscreen_is_kept_and_a_default_backend_has_none) {
   CHECK(!t.fullscreen());
 }
 
-TEST(testbackend_input_is_readable_until_polled) {
+TEST(testbackend_hands_its_input_to_the_handler_in_the_loops_next_turn) {
   TestBackend t;
-  CHECK(!ready(t, false));
-  t.pushKey('a');
+  std::vector<int> got;
+  t.pushKey('a');  // from before there was a handler
+  CHECK(!t.eventLoop().iterate(false));
+  t.setEventHandler([&](const BackendEvent & e) { got.push_back(e.input.getId()); });
   t.pushKey(Key::Up, kModCtrl);
-  CHECK(ready(t, false));
-  auto events = t.poll();
-  CHECK(events.size() == 2);
-  CHECK(events[0].input.getId() == 'a');
-  CHECK(events[1].input.getId() == Key::Up);
-  CHECK(events[1].input.hasCtrl() && !events[1].input.hasShift());
-  CHECK(!ready(t, false));
-  CHECK(t.poll().empty());
+  CHECK(t.eventLoop().iterate(true));
+  CHECK((got == std::vector<int>{ 'a', Key::Up }));
+  CHECK(!t.eventLoop().iterate(false));
+  t.setEventHandler(nullptr);
+  t.pushKey('b');
+  CHECK(!t.eventLoop().iterate(false));
+  CHECK(t.poll().size() == 1);
 }
 
-TEST(testbackend_wake_is_its_own_fd) {
+TEST(testbackend_events_behind_the_one_that_opened_a_dialog_reach_the_dialog_and_those_behind_its_end_do_not) {
   TestBackend t;
-  CHECK(!ready(t, true));
-  t.wake();
-  CHECK(ready(t, true));
-  CHECK(!ready(t, false));
-  t.poll();
-  CHECK(!ready(t, true));
+  EventLoop & loop = t.eventLoop();
+  std::string log;
+  t.setEventHandler([&](const BackendEvent & e) {
+    log += std::to_string(loop.depth()) + static_cast<char>(e.input.getId()) + " ";
+    if (e.input.getId() == 'o') loop.run();
+    if (e.input.getId() == 'c') loop.quit();
+  });
+  t.pushText("aobcd");
+  CHECK(loop.iterate(false));  // depth 0: the dialog's is the only run
+  CHECK(log == "0a 0o 1b 1c 0d ");
 }
 
 TEST(testbackend_text_mouse_paste_resize_and_end) {

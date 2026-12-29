@@ -21,7 +21,6 @@
 #endif
 #ifndef _WIN32
 #include <cellui/term/TerminalSession.h>
-#include <poll.h>
 #endif
 
 #include <algorithm>
@@ -126,31 +125,38 @@ int live() {
   std::string last = "q quits";
   int top = 0;
   bool running = true;
+  // What the terminal says in full, which the application's events do not.
+  struct TermSource final : cellui::EventSource {
+    TerminalSession & session;
+    std::function<void(const TermEvent &)> handler;
+    TermSource(TerminalSession & s, std::function<void(const TermEvent &)> fn) : session(s), handler(std::move(fn)) { }
+    std::optional<TimePoint> prepare(std::vector<cellui::Wait> & waits) override { return session.prepareWait(waits); }
+    bool check(std::span<const cellui::Wait> waits) override { return session.checkWait(waits); }
+    void dispatch() override {
+      for (const TermEvent & e : session.pollTerm()) handler(e);
+    }
+  };
+  cellui::EventLoop & loop = session->eventLoop();
+  auto source = loop.add(std::make_shared<TermSource>(*session, [&](const TermEvent & e) {
+    const int view = std::max(1, session->rows() - 2);
+    last = describe(e);
+    if (e.type == TermEvent::Type::END) running = false;
+    if (e.type == TermEvent::Type::KEY && e.kind != TermEvent::Kind::RELEASE) {
+      if (e.key == 'q' && e.mods == 0) running = false;
+      if (e.key == cellui::Key::Up) top--;
+      if (e.key == cellui::Key::Down) top++;
+      if (e.key == cellui::Key::PageUp) top -= view;
+      if (e.key == cellui::Key::PageDown) top += view;
+    }
+    if (e.type == TermEvent::Type::MOUSE && e.key == cellui::Key::Button4) top -= 3;
+    if (e.type == TermEvent::Type::MOUSE && e.key == cellui::Key::Button5) top += 3;
+  }));
   while (running) {
     int view = std::max(1, session->rows() - 2);
     top = std::max(0, std::min(top, page_rows - view));
     showPage(*session, page, top, summary, last);
 
-    struct pollfd fds[2] = {{session->inputFd(), POLLIN, 0}, {session->wakeFd(), POLLIN, 0}};
-    int timeout = -1;
-    if (auto deadline = session->nextDeadline()) {
-      auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now()).count();
-      timeout = static_cast<int>(std::max<long long>(0, ms + 1));
-    }
-    ::poll(fds, 2, timeout);
-    for (const TermEvent & e : session->pollTerm()) {
-      last = describe(e);
-      if (e.type == TermEvent::Type::END) running = false;
-      if (e.type == TermEvent::Type::KEY && e.kind != TermEvent::Kind::RELEASE) {
-        if (e.key == 'q' && e.mods == 0) running = false;
-        if (e.key == cellui::Key::Up) top--;
-        if (e.key == cellui::Key::Down) top++;
-        if (e.key == cellui::Key::PageUp) top -= view;
-        if (e.key == cellui::Key::PageDown) top += view;
-      }
-      if (e.type == TermEvent::Type::MOUSE && e.key == cellui::Key::Button4) top -= 3;
-      if (e.type == TermEvent::Type::MOUSE && e.key == cellui::Key::Button5) top += 3;
-    }
+    loop.iterate(true);
   }
   return 0;
 }
@@ -179,19 +185,17 @@ int liveWindow(cellui::Backend * window, const char * what) {
       loop.quit();
     }
   });
-  loop.addSource({window->inputFd(), window->wakeFd()}, [&] {
-    for (const cellui::BackendEvent & e : window->poll()) {
-      if (e.type == cellui::BackendEvent::Type::CLOSE) loop.quit();
-      if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getKind() != cellui::Input::Kind::RELEASE) {
-        int key = e.input.getId();
-        if (key == 'q') loop.quit();
-        if (key == cellui::Key::Up) top--;
-        if (key == cellui::Key::Down) top++;
-        if (key == cellui::Key::PageUp) top -= std::max(1, window->rows() - 2);
-        if (key == cellui::Key::PageDown) top += std::max(1, window->rows() - 2);
-        if (key == cellui::Key::Button4) top -= 3;
-        if (key == cellui::Key::Button5) top += 3;
-      }
+  window->setEventHandler([&](const cellui::BackendEvent & e) {
+    if (e.type == cellui::BackendEvent::Type::CLOSE) loop.quit();
+    if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getKind() != cellui::Input::Kind::RELEASE) {
+      int key = e.input.getId();
+      if (key == 'q') loop.quit();
+      if (key == cellui::Key::Up) top--;
+      if (key == cellui::Key::Down) top++;
+      if (key == cellui::Key::PageUp) top -= std::max(1, window->rows() - 2);
+      if (key == cellui::Key::PageDown) top += std::max(1, window->rows() - 2);
+      if (key == cellui::Key::Button4) top -= 3;
+      if (key == cellui::Key::Button5) top += 3;
     }
     window->requestFrame();
   });

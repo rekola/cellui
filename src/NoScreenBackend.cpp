@@ -1,5 +1,6 @@
 #include <cellui/NoScreenBackend.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cerrno>
@@ -101,6 +102,13 @@ void NoScreenBackend::requestClose() {
   wake_.signal();
 }
 
+std::optional<Backend::TimePoint> NoScreenBackend::prepareWait(std::vector<Wait> & waits) {
+  waits.push_back({wake_.waitHandle()});
+  return std::nullopt;
+}
+
+bool NoScreenBackend::checkWait(std::span<const Wait> waits) { return any(waits[0].ready); }
+
 std::vector<BackendEvent> NoScreenBackend::poll() {
   std::vector<BackendEvent> events;
   wake_.drain();
@@ -140,7 +148,6 @@ NoScreenBackend::~NoScreenBackend() {
     for (int i = 0; i < 3; i++) sigaction(kSignals[i], &g_previous[i], nullptr);
     g_wakeup = nullptr;
   }
-  if (idle_write_fd_ >= 0) close(idle_write_fd_);
 }
 
 void NoScreenBackend::requestClose() {
@@ -148,13 +155,16 @@ void NoScreenBackend::requestClose() {
   wake_.signal();
 }
 
-void NoScreenBackend::quiesceInput() {
-  int ends[2];
-  if (pipe(ends) != 0) return;
-  // The loop keeps polling the number it was given at the start: make it a pipe nothing is ever written to.
-  dup2(ends[0], fd_);
-  close(ends[0]);
-  idle_write_fd_ = ends[1];
+std::optional<Backend::TimePoint> NoScreenBackend::prepareWait(std::vector<Wait> & waits) {
+  waits.push_back({wake_.waitHandle()});
+  // At its end the input is readable for ever.
+  if (command_channel_ && !closed_) waits.push_back({fd_});
+  return inputDeadline();
+}
+
+bool NoScreenBackend::checkWait(std::span<const Wait> waits) {
+  const auto due = inputDeadline();
+  return std::any_of(waits.begin(), waits.end(), [](const Wait & wait) { return any(wait.ready); }) || (due && std::chrono::steady_clock::now() >= *due);
 }
 
 void NoScreenBackend::consume(const char * data, size_t size, std::vector<BackendEvent> & events) {
@@ -196,7 +206,6 @@ std::vector<BackendEvent> NoScreenBackend::poll() {
       inputEnded(events);
       events.push_back(BackendEvent::makeClose());
       closed_ = true;
-      quiesceInput();
       return events;
     }
     consume(buffer, static_cast<size_t>(n), events);

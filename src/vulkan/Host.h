@@ -68,11 +68,11 @@ class Host {
   virtual void setClipboardText(const std::string &) { }
   virtual bool fullscreen() const { return false; }
 
-  // The loop the application runs on, and what wakes it.
+  // The loop the application runs on, and the host's part in its wait (Backend::prepareWait() and the others).
   virtual EventLoop & eventLoop() = 0;
-  virtual int inputFd() const = 0;
-  virtual int wakeFd() const = 0;
-  virtual std::vector<void *> inputHandles() const { return {}; }
+  virtual std::optional<EventSource::TimePoint> prepareWait(std::vector<Wait> & waits) = 0;
+  virtual bool checkWait(std::span<const Wait> waits) = 0;
+  virtual void cancelWait() { }
   // Every event available now, without blocking.
   virtual std::vector<BackendEvent> poll() = 0;
 

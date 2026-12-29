@@ -107,7 +107,9 @@ SessionOptions testOptions(int fd) {
 std::vector<TermEvent> pollFor(TerminalSession & s, size_t count) {
   std::vector<TermEvent> got;
   for (int i = 0; i < 100 && got.size() < count; i++) {
-    struct pollfd p = {s.inputFd(), POLLIN, 0};
+    std::vector<Wait> waits;
+    s.prepareWait(waits);
+    struct pollfd p = {waits[0].handle, POLLIN, 0};
     ::poll(&p, 1, 10);
     for (auto & e : s.pollTerm()) got.push_back(e);
   }
@@ -200,17 +202,28 @@ TEST(session_refuses_what_is_not_a_terminal) {
   CHECK(TerminalSession::open(dumb) == nullptr);
 }
 
-TEST(session_wake_makes_the_wake_descriptor_readable) {
+TEST(session_takes_part_in_its_loop_and_a_wake_or_a_key_ends_the_wait) {
   FakeTerminal term(readFixture("minimal"));
   auto session = TerminalSession::open(testOptions(term.slave()));
   CHECK(session != nullptr);
   if (!session) return;
-  struct pollfd p = {session->wakeFd(), POLLIN, 0};
-  CHECK(::poll(&p, 1, 0) == 0);
+  std::vector<int> keys;
+  session->setEventHandler([&](const BackendEvent & e) {
+    if (e.type == BackendEvent::Type::INPUT) keys.push_back(e.input.getId());
+  });
+  EventLoop & loop = session->eventLoop();
+  while (loop.iterate(false)) { }
+  keys.clear();  // the recording ends with the key typed to stop it
   session->wake();
-  CHECK(::poll(&p, 1, 0) == 1);
-  session->pollTerm();
-  CHECK(::poll(&p, 1, 0) == 0);
+  CHECK(loop.iterate(true));
+  CHECK(!loop.iterate(false));
+  term.type("k");
+  for (int turn = 0; turn < 10 && keys.empty(); turn++) loop.iterate(true);
+  CHECK(keys == std::vector<int>{ 'k' });
+  // A byte that may be the start of a sequence is settled by the clock, with nothing more to read.
+  term.type("\x1b");
+  for (int turn = 0; turn < 10 && keys.size() < 2; turn++) loop.iterate(true);
+  CHECK(keys.size() == 2);
 }
 
 TEST(session_restores_the_terminal_when_killed) {

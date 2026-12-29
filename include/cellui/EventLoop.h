@@ -1,52 +1,79 @@
 #pragma once
 
+#include <cellui/EventSource.h>
 #include <cellui/Signal.h>
+#include <cellui/UiClock.h>
 #include <cellui/Wakeup.h>
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace cellui {
 
-// What an application waits with: sources (file descriptors that become
-// readable), a limit on how long a turn may wait, and a place to act when a
-// turn is done. A backend owns the loop that suits it, one that waits on
-// descriptors itself or the toolkit's own, so the application's loop is the
-// same code with either.
+// What an application waits with. Everything that can wake it is an EventSource: the display's input, descriptors, timers,
+// posts from other threads, and whatever a program adds. A backend owns the loop that suits its platform; the program's code
+// is the same with any.
 //
-// Re-entrant: a handler may call run() again (a modal dialog waiting for its
-// answer), and quit() ends the innermost run().
+// Sources: add() and the calls built on it return a Connection, which owns the registration: destroying it removes the
+// source, at any time, also from inside a handler (the source's own included). A removed source is not called again, even if
+// this turn had found it ready; the object itself is let go when no turn is using it any more. A source added in a turn joins
+// the next one, nested ones included. A Connection may outlive the loop, and then does nothing. The loop never closes a
+// handle: remove the source first and close the handle after, since the system may give the number out again.
 //
-// Every loop wakes for wake(), which any thread may call, and runs the frame
-// hooks at the start of each turn, nested runs included.
+// A turn finds out which sources are ready before it runs any, then runs each of them once, in the order they were added:
+// however busy one is, the others have their go. They are level-triggered: a handler that leaves something unread runs again
+// in the next turn. A handler holds up everything else until it returns; long work belongs on a thread that posts its result
+// (ThreadInbox, UiPoster).
+//
+// Re-entrant: a handler may call run() again (a modal dialog waiting for its answer), and quit() ends the innermost run().
+// Nested turns serve every source except those whose own handler is running (EventSource::reentrant()). A source that a
+// nested turn has served is not run a second time for the same readiness by the turn outside.
+//
+// All of it is for one thread, except wake().
 class EventLoop {
  public:
   using Handler = std::function<void()>;
+  using WaitHandler = std::function<void(std::span<const Wait>)>;
+  using Clock = UiClock::Clock;
 
-  virtual ~EventLoop() = default;
-  EventLoop() = default;
+  virtual ~EventLoop();
+  EventLoop();
   EventLoop(const EventLoop &) = delete;
   EventLoop & operator=(const EventLoop &) = delete;
 
-  // `handler` runs, in a turn, when any of `fds` is readable. It must read
-  // what made the descriptor ready: the sources are level-triggered.
-  virtual void addSource(const std::vector<int> & fds, Handler handler) = 0;
+  [[nodiscard]] Connection add(std::shared_ptr<EventSource> source);
 
-  // The same on a platform whose sources are waitable handles (HANDLEs)
-  // instead of descriptors; a loop that waits on descriptors ignores it.
-  virtual void addHandles(const std::vector<void *> &, Handler) { }
+  // `handler` runs, in a turn, when any of `waits` is ready, with all of them in the order given. Several sources may wait on
+  // one handle: each runs. The handler must take what made it ready (or, for WRITE, remove the source when it has nothing
+  // more to write).
+  [[nodiscard]] Connection addSource(std::vector<Wait> waits, WaitHandler handler);
+  // The same for one handle that is to be read. It also runs for a handle that has failed (see Ready).
+  [[nodiscard]] Connection addSource(WaitHandle handle, Handler handler) {
+    return addSource(std::vector<Wait>{ { handle } }, [fn = std::move(handler)](std::span<const Wait>) { fn(); });
+  }
+
+  // `handler` runs once, in the first turn at or after `due`.
+  [[nodiscard]] Connection addTimer(Clock::time_point due, Handler handler);
+  // `handler` runs every `interval` (more than zero), first one interval from now. The times are fixed when the timer is
+  // added: a late call does not move the later ones, and where one or more were missed it runs once and goes on with the next
+  // that is still to come.
+  [[nodiscard]] Connection addTimer(Clock::duration interval, Handler handler);
+  // The clock the timers go by: the UI's (Application::setClock()), the system's to begin with.
+  void setClock(std::shared_ptr<UiClock> clock);
+  // A time on that clock as the time of the system's, which is what a wait goes by (EventSource::prepare()).
+  Clock::time_point systemTime(Clock::time_point ui) const { return Clock::now() + (ui - clock_->now()); }
 
   // Called at the start of every turn; returns the longest the turn may
   // wait in milliseconds (negative: as long as it takes).
   void setBefore(std::function<int()> before) { before_ = std::move(before); }
-  // Called at the end of every turn, with whether any source was ready.
+  // Called at the end of every turn, with whether any source ran.
   void setAfter(std::function<void(bool)> after) { after_ = std::move(after); }
 
   // One turn: waits for a source (only for what is already ready when
-  // `block` is false), runs the handlers of the ready ones in the order the
-  // sources were added, and returns whether any was ready.
-  virtual bool iterate(bool block) = 0;
+  // `block` is false), runs the ready ones, and returns whether any ran.
+  bool iterate(bool block);
 
   // Turns until quit() is called. `opener` is the object whose handler
   // makes the call (a dialog running its own loop): it is kept alive while
@@ -60,6 +87,8 @@ class EventLoop {
   void quitAll();
   // How many run()s are active.
   int depth() const { return static_cast<int>(stops_.size()); }
+  // Whether the innermost run() ends with this turn.
+  bool quitting() const { return !stops_.empty() && stops_.back(); }
 
   // Ends the wait of the turn in progress, or starts the next turn at once.
   // Any thread; allocates nothing.
@@ -76,7 +105,7 @@ class EventLoop {
 
   // Destroys `object` once nothing running can still be using it: a handler
   // may delete the widget it is called from, or one a handler further out of
-  // a nested run() is in. Outside any run() it is destroyed at once. Inside
+  // a nested run() is in. Outside any turn it is destroyed at once. Inside
   // one it lives until the end of that turn - and, if it is the opener of a
   // run() still active (the same pointer value), until that run has ended and
   // the turn that called it too. Whatever the loop still holds when it is
@@ -88,24 +117,22 @@ class EventLoop {
   }
 
  protected:
-  // A loop calls this once its sources can be added: the wakeup is one.
-  void installWake();
-  // The start of a turn: the frame hooks, then the before hook's answer.
-  int beforeTurn() {
-    frame_.emit();
-    int wait = before_ ? before_() : -1;
-    // A hook of this turn ended the run: the turn does not wait for a source.
-    return !stops_.empty() && stops_.back() ? 0 : wait;
-  }
-  // The end of a turn.
-  void afterTurn(bool ready) {
-    if (after_) after_(ready);
-    releaseDeferred(depth());
-  }
+  // The platform's wait: until one of `waits` is ready or `timeout_ms` has passed (negative: no limit), setting `ready` in
+  // each entry; entries may name the same handle. It also serves whatever queue of its own the platform has (a toolkit's
+  // events, window messages). A wait that a signal ends or that fails leaves every entry NONE.
+  virtual void wait(std::span<Wait> waits, int timeout_ms) = 0;
 
  private:
+  struct Slot;
+  struct Sources;
+  class Turn;
+  struct WakeSource;
+
   std::function<int()> before_;
   std::function<void(bool)> after_;
+  std::shared_ptr<UiClock> clock_;
+  std::shared_ptr<Sources> sources_;
+  int turns_ = 0;  // under way, nested ones included
   // One flag per active run(), the innermost last.
   std::vector<char> stops_;
   // quitAll() was called: set until the outermost run() has ended.
@@ -117,7 +144,6 @@ class EventLoop {
     std::shared_ptr<void> object;
     const void * identity;
   };
-  void woke();
   void defer(std::shared_ptr<void> object, const void * identity);
   // Destroys what was deferred at `level` that no active run() has as its
   // opener; the rest moves out a level.
@@ -128,6 +154,7 @@ class EventLoop {
   Wakeup wakeup_;
   Signal<> frame_;
   Signal<> woken_;
+  Connection wake_source_;
 };
 
 }  // namespace cellui

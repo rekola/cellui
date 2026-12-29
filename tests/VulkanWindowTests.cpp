@@ -9,8 +9,12 @@
 
 #include <SDL3/SDL.h>
 
+#include <unistd.h>
+
+#include <chrono>
 #include <cstdlib>
 #include <sstream>
+#include <thread>
 
 #include <cstdio>
 
@@ -50,6 +54,73 @@ void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = fa
 }
 
 }  // namespace
+
+TEST(sdl_window_an_idle_loop_sleeps_and_an_applications_descriptor_wakes_it) {
+  TestWindow w;
+  if (!w) return;
+  using namespace std::chrono_literals;
+  cellui::EventLoop & loop = w.backend->eventLoop();
+  int turns = 0;
+  loop.setAfter([&](bool) { turns++; });
+  // What opening the window brings is over.
+  auto settled = loop.addTimer(cellui::EventLoop::Clock::now() + 1s, [&] { loop.quit(); });
+  loop.run();
+  turns = 0;
+  auto end = loop.addTimer(cellui::EventLoop::Clock::now() + 500ms, [&] { loop.quit(); });
+  loop.run();
+  CHECK(turns < 10);
+
+  int fds[2];
+  CHECK(::pipe(fds) == 0);
+  int read = 0;
+  auto source = loop.addSource(fds[0], [&] {
+    char c;
+    CHECK(::read(fds[0], &c, 1) == 1);
+    read++;
+    loop.quit();
+  });
+  std::thread device([&] {
+    std::this_thread::sleep_for(50ms);
+    CHECK(::write(fds[1], "x", 1) == 1);
+  });
+  loop.run();
+  device.join();
+  CHECK(read == 1);
+  ::close(fds[0]);
+  ::close(fds[1]);
+}
+
+TEST(sdl_window_input_that_comes_while_a_frame_is_held_up_is_all_there_after_it) {
+  TestWindow w;
+  if (!w) return;
+  if (std::system("command -v xdotool > /dev/null 2>&1") != 0) return;
+  using namespace std::chrono_literals;
+  cellui::EventLoop & loop = w.backend->eventLoop();
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  bool stall = false;
+  w.backend->setFrameHandler([&](int64_t) {
+    w.backend->present(frame);
+    if (stall) std::this_thread::sleep_for(60ms);
+    w.backend->requestAutonomousFrame();
+  });
+  std::string typed;
+  w.backend->setEventHandler([&](const cellui::BackendEvent & e) {
+    if (e.type != cellui::BackendEvent::Type::INPUT || e.input.getKind() != cellui::Input::Kind::PRESS) return;
+    if (e.input.getId() >= 'a' && e.input.getId() <= 'z') typed += static_cast<char>(e.input.getId());
+    if (typed.size() == 8) loop.quit();
+  });
+  w.backend->requestFrame();
+  auto settled = loop.addTimer(cellui::EventLoop::Clock::now() + 500ms, [&] { loop.quit(); });
+  loop.run();
+  stall = true;
+  std::thread person([] {
+    CHECK(std::system("xdotool search --name 'cellui test' windowfocus > /dev/null 2>&1; xdotool type --delay 25 abcdefgh > /dev/null 2>&1") == 0);
+  });
+  auto limit = loop.addTimer(cellui::EventLoop::Clock::now() + 5s, [&] { loop.quit(); });
+  loop.run();
+  person.join();
+  CHECK(typed == "abcdefgh");
+}
 
 TEST(sdl_window_probe_reports_the_surface_and_sdr_choice) {
   std::string error;

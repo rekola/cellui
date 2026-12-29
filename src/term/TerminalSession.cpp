@@ -183,7 +183,6 @@ bool TerminalSession::start(SessionOptions & options, std::string * error) {
     fcntl(fd, F_SETFD, FD_CLOEXEC);
   }
   setNonblocking(fd_);
-  loop_.addWriteSource(fd_, [this] { return !out_.empty(); }, [this] { flushOutput(); });
   line_signals_ = options.line_signals;
   mouse_ = options.mouse;
   dither_ = options.dither;
@@ -792,6 +791,24 @@ void TerminalSession::updateMouseCursor() {
   if (cursor == shown_cursor_) return;
   shown_cursor_ = cursor;
   write(std::string("\x1b]22;") + mouseCursorName(cursor) + "\x1b\\");
+}
+
+std::optional<TerminalSession::TimePoint> TerminalSession::prepareWait(std::vector<Wait> & waits) {
+  // A terminal that has gone is readable for ever, and says nothing more.
+  if (open_ && !ended_) waits.push_back({fd_, out_.empty() ? Ready::READ : Ready::READ | Ready::WRITE});
+  waits.push_back({wake_read_});
+  return pending_.empty() ? nextDeadline() : TimePoint{};
+}
+
+bool TerminalSession::checkWait(std::span<const Wait> waits) {
+  bool input = !pending_.empty();
+  for (const Wait & wait : waits) {
+    // Room for more output is the session's own business, and nothing for the application.
+    if (any(wait.ready & Ready::WRITE)) flushOutput();
+    if (any(wait.ready & (Ready::READ | Ready::HANGUP | Ready::FAILED | Ready::INVALID))) input = true;
+  }
+  const auto due = parser_.nextDeadline();
+  return input || (due && InputParser::Clock::now() >= *due);
 }
 
 std::vector<BackendEvent> TerminalSession::poll() {

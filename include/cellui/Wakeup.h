@@ -22,6 +22,12 @@ class Wakeup {
   int fd() const { return fd_; }
   // What a Windows loop waits on, null elsewhere.
   void * handle() const { return handle_; }
+  // The one of the two that this platform's loop waits on (WaitHandle).
+#ifdef _WIN32
+  void * waitHandle() const { return handle_; }
+#else
+  int waitHandle() const { return fd_; }
+#endif
 
  private:
   int fd_ = -1;

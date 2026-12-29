@@ -253,7 +253,6 @@ struct Window::Impl {
   double font_ascent = 0, font_descent = 0;
   int cell_baseline = 0, font_line_height = 0;
 
-  int input_fd = -1, wake_fd = -1;
   std::deque<BackendEvent> queue;
 
   // The frame being shown: what lies above the backdrops, and the layers
@@ -376,18 +375,7 @@ struct Window::Impl {
   bool pointer_position_valid = false;
   double scroll_x = 0, scroll_y = 0;
 
-  void signal(int fd) {
-    uint64_t one = 1;
-    (void)!::write(fd, &one, sizeof one);
-  }
-  void drain(int fd) {
-    uint64_t count;
-    (void)!::read(fd, &count, sizeof count);
-  }
-  void push(BackendEvent event) {
-    queue.push_back(std::move(event));
-    signal(input_fd);
-  }
+  void push(BackendEvent event) { queue.push_back(std::move(event)); }
   // The cell under a pixel, clamped to the grid.
   void cellAt(double x, double y, int & row, int & col) const {
     col = std::clamp(static_cast<int>(std::floor(x / cell_w)), 0, std::max(0, cols - 1));
@@ -2549,8 +2537,6 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   std::unique_ptr<Window> w(new Window());
   Impl & impl = *w->impl_;
   impl.owner = w.get();
-  impl.input_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  impl.wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 
   impl.window = gtk_window_new();
   gtk_window_set_title(GTK_WINDOW(impl.window), options.title.c_str());
@@ -2712,21 +2698,21 @@ Window::~Window() {
   if (impl_->cell_base) pango_font_description_free(impl_->cell_base);
   if (impl_->text_context) g_object_unref(impl_->text_context);
   if (impl_->im_context) g_object_unref(impl_->im_context);
-  if (impl_->input_fd >= 0) ::close(impl_->input_fd);
-  if (impl_->wake_fd >= 0) ::close(impl_->wake_fd);
 }
 
 const DisplayInfo & Window::display() const { return impl_->display_info; }
 int Window::rows() const { return impl_->rows; }
 int Window::cols() const { return impl_->cols; }
 EventLoop & Window::eventLoop() { return impl_->loop; }
-int Window::inputFd() const { return impl_->input_fd; }
-int Window::wakeFd() const { return impl_->wake_fd; }
 const FrameStats & Window::stats() const { return impl_->stats; }
 
+// GTK's events come in while the loop waits in its main context, which is where they are waited on.
+std::optional<Backend::TimePoint> Window::prepareWait(std::vector<Wait> &) {
+  return impl_->queue.empty() ? std::nullopt : std::optional<TimePoint>(TimePoint{});
+}
+bool Window::checkWait(std::span<const Wait>) { return !impl_->queue.empty(); }
+
 std::vector<BackendEvent> Window::poll() {
-  impl_->drain(impl_->input_fd);
-  impl_->drain(impl_->wake_fd);
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;
@@ -2850,6 +2836,5 @@ void Window::redraw() {
   gtk_widget_queue_draw(impl_->view);
 }
 
-void Window::wake() { impl_->signal(impl_->wake_fd); }
 
 }  // namespace cellui::gtk

@@ -180,6 +180,7 @@ target_link_libraries(cellui_testing PUBLIC cellui)
 
 add_library(cellui STATIC
   src/Application.cpp
+  src/Backend.cpp
   src/BackendChoice.cpp
   src/SystemInfo.cpp
   src/Daemon.cpp

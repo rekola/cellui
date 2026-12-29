@@ -3,7 +3,6 @@
 #include <cellui/Backend.h>
 #include <cellui/FrameGate.h>
 #include <cellui/PlatformEventLoop.h>
-#include <cellui/Wakeup.h>
 #include <cellui/term/BackdropEmulation.h>
 
 #include <deque>
@@ -16,8 +15,8 @@ namespace cellui::test {
 // application presents are kept for the test to read (frame(), text(),
 // info()), and the input comes from the test, so what the UI shows can be
 // asserted on without a pty or an emulator. Input is queued with the push
-// functions and read with poll(), as a session's would be; inputFd() (on
-// Windows the handle in inputHandles()) is ready while events wait.
+// functions and handed to the event handler by the loop's next turn, as a
+// session's would be, or taken with poll().
 //
 // A window backend's features - a pointer, say - join it as that backend's
 // interface is defined, so the same tests can run on both.
@@ -34,14 +33,8 @@ class TestBackend : public Backend {
   int rows() const override { return rows_; }
   int cols() const override { return cols_; }
   EventLoop & eventLoop() override { return loop_; }
-  int inputFd() const override { return input_.fd(); }
-  int wakeFd() const override { return wake_.fd(); }
-  std::vector<void *> inputHandles() const override {
-    if (!input_.handle()) return {};
-    return { input_.handle(), wake_.handle() };
-  }
   // When a frame the gate holds back may start, so a loop that waits on it (Application::run()) does not sleep past it.
-  std::optional<TimePoint> nextDeadline() const override { return gate_.deadline(); }
+  std::optional<TimePoint> nextDeadline() const { return gate_.deadline(); }
   std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {},
                const std::vector<ImagePlacement> & images = {}, const FrameInfo * info = nullptr) override;
@@ -95,8 +88,6 @@ class TestBackend : public Backend {
   void pushWindowFocus(bool focused);
   // The terminal goes away (the end of input).
   void pushEnd();
-  // Makes wakeFd() (the wake handle on Windows) ready, as TerminalSession::wake().
-  void wake();
 
   // Output.
   size_t frameCount() const { return frames_; }
@@ -111,6 +102,10 @@ class TestBackend : public Backend {
   const std::vector<ImagePlacement> & images() const { return images_; }
   const FrameInfo & info() const { return info_; }
 
+ protected:
+  std::optional<TimePoint> prepareWait(std::vector<Wait> &) override { return queue_.empty() ? gate_.deadline() : TimePoint{}; }
+  bool checkWait(std::span<const Wait>) override { return !queue_.empty(); }
+
  private:
   PlatformEventLoop loop_;
   FrameGate gate_;
@@ -118,8 +113,6 @@ class TestBackend : public Backend {
   Connection frames_hook_;
   DisplayInfo display_;
   int rows_, cols_;
-  Wakeup input_;
-  Wakeup wake_;
   std::deque<BackendEvent> queue_;
   CellBuffer frame_;
   CursorRequest cursor_;

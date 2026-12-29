@@ -87,15 +87,20 @@ TEST(win32_window_close_is_an_event_not_the_end_of_the_window) {
   CHECK(IsWindow(static_cast<HWND>(w->nativeHandle())));
 }
 
-TEST(win32_window_wake_raises_its_handle) {
+TEST(win32_window_messages_reach_the_event_handler_in_the_turn_that_takes_them) {
   win32::Window * w = theWindow();
   if (!w) return;
   w->poll();
-  CHECK(WaitForSingleObject(w->wakeHandle(), 0) == WAIT_TIMEOUT);
-  w->wake();
-  CHECK(WaitForSingleObject(w->wakeHandle(), 0) == WAIT_OBJECT_0);
+  std::vector<int> keys;
+  w->setEventHandler([&](const BackendEvent & e) {
+    if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::Up) keys.push_back(e.input.getId());
+  });
+  PostMessageW(static_cast<HWND>(w->nativeHandle()), WM_KEYDOWN, VK_UP, 1);
+  w->eventLoop().iterate(true);
+  CHECK(keys.size() == 1);
+  w->setEventHandler(nullptr);
+  SendMessageW(static_cast<HWND>(w->nativeHandle()), WM_KEYUP, VK_UP, 1 | (1 << 30) | (1u << 31));
   w->poll();
-  CHECK(WaitForSingleObject(w->wakeHandle(), 0) == WAIT_TIMEOUT);
 }
 
 TEST(win32_window_presents_a_frame_without_failing) {

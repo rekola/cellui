@@ -20,10 +20,8 @@ class Backend : public cellui::Backend {
   int rows() const override { return host_->metrics().rows; }
   int cols() const override { return host_->metrics().cols; }
   EventLoop & eventLoop() override { return host_->eventLoop(); }
-  int inputFd() const override { return host_->inputFd(); }
-  int wakeFd() const override { return host_->wakeFd(); }
-  std::vector<void *> inputHandles() const override { return host_->inputHandles(); }
-  std::optional<TimePoint> nextDeadline() const override;
+  // When the next frame, or another try at one that could not be shown, is due.
+  std::optional<TimePoint> nextDeadline() const;
   std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
@@ -62,6 +60,11 @@ class Backend : public cellui::Backend {
   bool dead() const { return dead_; }
   // Why the last frame was not drawn, empty if it was.
   const std::string & lastError() const { return error_; }
+
+ protected:
+  std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
+  bool checkWait(std::span<const Wait> waits) override { return host_->checkWait(waits); }
+  void cancelWait() override { host_->cancelWait(); }
 
  private:
   Backend() = default;

@@ -47,7 +47,8 @@ render nodes, input methods, HiDPI, native dialogs and menus.
 
 ## Input
 
-- The application's descriptors are GSources on GTK's main context; events wait behind an eventfd that is `inputFd()`.
+- `GlibEventLoop` polls the main context's descriptors and the sources' in one `poll()`, by the context's own prepare, query,
+  check and dispatch. The signal handlers queue events, and the window is ready while the queue is not empty.
 - Keys are taken in the capture phase with real press, repeat and release. Only a dead key and those after it go through an
   input method context, and come out as one press and release.
 - Motion is reported at each new cell, button held or not; the wheel is buttons 4 to 7; paste is Ctrl+Shift+V or Shift+Insert.
