@@ -32,6 +32,8 @@ class Host {
   // Configured fractional refresh rate for the window's current display;
   // zero when unknown. Never inferred from submission speed.
   virtual double refreshHz() const { return 0; }
+  // The window system the window is on, "x11" or "wayland"; empty without one.
+  virtual std::string windowSystem() const { return {}; }
 
   struct PresentationTiming {
     std::chrono::steady_clock::time_point presented;

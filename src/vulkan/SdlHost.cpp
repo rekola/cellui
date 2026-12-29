@@ -305,8 +305,10 @@ bool hdrPreviewRequested() {
 // SDL and its window, which outlive the host: the Vulkan surface is destroyed with the device, after the host has gone.
 struct Sdl {
   SDL_Window * window = nullptr;
+  bool vulkan = false;  // the library was loaded before the window
   ~Sdl() {
     if (window) SDL_DestroyWindow(window);
+    if (vulkan) SDL_Vulkan_UnloadLibrary();
     SDL_Quit();
   }
 };
@@ -883,7 +885,7 @@ SdlHost::~SdlHost() {
   impl_.reset();
 }
 
-std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error) {
+std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error, bool allow_cpu) {
   // The program decides what a signal does: SDL's handler would only post an event nobody is woken for.
   SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
@@ -893,6 +895,23 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   std::unique_ptr<SdlHost> host(new SdlHost);
   Impl & s = *host->impl_;
   s.sdl = std::make_shared<Sdl>();
+  // Before the window, so that a machine that cannot run the renderer is never shown one.
+  s.sdl->vulkan = SDL_Vulkan_LoadLibrary(nullptr);
+  uint32_t count = 0;
+  const char * const * names = s.sdl->vulkan ? SDL_Vulkan_GetInstanceExtensions(&count) : nullptr;
+  if (!names) {
+    if (error) *error = std::string("SDL has no Vulkan surface for this display: ") + SDL_GetError();
+    return nullptr;
+  }
+  for (uint32_t i = 0; i < count; i++) s.provider.instance_extensions.emplace_back(names[i]);
+  const char * video = SDL_GetCurrentVideoDriver();
+  // For XcbSurface; SDL itself may be content with Xlib's.
+  const std::string xcb_surface = "VK_KHR_xcb_surface";
+  auto & extensions = s.provider.instance_extensions;
+  if (video && std::string_view(video) == "x11" && std::find(extensions.begin(), extensions.end(), xcb_surface) == extensions.end() && instanceHas(xcb_surface.c_str()))
+    extensions.push_back(xcb_surface);
+  s.provider.instance = Instance::create(s.provider.instance_extensions, error);
+  if (!s.provider.instance || !s.provider.instance->hasDevice(allow_cpu, error)) return nullptr;
   s.window = SDL_CreateWindow(title.c_str(), static_cast<int>(kStartCols * kCellW), static_cast<int>(kStartRows * kCellH),
                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   s.sdl->window = s.window;
@@ -904,21 +923,9 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   s.measure();
   s.waiting.emplace(s.window);
   s.input_method = dbusInputMethod();
-  uint32_t count = 0;
-  const char * const * names = SDL_Vulkan_GetInstanceExtensions(&count);
-  if (!names) {
-    if (error) *error = std::string("SDL has no Vulkan surface for this display: ") + SDL_GetError();
-    return nullptr;
-  }
-  for (uint32_t i = 0; i < count; i++) s.provider.instance_extensions.emplace_back(names[i]);
   SDL_Window * window = s.window;
   std::shared_ptr<Sdl> keep = s.sdl;
   const bool x11 = s.waiting->kind == DisplayWait::Kind::X11;
-  // For XcbSurface; SDL itself may be content with Xlib's.
-  const std::string xcb_surface = "VK_KHR_xcb_surface";
-  auto & extensions = s.provider.instance_extensions;
-  if (x11 && std::find(extensions.begin(), extensions.end(), xcb_surface) == extensions.end() && instanceHas(xcb_surface.c_str()))
-    extensions.push_back(xcb_surface);
   s.provider.create = [window, x11, xcb = s.xcb](VkInstance instance, std::string * why) -> VkSurfaceKHR {
     VkSurfaceKHR surface = x11 ? xcb->create(instance, window) : VK_NULL_HANDLE;
     if (surface) return surface;
@@ -974,6 +981,11 @@ bool SdlHost::probeOutput(const Device & device, std::ostream & out, std::string
 }
 
 HostMetrics SdlHost::metrics() const { return impl_->m; }
+
+std::string SdlHost::windowSystem() const {
+  const char * driver = SDL_GetCurrentVideoDriver();
+  return driver ? driver : "";
+}
 
 double SdlHost::refreshHz() const {
   const SDL_DisplayID display = SDL_GetDisplayForWindow(impl_->window);

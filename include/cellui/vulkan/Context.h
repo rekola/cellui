@@ -15,6 +15,7 @@ struct DeviceInfo {
   std::string name;
   Type type = Type::OTHER;
   uint32_t api_version = 0;  // VK_MAKE_API_VERSION
+  std::string driver;        // its name and version as it gives them
   // It can run the renderer: Vulkan 1.3 with dynamic rendering, a graphics
   // queue, and FP16 colour targets that can be blended into and read back.
   bool usable = false;
@@ -45,10 +46,6 @@ struct Capabilities {
 };
 
 Capabilities query();
-
-// Whether `device` is of a driver known to run the renderer badly, which `auto` must never give a user. The list
-// starts empty: it grows from reports, a driver and version at a time.
-bool knownBadDriver(const DeviceInfo & device);
 
 // A device and what it takes to draw into an FP16 target: the thin layer the
 // renderer is built on. Every call that can fail says why.

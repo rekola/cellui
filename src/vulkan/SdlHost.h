@@ -17,12 +17,13 @@ namespace cellui::vulkan {
 class SdlHost final : public Host {
  public:
   // Null, with why in `error`, where SDL cannot open a window.
-  static std::unique_ptr<SdlHost> create(const std::string & title, std::string * error);
+  static std::unique_ptr<SdlHost> create(const std::string & title, std::string * error, bool allow_cpu = true);
   ~SdlHost() override;
 
   HostMetrics metrics() const override;
   bool probeOutput(const Device & device, std::ostream & out, std::string * error) const;
   double refreshHz() const override;
+  std::string windowSystem() const override;
   std::optional<PresentationTiming> presentationTiming() override;
   void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) override;
   const SurfaceProvider * surface() const override;

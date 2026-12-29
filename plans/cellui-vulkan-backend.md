@@ -309,10 +309,10 @@ main regression net for everything that follows; it runs in CI.
   `selectPlatform()`), so landing it is not a behaviour change.
 
 Done: `BackendKind::VULKAN` (`--ui vulkan`, `CELLUI_PLATFORM=vulkan`), and
-`BackendEnvironment` has `vulkan_built`, `vulkan_device` (the probe found a
-hardware device that is not on the known-bad list, which starts empty) and
-`auto_vulkan` (the policy switch, off). `auto` puts it first only when all three
-and a display are there; an explicit `vulkan` is the only candidate.
+`auto` tries it first where built and a display is there. The probe does not
+look for a device: opening does, on the one instance the start uses, and
+falls through to the window. There is no known-bad-driver list until a report
+needs one. An explicit `vulkan` is the only candidate.
 `vulkan::openBackend()` (`cellui/vulkan/Open.h`) says why it cannot start: no
 loader, no hardware device, or no window host in this build yet (until phase 6).
 `cellui` links `cellui_vulkan` privately, a deliberate static-library cycle.

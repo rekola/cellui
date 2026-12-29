@@ -10,7 +10,8 @@ paths:
 
 `plans/cellui-vulkan-backend.md` is the design and `plans/vulkan-hdr-output.md` what HDR output needs.
 
-- `--ui vulkan` where built (`CELLUI_ENABLE_VULKAN`); `auto` does not pick it yet. `vulkan::openBackend()` is the way in, and
+- `--ui vulkan` where built (`CELLUI_ENABLE_VULKAN`); `auto` tries it first. A start makes one `Instance` and looks for a device before
+  the window exists: listing devices opens every GPU, which can take seconds. `vulkan::openBackend()` is the way in, and
   needs a hardware device (`CELLUI_VULKAN_ALLOW_CPU` accepts a software one).
 - The device is the first usable one in the system's order, never chosen by type: Mesa's device-select layer puts the one that
   drives the display first, and `MESA_VK_DEVICE_SELECT` or `DRI_PRIME` override it.

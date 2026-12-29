@@ -17,6 +17,7 @@ class Backend : public cellui::Backend {
   ~Backend() override;
 
   const DisplayInfo & display() const override { return display_; }
+  std::string description() const override;
   int rows() const override { return host_->metrics().rows; }
   int cols() const override { return host_->metrics().cols; }
   EventLoop & eventLoop() override { return host_->eventLoop(); }
@@ -98,6 +99,7 @@ class Backend : public cellui::Backend {
   FrameParams params_;
   Image scene_;
   size_t frames_ = 0, redraws_ = 0;
+  double start_ms_ = 0;  // from the first look for a device until the first frame could be drawn
   std::string error_;
   // A frame the host could not show for now is asked for again a few times, a frame apart.
   static constexpr int kMaxRetries = 5;

@@ -1,5 +1,6 @@
 #include "Backend.h"
 
+#include <cmath>
 #include <algorithm>
 #include <utility>
 
@@ -27,12 +28,25 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   });
   backend->refresh();
   backend->host_->takeOutputChanged();  // the initial profile is already reported
+  backend->start_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - backend->device_->instanceInfo().started).count();
   return backend;
 }
 
 Backend::~Backend() {
   // The GPU is done with everything before the pieces go.
   if (device_) device_->waitIdle(nullptr);
+}
+
+std::string Backend::description() const {
+  const DeviceInfo & info = device_->info();
+  std::string text = "Vulkan " + std::to_string(VK_API_VERSION_MAJOR(info.api_version)) + "." + std::to_string(VK_API_VERSION_MINOR(info.api_version)) +
+                     "." + std::to_string(VK_API_VERSION_PATCH(info.api_version)) + " on " + info.name;
+  if (!info.driver.empty()) text += ", driver " + info.driver;
+  if (const std::string system = host_->windowSystem(); !system.empty()) text += ", " + system;
+  const std::vector<std::string> & others = device_->otherDevices();
+  for (size_t i = 0; i < others.size(); i++) text += (i ? ", " : "; not used: ") + others[i];
+  const auto ms = [](double t) { return std::to_string(std::llround(t)) + " ms"; };
+  return text + "; GPUs found in " + ms(device_->instanceInfo().devices_ms) + ", ready in " + ms(start_ms_);
 }
 
 // What the host says now: the size of a cell, the colours, the display's own features.

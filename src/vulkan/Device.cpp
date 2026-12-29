@@ -125,6 +125,16 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
     c.info.name = props.deviceName;
     c.info.type = typeOf(props.deviceType);
     c.info.api_version = props.apiVersion;
+    if (props.apiVersion >= VK_API_VERSION_1_2) {
+      VkPhysicalDeviceVulkan12Properties driver{};
+      driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+      VkPhysicalDeviceProperties2 more{};
+      more.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+      more.pNext = &driver;
+      vkGetPhysicalDeviceProperties2(pd, &more);
+      c.info.driver = driver.driverName;
+      if (driver.driverInfo[0]) c.info.driver += std::string(c.info.driver.empty() ? "" : " ") + driver.driverInfo;
+    }
     c.max_image_size = static_cast<int>(props.limits.maxImageDimension2D);
     c.timestamp_period_ns = static_cast<double>(props.limits.timestampPeriod);
 
@@ -181,6 +191,13 @@ const Candidate * pick(const std::vector<Candidate> & all, bool allow_cpu) {
   return preferred(all, allow_cpu, [](const Candidate & c) -> const DeviceInfo & { return c.info; });
 }
 
+std::string noDevice(const std::vector<Candidate> & all, bool allow_cpu) {
+  std::string text = all.empty() ? "no Vulkan device" : "no usable " + std::string(allow_cpu ? "" : "hardware ") + "Vulkan device";
+  for (const Candidate & c : all)
+    text += "; " + c.info.name + ": " + (!wantedDevice(c.info) ? "not the one CELLUI_VULKAN_DEVICE names" : c.info.usable ? "a CPU rasteriser" : c.info.reason);
+  return text;
+}
+
 VkShaderModule makeShader(VkDevice device, const uint32_t * code, size_t bytes, std::string * error) {
   VkShaderModuleCreateInfo module_info{};
   module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -226,6 +243,31 @@ Capabilities query() {
   return caps;
 }
 
+// -------------------------------------------------------------------- Instance
+
+Instance::~Instance() {
+  if (handle) vkDestroyInstance(handle, nullptr);
+}
+
+std::shared_ptr<Instance> Instance::create(const std::vector<std::string> & extensions, std::string * error) {
+  auto instance = std::make_shared<Instance>();
+  uint32_t version = 0;
+  if (!createInstance(instance->handle, version, instance->colorspace, error, extensions)) return nullptr;
+  return instance;
+}
+
+void Instance::listed() {
+  if (devices_ms == 0) devices_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+}
+
+bool Instance::hasDevice(bool allow_cpu, std::string * error) {
+  const std::vector<Candidate> all = gather(handle);
+  listed();
+  if (pick(all, allow_cpu)) return true;
+  if (error) *error = noDevice(all, allow_cpu);
+  return false;
+}
+
 // ---------------------------------------------------------------------- Device
 
 Device::~Device() {
@@ -235,29 +277,26 @@ Device::~Device() {
     if (allocator_) vmaDestroyAllocator(allocator_);
     vkDestroyDevice(device_, nullptr);
   }
-  if (surface_ && destroy_surface_) destroy_surface_(instance_, surface_);
-  if (instance_) vkDestroyInstance(instance_, nullptr);
+  if (surface_ && destroy_surface_) destroy_surface_(instance_->handle, surface_);
 }
 
 std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, const SurfaceProvider * provider) {
   std::unique_ptr<Device> device(new Device);
   Device & s = *device;
-  uint32_t version = 0;
-  bool colorspace = false;
-  if (!createInstance(s.instance_, version, colorspace, error, provider ? provider->instance_extensions : std::vector<std::string>{})) return nullptr;
-  s.extended_colorspaces_ = provider && colorspace && !provider->instance_extensions.empty();
+  s.instance_ = provider && provider->instance ? provider->instance
+                                               : Instance::create(provider ? provider->instance_extensions : std::vector<std::string>{}, error);
+  if (!s.instance_) return nullptr;
+  s.extended_colorspaces_ = provider && s.instance_->colorspace && !provider->instance_extensions.empty();
   if (provider) {
-    s.surface_ = provider->create(s.instance_, error);
+    s.surface_ = provider->create(s.instance_->handle, error);
     if (!s.surface_) return nullptr;
     s.destroy_surface_ = provider->destroy;
   }
-  auto candidates = gather(s.instance_, s.surface_);
+  auto candidates = gather(s.instance_->handle, s.surface_);
+  s.instance_->listed();
   const Candidate * chosen = pick(candidates, allow_cpu);
   if (!chosen) {
-    if (error) {
-      *error = candidates.empty() ? "no Vulkan device" : "no usable " + std::string(allow_cpu ? "" : "hardware ") + "Vulkan device";
-      for (const Candidate & c : candidates) *error += "; " + c.info.name + ": " + (!wantedDevice(c.info) ? "not the one CELLUI_VULKAN_DEVICE names" : c.info.usable ? "a CPU rasteriser" : c.info.reason);
-    }
+    if (error) *error = noDevice(candidates, allow_cpu);
     return nullptr;
   }
   s.physical_ = chosen->device;
@@ -266,6 +305,8 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   s.timestamp_period_ns_ = chosen->timestamp_period_ns;
   s.timestamp_bits_ = chosen->timestamp_bits;
   s.info_ = chosen->info;
+  for (const Candidate & c : candidates)
+    if (&c != chosen) s.other_devices_.push_back(c.info.name);
 
   float priority = 1.0f;
   VkDeviceQueueCreateInfo queue_info{};
@@ -306,7 +347,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   VmaAllocatorCreateInfo allocator_info{};
   allocator_info.physicalDevice = s.physical_;
   allocator_info.device = s.device_;
-  allocator_info.instance = s.instance_;
+  allocator_info.instance = s.instance_->handle;
   allocator_info.vulkanApiVersion = VK_API_VERSION_1_3;
   allocator_info.pVulkanFunctions = &functions;
   r = vmaCreateAllocator(&allocator_info, &s.allocator_);
