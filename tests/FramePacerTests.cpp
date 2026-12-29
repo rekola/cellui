@@ -75,39 +75,6 @@ TEST(pacer_spaces_frames_by_their_size_over_the_bandwidth) {
   CHECK(p.deadline() && *p.deadline() <= at(251) + Ms(1));
 }
 
-// Else small frames that all start a little late are the slower link the next estimate is made from.
-TEST(pacer_a_small_frame_that_starts_late_does_not_delay_the_ones_after_it) {
-  FramePacer p(true);
-  startUp(p, 10000, 100, 10);  // 1 MB/s, 150 kB in flight at most
-  send(p, 19000, 200);         // 19 ms on the link each, not much over the floor of 16
-  for (int due = 219; due <= 276; due += 19) {
-    p.requestFrame();
-    CHECK(!p.mayStart(at(due - 1)));
-    CHECK(p.mayStart(at(due)));
-    send(p, 19000, due + 2);
-  }
-}
-
-TEST(pacer_a_frame_the_link_holds_back_counts_from_when_it_started) {
-  FramePacer p(true);
-  startUp(p, 10000, 100, 10);
-  send(p, 30000, 200);
-  send(p, 30000, 233);  // 3 ms late
-  p.requestFrame();
-  CHECK(!p.mayStart(at(262)));
-  CHECK(p.mayStart(at(263)));
-}
-
-TEST(pacer_after_a_pause_there_is_nothing_to_catch_up_on) {
-  FramePacer p(true);
-  startUp(p, 10000, 100, 10);
-  send(p, 19000, 200);
-  send(p, 19000, 1000);
-  p.requestFrame();
-  CHECK(!p.mayStart(at(1018)));
-  CHECK(p.mayStart(at(1019)));
-}
-
 TEST(pacer_limits_the_bytes_in_flight_to_the_link_s_bandwidth_delay_product) {
   PacerConfig cfg;
   cfg.min_frame_interval = Ms(1);
@@ -188,6 +155,28 @@ TEST(pacer_a_saturated_slow_window_pulls_the_estimate_down_gradually) {
   CHECK(p.stats(at(2000)).last_grade == 2);
   // ... and it settles near what the link does.
   CHECK(last < 0.7 * before && last > 300000);
+}
+
+// Small frames, two or three of them in flight, each started late: `taking` ms of every reply to the next is the link's.
+static double estimateAfterLateFrames(int taking) {
+  FramePacer p(true);
+  startUp(p, 2000, 40, 1);
+  constexpr int kEvery = 24, kDelay = 40;
+  int acked = 0;
+  for (int i = 0; i < 100; i++) {
+    const int now = 200 + i * kEvery;
+    for (; 200 + acked * kEvery + kDelay + taking <= now; acked++) {
+      const int lead = 200 + acked * kEvery + kDelay;
+      ack(p, lead, lead + taking);
+    }
+    send(p, 2000, now);
+  }
+  return p.stats(at(3000)).bandwidth;
+}
+
+TEST(pacer_frames_started_late_are_not_a_slower_link) {
+  CHECK(estimateAfterLateFrames(1) >= 2000 / 0.016 * 0.99);       // what the first frame showed at least
+  CHECK_NEAR(estimateAfterLateFrames(23), 2000 / 0.024, 2000.0);  // the link takes all that time: it is that slow
 }
 
 TEST(pacer_a_link_of_30_kB_a_second_is_found_by_frames_of_7_5_kB) {

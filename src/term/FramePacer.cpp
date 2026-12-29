@@ -36,11 +36,14 @@ bool FramePacer::inFlightAllows() const {
 
 std::optional<FramePacer::TimePoint> FramePacer::gapEnd() const {
   if (!last_start_) return std::nullopt;
-  const TimePoint floor = *last_start_ + config_.min_frame_interval;
-  if (!fences_) return std::max(floor, plus(*last_start_, 1.0 / config_.fallback_fps));
-  if (bandwidth_ <= 0) return floor;
-  const double rate = bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0);
-  return std::max(floor, plus(last_due_, static_cast<double>(last_sent_bytes_) / rate));
+  double gap = duration<double>(config_.min_frame_interval).count();
+  if (!fences_) {
+    gap = std::max(gap, 1.0 / config_.fallback_fps);
+  } else if (bandwidth_ > 0) {
+    double rate = bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0);
+    gap = std::max(gap, static_cast<double>(last_sent_bytes_) / rate);
+  }
+  return plus(*last_start_, gap);
 }
 
 bool FramePacer::windowAllows() const {
@@ -67,7 +70,7 @@ bool FramePacer::linkBound(TimePoint now) const {
   if (!last_start_) return false;
   double floor = duration<double>(config_.min_frame_interval).count();
   double gap = static_cast<double>(last_sent_bytes_) / (bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0));
-  return gap > floor * config_.link_bound_margin && now < plus(last_due_, gap);
+  return gap > floor * config_.link_bound_margin && now < plus(*last_start_, gap);
 }
 
 std::optional<FramePacer::TimePoint> FramePacer::deadline(bool queue_empty) const {
@@ -91,10 +94,6 @@ std::optional<FramePacer::TimePoint> FramePacer::deadline(bool queue_empty) cons
 
 void FramePacer::onFrameStart(TimePoint now) {
   dirty_ = false;
-  const auto due = gapEnd();
-  const bool late = due && *due <= now && now - *due < config_.min_frame_interval;
-  const bool near_floor = bandwidth_ > 0 && static_cast<double>(last_sent_bytes_) / bandwidth_ <= seconds_of(config_.min_frame_interval) * config_.link_bound_margin;
-  pending_due_ = late && near_floor ? *due : now;
   pending_start_ = now;
   starting_probe_ = wouldProbe();
 }
@@ -119,7 +118,6 @@ void FramePacer::onFrameSent(FrameBytes size, TimePoint t_sent, size_t lead_byte
   }
   last_sent_ = t_sent;
   last_start_ = pending_start_;
-  last_due_ = pending_due_;
   last_sent_bytes_ = size.total();
   last_sent_probing_ = starting_probe_;
   frames_since_probe_ = starting_probe_ ? 0 : frames_since_probe_ + 1;
@@ -218,7 +216,7 @@ void FramePacer::onAck(TimePoint t_ack) {
     // between them (each was started before the reply to the one before): from the reply before the run
     // to this one. After an idle spell the time starts at the reply to the run's first lead fence, so no
     // idle time is ever in a sample.
-    double span = own, bytes = payload;
+    double span = own, bytes = payload, taking = own;
     if (saturated) {
       size_t run = 1, idx = acked_.size();
       TimePoint next_started = f.started, first_lead = lead_ack_kept_;
@@ -226,6 +224,7 @@ void FramePacer::onAck(TimePoint t_ack) {
         const Acked & prev = acked_[idx - 1];
         if (!(prev.saturated && next_started <= prev.ack)) break;
         bytes += prev.payload;
+        taking += prev.own;
         first_lead = prev.lead_ack;
         next_started = prev.started;
         run++;
@@ -235,11 +234,13 @@ void FramePacer::onAck(TimePoint t_ack) {
       span = seconds(t_ack, start);
     }
     valid = span >= floor_s;
+    // Mostly idle between those frames: they were sent late, and the span says how fast that was, not what the link takes.
+    const bool link_timed = taking >= config_.busy_share * span;
     last_grade_ = valid ? (saturated ? 2 : probe_grade ? 3 : 1) : 0;
     if (valid) {
       double sample = std::min(bytes / span, config_.sample_cap * bandwidth_);
       last_sample_ = sample;
-      samples_.push_back({sample, may_lower});
+      samples_.push_back({sample, may_lower && link_timed});
       while (samples_.size() > config_.sample_window) samples_.pop_front();
       double raise = 0, lower = 0;
       for (const Sample & x : samples_) {
@@ -248,7 +249,7 @@ void FramePacer::onAck(TimePoint t_ack) {
       }
       if (raise >= bandwidth_) {
         bandwidth_ = raise;  // any sample may raise it
-      } else if (may_lower && lower > 0) {
+      } else if (may_lower && link_timed && lower > 0) {
         bandwidth_ += config_.down_weight * (std::min(lower, bandwidth_) - bandwidth_);  // only a grade one lowers it
       }
     }
@@ -278,7 +279,7 @@ void FramePacer::onAck(TimePoint t_ack) {
   if (bandwidth_ > 0) bandwidth_ = std::max(bandwidth_, config_.min_bandwidth);
   if (config_.max_bandwidth > 0) bandwidth_ = std::min(bandwidth_, config_.max_bandwidth);
   last_ack_ = t_ack;
-  acked_.push_back({t_ack, lead_ack_kept_, f.started, payload, last_grade_ == 2});
+  acked_.push_back({t_ack, lead_ack_kept_, f.started, payload, own, last_grade_ == 2});
   while (acked_.size() > config_.sample_frames + 1) acked_.pop_front();
   last_end_ack_ = t_ack;
   last_end_started_ = f.started;
