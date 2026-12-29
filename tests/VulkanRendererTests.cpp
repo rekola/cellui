@@ -345,7 +345,7 @@ TEST(vulkan_render_a_frame_with_more_glyphs_than_the_atlas_holds_says_so) {
   RendererOptions options;
   options.atlas.width = 32;
   options.atlas.initial_height = 8;
-  options.atlas.max_height = 8;  // four glyphs
+  options.atlas.max_height = options.atlas.frame_height = 8;  // four glyphs
   std::string error;
   auto renderer = Renderer::create(*f.device, options, &error);
   if (!renderer) return;
@@ -1692,6 +1692,87 @@ TEST(vulkan_render_a_text_run_draws_its_text_inside_its_box_only) {
   CHECK_NEAR(outside, 0.0f, 0.0001f);
   lightIn(p, 0, 16, 16, outside, unused);
   CHECK_NEAR(outside, 0.0f, 0.0001f);
+}
+
+// Rows of text runs `cols` cells wide, each its own text.
+struct RunPage {
+  CellBuffer cells;
+  cellui::FrameInfo info;
+  RunPage(int rows, int cols, const std::string & prefix) : cells(rows, cols) {
+    for (int r = 0; r < rows; r++) {
+      cellui::TextRun run;
+      run.text = prefix + std::to_string(r);
+      run.fg = Color(255, 255, 255);
+      info.text_runs.push_back(run);
+      for (int c = 0; c < cols; c++) {
+        CellBuffer::Cell cell{.text = " ", .bg = Color(0, 0, 0)};
+        cell.text_run = r + 1;
+        cells.put(r, c, cell);
+      }
+    }
+  }
+};
+
+TEST(vulkan_render_a_text_run_wider_than_the_atlas_was_made_is_drawn) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 20;
+  params.cell_h = 40;
+  params.bloom = false;
+  RunPage page(2, 120, "Wide ");  // 2400 pixels
+  for (cellui::TextRun & run : page.info.text_runs) run.align = cellui::TextAlign::RIGHT;
+  std::string error;
+  Image target = f.renderer->makeTarget(2, 120, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(page.cells, params, {}, page.info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  float light, unused;
+  lightIn(p, 2300, 2400, 40, light, unused);
+  CHECK(light > 5.0f);
+}
+
+TEST(vulkan_render_a_frame_of_more_text_than_the_atlas_keeps_makes_it_grow) {
+  Fixture f;
+  if (!f) return;
+  RendererOptions options;
+  options.atlas.width = 128;
+  options.atlas.initial_height = 16;
+  options.atlas.max_height = 32;  // two rows of text
+  std::string error;
+  auto renderer = Renderer::create(*f.device, options, &error);
+  CHECK(renderer != nullptr);
+  if (!renderer) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  Image target = renderer->makeTarget(15, 16, params, &error), expected = f.renderer->makeTarget(15, 16, params, &error);
+  if (!target || !expected) return;
+  // Each page is new text, so what the one before left has to go too; the same as an atlas with room to spare draws.
+  for (const char * prefix : {"One ", "Two ", "Three ", "Four "}) {
+    RunPage page(12, 16, prefix);
+    // And more glyphs than fit. The layer below has none, so the two atlases are emptied at different times.
+    CellBuffer whole(15, 16);
+    for (int r = 0; r < 12; r++)
+      for (int c = 0; c < 16; c++) whole.put(r, c, page.cells.at(r, c));
+    page.cells = whole;
+    for (int i = 0; i < 48; i++) whole.put(12 + i / 16, i % 16, glyph(std::string(1, static_cast<char>('A' + i)).c_str(), Color(255, 255, 255), Color(0, 0, 0)));
+    page.info.backdrops.push_back(layerOf(page.cells, cellui::Backdrop{}, 0, 0, 15, 16));
+    CHECK(renderer->render(whole, params, {}, page.info, target, &error));
+    CHECK(f.renderer->render(whole, params, {}, page.info, expected, &error));
+    Picture got, want;
+    CHECK(read(f, target, got));
+    CHECK(read(f, expected, want));
+    int differing = 0;
+    for (int y = 0; y < 15 * 16; y++)
+      for (int x = 0; x < 16 * 8; x++) differing += got.at(x, y)[0] != want.at(x, y)[0];
+    CHECK(differing == 0);
+    float light, unused;
+    lightIn(got, 0, 128, 12 * 16, light, unused);
+    CHECK(light > 5.0f);
+  }
 }
 
 TEST(vulkan_render_a_text_run_follows_its_alignment_and_is_cut_at_an_ellipsis) {

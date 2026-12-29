@@ -122,6 +122,7 @@ std::unique_ptr<RunAtlas> RunAtlas::create(const Device & device, int cell_w, in
   atlas->cell_w_ = cell_w;
   atlas->cell_h_ = cell_h;
   atlas->limits_ = size;
+  atlas->limits_.frame_height = std::max(size.max_height, std::min(size.frame_height, device.maxImageSize()));
   atlas->drawer_ = std::make_unique<Drawer>(proportional_family, monospace_family, cell_w, cell_h);
   if (!atlas->drawer_->probe) {
     if (error) *error = "no canvas backend to draw text with";
@@ -136,7 +137,7 @@ std::unique_ptr<RunAtlas> RunAtlas::create(const Device & device, int cell_w, in
   desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   atlas->image_ = Image::create(device, desc, error);
   if (!atlas->image_) return nullptr;
-  atlas->dirty_ = true;
+  atlas->dirty_to_ = atlas->height_;
   return atlas;
 }
 
@@ -144,11 +145,13 @@ void RunAtlas::clear() {
   slots_.clear();
   std::fill(pixels_.begin(), pixels_.end(), uint8_t(0));
   next_x_ = next_y_ = shelf_h_ = 0;
-  dirty_ = true;
+  dirty_from_ = 0;
+  dirty_to_ = height_;
+  emptied_ = true;
 }
 
 bool RunAtlas::grow(std::string * error) {
-  const int height = std::min(limits_.max_height, height_ * 2);
+  const int height = std::min(emptied_ ? limits_.frame_height : limits_.max_height, height_ * 2);
   pixels_.resize(static_cast<size_t>(limits_.width) * static_cast<size_t>(height) * 4, 0);
   ImageDesc desc;
   desc.width = static_cast<uint32_t>(limits_.width);
@@ -159,7 +162,8 @@ bool RunAtlas::grow(std::string * error) {
   if (!bigger) return false;
   image_ = std::move(bigger);
   height_ = height;
-  dirty_ = true;
+  dirty_from_ = 0;
+  dirty_to_ = height_;
   return true;
 }
 
@@ -174,7 +178,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
     return Result::OK;
   }
   const int w = cols * cell_w_, h = rows * cell_h_;
-  if (w <= 0 || h <= 0 || w > limits_.width || h > limits_.max_height) return Result::FULL;
+  if (w <= 0 || h <= 0 || w > limits_.width || h > limits_.frame_height) return Result::FULL;
   // A shelf as tall as the tallest box on it.
   int x = next_x_, y = next_y_, shelf = std::max(shelf_h_, h);
   if (x + w > limits_.width) {
@@ -183,7 +187,7 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
     shelf = h;
   }
   while (y + h > height_) {
-    if (height_ >= limits_.max_height) return Result::FULL;
+    if (height_ >= (emptied_ ? limits_.frame_height : limits_.max_height)) return Result::FULL;
     if (!grow(error)) return Result::FAILED;
   }
 
@@ -282,14 +286,18 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   next_x_ = x + w;
   next_y_ = y;
   shelf_h_ = shelf;
-  dirty_ = true;
+  dirty_from_ = dirty_to_ > dirty_from_ ? std::min(dirty_from_, y) : y;
+  dirty_to_ = std::max(dirty_to_, y + h);
   return Result::OK;
 }
 
 bool RunAtlas::flush(std::string * error) {
-  if (!dirty_) return true;
-  if (!device_->upload(image_, pixels_.data(), pixels_.size(), error)) return false;
-  dirty_ = false;
+  if (dirty_to_ <= dirty_from_) return true;
+  const size_t row_bytes = static_cast<size_t>(limits_.width) * 4;
+  if (!device_->uploadRows(image_, dirty_from_, dirty_to_ - dirty_from_, pixels_.data() + static_cast<size_t>(dirty_from_) * row_bytes,
+                           static_cast<size_t>(dirty_to_ - dirty_from_) * row_bytes, error))
+    return false;
+  dirty_from_ = dirty_to_ = 0;
   return true;
 }
 

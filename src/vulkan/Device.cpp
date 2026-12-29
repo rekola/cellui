@@ -44,6 +44,7 @@ int rank(DeviceInfo::Type t) {
 struct Candidate {
   VkPhysicalDevice device = VK_NULL_HANDLE;
   uint32_t queue_family = 0;
+  int max_image_size = 0;
   double timestamp_period_ns = 0;
   uint32_t timestamp_bits = 0;
   DeviceInfo info;
@@ -106,6 +107,7 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
     c.info.name = props.deviceName;
     c.info.type = typeOf(props.deviceType);
     c.info.api_version = props.apiVersion;
+    c.max_image_size = static_cast<int>(props.limits.maxImageDimension2D);
     c.timestamp_period_ns = static_cast<double>(props.limits.timestampPeriod);
 
     uint32_t ext_count = 0;
@@ -251,6 +253,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
     return nullptr;
   }
   s.physical_ = chosen->device;
+  s.max_image_size_ = chosen->max_image_size;
   s.queue_family_ = chosen->queue_family;
   s.timestamp_period_ns_ = chosen->timestamp_period_ns;
   s.timestamp_bits_ = chosen->timestamp_bits;
@@ -364,7 +367,15 @@ bool Device::submitAndWait(const std::function<void(VkCommandBuffer)> & record, 
 }
 
 bool Device::upload(Image & image, const void * pixels, size_t bytes, std::string * error) const {
-  const size_t expected = static_cast<size_t>(image.width()) * image.height() * pixelBytes(image.format());
+  return uploadRows(image, 0, static_cast<int>(image.height()), pixels, bytes, error);
+}
+
+bool Device::uploadRows(Image & image, int first, int rows, const void * pixels, size_t bytes, std::string * error) const {
+  if (first < 0 || rows <= 0 || static_cast<uint32_t>(first) + static_cast<uint32_t>(rows) > image.height()) {
+    if (error) *error = "upload: rows the image does not have";
+    return false;
+  }
+  const size_t expected = static_cast<size_t>(image.width()) * static_cast<size_t>(rows) * pixelBytes(image.format());
   if (expected == 0 || bytes != expected) {
     if (error) *error = "upload: " + std::to_string(bytes) + " bytes for an image of " + std::to_string(expected);
     return false;
@@ -378,7 +389,8 @@ bool Device::upload(Image & image, const void * pixels, size_t bytes, std::strin
         image.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {image.width(), image.height(), 1};
+        copy.imageOffset = {0, first, 0};
+        copy.imageExtent = {image.width(), static_cast<uint32_t>(rows), 1};
         vkCmdCopyBufferToImage(commands, staging.vk(), image.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         image.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       },

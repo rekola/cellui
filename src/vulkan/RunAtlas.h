@@ -30,6 +30,9 @@ class RunAtlas {
   // How wide the display sets `text`, in cells (not whole ones), in the face a run has.
   double width(const std::string & text, int weight, bool italic, TextFont font);
 
+  int width() const { return limits_.width; }  // in texels
+  // Says that a frame begins: until the next one, the atlas may grow past `max_height` once it has been emptied.
+  void beginFrame() { emptied_ = false; }
   void clear();
   bool flush(std::string * error);
   const Image & image() const { return image_; }
@@ -47,7 +50,8 @@ class RunAtlas {
   int height_ = 0;
   std::vector<uint8_t> pixels_;  // RGBA
   Image image_;
-  bool dirty_ = false;
+  int dirty_from_ = 0, dirty_to_ = 0;  // the rows the texture lacks
+  bool emptied_ = false;               // in this frame
   int next_x_ = 0, next_y_ = 0, shelf_h_ = 0;
   std::unordered_map<std::string, GlyphSlot> slots_;
 };

@@ -301,6 +301,8 @@ class Device {
   const DeviceInfo & info() const { return info_; }
   VkInstance instance() const { return instance_; }
   VkPhysicalDevice physical() const { return physical_; }
+  // The longest side a 2D image can have.
+  int maxImageSize() const { return max_image_size_; }
   VkDevice vk() const { return device_; }
   VmaAllocator allocator() const { return allocator_; }
   VkQueue queue() const { return queue_; }
@@ -322,6 +324,8 @@ class Device {
   // staging buffer, leaving it in SHADER_READ_ONLY_OPTIMAL. The image needs
   // TRANSFER_DST and SAMPLED usage.
   bool upload(Image & image, const void * pixels, size_t bytes, std::string * error) const;
+  // The same for `rows` whole rows from `first` on, leaving the others as they are.
+  bool uploadRows(Image & image, int first, int rows, const void * pixels, size_t bytes, std::string * error) const;
   // Copies the image into `pixels` (width * height * pixelBytes), leaving it in
   // TRANSFER_SRC_OPTIMAL. The image needs TRANSFER_SRC usage.
   bool download(Image & image, std::vector<uint8_t> & pixels, std::string * error) const;
@@ -336,6 +340,7 @@ class Device {
   bool extended_colorspaces_ = false;
   std::function<void(VkInstance, VkSurfaceKHR)> destroy_surface_;
   VkPhysicalDevice physical_ = VK_NULL_HANDLE;
+  int max_image_size_ = 4096;
   VkDevice device_ = VK_NULL_HANDLE;
   VmaAllocator allocator_ = VK_NULL_HANDLE;
   VkQueue queue_ = VK_NULL_HANDLE;

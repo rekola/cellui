@@ -37,6 +37,7 @@ std::unique_ptr<GlyphAtlas> GlyphAtlas::create(const Device & device, int cell_w
   atlas->cell_w_ = cell_w;
   atlas->cell_h_ = cell_h;
   atlas->limits_ = size;
+  atlas->limits_.frame_height = std::max(size.max_height, std::min(size.frame_height, device.maxImageSize()));
   atlas->rasterizer_ = canvasRasterizer(family, true);
   if (!atlas->rasterizer_) {
     if (error) *error = "no canvas backend to draw glyphs with";
@@ -60,10 +61,11 @@ void GlyphAtlas::clear() {
   std::fill(pixels_.begin(), pixels_.end(), uint8_t(0));
   next_x_ = next_y_ = 0;
   dirty_ = true;
+  emptied_ = true;
 }
 
 bool GlyphAtlas::grow(std::string * error) {
-  const int height = std::min(limits_.max_height, height_ * 2);
+  const int height = std::min(emptied_ ? limits_.frame_height : limits_.max_height, height_ * 2);
   pixels_.resize(static_cast<size_t>(limits_.width) * static_cast<size_t>(height), 0);
   ImageDesc desc;
   desc.width = static_cast<uint32_t>(limits_.width);
@@ -94,7 +96,7 @@ GlyphAtlas::Result GlyphAtlas::slot(const CellBuffer::Cell & cell, GlyphSlot & o
     y += cell_h_;
   }
   while (y + cell_h_ > height_) {
-    if (height_ >= limits_.max_height) return Result::FULL;
+    if (height_ >= (emptied_ ? limits_.frame_height : limits_.max_height)) return Result::FULL;
     if (!grow(error)) return Result::FAILED;
   }
 

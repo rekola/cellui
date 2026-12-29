@@ -14,6 +14,9 @@ paths:
   needs a hardware device (`CELLUI_VULKAN_ALLOW_CPU` accepts a software one).
 - `Backend` draws a presented frame with the `Renderer` into an FP16 linear Rec.2020 scene and hands it to a `Host`, which has the
   window, the input and the place a frame ends up. The renderer knows nothing of any of it. Window output is SDR.
+- The two atlases (`GlyphAtlas`, `RunAtlas`) are emptied when full, and then grow for a frame that needs more: how much text a
+  frame has is no reason to fail it, since a run of failed frames ends the program. The run atlas is at least as wide as the frame.
+- The window's default colours are dark whatever the system's theme is, until the light look is finished.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
 - A window whose frames stop reaching the screen says so through `Backend::setFailureHandler()`.
