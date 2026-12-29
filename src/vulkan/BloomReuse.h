@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Device.h"
+#include "LitRegions.h"
 
 namespace cellui::vulkan {
 
@@ -14,11 +15,12 @@ class BloomReuse {
   ~BloomReuse();
 
   // Before recording: size the retained image, and check whether comparing
-  // is worthwhile. Known changes in HDR pictures can bypass the comparison.
+  // is worthwhile. Known changes in HDR pictures can bypass the comparison, and
+  // blurs kept for other `regions` are of no use.
   bool prepare(const Image & current, const Sampler & sampler, float core_sigma, float halo_sigma,
-               const std::vector<uint64_t> & hdr_versions);
+               const std::vector<uint64_t> & hdr_versions, const std::vector<PixelRect> & regions);
   void invalidate() { valid_ = false; }
-  void compare(VkCommandBuffer commands, uint32_t width, uint32_t height);
+  void compare(VkCommandBuffer commands) const;
   void draw(VkCommandBuffer commands) const;
 
   // After the existing synchronous submission. On success, remember this
@@ -39,6 +41,7 @@ class BloomReuse {
   uint32_t attempted_width_ = 0, attempted_height_ = 0;
   float core_sigma_ = 0, halo_sigma_ = 0;
   std::vector<uint64_t> hdr_versions_;
+  std::vector<PixelRect> regions_;
 };
 
 }  // namespace cellui::vulkan

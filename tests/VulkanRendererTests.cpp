@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 #include "VulkanFixtureSkip.h"
 
+#include "LitRegions.h"
 #include "Renderer.h"
 
 #include <algorithm>
@@ -1302,6 +1303,47 @@ TEST(vulkan_render_light_past_white_blooms_into_its_neighbours_and_adds_to_them)
   CHECK(lit.at(40, 40)[0] > plain.at(40, 40)[0]);       // and adds to the source
   CHECK(lit.at(2, 2)[0] < 0.2f);                        // far away it is faint
   CHECK(lit.at(2, 2)[0] >= 0.0f);
+}
+
+// Only the places the light reaches are drawn, so what an earlier frame left elsewhere must not show.
+TEST(vulkan_bloom_of_lights_that_come_go_and_move_is_that_of_a_first_frame) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 16;
+  std::string error;
+  const Color light = Color::linear(6, 3, 1);
+  using Places = std::vector<std::array<int, 2>>;
+  for (const Places & places : {Places{{1, 1}}, Places{{1, 1}, {18, 28}}, Places{{2, 2}, {4, 3}}, Places{{0, 29}, {19, 0}, {10, 15}}, Places{{10, 16}}, Places{}}) {
+    CellBuffer frame(20, 30);
+    for (const auto & p : places) frame.put(p[0], p[1], cellWithBg(light));
+    auto fresh = Renderer::create(*f.device, &error);
+    Image a = f.renderer->makeTarget(20, 30, params, &error), b = f.renderer->makeTarget(20, 30, params, &error);
+    CHECK(fresh && a && b);
+    if (!fresh || !a || !b) return;
+    CHECK(f.renderer->render(frame, params, a, &error));
+    CHECK(fresh->render(frame, params, b, &error));
+    Picture kept, first;
+    CHECK(read(f, a, kept) && read(f, b, first));
+    CHECK(kept.rgba == first.rgba);
+    // Each light glows: just past its cell is brighter than a place far from all of them.
+    for (const auto & p : places) {
+      const int x = p[1] > 0 ? p[1] * 16 - 1 : 16, y = p[0] * 16 + 8;
+      CHECK(first.at(x, y)[0] > first.at(8 * 16, 5 * 16)[0]);
+    }
+  }
+}
+
+TEST(vulkan_lit_rectangles_that_overlap_become_one) {
+  using cellui::vulkan::PixelRect;
+  CHECK(cellui::vulkan::disjoint({}).empty());
+  CHECK(cellui::vulkan::disjoint({{0, 0, 4, 4}, {4, 0, 8, 4}}).size() == 2);  // touching is not overlapping
+  // The third joins the first two into one that reaches the fourth.
+  const auto one = cellui::vulkan::disjoint({{0, 0, 4, 4}, {10, 10, 14, 14}, {9, 0, 12, 3}, {3, 3, 11, 11}});
+  CHECK(one == (std::vector<PixelRect>{{0, 0, 14, 14}}));
+  std::vector<PixelRect> many;
+  for (int i = 0; i < 500; i++) many.push_back({i * 10, i, i * 10 + 5, i + 1});
+  CHECK(cellui::vulkan::disjoint(many) == (std::vector<PixelRect>{{0, 0, 4995, 500}}));
 }
 
 TEST(vulkan_bloom_reuses_only_an_unchanged_light_field) {

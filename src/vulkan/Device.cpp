@@ -371,30 +371,46 @@ bool Device::upload(Image & image, const void * pixels, size_t bytes, std::strin
 }
 
 bool Device::uploadRows(Image & image, int first, int rows, const void * pixels, size_t bytes, std::string * error) const {
-  if (first < 0 || rows <= 0 || static_cast<uint32_t>(first) + static_cast<uint32_t>(rows) > image.height()) {
-    if (error) *error = "upload: rows the image does not have";
-    return false;
-  }
-  const size_t expected = static_cast<size_t>(image.width()) * static_cast<size_t>(rows) * pixelBytes(image.format());
+  const size_t expected = static_cast<size_t>(image.width()) * static_cast<size_t>(std::max(rows, 0)) * pixelBytes(image.format());
   if (expected == 0 || bytes != expected) {
     if (error) *error = "upload: " + std::to_string(bytes) + " bytes for an image of " + std::to_string(expected);
     return false;
   }
-  Buffer staging = Buffer::create(*this, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Access::UPLOAD, error);
-  if (!staging) return false;
-  std::memcpy(staging.data(), pixels, bytes);
-  if (!staging.flush(error)) return false;
-  return submitAndWait(
-      [&](VkCommandBuffer commands) {
-        image.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageOffset = {0, first, 0};
-        copy.imageExtent = {image.width(), static_cast<uint32_t>(rows), 1};
-        vkCmdCopyBufferToImage(commands, staging.vk(), image.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        image.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-      },
-      error);
+  UploadBatch batch;
+  void * staged = batch.stage(*this, image, first, rows, error);
+  if (!staged) return false;
+  std::memcpy(staged, pixels, bytes);
+  return batch.flush(error) && submitAndWait([&](VkCommandBuffer commands) { batch.record(commands); }, error);
+}
+
+void * UploadBatch::stage(const Device & device, Image & image, int first, int rows, std::string * error) {
+  if (first < 0 || rows <= 0 || static_cast<uint32_t>(first) + static_cast<uint32_t>(rows) > image.height()) {
+    if (error) *error = "upload: rows the image does not have";
+    return nullptr;
+  }
+  const size_t bytes = static_cast<size_t>(image.width()) * static_cast<size_t>(rows) * pixelBytes(image.format());
+  Buffer staging = Buffer::create(device, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Access::UPLOAD, error);
+  if (!staging) return nullptr;
+  pending_.push_back({std::move(staging), &image, first, rows});
+  return pending_.back().staging.data();
+}
+
+bool UploadBatch::flush(std::string * error) const {
+  for (const Pending & p : pending_)
+    if (!p.staging.flush(error)) return false;
+  return true;
+}
+
+void UploadBatch::record(VkCommandBuffer commands) {
+  for (Pending & p : pending_) {
+    p.image->transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageOffset = {0, p.first, 0};
+    copy.imageExtent = {p.image->width(), static_cast<uint32_t>(p.rows), 1};
+    vkCmdCopyBufferToImage(commands, p.staging.vk(), p.image->vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    p.image->transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
 }
 
 bool Device::download(Image & image, std::vector<uint8_t> & pixels, std::string * error) const {

@@ -14,8 +14,9 @@ layout(push_constant, std430) uniform Push {
   vec2 dir;
   vec4 tint;
   float dim;
-  float mirror;  // 1: the edge reflects, 0: nothing is beyond it
+  float mirror;  // 1: the edge reflects, 0: nothing is beyond `bounds`
   Kernel kernel;
+  vec4 bounds;  // left, top, right, bottom
 } push;
 
 layout(location = 0) out vec4 out_colour;
@@ -33,7 +34,7 @@ void main() {
   for (int k = -push.kernel.taps; k <= push.kernel.taps; k++) {
     float offset = float(k) * push.kernel.step_px;
     vec2 p = centre + push.dir * offset;
-    if (push.mirror < 0.5 && (p.x < 0.0 || p.y < 0.0 || p.x > push.target.x || p.y > push.target.y)) continue;
+    if (push.mirror < 0.5 && (any(lessThan(p, push.bounds.xy)) || any(greaterThan(p, push.bounds.zw)))) continue;
     p = vec2(reflectAt(p.x, push.target.x), reflectAt(p.y, push.target.y));
     sum += push.kernel.weights[abs(k)] * texture(source, p / push.target).rgb;
   }

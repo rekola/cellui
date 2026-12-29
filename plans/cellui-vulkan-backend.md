@@ -148,7 +148,7 @@ first, `FrameInfo::elevations`) each area's key shadow (offset 0.3 and 0.5
 cell widths of its height, blurred by all of it) and ambient one are drawn as
 blurred rectangles outside the area (an error-function box blur in the
 fragment shader), and every area at that height or above is drawn again over
-them under a scissor, so a shadow falls only on what is lower. A shadow is black
+them under a scissor (only the rows that show in it), so a shadow falls only on what is lower. A shadow is black
 over sRGB-encoded colours in the window, so its alpha is converted to darken
 linear light the same way. A corner radius is a rounded-box distance in the
 shadow and shape shaders; the corners it cuts away (the "ears") are filled with
@@ -173,8 +173,9 @@ pieces as quads, round corners as arcs of the border ring). A blended plane is d
 on its own and laid over a copy of what is below the same way, with its alpha; its
 band is not drawn, as in the window. The band's `lift` is not used.
 Bloom (`FrameParams::bloom`, on by default, looks from `kCpuBloom`) runs last, in
-linear light, over the whole frame, only when a cell colour or a float picture is past
-white: each pixel's excess is its hue times how far its strongest channel is over
+linear light, only when a cell colour or a float picture is past white, and only over the
+places that light reaches (`LitRegions.h`; the rest of the frame is untouched, so the result
+is that of blurring all of it): each pixel's excess is its hue times how far its strongest channel is over
 white, in units of the glow range; that is blurred tight and wide (sigma is the radius
 in cell heights over two, nothing beyond the screen edge) and added back times the
 two gains, so the glow spills past the source and is the source's colour. The
@@ -365,8 +366,9 @@ desktop.
 Frames in flight: `show()` keeps two slots, each with its own 8-bit picture, command
 buffer, acquire semaphore and fence; the copy waits on the acquire and the present on
 the copy (a semaphore for each swap chain image), so the CPU waits only when a slot comes
-round again. The renderer's own submits still wait for the GPU (`toSdr()` included), so
-the next step towards overlap is the renderer, not the host.
+round again. The scene is encoded in the slot's own commands (`recordSdr()`, `recordHdr10()`), and
+uploads go at the head of the scene's (`UploadBatch`), so a frame waits for the GPU once: for its
+scene. That wait is the next step towards overlap.
 Pointer shapes: the shape asked for over the pointer's cell (`FrameInfo::mouse_cursors`) is
 shown with SDL's system cursors (the closed hand is SDL's move cursor, which has none),
 updated on each frame and on motion. Fullscreen is `SDL_SetWindowFullscreen()`; the size

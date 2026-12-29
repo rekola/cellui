@@ -95,6 +95,8 @@ class Image {
   // Records a barrier to `to` (every stage and access on both sides: correct
   // first, narrowed where a measurement asks) unless the image is there.
   void transition(VkCommandBuffer commands, VkImageLayout to);
+  // Commands that were recorded never ran: the image is still in `layout`.
+  void restoreLayout(VkImageLayout layout) { layout_ = layout; }
 
   // Starts rendering into the image (a transition included) with the viewport
   // and scissor over all of it; `clear` fills it with `colour`, else what is
@@ -112,6 +114,26 @@ class Image {
   uint32_t width_ = 0, height_ = 0;
   VkFormat format_ = VK_FORMAT_UNDEFINED;
   VkImageLayout layout_ = VK_IMAGE_LAYOUT_UNDEFINED;
+};
+
+// Pixels on their way into images, recorded together at the head of a submission that uses them, so an upload costs no
+// wait of its own. The images must stay where they are until record(), the batch as it is until the work is over.
+class UploadBatch {
+ public:
+  // Where to write rows [first, first + rows) of `image`; null with why in `error`. The bytes are its rows, packed.
+  void * stage(const Device & device, Image & image, int first, int rows, std::string * error);
+  bool empty() const { return pending_.empty(); }
+  bool flush(std::string * error) const;  // before the submission
+  void record(VkCommandBuffer commands);  // leaves the images to be read by shaders
+  void clear() { pending_.clear(); }
+
+ private:
+  struct Pending {
+    Buffer staging;
+    Image * image;
+    int first, rows;
+  };
+  std::vector<Pending> pending_;
 };
 
 // Bytes in one pixel of a format the renderer uses; 0 for any other.
