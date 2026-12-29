@@ -229,6 +229,11 @@ class FramePacer {
 
   std::optional<TimePoint> last_start_;    // when the last frame that sent anything started
   TimePoint pending_start_{};
+  // What the next frame's time on the link counts from: when that frame started, or for frames near the floor, whose
+  // estimate only says how fast they were sent (link_bound_margin), when it was due. A loop wakes a little late, and frames
+  // delayed by that would be measured as a slower link, be sent more slowly for it, and so on down. A link that does hold
+  // frames back is measured by itself, and what is lost there drains its queue.
+  TimePoint last_due_{}, pending_due_{};
   std::optional<TimePoint> last_sent_;     // when its last byte went
   size_t last_sent_bytes_ = 0;
   bool last_sent_probing_ = false;

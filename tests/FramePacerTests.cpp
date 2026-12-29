@@ -75,6 +75,39 @@ TEST(pacer_spaces_frames_by_their_size_over_the_bandwidth) {
   CHECK(p.deadline() && *p.deadline() <= at(251) + Ms(1));
 }
 
+// Else small frames that all start a little late are the slower link the next estimate is made from.
+TEST(pacer_a_small_frame_that_starts_late_does_not_delay_the_ones_after_it) {
+  FramePacer p(true);
+  startUp(p, 10000, 100, 10);  // 1 MB/s, 150 kB in flight at most
+  send(p, 19000, 200);         // 19 ms on the link each, not much over the floor of 16
+  for (int due = 219; due <= 276; due += 19) {
+    p.requestFrame();
+    CHECK(!p.mayStart(at(due - 1)));
+    CHECK(p.mayStart(at(due)));
+    send(p, 19000, due + 2);
+  }
+}
+
+TEST(pacer_a_frame_the_link_holds_back_counts_from_when_it_started) {
+  FramePacer p(true);
+  startUp(p, 10000, 100, 10);
+  send(p, 30000, 200);
+  send(p, 30000, 233);  // 3 ms late
+  p.requestFrame();
+  CHECK(!p.mayStart(at(262)));
+  CHECK(p.mayStart(at(263)));
+}
+
+TEST(pacer_after_a_pause_there_is_nothing_to_catch_up_on) {
+  FramePacer p(true);
+  startUp(p, 10000, 100, 10);
+  send(p, 19000, 200);
+  send(p, 19000, 1000);
+  p.requestFrame();
+  CHECK(!p.mayStart(at(1018)));
+  CHECK(p.mayStart(at(1019)));
+}
+
 TEST(pacer_limits_the_bytes_in_flight_to_the_link_s_bandwidth_delay_product) {
   PacerConfig cfg;
   cfg.min_frame_interval = Ms(1);

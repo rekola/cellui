@@ -36,14 +36,11 @@ bool FramePacer::inFlightAllows() const {
 
 std::optional<FramePacer::TimePoint> FramePacer::gapEnd() const {
   if (!last_start_) return std::nullopt;
-  double gap = duration<double>(config_.min_frame_interval).count();
-  if (!fences_) {
-    gap = std::max(gap, 1.0 / config_.fallback_fps);
-  } else if (bandwidth_ > 0) {
-    double rate = bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0);
-    gap = std::max(gap, static_cast<double>(last_sent_bytes_) / rate);
-  }
-  return plus(*last_start_, gap);
+  const TimePoint floor = *last_start_ + config_.min_frame_interval;
+  if (!fences_) return std::max(floor, plus(*last_start_, 1.0 / config_.fallback_fps));
+  if (bandwidth_ <= 0) return floor;
+  const double rate = bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0);
+  return std::max(floor, plus(last_due_, static_cast<double>(last_sent_bytes_) / rate));
 }
 
 bool FramePacer::windowAllows() const {
@@ -70,7 +67,7 @@ bool FramePacer::linkBound(TimePoint now) const {
   if (!last_start_) return false;
   double floor = duration<double>(config_.min_frame_interval).count();
   double gap = static_cast<double>(last_sent_bytes_) / (bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0));
-  return gap > floor * config_.link_bound_margin && now < plus(*last_start_, gap);
+  return gap > floor * config_.link_bound_margin && now < plus(last_due_, gap);
 }
 
 std::optional<FramePacer::TimePoint> FramePacer::deadline(bool queue_empty) const {
@@ -94,6 +91,10 @@ std::optional<FramePacer::TimePoint> FramePacer::deadline(bool queue_empty) cons
 
 void FramePacer::onFrameStart(TimePoint now) {
   dirty_ = false;
+  const auto due = gapEnd();
+  const bool late = due && *due <= now && now - *due < config_.min_frame_interval;
+  const bool near_floor = bandwidth_ > 0 && static_cast<double>(last_sent_bytes_) / bandwidth_ <= seconds_of(config_.min_frame_interval) * config_.link_bound_margin;
+  pending_due_ = late && near_floor ? *due : now;
   pending_start_ = now;
   starting_probe_ = wouldProbe();
 }
@@ -118,6 +119,7 @@ void FramePacer::onFrameSent(FrameBytes size, TimePoint t_sent, size_t lead_byte
   }
   last_sent_ = t_sent;
   last_start_ = pending_start_;
+  last_due_ = pending_due_;
   last_sent_bytes_ = size.total();
   last_sent_probing_ = starting_probe_;
   frames_since_probe_ = starting_probe_ ? 0 : frames_since_probe_ + 1;
