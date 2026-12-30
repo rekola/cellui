@@ -196,6 +196,186 @@ Preserve the three-buffer limit including compositor-held buffers, retain only t
 and scene, and keep the newest scene due. The worker alone presents. If these conditions cannot be met,
 report that limitation. This investigation changes no acceptance criteria and does not authorize B2.
 
+**Trial 2 diagnostics — headless only, no acceptance credit.** Private kiosk Weston,
+pixman, SDL 3.2.10. The initial 3 s instrumentation check at 100 ms recorded 300 timer
+expirations, 19 stale draws and 7 commits. The paired run below recorded 300 expirations
+per case. Each pair compares stationary with synthetic generation invalidation at fixed
+dimensions for 2 s followed by 1 s recovery. Times in ms, stationary / invalidated.
+
+| Added delay | fd p99 | fd max | First commit | Commits | Longest stale streak | Final generation to commit |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.547 / 1.146 | 3.055 / 1.894 | 36 / 78 | 106 / 138 | 0 / 4 | 36 / 10 |
+| 16 | 0.841 / 0.665 | 1.606 / 1.060 | 29 / 2030 | 82 / 28 | 0 / 78 | 29 / 46 |
+| 33 | 0.208 / 1.862 | 3.269 / 3.915 | 54 / 2052 | 53 / 18 | 0 / 47 | 54 / 68 |
+| 100 | 0.186 / 0.707 | 1.315 / 2.735 | 112 / 2093 | 24 / 8 | 0 / 18 | 112 / 109 |
+
+Repeated invalidation alone can prevent commits for seconds while timer service continues.
+The largest timer delays mostly overlapped application poll. No physical input, interactive
+resize or visible recovery was measured.
+
+**Trial 2 diagnostics — real hardware, unresolved.** Ubuntu 24.04, GNOME Wayland,
+Intel Iris Xe RPL-P, Mesa 25.2.8, source-built SDL 3.5.3 (reported setup).
+Each 12 s run delivered 1,200 timer expirations. Paired values are stationary / resize.
+Times in ms. Final measures the last generation change to the first matching commit,
+not when the compositor showed it.
+
+| Worker delay | fd p99 | Pump p99 | Max commit gap | Commits | Longest stale streak | Final |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.184 / 6.775 | 0.088 / 7.601 | 59.6 / 47.3 | 714 / 717 | 0 / 1 | 7.1 / 1.8 |
+| 16 | 0.195 / 5.950 | 0.102 / 7.351 | 76.1 / 1938.5 | 364 / 166 | 0 / 106 | 22.2 / 19.5 |
+| 33 | 0.181 / 6.931 | 0.115 / 7.633 | 87.6 / 844.0 | 240 / 184 | 0 / 23 | 40.4 / 44.3 |
+| 100 | 0.170 / 6.747 | 0.113 / 7.673 | 137.3 / 1949.7 | 103 / 41 | 0 / 18 | 107.0 / 122.8 |
+
+Normal resize looked good. All delayed runs were sluggish with intact borders. Shift was
+briefly held in the 33 ms resize. Resize generation counts varied (518, 461, 236, 381),
+so these runs cannot rank delays reliably. Visible recovery time was not established.
+
+- **Application delivery deteriorates even at zero added delay.** Every worst timer
+  delay overlapped the event pump almost entirely at generation 2, including stationary
+  cases. Isolate startup before attributing maxima to dragging. Application lock waits
+  stayed below 0.04 ms during resize and explicit reads on either thread below 0.53 ms.
+  The worker sometimes waited for the application lock while the pump ran. Compare
+  post-startup timer deadlines with individual SDL poll calls and resize events before
+  changing synchronization. SDL-internal waits remain inside pump time. No resize key
+  samples and only 15–82 pointer samples per resize preclude a physical input verdict.
+- **Presentation starves independently of multi-second application stalls.** The worst
+  resize timer delay was under 40 ms. Repeated generation rejection explains how a worker
+  can go nearly two seconds without a commit. In the trial, Worker::available clears
+  free old-size slots and skips busy ones. Even an accessible prior image has the wrong
+  borders after a shrink and lacks newly exposed pixels after growth. Copying it alone
+  cannot produce a correct frame. The worker also cannot service a resize during its
+  artificial sleep. Investigate interruptible work and a cheap current-size redraw of
+  size-dependent regions from retained content only where validity can be established.
+  Cancellation alone can starve too. Require the generation recheck, full pixel coverage,
+  three-buffer bound and newest scene due as above. No workaround or architecture
+  change adopted. B2 stays blocked.
+
+**Hardware trace replay, same eight GNOME runs, SDL 3.5.3.** All eight full-run
+timer maxima occurred within the first 431 ms. The supplemental 1–10 s window
+excludes startup and the planned release period. Each row compares 900 deadlines
+per condition. The last three columns refer to the longest resize interval without
+a commit inside that window. Full-run results and acceptance requirements stand.
+
+| Delay ms | Timer p99 still / resize ms | Resize max ms | Gap ms | Stale draws | Timer deliveries |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0.152 / 6.696 | 7.474 | 39.02 | 1 | 4 |
+| 16 | 0.142 / 5.459 | 12.220 | 1938.48 | 106 | 194 |
+| 33 | 0.149 / 6.512 | 20.230 | 622.91 | 17 | 62 |
+| 100 | 0.137 / 6.136 | 10.117 | 1949.65 | 18 | 195 |
+
+In each resize run the ten most delayed timers all came due inside
+the SDL event drain. Each corresponding drain was followed by a generation change.
+The timer was served within 34 microseconds of drain exit in all 40 cases. None of
+the 40 stationary tail deadlines fell inside the drain. Of 1,399 resize drains over
+2 ms ending in the window, 1,391 were followed by a generation change.
+
+Investigate the SDL drain first for timer latency. Time each SDL_PollEvent call
+including the final empty call, retaining the event type. Compare the same session
+with and without client decorations as a diagnostic control. A single slow call
+cannot be fixed by servicing descriptors between events. If many short calls add up,
+test bounded draining with prompt descriptor service. The current trace cannot
+separate SDL internals, decoration work and waits inside those calls. Moving the
+worker to a subsurface would not by itself shorten the application's event drain.
+
+For visual progress, the 16 ms gap had 114 changes and 106 rejected draws. The
+100 ms gap had 100 changes and 18 rejected draws. A worker that always restarts
+the entire draw on resize can repeat this indefinitely. Test a current-size redraw
+of valid retained content separately from the input investigation, subject to the
+constraints above. No real-hardware pass claimed. B2 remains blocked.
+
+**Scope shared with Vulkan.** Step 6 in [the render plan](render-thread.md)
+and [driver_wait](../tools/driver_wait/README.md) already cover Vulkan acquire,
+present, server replies, descriptor delays and scripted resize with a 100 ms worker.
+Keep those checks there. The B1 probe measures individual SDL calls during manual
+resize and tests stale rejection on wl_shm. Use the same SDL evidence for both
+investigations, bearing in mind that SdlHost also pumps explicitly. No change to
+SdlHost, RenderWorker or the driver trial. Existing Vulkan fallback choices do
+not apply to B1. Only the worker may present.
+
+**Trial 2 call and redraw probes — headless only.** Two runs of
+`resize.py --probe --headless` on private Weston 14, pixman, SDL 3.2.10. Three
+seconds per case with synthetic generation changes in the first two. Each cell
+shows first commit in ms and total commits. No client decorations were available
+so the first pair checks recording only. The 2 s grip setup smoke run completed
+38 commits. The initial 100 ms redraw smoke run completed 17.
+
+| Delay ms and arm | Run 1 | Run 2 |
+|---|---:|---:|
+| 0 control | 247 / 34 | 183 / 89 |
+| 0 libdecor disabled | 165 / 44 | 113 / 82 |
+| 16 control | 2077 / 19 | 2048 / 16 |
+| 16 redraw | 229 / 31 | 266 / 27 |
+| 100 control | 2109 / 7 | 2126 / 6 |
+| 100 redraw | 831 / 12 | 313 / 9 |
+
+All twelve traces ended each drain with an empty SDL call, used at most three
+buffers and committed only the current generation. The redraw arm reused the
+completed counter value after rejection, repainting all pixels at the latest size.
+It assumes all artificial delay represents reusable work. No old buffer is copied
+or stretched. First commits advanced, but a 1315 ms gap remained in the second
+100 ms redraw run. This gives no guarantee of progress or lower input latency.
+Real dragging, decoration costs and pixel-size changes remain to be tested on
+GNOME with [the paired probe](../tools/present/README.md). B2 remains blocked.
+
+**Real hardware, GNOME Wayland, SDL 3.5.3, individual calls.** The 12 s
+manual probes below include all six attempts. Timer p99 and drain counts cover
+seconds 1–10. Gaps and generation counts cover the full run. Each trace had
+1,200 timer deliveries, at most two buffers and no stale generation committed.
+
+| Delay ms and arm | Generations | Timer p99 ms | Drains ≥2 ms | Max commit gap ms | Redraw commits |
+|---|---:|---:|---:|---:|---:|
+| 0 control | 528 | 7.027 | 495 | 41.49 | 0 |
+| 0 bare, no resize | 1 | 0.195 | 0 | 52.74 | 0 |
+| 16 control, no resize | 1 | 0.214 | 0 | 63.24 | 0 |
+| 16 redraw | 587 | 7.353 | 472 | 64.10 | 297 |
+| 100 control | 480 | 7.088 | 466 | 6645.98 | 0 |
+| 100 redraw | 498 | 7.393 | 481 | 127.26 | 74 |
+
+One SDL_PollEvent took at least 90% of each of the 1,914 slow drains. It
+returned SDL_EVENT_WINDOW_RESIZED 1,911 times and SDL_EVENT_WINDOW_EXPOSED
+three times. The returned event does not identify SDL's internal cost. Servicing
+descriptors between calls cannot interrupt the long call. The bare window and
+16 ms control never resized. Neither pair supports a comparison. The operator
+missed the release cue at 16 ms redraw. At 100 ms both recovered visibly and
+the longest stale streak fell from 63 to 2. Reusing the completed counter
+substantially improved visual progress while timer delays remained. This does
+not establish reusable work for arbitrary scenes or pass B1.
+
+**Follow-up, headless only.** A 3 s scripted smoke test on kiosk Weston recorded
+179 size requests and 58 commits at 16 ms with redraw enabled. The kiosk fixed
+the size. Replaying the two invalid pairs through the report suppressed both
+comparisons. Repeat just those pairs with the scripted option, separating
+request time from SDL poll time. A scripted resize cannot replace the manual
+acceptance test. B2 remains blocked.
+
+**Real hardware, scripted follow-up, GNOME Wayland, SDL 3.5.3.** All four
+windows changed size repeatedly. Each 12 s run delivered 1,200 timer expirations,
+used at most two buffers and committed only current generations. Timer p99 covers
+seconds 1–10. Request median covers all SDL_SetWindowSize calls. First commit is
+measured from the first generation, independently of gaps between later commits.
+
+| Delay ms and arm | Generations | Request median ms | Timer p99 ms | First commit ms | Commits in first 10 s | Total commits |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 libdecor allowed | 597 | 6.830 | 6.887 | 0.69 | 594 | 714 |
+| 0 libdecor disabled | 601 | 0.023 | 0.234 | 9.42 | 601 | 721 |
+| 16 control | 600 | 6.500 | 5.125 | 10008.84 | 0 | 89 |
+| 16 redraw | 600 | 6.353 | 5.896 | 21.71 | 375 | 437 |
+
+With libdecor allowed, 29 of the 30 most delayed timer deadlines (ten per run)
+fell inside SDL_SetWindowSize. The other fell inside the event drain. With libdecor
+disabled all ten fell in poll. During manual drag the delay appeared in the SDL
+drain instead. This implicates client decoration work on this setup. It does not
+identify a particular plugin function or establish bare-window drag performance.
+Keep normal decorations. Compare decoration plugins with the same scripted sizes
+before changing SDL or application scheduling. Share that investigation with Vulkan.
+
+The 16 ms control rejected 531 consecutive draws. All 89 commits came after the
+resize phase, so the 69.75 ms maximum between commits hides initial starvation.
+Redraw reduced the longest stale streak to two and restored visual progress while
+timer delays persisted. The counter is reusable, but arbitrary size-dependent
+content may not be. No production workaround selected. B1 remains unresolved
+and B2 stays blocked. No architecture or acceptance changes.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
