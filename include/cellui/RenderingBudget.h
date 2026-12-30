@@ -70,4 +70,8 @@ constexpr QualityBudget qualityBudgetFor(QualityLevel level, bool /*pictures*/) 
   return qualityBudgetFor(level);
 }
 
+inline RenderingBudget renderingBudgetFor(const LinkStatus & status) {
+  return {status.cadence, qualityBudgetFor(status.quality_level, status.cadence.kind)};
+}
+
 }  // namespace cellui

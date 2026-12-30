@@ -9,7 +9,7 @@
 #include "Output.h"
 
 #include "bloom_composite.frag.h"
-#include "bloom_downsample.frag.h"
+#include "downsample.frag.h"
 #include "bloom_extract.frag.h"
 #include "blend.frag.h"
 #include "blur.frag.h"
@@ -32,6 +32,7 @@
 #include <cellui/HdrBloom.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -102,6 +103,8 @@ struct ShapeQuad {
   float colour[4];  // linear Rec.2020, alpha
 };
 static_assert(sizeof(ShapeQuad) == 64);
+
+constexpr size_t kCoarseFactors = 4;  // 2, 4, 8, 16
 
 struct CompositePush {
   float target[2];
@@ -320,12 +323,19 @@ struct Renderer::Impl {
   SamplerSets output_sets;
   std::array<VkDescriptorSet, kOutputSlots> output_set{};
   Pipeline blend;
-  Pipeline bloom_extract, bloom_downsample, bloom_composite;
+  Pipeline bloom_extract, downsample, bloom_composite;
   std::unique_ptr<BloomReuse> bloom_reuse;
   bool bloom_reuse_tried = false;
   size_t bloom_comparisons = 0, bloom_reuses = 0;
   SamplerSets pair_sets;
   VkDescriptorSet pair_set = VK_NULL_HANDLE, blur_from_excess = VK_NULL_HANDLE;
+  // A wide backdrop blur runs on a grid 2, 4, 8 or 16 times coarser: for each, the reduced scene and the blur's
+  // first pass.
+  struct CoarseBlur {
+    cellui::vulkan::Image small, through;
+    VkDescriptorSet from_small = VK_NULL_HANDLE, from_through = VK_NULL_HANDLE;
+  };
+  std::array<CoarseBlur, kCoarseFactors> coarse;
   cellui::vulkan::Image excess, core_blur, halo_blur;  // the light past white, and its two blurs
   // The halo's coarser grid (haloGridFactor()): the core's blur reduced to it, and the halo's first pass. Unused at factor 1.
   cellui::vulkan::Image halo_small, halo_scratch;
@@ -591,8 +601,13 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.shapes = Pipeline::create(device, shadow, error);
   if (!s.shapes) return nullptr;
 
-  s.blur_sets = SamplerSets::create(device, 1, 6, error);
+  s.blur_sets = SamplerSets::create(device, 1, 6 + 2 * kCoarseFactors, error);
   if (!s.blur_sets) return nullptr;
+  for (auto & grid : s.coarse) {
+    grid.from_small = s.blur_sets.allocate(error);
+    grid.from_through = s.blur_sets.allocate(error);
+    if (!grid.from_small || !grid.from_through) return nullptr;
+  }
   s.blur_from_target = s.blur_sets.allocate(error);
   s.blur_from_scratch = s.blur_sets.allocate(error);
   s.blur_from_excess = s.blur_sets.allocate(error);
@@ -625,11 +640,11 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.bloom_extract = Pipeline::create(device, extract, error);
   if (!s.bloom_extract) return nullptr;
   PipelineDesc downsample = blur;
-  downsample.frag = bloom_downsample_frag_spv;
-  downsample.frag_bytes = sizeof bloom_downsample_frag_spv;
+  downsample.frag = downsample_frag_spv;
+  downsample.frag_bytes = sizeof downsample_frag_spv;
   downsample.push_bytes = sizeof(int32_t);
-  s.bloom_downsample = Pipeline::create(device, downsample, error);
-  if (!s.bloom_downsample) return nullptr;
+  s.downsample = Pipeline::create(device, downsample, error);
+  if (!s.downsample) return nullptr;
   PipelineDesc composite = blur;
   composite.frag = bloom_composite_frag_spv;
   composite.frag_bytes = sizeof bloom_composite_frag_spv;
@@ -1014,7 +1029,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     bool active = false;
     std::array<float, 4> region{};    // in pixels
     std::array<float, 4> reach{};     // the region and what a vertical pass reads above and below it
-    BlurKernel kernel;
+    BlurKernel kernel;       // on the coarse grid
+    int32_t factor = 1;       // how many times coarser than the pixels that is
+    size_t grid = 0;          // its place in Impl::coarse, when factor > 1
+    float spread = 0.0f;      // how far the blur carries light, in pixels
     float dim = 0.0f;
     std::array<float, 3> tint{};
     int32_t dim_quad = -1;            // a dim with no blur is one quad laid over
@@ -1041,8 +1059,17 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     if (b.blur > 0) {
       // A Gaussian whose spread grows with the blur: as two passes of half a row per step would.
       const float half_row = static_cast<float>(std::min(b.blur, Backdrop::kMaxBlur)) * ch / 2.0f;
-      op.kernel = BlurKernel::gaussian(std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f));
-      const float reach = op.kernel.reach();
+      const float sigma = std::sqrt(2.0f * half_row * (half_row + 1.0f) / 3.0f);
+      // The kernel has a fixed number of samples: a wide blur would space them apart and skip pixels, so it runs
+      // on a grid coarse enough that they are next to each other.
+      while (op.factor < (1 << kCoarseFactors) && sigma / static_cast<float>(op.factor) > 4.0f) {
+        op.factor *= 2;
+        op.grid = static_cast<size_t>(std::countr_zero(static_cast<uint32_t>(op.factor))) - 1;
+      }
+      op.kernel = BlurKernel::gaussian(sigma / static_cast<float>(op.factor));
+      // On a coarse grid, one texel more when reduced and one when enlarged.
+      op.spread = op.kernel.reach() * static_cast<float>(op.factor) + (op.factor > 1 ? 2.0f * static_cast<float>(op.factor) : 0.0f);
+      const float reach = op.spread;
       const float ry0 = std::max(0.0f, y0 - reach), ry1 = std::min(size[1], y1 + reach);
       op.reach = {x0, ry0, x1 - x0, ry1 - ry0};
     } else {
@@ -1258,7 +1285,7 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       }
       if (!op.active || op.dim_quad >= 0) continue;
       // A blur spreads the light below it over its whole region.
-      const PixelRect region = pixelsOf(op.region), read = region.grownBy(static_cast<int32_t>(op.kernel.reach()));
+      const PixelRect region = pixelsOf(op.region), read = region.grownBy(static_cast<int32_t>(op.spread));
       if (op.reuse ? op.frozen->may_emit : std::any_of(lit.begin(), lit.end(), [&](const PixelRect & r) { return r.overlaps(read); }))
         lit.push_back(region.clippedTo(everything));
     }
@@ -1281,6 +1308,23 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
     }
     s.blur_sets.write(s.blur_from_target, 0, target, s.linear);
     s.blur_sets.write(s.blur_from_scratch, 0, s.scratch, s.linear);
+  }
+  for (const LayerOp & op : layer_ops) {
+    if (!op.active || op.dim_quad >= 0 || op.reuse || op.factor <= 1) continue;
+    Impl::CoarseBlur & grid = s.coarse[op.grid];
+    const auto factor = static_cast<uint32_t>(op.factor);
+    ImageDesc desc;
+    desc.width = (target.width() + factor - 1) / factor;
+    desc.height = (target.height() + factor - 1) / factor;
+    desc.format = kTargetFormat;
+    desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    for (Image * image : {&grid.small, &grid.through}) {
+      if (*image && image->width() == desc.width && image->height() == desc.height) continue;
+      *image = Image::create(*s.device, desc, error);
+      if (!*image) return false;
+    }
+    s.blur_sets.write(grid.from_small, 0, grid.small, s.linear);
+    s.blur_sets.write(grid.from_through, 0, grid.through, s.linear);
   }
   bool compare_bloom = false;
   const BloomLook & look = params.bloom_look;
@@ -1395,7 +1439,6 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         };
         // The frame's own cells, which the elevation passes draw again.
         auto drawCells = [&] { drawPass(passes[layers.size()]); };
-        auto drawCellsIn = [&](const std::array<float, 4> & r) { drawPass(passes[layers.size()], std::floor(r[1]), std::ceil(r[1] + r[3])); };
         const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
         auto scissorTo = [&](const std::array<float, 4> & r, VkRect2D * out = nullptr) {
           const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
@@ -1465,6 +1508,72 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdCopyImage(commands, src.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
           target.beginRendering(commands, false);
         };
+        // The same on a coarser grid: reduced, blurred there, and enlarged back into the layer's rectangle.
+        auto coarseBackdrop = [&](const LayerOp & op) {
+          Impl::CoarseBlur & grid = s.coarse[op.grid];
+          const float n = static_cast<float>(op.factor);
+          // `r`, grown by `margin` pixels, on the coarse grid.
+          auto onGrid = [n](const std::array<float, 4> & r, float margin) {
+            const float x0 = std::floor((r[0] - margin) / n), y0 = std::floor((r[1] - margin) / n);
+            return std::array<float, 4>{x0, y0, std::ceil((r[0] + r[2] + margin) / n) - x0, std::ceil((r[1] + r[3] + margin) / n) - y0};
+          };
+          Image::endRendering(commands);
+          target.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          grid.small.beginRendering(commands, false);
+          scissorTo(onGrid(op.region, op.spread));
+          s.downsample.bind(commands);
+          s.downsample.bindSet(commands, s.blur_from_target);
+          s.downsample.push(commands, &op.factor, sizeof op.factor);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          grid.small.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          BlurPush blur{};
+          blur.target[0] = static_cast<float>(grid.small.width());
+          blur.target[1] = static_cast<float>(grid.small.height());
+          blur.mirror = 1.0f;
+          blur.kernel = op.kernel;
+          // Along the rows, over the rows the next pass reads, with a texel around for the enlargement.
+          auto rows = onGrid(op.region, n);
+          rows[1] -= op.kernel.reach();
+          rows[3] += 2.0f * op.kernel.reach();
+          grid.through.beginRendering(commands, false);
+          scissorTo(rows);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, grid.from_small);
+          blur.dir[0] = 1.0f;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          grid.through.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          grid.small.beginRendering(commands, false);
+          scissorTo(onGrid(op.region, n));
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, grid.from_through);
+          blur.dir[0] = 0.0f;
+          blur.dir[1] = 1.0f;
+          s.blur.push(commands, &blur, sizeof blur);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          Image::endRendering(commands);
+          grid.small.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          // Enlarged (a blur of no taps, over a source `n` times the grid's size) and dimmed.
+          BlurPush enlarge{};
+          enlarge.target[0] = blur.target[0] * n;
+          enlarge.target[1] = blur.target[1] * n;
+          enlarge.mirror = 1.0f;
+          enlarge.kernel = BlurKernel{};
+          enlarge.dim = op.dim;
+          enlarge.tint[0] = op.tint[0];
+          enlarge.tint[1] = op.tint[1];
+          enlarge.tint[2] = op.tint[2];
+          target.beginRendering(commands, false);
+          scissorTo(op.region);
+          s.blur.bind(commands);
+          s.blur.bindSet(commands, grid.from_small);
+          s.blur.push(commands, &enlarge, sizeof enlarge);
+          vkCmdDraw(commands, 4, 1, 0, 0);
+          vkCmdSetScissor(commands, 0, 1, &whole);
+          if (op.frozen) copyBackdrop(op, false);
+        };
         // What is composed so far, blurred and dimmed inside the layer's rectangle.
         auto applyBackdrop = [&](const LayerOp & op) {
           if (op.reuse) {
@@ -1474,6 +1583,10 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           if (op.dim_quad >= 0) {
             bindQuads(s.cells, dim_buffer, size, sizeof size);
             vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(op.dim_quad));
+            return;
+          }
+          if (op.factor > 1) {
+            coarseBackdrop(op);
             return;
           }
           BlurPush blur{};
@@ -1508,6 +1621,94 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdDraw(commands, 4, 1, 0, 0);
           vkCmdSetScissor(commands, 0, 1, &whole);
           if (op.frozen) copyBackdrop(op, false);
+        };
+        // The shadows, corners, edges and borders of the areas in group `which`, over what is composed so far.
+        // Those near glass go into the layer their cells are in, before its blur, so that they are blurred with them.
+        std::vector<size_t> group(areas.size(), layers.size());
+        for (size_t k = 0; k < areas.size(); k++) {
+          const ElevatedArea & a = areas[k];
+          // How far past its rectangle it draws, in cells: a shadow's reach, else the border's own cell.
+          const float px = a.shadow ? a.elevation * static_cast<float>(params.cell_w) : 0.0f;
+          const int rows = static_cast<int>(std::ceil(2.5f * px / static_cast<float>(params.cell_h))) + 1;
+          const int cols = static_cast<int>(std::ceil(2.3f * px / static_cast<float>(params.cell_w))) + 1;
+          if (areaReachCovered(layers, a, rows, cols)) group[k] = a.layer;
+        }
+        size_t drawing = layers.size();
+        // The pixels of the areas from `first` on, from one image to the other; ends with the target being drawn
+        // into. An area's cells may be in a layer below the frame, so what is composed is copied, not drawn again.
+        std::vector<VkImageCopy> area_copies;
+        auto copyAreas = [&](size_t first, Image & from, Image & to) {
+          area_copies.clear();
+          for (size_t j = first; j < areas.size(); j++) {
+            if (areas[j].scrim || group[j] != drawing) continue;
+            const std::array<float, 4> & r = ops[j].rect;
+            const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+            const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+            const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+            if (x1 <= x0 || y1 <= y0) continue;
+            VkImageCopy copy{};
+            copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.dstSubresource = copy.srcSubresource;
+            copy.srcOffset = copy.dstOffset = {x0, y0, 0};
+            copy.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0), 1};
+            area_copies.push_back(copy);
+          }
+          if (area_copies.empty()) return;
+          Image::endRendering(commands);
+          from.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          to.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          vkCmdCopyImage(commands, from.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         static_cast<uint32_t>(area_copies.size()), area_copies.data());
+          target.beginRendering(commands, false);
+        };
+        auto decorate = [&](size_t which) {
+          drawing = which;
+          if (std::find(group.begin(), group.end(), which) == group.end()) return;
+          if (!shadow_quads.empty()) copyAreas(0, target, s.snapshot);
+          // A range of cells {row, col, rows, cols} in pixels.
+          auto pixelsOfCells = [&](const std::array<int, 4> & c) {
+            return std::array<float, 4>{static_cast<float>(c[1] * params.cell_w), static_cast<float>(c[0] * params.cell_h),
+                                        static_cast<float>(c[3] * params.cell_w), static_cast<float>(c[2] * params.cell_h)};
+          };
+          for (const Level & level : levels) {
+            bool any_shadow = false;
+            for (size_t k = level.first; k < level.last; k++) {
+              if (group[k] != drawing || ops[k].shadow < 0) continue;
+              drawShadow(ops[k].shadow);
+              any_shadow = true;
+            }
+            // Each area at this height or above as it was, so a shadow falls only on what is lower.
+            if (any_shadow) copyAreas(level.first, s.snapshot, target);
+            for (size_t k = level.first; k < level.last; k++) {
+              const AreaOps & op = ops[k];
+              if (group[k] != drawing) continue;
+              if (op.ears >= 0) {
+                // What lay under the corners the radius cuts away, and the area's own shadow over it.
+                drawShapes(op.ears, 4);
+                if (op.shadow >= 0) {
+                  for (int c = 0; c < 4; c++) {
+                    const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
+                                                   op.radius, op.radius};
+                    if (!scissorTo(ear)) continue;
+                    drawShadow(op.shadow);
+                  }
+                  vkCmdSetScissor(commands, 0, 1, &whole);
+                }
+              }
+              if (op.edges >= 0) drawShapes(op.edges, 2);
+            }
+          }
+          for (size_t k = 0; k < areas.size(); k++) {
+            if (group[k] != drawing || ops[k].border < 0) continue;
+            drawShapes(ops[k].border, 1);
+            // What a plane painted after this one shows over the border goes back over it.
+            for (const std::array<int, 4> & cover : areas[k].covers) {
+              const std::array<float, 4> r = pixelsOfCells(cover);
+              if (!scissorTo(r)) continue;
+              drawPass(passes[drawing], std::floor(r[1]), std::ceil(r[1] + r[3]));
+            }
+            vkCmdSetScissor(commands, 0, 1, &whole);
+          }
         };
         for (size_t k = 0; k < layers.size(); k++) {
           drawPass(passes[k]);
@@ -1556,76 +1757,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
               vkCmdSetScissor(commands, 0, 1, &whole);
             }
           }
+          decorate(k);
           if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
         }
         drawCells();
-        // The pixels of the areas from `first` on, from one image to the other; ends with the target being drawn
-        // into. An area's cells may be in a layer below the frame, so what is composed is copied, not drawn again.
-        std::vector<VkImageCopy> area_copies;
-        auto copyAreas = [&](size_t first, Image & from, Image & to) {
-          area_copies.clear();
-          for (size_t j = first; j < areas.size(); j++) {
-            if (areas[j].scrim) continue;
-            const std::array<float, 4> & r = ops[j].rect;
-            const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
-            const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
-            const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
-            if (x1 <= x0 || y1 <= y0) continue;
-            VkImageCopy copy{};
-            copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.dstSubresource = copy.srcSubresource;
-            copy.srcOffset = copy.dstOffset = {x0, y0, 0};
-            copy.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0), 1};
-            area_copies.push_back(copy);
-          }
-          if (area_copies.empty()) return;
-          Image::endRendering(commands);
-          from.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-          to.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-          vkCmdCopyImage(commands, from.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         static_cast<uint32_t>(area_copies.size()), area_copies.data());
-          target.beginRendering(commands, false);
-        };
-        if (!shadow_quads.empty()) copyAreas(0, target, s.snapshot);
-        for (const Level & level : levels) {
-          bool any_shadow = false;
-          for (size_t k = level.first; k < level.last; k++) {
-            if (ops[k].shadow < 0) continue;
-            drawShadow(ops[k].shadow);
-            any_shadow = true;
-          }
-          // Each area at this height or above as it was, so a shadow falls only on what is lower.
-          if (any_shadow) copyAreas(level.first, s.snapshot, target);
-          for (size_t k = level.first; k < level.last; k++) {
-            const AreaOps & op = ops[k];
-            if (op.ears >= 0) {
-              // What lay under the corners the radius cuts away, and the area's own shadow over it.
-              drawShapes(op.ears, 4);
-              if (op.shadow >= 0) {
-                for (int c = 0; c < 4; c++) {
-                  const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
-                                                 op.radius, op.radius};
-                  if (!scissorTo(ear)) continue;
-                  drawShadow(op.shadow);
-                }
-                vkCmdSetScissor(commands, 0, 1, &whole);
-              }
-            }
-            if (op.edges >= 0) drawShapes(op.edges, 2);
-          }
-        }
-        for (size_t k = 0; k < areas.size(); k++) {
-          if (ops[k].border < 0) continue;
-          drawShapes(ops[k].border, 1);
-          // What a plane painted after this one shows over the border goes back over it.
-          for (const std::array<int, 4> & cover : areas[k].covers) {
-            const std::array<float, 4> r{static_cast<float>(cover[1] * params.cell_w), static_cast<float>(cover[0] * params.cell_h),
-                                         static_cast<float>(cover[3] * params.cell_w), static_cast<float>(cover[2] * params.cell_h)};
-            if (!scissorTo(r)) continue;
-            drawCellsIn(r);
-          }
-          vkCmdSetScissor(commands, 0, 1, &whole);
-        }
+        decorate(layers.size());
         if (caret_quad >= 0) {
           bindQuads(s.cells, dim_buffer, size, sizeof size);
           vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(caret_quad));
@@ -1693,9 +1829,9 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           blurInto(s.core_blur, s.blur_from_excess, s.scratch, s.blur_from_scratch, core_kernel, 1);
           if (factor > 1) {
             s.halo_small.beginRendering(commands, false);
-            s.bloom_downsample.bind(commands);
-            s.bloom_downsample.bindSet(commands, s.blur_from_core);
-            s.bloom_downsample.push(commands, &factor, sizeof factor);
+            s.downsample.bind(commands);
+            s.downsample.bindSet(commands, s.blur_from_core);
+            s.downsample.push(commands, &factor, sizeof factor);
             for (const PixelRect & r : glow) {
               scissorOver(onGrid(r, factor));
               drawReused();

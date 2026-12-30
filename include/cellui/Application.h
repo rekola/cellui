@@ -171,8 +171,22 @@ class Application {
   // The display's charts. The reference stays valid when the display changes.
   const Charts & charts() const;
   Backend & backend() { return *backend_; }
-  const DisplayInfo & display() const { return backend_->display(); }
-  RenderingBudget renderingBudget() const { return backend_->renderingBudget(); }
+  // The display as it last said it is. These four change with an event and not in between: what was asked for a moment ago
+  // (setFullscreen(), setQualityPin()) shows here once the loop has turned.
+  const DisplayInfo & display() const { return known_.display.info; }
+  const LinkStatus & linkStatus() const { return known_.link; }
+  RenderingBudget renderingBudget() const { return renderingBudgetFor(known_.link); }
+  bool fullscreen() const { return known_.fullscreen; }
+  // What is asked of the display, each a message that waits for nothing (the Backend functions of the same names say
+  // more). setFullscreen() says whether the display can at all; the new size comes as `resized`.
+  bool setFullscreen(bool on);
+  void setClipboardText(const std::string & text);
+  void setNativeSelection(bool on);
+  void setPointerDetail(bool hover, bool shapes);
+  void setQualityPin(std::optional<QualityLevel> pin);
+  void setCadencePin(std::optional<CadenceDivisor> pin);
+  // The next frame is drawn in full.
+  void redrawScreen();
   // Which backend is running, and whether its display is light (a window by
   // its background colour, a terminal by what it reports it is).
   BackendKind kind() const { return kind_; }
@@ -200,6 +214,9 @@ class Application {
   // The display's description changed (cell size, scale, pictures): charts()
   // is already the new display's, and widgets that drew pictures draw again.
   Signal<> display_changed;
+  // The link's quality, cadence or pins changed, or its description in a way worth showing: linkStatus() has it. Asks for
+  // no frame. Measurements alone change linkStatus() without it.
+  Signal<const LinkStatus &> link_changed;
   // A frame is about to be drawn: the seconds since the one before (at most a tenth, 0 for the first), for what
   // animates (a table easing to its scroll position). A widget that is still moving asks for the next frame
   // (requestFrame()) from its handler.
@@ -413,6 +430,8 @@ class Application {
   std::string error_;
 
   std::unique_ptr<Backend> backend_;
+  // The last the backend said of itself (DISPLAY, LINK and FULLSCREEN events).
+  BackendState known_;
   std::vector<std::string> arguments_;
   bool own_theme_;  // before styles_: the options' styles are moved out in making it
   std::unique_ptr<StyleProvider> styles_;
@@ -440,6 +459,19 @@ class Application {
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
   bool motion_change_pending_ = false;
+  // What has the input, and so where composed text is shown: what cursorRequest() asks for the cursor.
+  struct Composing {
+    bool palette = false, reader = false;
+    ModalDialog * dialog = nullptr;
+    Widget * widget = nullptr;
+    std::weak_ptr<void> life;
+  };
+  Composing textTarget() const;
+  void compose(const Composition & composed);
+  void checkComposition();
+  void dropComposition();
+  std::optional<Composing> composing_;  // while an input method has unfinished text in a field
+  CursorRequest cursorRequest() const;
   void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const class FeatureStageCapture & stages);
   int exit_status_ = 0;
   std::function<int()> before_turn_;

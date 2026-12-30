@@ -178,14 +178,15 @@ int liveWindow(cellui::Backend * window, const char * what) {
   };
   window->setFrameHandler(draw);
   int status = 0;
-  window->setFailureHandler([&](const std::string & message, bool fatal) {
-    std::fprintf(stderr, "cellui_gallery: %s%s\n", message.c_str(), fatal ? " (giving up)" : "");
-    if (fatal) {
-      status = 1;
-      loop.quit();
-    }
-  });
   window->setEventHandler([&](const cellui::BackendEvent & e) {
+    if (e.type == cellui::BackendEvent::Type::FAILURE) {
+      std::fprintf(stderr, "cellui_gallery: %s%s\n", e.text.c_str(), e.fatal ? " (giving up)" : "");
+      if (e.fatal) {
+        status = 1;
+        loop.quit();
+      }
+      return;
+    }
     if (e.type == cellui::BackendEvent::Type::CLOSE) loop.quit();
     if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getKind() != cellui::Input::Kind::RELEASE) {
       int key = e.input.getId();

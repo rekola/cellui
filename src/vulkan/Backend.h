@@ -23,7 +23,6 @@ class Backend : public cellui::Backend {
   EventLoop & eventLoop() override { return host_->eventLoop(); }
   // When the next frame, or another try at one that could not be shown, is due.
   std::optional<TimePoint> nextDeadline() const;
-  std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
@@ -43,9 +42,9 @@ class Backend : public cellui::Backend {
   }
   std::unique_ptr<TextMeasure> makeTextMeasure() const override;
   void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
+  void clearComposition() override { host_->clearComposition(); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }
-  void setFailureHandler(FailureHandler handler) override { failure_handler_ = std::move(handler); }
 
   // The pieces, for the host's owner and for tests.
   Host & host() { return *host_; }
@@ -63,6 +62,7 @@ class Backend : public cellui::Backend {
   const std::string & lastError() const { return error_; }
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
   bool checkWait(std::span<const Wait> waits) override { return host_->checkWait(waits); }
   void cancelWait() override { host_->cancelWait(); }
@@ -106,7 +106,6 @@ class Backend : public cellui::Backend {
   static constexpr int kMaxFailures = 5;
   int retries_ = 0, failures_ = 0;
   std::optional<FrameGate::TimePoint> retry_at_;
-  FailureHandler failure_handler_;
   std::string reported_;
   bool dead_ = false, reported_fatal_ = false;
 };

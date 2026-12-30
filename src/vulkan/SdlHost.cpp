@@ -83,6 +83,11 @@ int keyFor(SDL_Keycode key) {
   return static_cast<int>(key);
 }
 
+// The keys of the number pad that may type a character.
+bool onKeypad(SDL_Scancode s) {
+  return (s >= SDL_SCANCODE_KP_DIVIDE && s <= SDL_SCANCODE_KP_PERIOD && s != SDL_SCANCODE_KP_ENTER) || s == SDL_SCANCODE_KP_EQUALS;
+}
+
 // A function of a library SDL has loaded, null where there is none: nothing here is linked to X11 or Wayland.
 template <class Fn>
 Fn loaded(const char * library, const char * name) {
@@ -380,14 +385,16 @@ struct SdlHost::Impl {
   void measure();
   void setSize(int pixel_w, int pixel_h);
   void translate(const SDL_Event & event);
-  void key(const SDL_KeyboardEvent & e);
-  // A key that types a character (not a shortcut, not the keypad), which text input then reports as text too.
+  // `text` is the character text input made of the press, 0 where the keymap has to say.
+  void key(const SDL_KeyboardEvent & e, int text = 0);
+  // A key that may type a character (not a shortcut), which text input then reports as text too.
   bool makesText(const SDL_KeyboardEvent & e) const;
   // A press of such a key with the text the input method made of it (null: none came, a dead key or a sequence
   // in progress), and text that came with no key (an input method's commit).
   void textKey(const SDL_KeyboardEvent & e, const char * text);
   void commit(const char * text);
   bool text_input = false;
+  bool composing = false;  // the input method has unfinished text
   void button(const SDL_MouseButtonEvent & e);
   void motion(const SDL_MouseMotionEvent & e);
   void wheel(const SDL_MouseWheelEvent & e);
@@ -455,36 +462,44 @@ void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float &
   row = static_cast<int>(fy);
 }
 
-void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
+void SdlHost::Impl::key(const SDL_KeyboardEvent & e, int text) {
   const bool pressed = e.down;
   unsigned mods = modsFrom(e.mod);
   if (!pressed && !held.erase(e.scancode)) return;
   // Paste, as the window does.
   if (pressed && ((e.key == SDLK_INSERT && (mods & kModShift)) || (e.key == SDLK_V && (mods & kModCtrl) && !(mods & kModAlt)))) {
-    if (char * text = SDL_GetClipboardText()) {
-      if (*text) push(BackendEvent::makePaste(text));
-      SDL_free(text);
+    if (char * pasted = SDL_GetClipboardText()) {
+      if (*pasted) push(BackendEvent::makePaste(pasted));
+      SDL_free(pasted);
     }
     return;
   }
   int key = keyFor(e.key);
   if (key == 0) return;
+  // The input method's own while it composes. Those SDL gets back from it (XIM, a Wayland compositor) never arrive,
+  // but where it is asked over D-Bus the key comes all the same.
+  if (pressed && composing && (key == Key::Enter || key == Key::Escape || key == Key::Backspace || key == Key::Delete || key == Key::Tab ||
+                               key == Key::Left || key == Key::Right || key == Key::Up || key == Key::Down || key == Key::Home ||
+                               key == Key::End || key == Key::PageUp || key == Key::PageDown))
+    return;
   if (isShiftKey(key)) mods = pressed ? mods | kModShift : mods & ~kModShift;
   Input::Kind kind;
   if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
   else kind = Input::Kind::RELEASE;
-  // What the key types with the modifiers that change it, when it is a character: Shift+2 is '"' on a Finnish
-  // layout, and a latched Caps Lock changes a letter's case but not which key it is.
-  const SDL_Keycode typed_code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
-  const int typed = (typed_code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(typed_code);
+  // The key is the one without its modifiers, which is what shortcuts name; what it types with them is its text:
+  // a capital, or '"' for Shift+2 on a Finnish layout.
   Input input = keyInput(key, mods, kind);
-  if ((e.mod & SDL_KMOD_CAPS) && key < 0x80 && std::isalpha(key) && !(mods & kModCtrl) && typed) {
-    input = Input(std::tolower(key), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
-  } else if ((mods & kModShift) && !(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < 0x7f && !std::isalpha(key)) {
-    // The key makes another character with Shift: the id is that, and the base id the one without.
-    if (typed >= 0x20 && typed < 0x7f && typed != key) {
-      input = keyInput(typed, mods, kind);
-      input.withBaseId(key);
+  if (!(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < Key::First) {
+    const SDL_Keycode code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+    const int typed = text ? text : (code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(code);
+    if (typed >= 0x20 && typed != 0x7f && typed != key) {
+      if ((mods & kModShift) && key < 0x7f && !std::isalpha(key) && typed < 0x7f) {
+        // A symbol key makes another symbol with Shift: the id is that, and the base id the one without.
+        input = keyInput(typed, mods, kind);
+        input.withBaseId(key);
+      } else {
+        input = Input(key, -1, -1, false, mods & kModShift, false, mods & kModMeta, kind, typed);
+      }
     }
   }
   push(BackendEvent::makeInput(input));
@@ -493,7 +508,7 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
 bool SdlHost::Impl::makesText(const SDL_KeyboardEvent & e) const {
   if (!e.down || !text_input) return false;
   if (e.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
-  if ((e.scancode >= SDL_SCANCODE_KP_DIVIDE && e.scancode <= SDL_SCANCODE_KP_PERIOD) || e.scancode == SDL_SCANCODE_KP_EQUALS) return false;
+  if (onKeypad(e.scancode)) return true;
   const int id = keyFor(e.key);
   return id >= 0x20 && id < Key::First;
 }
@@ -524,13 +539,21 @@ void SdlHost::Impl::commit(const char * text) {
 }
 
 void SdlHost::Impl::textKey(const SDL_KeyboardEvent & e, const char * text) {
-  // Nothing came with the key: a dead key, or one that goes into a sequence. It makes no character of its own.
-  if (!text) return;
+  // Nothing came with the key: a dead key, or one that goes into a sequence, makes no character of its own. A key
+  // of the number pad without Num Lock types nothing and is still a key.
+  if (!text) {
+    if (onKeypad(e.scancode)) key(e);
+    return;
+  }
   const std::vector<int> made = codepoints(text);
   const SDL_Keycode typed = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
-  // The text is what the key types: it is the key, and its release and repeats are the key's.
-  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key))) {
-    key(e);
+  // The text is what the key types, or the key's own letter in the other case (Shift or Caps Lock, on any layout):
+  // it is the key, and its release and repeats are the key's.
+  char own[5] = {};
+  SDL_UCS4ToUTF8(e.key, own);
+  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key) ||
+                           SDL_strcasecmp(own, text) == 0)) {
+    key(e, made[0]);
     return;
   }
   // The key made something else (the second key of a sequence, an input method's choice): the press is the text.
@@ -888,6 +911,8 @@ SdlHost::~SdlHost() {
 std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error, bool allow_cpu) {
   // The program decides what a signal does: SDL's handler would only post an event nobody is woken for.
   SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+  // Composed text is drawn in the field; the input method keeps its list of choices.
+  SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
     if (error) *error = std::string("SDL cannot start its video: ") + SDL_GetError();
     return nullptr;
@@ -1106,6 +1131,16 @@ void SdlHost::setClipboardText(const std::string & text) {
   if (!text.empty()) SDL_SetClipboardText(text.c_str());
 }
 
+void SdlHost::clearComposition() {
+  Impl & s = *impl_;
+  s.composing = false;
+  if (!s.text_input) return;
+  SDL_ClearComposition(s.window);
+  // That does nothing on X11 and Wayland, where turning text input off and on resets the input method.
+  SDL_StopTextInput(s.window);
+  s.text_input = SDL_StartTextInput(s.window);
+}
+
 bool SdlHost::setFullscreen(bool on) { return SDL_SetWindowFullscreen(impl_->window, on); }
 
 bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }
@@ -1115,7 +1150,10 @@ void SdlHost::setTextCursor(bool visible, int row, int col) {
   if (visible != s.text_input) {
     // Refused by a Wayland compositor with no text input of its own: the keys are then taken as keys.
     s.text_input = visible && SDL_StartTextInput(s.window);
-    if (!visible) SDL_StopTextInput(s.window);
+    if (!visible) {
+      SDL_StopTextInput(s.window);
+      s.composing = false;
+    }
   }
   if (!visible) return;
   // An input method's windows go by the cursor, in the window's points.
@@ -1179,6 +1217,9 @@ std::vector<BackendEvent> SdlHost::poll() {
       const bool followed = i + 1 < raw.size() && raw[i + 1].type == SDL_EVENT_TEXT_INPUT;
       impl_->textKey(e.key, followed ? raw[i + 1].text.text : nullptr);
       if (followed) i++;
+    } else if (e.type == SDL_EVENT_TEXT_EDITING) {
+      impl_->composing = e.edit.text && *e.edit.text;
+      impl_->push(BackendEvent::makeComposition(impl_->composing ? e.edit.text : "", e.edit.start, e.edit.length));
     } else if (e.type == SDL_EVENT_TEXT_INPUT) {
       impl_->commit(e.text.text);
     } else {

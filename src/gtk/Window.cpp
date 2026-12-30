@@ -754,6 +754,7 @@ void Window::Impl::measure(const WindowOptions & options) {
   display_info.precise_mouse = true;
   display_info.hover = true;
   display_info.drag_drop = true;
+  display_info.fullscreen = true;
 }
 
 void Window::Impl::allocated(int width, int height) {
@@ -2719,7 +2720,7 @@ std::optional<Backend::TimePoint> Window::prepareWait(std::vector<Wait> &) {
 }
 bool Window::checkWait(std::span<const Wait>) { return !impl_->queue.empty(); }
 
-std::vector<BackendEvent> Window::poll() {
+std::vector<BackendEvent> Window::readEvents() {
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;

@@ -8,6 +8,7 @@
 #include <cellui/Semantics.h>
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <string>
 #include <vector>
@@ -61,6 +62,11 @@ class CommandPalette : public SemanticDialog {
   // given size. Call again after a resize or any change.
   void show(Plane & parent, int screen_rows, int screen_cols);
 
+  // Where the query's cursor is on the screen, as Widget::textCursor(): none until it is open and shown.
+  std::optional<std::pair<int, int>> textCursor() const {
+    return open_ ? text_cursor_ : std::nullopt;
+  }
+
   // Feeds one input event; the palette swallows everything, so the caller
   // only needs the result.
   // Keys act on the press. A command is chosen by the release of the left button over it, after a press on a
@@ -70,6 +76,9 @@ class CommandPalette : public SemanticDialog {
   Result key(const KeyDown & e);
   // Pasted text goes into the query, as one line.
   Result paste(const std::string & text);
+  // What an input method is composing in the query (see Composition); the matches stay those of what is committed.
+  void compose(const std::string & text, int start, int length) { query_.editor().compose(text, start, length); }
+  bool composing() const { return open_ && query_.editor().composing(); }
   Result press(int screen_y, int screen_x);
   Result drag(int screen_y, int screen_x);
   Result click(int screen_y, int screen_x);
@@ -120,6 +129,7 @@ class CommandPalette : public SemanticDialog {
   bool onScrollbar(int row, int col) const;
   bool pressing_ = false, started_on_command_ = false, started_outside_ = false;
   int y_ = 0, x_ = 0, rows_ = 0, width_ = 0;
+  std::optional<std::pair<int, int>> text_cursor_;
 };
 
 }  // namespace cellui

@@ -36,6 +36,14 @@ struct Paste {
   std::string text;
 };
 
+// Text an input method is still composing: shown at the cursor, underlined, and no part of any value until it is
+// committed, which types it as keys. `start` and `length` are the cursor or the selection inside it, in code points.
+// An empty `text` ends it. Goes where a Paste goes. A widget that keeps it overrides Widget::composing().
+struct Composition {
+  std::string text;
+  int start = 0, length = 0;
+};
+
 // A frame is about to be composed, `seconds` after the last (at most 0.1). A notice (broadcast): a widget that eases
 // moves on by it and, while it is still moving, draws and invalidate()s so the next frame is asked for.
 struct FrameStarted {

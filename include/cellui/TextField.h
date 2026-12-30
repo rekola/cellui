@@ -43,6 +43,9 @@ class TextField {
     int cursor_column = 0;
     // The selected columns, [begin, end); equal when nothing is.
     int selection_begin = 0, selection_end = 0;
+    // The columns of composed text (LineEditor::View), which draw() underlines and a caller drawing over them does too.
+    int composed_begin = 0, composed_end = 0;
+    bool composedAt(int column) const { return column >= composed_begin && column < composed_end; }
   };
   // The colours the plain text is drawn in, which a highlighted span returns to when it is done (a plane
   // cannot be asked what it is writing with).

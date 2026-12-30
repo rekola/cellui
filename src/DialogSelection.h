@@ -28,7 +28,7 @@ class DialogSelection {
       return true;
     }
     if ((id == 'c' || id == 'C') && in.hasCtrl() && !in.hasAlt() && !in.hasMeta() && selected()) {
-      if (in.getKind() != Input::Kind::RELEASE) backend.setClipboardText(copy(plane));
+      if (in.getKind() != Input::Kind::RELEASE) backend.send(SetClipboardText{copy(plane)});
       return true;
     }
     return false;

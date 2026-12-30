@@ -36,7 +36,6 @@ class NoScreenBackend : public Backend {
   int rows() const override { return 0; }
   int cols() const override { return 0; }
   EventLoop & eventLoop() override { return loop_; }
-  std::vector<BackendEvent> poll() override;
   void present(const CellBuffer &, const CursorRequest &, const std::vector<ImagePlacement> &, const FrameInfo *) override { }
   void redraw() override { }
   // There is nothing to draw, so no frame is ever due.
@@ -50,6 +49,7 @@ class NoScreenBackend : public Backend {
   void requestClose();
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
   bool checkWait(std::span<const Wait> waits) override;
 #ifndef _WIN32

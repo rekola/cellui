@@ -48,7 +48,6 @@ class Window : public Backend {
   void setLinkHandler(LinkHandler handler) override;
   void setQualityPin(std::optional<QualityLevel> pin) override;
   void setCadencePin(std::optional<CadenceDivisor> pin) override;
-  std::vector<BackendEvent> poll() override;
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
@@ -64,6 +63,7 @@ class Window : public Backend {
   struct Impl;
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
   bool checkWait(std::span<const Wait> waits) override;
 

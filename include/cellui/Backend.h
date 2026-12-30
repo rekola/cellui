@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cellui/BackendEvent.h>
+#include <cellui/BackendRequest.h>
+#include <cellui/BackendState.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/DisplayInfo.h>
 #include <cellui/EventLoop.h>
@@ -29,6 +31,10 @@ class Charts;
 // term::TerminalSession is the terminal's, test::TestBackend keeps the
 // frames and takes its input from the test, so an application can be
 // exercised without a tty.
+//
+// An application asks it nothing while it runs: takeState() gives what there is to know once, events (poll()) say what
+// changed, and send() takes what the application wants of it. The accessors are for the backend itself, its tests and
+// programs that use one without an Application.
 class Backend {
  public:
   using TimePoint = std::chrono::steady_clock::time_point;
@@ -51,6 +57,12 @@ class Backend {
   // run the loop (a dialog): the events that follow are then delivered in there, before any newer ones.
   using EventHandler = std::function<void(const BackendEvent &)>;
   void setEventHandler(EventHandler handler);
+
+  // Everything an application keeps of the backend, as it is now. From here on poll() reports every change of the link's
+  // status and of full screen.
+  BackendState takeState();
+  // Does what the message asks. An event tells what came of it.
+  void send(const BackendRequest & request);
 
   // Immediately before present(): time spent preparing this frame on the
   // UI thread (application hook, widget rendering and composition). Native
@@ -92,8 +104,7 @@ class Backend {
   virtual LinkStatus linkStatus() const { return {}; }
   // Cadence and visual quality are independent policies from the status snapshot.
   RenderingBudget renderingBudget() const {
-    const auto status = linkStatus();
-    return {status.cadence, qualityBudgetFor(status.quality_level, status.cadence.kind)};
+    return renderingBudgetFor(linkStatus());
   }
   // The handler is called on the UI thread when cadence, quality or pins change.
   using LinkHandler = std::function<void(const LinkStatus &)>;
@@ -108,12 +119,14 @@ class Backend {
   // Puts `text` (UTF-8) on the system clipboard, for a program that selects and copies by itself. A terminal asks its
   // own terminal to (OSC 52, which one may refuse); default no-op.
   virtual void setClipboardText(const std::string &) { }
+  // Has the input method give up the text it is composing (the field it was shown in has lost the input).
+  virtual void clearComposition() { }
   // Turns the display's Caps Lock off after a press of the key that the application took as a key (Application does it
   // for a focused widget with Widget::setCapsLockKey()). Default no-op: a terminal is told nothing of the lock and cannot
   // change it, and a Wayland client cannot either.
   virtual void releaseCapsLock() { }
   // Fills the screen with the window (no frame, no title bar) or goes back to its normal size; says whether
-  // the display can, which a terminal cannot (its window is the user's to resize). The size reported
+  // the display can (DisplayInfo::fullscreen), which a terminal cannot (its window is the user's to resize). The size reported
   // through the event handler follows once the display has changed.
   virtual bool setFullscreen(bool) { return false; }
   virtual bool fullscreen() const { return false; }
@@ -124,17 +137,17 @@ class Backend {
   // it: `hover` is motion with no button held (a terminal then asks for drag motion only), `shapes`
   // is the pointer's shape following what it is over. A window ignores both.
   virtual void setPointerDetail(bool /*hover*/, bool /*shapes*/) { }
-  // A backend that can fail while it runs (a GPU window whose frames stop reaching the screen) says so here:
-  // each distinct message once, however often it recurs, and `fatal` when it cannot go on, after which it shows
-  // nothing more. The default never fails.
-  using FailureHandler = std::function<void(const std::string & message, bool fatal)>;
-  virtual void setFailureHandler(FailureHandler) { }
 
   // Every event available now, without blocking and without a turn of the loop: for a driver that hands them on itself. What
-  // it returns does not go to the event handler.
-  virtual std::vector<BackendEvent> poll() = 0;
+  // it returns does not go to the event handler. A DISPLAY event has the display as it is now, and of sizes that follow
+  // each other only the last is left.
+  std::vector<BackendEvent> poll();
 
  protected:
+  // Every event the display has now, without blocking. A DISPLAY event is given its values by poll().
+  virtual std::vector<BackendEvent> readEvents() = 0;
+  // An event of the backend's own (a failure), which poll() gives before the display's and which wakes the loop.
+  void report(BackendEvent event) { reported_.push_back(std::move(event)); }
   // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do
   // the display's own input and output, and says whether poll() has something to give; it is called with no waits to ask that
   // again after the platform's handlers have run.
@@ -146,6 +159,16 @@ class Backend {
   friend class Application;
   std::function<void(bool)> selection_handler_;
   class InputSource;
+  DisplayState displayState() const;
+  // Whether poll() has news that is not the display's.
+  bool hasNews() const;
+  std::vector<BackendEvent> reported_;
+  // What the application was last told; unset while nobody took the state.
+  struct Told {
+    LinkStatus link;
+    bool fullscreen;
+  };
+  std::optional<Told> told_;
   Connection input_source_;
 };
 

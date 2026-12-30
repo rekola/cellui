@@ -22,7 +22,7 @@ void TextField::paste(const std::string & text) {
 TextField::Drawn TextField::draw(Plane & plane, int row, int col, int width, const Ink * base) {
   LineEditor::View v = editor_.view(width);
   plane.putstr(row, col, v.text);
-  if (highlighter_ && base) {
+  if (highlighter_ && base && !editor_.composing()) {
     // The spans are over the whole text; the part shown starts at v.first_byte. A span is written again over
     // the plain text, at the column its first shown byte has.
     const std::string full = editor_.text();
@@ -45,7 +45,18 @@ TextField::Drawn TextField::draw(Plane & plane, int row, int col, int width, con
     else plane.setBgDefault();
     plane.setUnderline(false);
   }
-  return Drawn{std::move(v.text), v.cursor_column, v.selection_begin, v.selection_end};
+  if (v.composed_begin < v.composed_end) {
+    std::string composed;
+    int at = 0;
+    for (const std::string & cluster : utf8::clusters(v.text)) {
+      if (v.composedAt(at)) composed += cluster;
+      at += utf8::displayWidth(cluster);
+    }
+    plane.setUnderline(true);
+    plane.putstr(row, col + v.composed_begin, composed);
+    plane.setUnderline(false);
+  }
+  return Drawn{std::move(v.text), v.cursor_column, v.selection_begin, v.selection_end, v.composed_begin, v.composed_end};
 }
 
 std::string TextField::cellUnder(const Drawn & drawn) {
