@@ -9,6 +9,7 @@
 #include <cellui/CellBuffer.h>
 #include <cellui/FrameRequester.h>
 #include <cellui/Image.h>
+#include <cellui/Shapes.h>
 #include <cellui/SlotGeometry.h>
 #include <cellui/MouseCursor.h>
 #include <cellui/scene/VisualTypes.h>
@@ -54,7 +55,7 @@ struct Border {
   float alpha = 1.0f;
 };
 
-// A node that shows a picture (its content is an Image) in the cells of its parent plane, drawn at the node's own place
+// A node that shows a picture (its content is an Image or ShapeList) in the cells of its parent plane, drawn at the node's own place
 // at the picture's own pixel size and cut off at the parent's edge, the `max_*` cells and the parent's rows from
 // `clip_top` to `clip_bottom`. A picture is drawn with its parent's cells, so under the parent's other children.
 struct PicturePlacement {
@@ -130,8 +131,8 @@ class CellGrid {
   std::vector<TextRun> runs_;
 };
 
-// Nothing, a grid of cells, or a picture.
-using Content = std::variant<std::monostate, std::shared_ptr<const CellGrid>, std::shared_ptr<const Image>>;
+// Nothing, a grid of cells, pixels, or explicit drawing geometry.
+using Content = std::variant<std::monostate, std::shared_ptr<const CellGrid>, std::shared_ptr<const Image>, std::shared_ptr<const ShapeList>>;
 
 // What a writer draws with: immutable, and allocated only when something in it changes. The generation differs from
 // the last whenever anything changed, and when the node comes back to be drawn (resumed after a pause, allowed

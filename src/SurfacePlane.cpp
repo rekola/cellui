@@ -384,7 +384,7 @@ void SurfacePlane::drawImage(const std::vector<uint32_t> & pixels, int width, in
 // Puts the image `fresh` makes at (row, col): the same picture again at the same place keeps its version
 // and key (`equal` says so), a picture the plane showed before its last erase() is the same image moved.
 void SurfacePlane::placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
-                             const std::function<bool(const PlacedImage &)> & equal, const std::function<std::shared_ptr<Image>()> & fresh) {
+                             const std::function<bool(const PlacedImage &)> & equal, const std::function<scene::Content()> & fresh) {
   touched();
   // The same picture again at the same place keeps its version and key, so
   // it is not sent again; other pixels there are the slot's image changed.
@@ -394,20 +394,24 @@ void SurfacePlane::placeImage(int row, int col, uint64_t identity, bool explicit
     placed.clip_bottom = clip_bottom;
     placed.identity = identity;
     placed.explicit_id = explicit_id;
-    if (!equal(placed)) placed.image = fresh();
+    if (!equal(placed)) placed.content = fresh();
+    placed.shared = {};
+    placed.max_rows = placed.max_cols = INT_MAX;
     return;
   }
   // A picture the plane showed before its last erase() is the same image,
   // wherever it is drawn now.
   for (auto it = erased_images_.begin(); it != erased_images_.end(); ++it) {
-    if (it->identity != identity || it->explicit_id != explicit_id) continue;
+    if (it->identity != identity || it->explicit_id != explicit_id || (!explicit_id && !equal(*it))) continue;
     PlacedImage placed = *it;
     erased_images_.erase(it);
     placed.row = row;
     placed.col = col;
     placed.clip_top = clip_top;
     placed.clip_bottom = clip_bottom;
-    if (!equal(placed)) placed.image = fresh();
+    if (!equal(placed)) placed.content = fresh();
+    placed.shared = {};
+    placed.max_rows = placed.max_cols = INT_MAX;
     images_.push_back(std::move(placed));
     return;
   }
@@ -429,8 +433,8 @@ void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & p
     for (size_t i = 0; i < count; i++) mix(pixels[i]);
   }
   auto equal = [&](const PlacedImage & placed) {
-    return placed.image->width == width && placed.image->height == height && !placed.image->isHdr() &&
-           std::equal(placed.image->pixels.begin(), placed.image->pixels.end(), pixels.begin());
+    return placed.image() && placed.image()->width == width && placed.image()->height == height && !placed.image()->isHdr() &&
+           std::equal(placed.image()->pixels.begin(), placed.image()->pixels.end(), pixels.begin());
   };
   auto fresh = [&]() {
     auto image = std::make_shared<Image>();
@@ -441,6 +445,15 @@ void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & p
     return image;
   };
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
+}
+
+void SurfacePlane::drawShapesAt(int row, int col, std::shared_ptr<const ShapeList> shapes, uint64_t id, int clip_top, int clip_bottom) {
+  if (!shapes) return;
+  auto equal = [&](const PlacedImage & placed) { return placed.shapes() && (placed.shapes() == shapes.get() || *placed.shapes() == *shapes); };
+  // Implicit identities are a coarse fingerprint; equality is always checked.
+  // Size and primitive count narrow the search without hashing pixel-sized data.
+  const uint64_t identity = id ? id : (uint64_t(shapes->width()) * 1099511628211ull ^ uint64_t(shapes->height())) * 1099511628211ull ^ shapes->shapes().size();
+  placeImage(row, col, identity, id != 0, clip_top, clip_bottom, equal, [&]() -> scene::Content { return shapes; });
 }
 
 bool SurfacePlane::showErasedImageAt(int row, int col, uint64_t id) {
@@ -484,8 +497,8 @@ void SurfacePlane::drawHdrImageAt(int row, int col, const std::vector<float> & r
     mix(bits);
   }
   auto equal = [&](const PlacedImage & placed) {
-    return placed.image->width == width && placed.image->height == height && placed.image->isHdr() && placed.image->hdr_scale == scale &&
-           placed.image->hdr_peak == peak && std::memcmp(placed.image->hdr.data(), rgba.data(), count * sizeof(float)) == 0;
+    return placed.image() && placed.image()->width == width && placed.image()->height == height && placed.image()->isHdr() && placed.image()->hdr_scale == scale &&
+           placed.image()->hdr_peak == peak && std::memcmp(placed.image()->hdr.data(), rgba.data(), count * sizeof(float)) == 0;
   };
   auto fresh = [&]() {
     auto image = std::make_shared<Image>();
@@ -563,9 +576,9 @@ void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, Ima
   mix(static_cast<uint64_t>(fit_rows));
   mix(static_cast<uint64_t>(fit_cols));
   auto same = [&](const PlacedImage & placed) {
-    if (!placed.shared.valid() || !(placed.shared == key) || !placed.image) return false;
-    if (fitted) return placed.image->rows == fit_rows && placed.image->cols == fit_cols && placed.image->stretched();
-    return placed.image->width == width && placed.image->height == height && !placed.image->stretched();
+    if (!placed.shared.valid() || !(placed.shared == key) || !placed.image()) return false;
+    if (fitted) return placed.image()->rows == fit_rows && placed.image()->cols == fit_cols && placed.image()->stretched();
+    return placed.image()->width == width && placed.image()->height == height && !placed.image()->stretched();
   };
   for (PlacedImage & placed : images_) {
     if (placed.row != row || placed.col != col) continue;
@@ -573,7 +586,7 @@ void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, Ima
     placed.clip_bottom = clip_bottom;
     if (same(placed)) return;
     if (auto image = picture()) {
-      placed.image = image;
+      placed.content = image;
       placed.shared = key;
       placed.identity = identity;
       placed.explicit_id = true;
@@ -595,7 +608,7 @@ void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, Ima
     PlacedImage placed;
     placed.row = row;
     placed.col = col;
-    placed.image = image;
+    placed.content = image;
     placed.key = nextKey();
     placed.identity = identity;
     placed.explicit_id = true;

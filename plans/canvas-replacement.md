@@ -1,7 +1,8 @@
 # Proposal: removing the remaining canvas dependency
 
 **Not approved, and not a dependency of the [Shapes migration](drawing-content.md).**
-The preferred Shapes implementation is a small, shared FP16 CPU geometry renderer, evaluated against canvas.
+The Shapes migration first uses today’s canvas rasteriser and picture formats on the renderer side. After client
+migration, the preferred replacement is a small, shared FP16 CPU geometry renderer, evaluated against canvas.
 That work replaces geometry drawing, not necessarily every canvas dependency. A widget or Shapes scene type
 must not depend on the canvas API. Keep the existing text rasterisation and colour mapping until the direct replacements have been verified.
 The intended outcome is cellui-owned geometry plus a dedicated text library, not a second general-purpose canvas.

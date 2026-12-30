@@ -318,3 +318,44 @@ TEST(commit_a_closed_slot_is_closed_for_its_writer_before_the_refresh) {
   plane.reset();
   CHECK(!b.open() && !c.open() && !of_child.open());
 }
+
+TEST(commit_shapes_are_immutable_content_and_share_picture_placement) {
+  Recorded s;
+  auto plane = s.child();
+  const auto parent = Recorded::id(plane);
+  auto make = [&] {
+    return ShapeList::make(16, 32, 2.0, {shape::Rect{0, 0, 8, 16, shape::Ink{s.styles.window_bg_color}}});
+  };
+  auto list = make();
+  plane->drawShapesAt(-1, 2, list, 7, 0, 1);
+  CHECK(s.pictures(parent).empty());
+  s.root.refresh();
+  auto pictures = s.pictures(parent);
+  CHECK(pictures.size() == 1);
+  if (pictures.size() != 1) return;
+  auto original = pictures.front();
+  CHECK(original.content == scene::Content(list));
+  CHECK(original.position == scene::Position({-1, 2}));
+  CHECK(original.size == scene::Size({2, 2}));
+  CHECK(original.effects.picture->clip_top == 0 && original.effects.picture->clip_bottom == 1);
+
+  s.ops.clear();
+  plane->drawShapesAt(-1, 2, make(), 7, 0, 1);
+  s.root.refresh();
+  CHECK(s.ops.empty());  // equivalent geometry keeps its identity
+  plane->erase();
+  plane->drawShapesAt(0, 3, make(), 7, 0, 1);
+  s.root.refresh();
+  CHECK(s.node(original.id).content == scene::Content(list));
+  CHECK(s.node(original.id).position == scene::Position({0, 3}));
+
+  plane->drawImageAt(0, 3, std::vector<uint32_t>(16 * 32, 0xff00ff00u), 16, 32, 7);
+  s.root.refresh();
+  CHECK(std::holds_alternative<std::shared_ptr<const Image>>(s.node(original.id).content));
+  plane->drawShapesAt(0, 3, list, 7);
+  s.root.refresh();
+  CHECK(s.node(original.id).content == scene::Content(list));
+  plane->erase();
+  s.root.refresh();
+  CHECK(s.pictures(parent).empty());
+}

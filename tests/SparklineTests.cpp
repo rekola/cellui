@@ -281,3 +281,41 @@ TEST(sparkline_label_space_shows_the_bars_and_block_glyphs_have_no_peak) {
   CHECK(b.at(2, 1).text == "B");
   CHECK(b.at(0, 0).text == " ");  // no peak marker up top
 }
+
+TEST(pixel_charts_publish_shapes_and_only_changed_lists_are_rasterised) {
+  StyleProvider styles;
+  CellBuffer cells(6, 12);
+  SurfacePlane root(cells, styles);
+  root.setCellPixelSize(16, 8);
+  root.setDisplayScale(1.5);
+  auto charts = pixelCharts();
+  SparklineLook meter{styles.window_bg_color, std::nullopt, "VU"};
+  WaveformLook wave{styles.window_fg_color, styles.window_bg_color, styles.window_border_color};
+  charts->drawSparkline(root, 0, 0, 3, SparklineReading{0.6f, 0.9f}, meter, 0, 3, 10);
+  charts->drawWaveformRow(root, 4, 0, 6, {0.5f, 1.0f}, wave);
+  root.refresh();
+  int shape_nodes = 0;
+  for (const auto & node : root.sceneOwner().describe())
+    if (std::holds_alternative<std::shared_ptr<const ShapeList>>(node.content)) ++shape_nodes;
+  CHECK(shape_nodes == 2);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  const auto meter_image = root.images()[0].image;
+  const auto wave_image = root.images()[1].image;
+  // A placement-only change with equivalent content keeps the picture,
+  // even when a sibling list changes in the very same frame.
+  root.erase();
+  charts->drawSparkline(root, 1, 0, 3, SparklineReading{0.6f, 0.9f}, meter, 0, 4, 10);
+  charts->drawWaveformRow(root, 4, 0, 6, {0.1f, 0.5f}, wave);
+  root.refresh();
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  CHECK(root.images()[0].image == meter_image);
+  CHECK(root.images()[1].image != wave_image);
+  CHECK(root.images()[1].image->pixels != wave_image->pixels);
+  // A format change invalidates the raster, not the shape list.
+  root.setHdrPictures(true);
+  root.refresh();
+  CHECK(root.images().size() == 2);
+  if (root.images().size() == 2) CHECK(root.images()[0].image != meter_image);
+}

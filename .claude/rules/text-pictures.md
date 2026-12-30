@@ -65,8 +65,9 @@ paths:
 - The application asks `Charts` for a trace, heatmap, sparkline, graph or waveform row and the display draws it as it can.
   `Backend::createCharts()` supplies the display's; `Application::charts()` stays valid when the display changes. A background
   producer makes a renderer of its own.
-- The pixel versions are drawn with canvas (`src/PixelCharts.cpp`, `*Image.cpp`), the cell versions by hand
-  (`term/CellCharts.h`), never through canvas. A window never substitutes the cell version.
+- Pixel waveforms and sparklines publish immutable Shapes; the compositor rasterises them using canvas. Other
+  pixel painters still draw pictures directly. Cell versions are by hand (`term/CellCharts.h`), never through canvas.
+  A window never substitutes the cell version.
 - `trace_image` rasterises a plain trace (line and fill) itself, as a table draws dozens between two frames; one with marks, a
   cursor or dashed stretches goes through canvas.
 - `drawTrace()` is the one line chart: tables, cards, `LineChart` and `ChartModal` go through it. `trace_image::sampleTrace()`

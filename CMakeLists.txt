@@ -137,9 +137,10 @@ if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui_scene PUBLIC Threads::Threads)
 endif()
-add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp)
+add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/scene/ShapeRasterizer.cpp src/NativeContext.cpp)
 add_library(cellui::compositor ALIAS cellui_compositor)
-target_link_libraries(cellui_compositor PUBLIC cellui_scene)
+target_link_libraries(cellui_compositor PUBLIC cellui_scene PRIVATE canvas)
+target_include_directories(cellui_compositor SYSTEM PRIVATE ${canvas_SOURCE_DIR}/include)
 target_include_directories(cellui_compositor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/scene)
 
 # UI-thread widget and surface code that can run against the real scene alone.
@@ -437,7 +438,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/AtlasSheet.cpp src/GlyphSheet.cpp src/TextRunRasterizer.cpp src/TextRunSheet.cpp src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/LatencyStats.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/AtlasSheet.cpp src/GlyphSheet.cpp src/TextRunRasterizer.cpp src/TextRunSheet.cpp src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/LatencyStats.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)

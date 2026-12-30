@@ -6,6 +6,7 @@
 #include <cellui/Gallery.h>
 #include <cellui/ImageSlot.h>
 #include <cellui/InfoModal.h>
+#include <cellui/StageStats.h>
 #include <cellui/term/CellCharts.h>
 
 #include <atomic>
@@ -472,4 +473,33 @@ TEST(everything_at_once_with_a_renderer_that_stalls_now_and_then) {
   f.put("the end      ");
   CHECK(f.backend->waitText("the end"));
   CHECK(steps > 10);
+}
+
+TEST(shape_commits_do_not_rasterise_while_the_render_worker_is_stalled) {
+  Threaded f(6, 40, kPictures);
+  struct StatsScope {
+    bool was_enabled = StageStats::enabled();
+    StatsScope() { StageStats::enable(); }
+    ~StatsScope() { StageStats::enable(was_enabled); }
+  } stats;
+  f.backend->hold();
+  f.put("held");
+  if (!f.backend->waitInFrame()) {
+    CHECK(false);
+    return;
+  }
+  constexpr auto stage = static_cast<size_t>(Stage::PICTURE_RENDER);
+  const auto before = StageStats::totals()[stage];
+  const auto render_before = StageStats::renderTotals()[stage];
+  for (int i = 0; i < 10; ++i) {
+    auto list = ShapeList::make(32, 16, 1.0, {shape::Rect{0, 0, 32, 16, shape::Ink{Color(10 + i, 20, 30)}}});
+    f.app->root().drawShapesAt(1, 1, list, 5);
+    f.app->root().putstr(0, 0, std::to_string(i) + " latest");
+    f.app->present();
+  }
+  CHECK(StageStats::totals()[stage] == before);
+  f.backend->release();
+  CHECK(f.turnUntil([&] { return f.backend->shownText().find("9 latest") != std::string::npos && f.backend->shownImages() == 1; }));
+  CHECK(StageStats::renderTotals()[stage] > render_before);
+  CHECK(StageStats::totals()[stage] - StageStats::renderTotals()[stage] == before - render_before);
 }

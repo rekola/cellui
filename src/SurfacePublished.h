@@ -13,7 +13,7 @@ struct PublishedPicture {
   scene::Size size;
   int order = 0;
   scene::PicturePlacement placement;
-  std::shared_ptr<const Image> image;
+  scene::Content content;
   bool created = false;
   bool effects_sent = false;
 };
