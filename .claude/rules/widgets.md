@@ -58,6 +58,7 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
 - `Spinner` is the one spinner: WIDE in a form, COMPACT in a bar. `Checkbox`, `DropDown`, `Button` (its look a
   `ButtonFace`), `TagBar`, `Label` (colours fixed or theme roles) and `StatusLine` (the message and the Emacs-style prompt).
 - `Gauge.h` (pie, bar), `Lamp`, `LineChart`, `HeatmapChart`.
+- A `Lamp`'s picture holds light past white and no painted glow: the bloom is the display's.
 - Drawing graphics with block characters is only a terminal's fallback for having no pictures. The exception is a UI laid out
   in cells, such as a pattern editor, which draws its lines with line characters everywhere.
 - `Viewport.h` and `Scrollbar.h` are the scrolling every list shares (`planes.md`).
