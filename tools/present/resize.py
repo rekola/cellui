@@ -71,11 +71,62 @@ def summarize(path, seconds, log):
     return stats, generations, longest, final
 
 
+def analyze(path):
+    """Compare the same 1–10 s interval in the original twelve-second runs."""
+    from bisect import bisect_right
+
+    timeline = []
+    for line in path.read_text().splitlines():
+        if line.startswith("trace,"):
+            _, thread, kind, end, duration, gen = line.split(",")
+            timeline.append((thread+"."+kind, int(end), int(duration)))
+    deadlines = [(end-duration, end) for name, end, duration in timeline if name == "app.fd"]
+    if len(deadlines) < 1199:
+        raise ValueError(f"Expected a full hardware trace in {path}")
+    # The first absolute timer deadline is 10 ms after arming.
+    origin = deadlines[0][0]-10_000_000
+    begin, stop = origin+10**9, origin+10*10**9
+    deadlines = [(a, b) for a, b in deadlines if begin <= a < stop]
+    delays = sorted(b-a for a, b in deadlines)
+    p99 = delays[(99*len(delays)-1)//100]
+    print(f"{path.stem:12} fd p99 {p99/1e6:.3f} max {delays[-1]/1e6:.3f} ms")
+    # Use the deadline itself to avoid counting the same delay against multiple spans.
+    for name in ("app.pump", "app.read", "app.lock", "app.poll"):
+        spans = [(end-duration, end) for op, end, duration in timeline if op == name]
+        starts = [a for a, b in spans]
+        hits = 0
+        for a, b in deadlines:
+            i = bisect_right(starts, a)-1
+            if b-a >= p99 and i >= 0 and a < spans[i][1]:
+                hits += 1
+        print(f"  {name} active at {hits} of {sum(d >= p99 for d in delays)} tail deadlines")
+    commits = [begin] + [end for name, end, _ in timeline
+                         if name == "worker.commit" and begin < end < stop] + [stop]
+    left, right = max(zip(commits, commits[1:]), key=lambda pair: pair[1]-pair[0])
+    counts = defaultdict(int)
+    for name, end, _ in timeline:
+        if left < end < right:
+            counts[name] += 1
+    print(f"  Longest interval without commit {(right-left)/1e6:.2f} ms within window,"
+          f" {counts['worker.stale']} stale, {counts['app.generation']} changes,"
+          f" {counts['app.fd']} timer deliveries")
+    return p99
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary")
+    parser.add_argument("binary", nargs="?")
+    parser.add_argument("--analyze", type=Path, help="directory with eight hardware logs")
     parser.add_argument("--headless", action="store_true")
     args = parser.parse_args()
+    if args.analyze:
+        for delay in (0, 16, 33, 100):
+            still = analyze(args.analyze/f"{delay}-still.log")
+            resize = analyze(args.analyze/f"{delay}-resize.log")
+            print(f"  fd p99 change {(resize-still)/1e6:+.3f} ms")
+        return
+    if not args.binary:
+        parser.error("provide a trial binary or --analyze DIRECTORY")
     folder = Path(tempfile.mkdtemp(prefix="resize-", dir="."))
     seconds = 3 if args.headless else 12
     print(folder, flush=True)

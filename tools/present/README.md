@@ -105,3 +105,11 @@ Key and pointer age starts at SDL's timestamp, which can miss upstream delays. A
 grab may leave no samples. Missing input is inconclusive. Commit times measure submission,
 not display. A long first commit or gap with a stale streak indicates lost presentation
 opportunities. Check fd and input tails independently before attributing a freeze to rendering.
+
+To reanalyse existing hardware logs without another run, use
+`python3 tools/present/resize.py --analyze resize-XXXXXXXX` with the printed directory.
+This compares seconds 1–10, excluding startup and the planned release period.
+It counts deadlines at or above each run's p99 by the application operation active
+at expiry. Unclassified deadlines can occur outside measured spans. The longest
+commit-free interval is clipped to the same window. These supplemental statistics
+leave the full-run report and acceptance checks unchanged.
