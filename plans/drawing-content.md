@@ -34,6 +34,30 @@ scrolled like a picture. Coordinates are in the plane's cells with fractions, co
 
 The list grows only where a painter needs it. What each painter uses of canvas is checked when it is moved.
 
+## Anchors
+
+A point in a shape is a coordinate, or an **anchor**: a node and an offset. A node has an identity and no position. The
+content that uses anchors lists its nodes and the links between them, with weights, and whoever draws it lays them out
+before it fills the anchors in. A widget can so draw what it cannot place, and the same content can be laid out in three
+dimensions.
+
+    nodes   1, 2
+    links   1-2, weight 0.8
+    line    from at(1) to at(2)
+    disc    at(1), radius 6 px, pick id 1
+    text    "Kick", at(1) + 10 px, pick id 1
+
+- A line runs between the middles of its nodes and is drawn before the discs, which cover its ends.
+- Offsets are in pixels, not in layout units: zoom moves the nodes apart and leaves marks and text their size.
+- Whether a label fits is known only after layout, with the text measured. It carries rules: the sides to try, in order;
+  whether it may be dropped where it overlaps, and its priority then; or that it always shows.
+- A shape may carry a pick id. A hit is reported as that id, and the widget never sees a position.
+- Identities are stable (`GraphModel::nodeKey()`), so new content keeps the nodes where they were.
+- Layout takes many frames for a large graph. It must not hold up frames, and reports that it has settled.
+
+"At a node", "beside a node" and "drop where it overlaps" are what the graph needs. No rule is added before something
+needs it.
+
 ## Who draws them
 
 - **One CPU rasteriser** in cellui, for every display without its own: image terminals, tests, the windows.
@@ -50,7 +74,7 @@ publishes shapes. Tests compare the CPU and GPU versions with a tolerance, not p
    hit testing.
 2. The Vulkan shaders.
 3. The other painters, one at a time: sparklines and meters, waveforms, gauges and lamps, panel controls, the dial,
-   the graph ([graph.md](graph.md)).
+   and last the graph ([graph.md](graph.md)), which brings anchors and layout with it.
 4. Heatmaps stay pixels: they are written directly, without canvas.
 5. Text, then removing canvas.
 

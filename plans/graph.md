@@ -10,7 +10,7 @@ the widget. A backend that shows a graph in three dimensions can use none of it.
 | Part | Holds |
 |---|---|
 | `Graph`, the widget | The model, the cursor, hover and press, commands, signals, semantics |
-| The scene | The graph with no geometry: nodes, edges, colours, labels, and which node is marked |
+| The scene | Shapes anchored to nodes, and the links: no positions ([drawing-content.md](drawing-content.md), "Anchors") |
 | `GraphPresenter`, from the display | The layout, the view or camera, projection, where labels go, picking, drawing, tiles and pictures |
 
 - The display supplies the presenter, as it supplies `Charts` now. The widget never asks which backend it is on.
@@ -23,18 +23,19 @@ the widget. A backend that shows a graph in three dimensions can use none of it.
 - Until the nodes are placed, a spatial request does nothing: the application never waits for a frame.
 - The layout's controls (choosing it, stop, resume, `layout_settled`) become requests to the presenter and reports from
   it. Places kept across a new model, by `nodeKey()`, are its too.
-- `GraphModel` is asked on the UI thread, so the render worker cannot call it. The scene carries the labels the
-  presenter asked for, or an immutable set of them.
+- `GraphModel` is asked on the UI thread, so the render worker cannot call it. The content carries the labels: an
+  immutable set, or, for a large graph, those the presenter has asked for.
 - No interface for three dimensions, and no other layer, until something needs it.
 
 ## Scene content
 
-Flat shapes could not show a graph in three dimensions, so the widget publishes the graph, and the presenter makes shapes
-or pictures from it.
+Shapes with positions could not show a graph in three dimensions, and the widget has none to give. It states what is at or
+beside which node, and the presenter places it.
 
-1. **The raster presenter keeps publishing pictures and cells**, as the widget does now. Nothing in the scene changes.
-2. **Shapes** ([drawing-content.md](drawing-content.md)), later: the presenter emits them where the display takes them,
-   and tiles remain only where pictures do. Scrolling moves the node and changes no content.
+1. **The presenter is split from the widget**, taking the graph from it directly and publishing pictures and cells, as
+   the widget does now. Nothing in the scene changes.
+2. **Anchored shapes**, later: the widget publishes them and the presenter moves to the render side. Tiles remain only
+   where pictures do. Scrolling changes the view and no content.
 
 ## Picking goes by what is shown
 
