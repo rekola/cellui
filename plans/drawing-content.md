@@ -296,6 +296,8 @@ primitive on every frame merely to find that a list has not changed.
 - Reuse a picture for a pan when the compositor's placement and clipping preserve the intended resolution and
   appearance; re-rasterise at the correct scale where zoom, fractional sampling or insufficient cached coverage
   requires it. Do not stretch an old low-resolution raster instead of preserving spatial quality.
+- Reusable recordings (e.g. lamp on/off states) may keep their rasters while the recording is owned elsewhere.
+  Cache keys must not keep the recordings alive; bound inactive rasters separately from those in the current frame.
 - Bound cache memory, including retained lists, temporary surfaces, pictures, GPU textures and upload staging.
   Evict unused data, invalidate stale size/scale generations, and consume only the latest committed scene;
   replaced intermediate versions need not be rasterised. Reuse scratch storage if useful. No cache lock or
@@ -359,7 +361,8 @@ Do not invent an unmeasured threshold or make a shader a prerequisite for Graphi
    labels with the existing canvas-style calls; no hit-region additions. Preserve existing HDR/SDR picture formats,
    placement, clipping and cell fallbacks. Test thread ownership,
    cache reuse and unchanged appearance. No FP16 storage or new text provider in this PR.
-2. **Other painters**, one at a time: meters, gauges and lamps, panel controls and the dial, curves and traces.
+2. **Other painters**, one at a time: start with lamps (path arcs, fill and stroke), then meters, gauges, panel
+   controls and the dial, curves and traces.
    Move embedded text with the geometry using the same adapter. Preserve the specialised direct trace renderer
    behind the scene API, and measure the large changing trace case. Heatmaps stay pixels, as they are written
    directly.

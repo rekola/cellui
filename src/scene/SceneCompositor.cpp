@@ -43,9 +43,9 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
 }
 
 SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
-  if (display_.hdr != display.hdr || display_.style != display.style) graphics_used_.clear();
-  graphics_images_ = std::move(graphics_used_);
-  graphics_used_.clear();
+  if (display_.hdr != display.hdr || display_.style != display.style) graphics_cache_.clear();
+  std::erase_if(graphics_cache_, [](const auto & entry) { return entry.first.expired(); });
+  for (auto & [recording, cached] : graphics_cache_) cached.used = false;
   display_ = display;
   outside_lifts_.clear();
   hatch_images_ = std::move(hatch_used_);
@@ -72,7 +72,10 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     for (uint64_t kid : kids) (views.at(kid).info->effects.picture ? view.pictures : view.children).push_back(&views.at(kid));
   }
   auto root = std::find_if(nodes.begin(), nodes.end(), [](const NodeInfo & n) { return n.parent == 0; });
-  if (root == nodes.end()) return std::move(frame_);
+  if (root == nodes.end()) {
+    pruneGraphicsCache();
+    return std::move(frame_);
+  }
   std::vector<Paint> paints;
   // The areas made so far that have a border, which a view painted after them may cover.
   std::vector<size_t> bordered_areas;
@@ -195,6 +198,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     }
   }
   std::sort(frame_.covered.begin(), frame_.covered.end());
+  pruneGraphicsCache();
   return std::move(frame_);
 }
 
@@ -305,8 +309,10 @@ static CellBuffer setAside(CellBuffer & out) {
 
 
 std::shared_ptr<const Image> SceneCompositor::graphicsImage(const std::shared_ptr<const Graphics> & graphics) {
-  if (auto it = graphics_used_.find(graphics); it != graphics_used_.end()) return it->second;
-  if (auto it = graphics_images_.find(graphics); it != graphics_images_.end()) return graphics_used_[graphics] = it->second;
+  if (auto it = graphics_cache_.find(graphics); it != graphics_cache_.end()) {
+    it->second.used = true;
+    return it->second.image;
+  }
   Picture picture = rasterizeGraphics(*graphics, display_.hdr);
   if (!picture.width) return {};
   auto image = std::make_shared<Image>();
@@ -317,7 +323,26 @@ std::shared_ptr<const Image> SceneCompositor::graphicsImage(const std::shared_pt
   image->hdr_scale = picture.hdr_scale;
   image->hdr_peak = picture.hdr_peak;
   image->version = nextImageVersion();
-  return graphics_used_[graphics] = image;
+  graphics_cache_.emplace(graphics, CachedGraphics{image, true});
+  return image;
+}
+
+// Keep reusable pictures (such as the on/off states of lamps) while someone
+// holds their recordings, subject to a bounded budget for INACTIVE pictures.
+// Active pictures are never evicted just because the scene is large. Clearing
+// the inactive subset under pressure avoids another cache ordering structure.
+void SceneCompositor::pruneGraphicsCache() {
+  constexpr size_t kInactiveGraphicsBytes = 16 * 1024 * 1024;
+  constexpr size_t kInactiveGraphicsCount = 1024;
+  size_t bytes = 0, count = 0;
+  for (const auto & [recording, cached] : graphics_cache_) {
+    if (cached.used) continue;
+    const auto & image = *cached.image;
+    bytes += image.pixels.size() * sizeof(uint32_t) + image.hdr.size() * sizeof(float);
+    ++count;
+  }
+  if (bytes > kInactiveGraphicsBytes || count > kInactiveGraphicsCount)
+    std::erase_if(graphics_cache_, [](const auto & entry) { return !entry.second.used; });
 }
 
 void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) {

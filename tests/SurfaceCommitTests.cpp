@@ -411,3 +411,29 @@ TEST(graphics_recording_captures_paint_and_text_state_in_order) {
   CHECK(!graphics::Context(0, 32).finish());
   CHECK(!graphics::Context(24, 32, 0.0).finish());
 }
+
+TEST(graphics_recording_snapshots_paths_and_strokes) {
+  graphics::Context ctx(32, 32, 2.0);
+  const Color fill(120, 80, 40), rim(60, 90, 120);
+  ctx.fillStyle = fill;
+  ctx.beginPath().arc(8, 8, 5, 0, 6.283185307179586).fill();
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2.0f;
+  ctx.stroke();
+  ctx.fillStyle = graphics::Ink{rim, 0.5f};
+  ctx.beginPath().arc(6, 6, 1, 0, 3.141592653589793, true).fill();
+  ctx.beginPath().arc(0, 0, -1, 0, 1).fill();
+  ctx.lineWidth = 4.0f;
+  const auto list = std::move(ctx).finish();
+  CHECK(list && list->commands().size() == 3);
+  if (!list || list->commands().size() != 3) return;
+  const auto & disc = std::get<graphics::DrawPath>(list->commands()[0]);
+  const auto & stroke = std::get<graphics::DrawPath>(list->commands()[1]);
+  const auto & glint = std::get<graphics::DrawPath>(list->commands()[2]);
+  CHECK(disc.path.size() == 1 && disc.path[0].radius == 5 && !disc.path[0].anticlockwise);
+  CHECK(!disc.strokeWidth && std::get<graphics::Ink>(disc.paint).color == fill);
+  CHECK(stroke.path == disc.path && stroke.strokeWidth == 2.0f);
+  CHECK(std::get<graphics::Ink>(stroke.paint).color == rim);
+  CHECK(glint.path.size() == 1 && glint.path[0].x == 6 && glint.path[0].radius == 1 && glint.path[0].anticlockwise);
+  CHECK(!glint.strokeWidth && std::get<graphics::Ink>(glint.paint).alpha == 0.5f);
+}

@@ -1,21 +1,19 @@
 #include <cellui/Lamp.h>
 
-#include <cellui/Picture.h>
-#include <cellui/StageStats.h>
-
-#include "ControlDrawing.h"
-#include "NativeContext.h"
+#include <cellui/Graphics.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <numbers>
+#include <tuple>
 
 namespace cellui {
 
 namespace {
 
-using control_drawing::kPi;
-using control_drawing::toCanvas;
+constexpr double kPi = std::numbers::pi_v<double>;
 
 struct LampLook {
   bool lit;
@@ -24,8 +22,8 @@ struct LampLook {
 
 // The lamp from above, on its background, filling a cell of width x height pixels: a round glass in a border,
 // centred, as wide as the cell allows.
-void paintLamp(canvas::Context & ctx, const LampLook & look, float width, float height, float unit) {
-  ctx.fillStyle = toCanvas(look.background);
+void paintLamp(graphics::Context & ctx, const LampLook & look, float width, float height, float unit) {
+  ctx.fillStyle = look.background;
   ctx.fillRect(0, 0, width, height);
 
   const float across = std::min(width, height);
@@ -33,36 +31,33 @@ void paintLamp(canvas::Context & ctx, const LampLook & look, float width, float 
   const float radius = std::max(1.0f, across / 2.0f - border / 2.0f - 0.25f);
   const float cx = width / 2.0f, cy = height / 2.0f;
 
-  control_drawing::disc(ctx, look.glass, cx, cy, radius);
-  control_drawing::arc(ctx, look.rim, border, cx, cy, radius, 0.0, 2.0 * kPi);
+  ctx.fillStyle = look.glass;
+  ctx.beginPath().arc(cx, cy, radius, 0.0, 2.0 * kPi).fill();
+  ctx.strokeStyle = look.rim;
+  ctx.lineWidth = border;
+  ctx.beginPath().arc(cx, cy, radius, 0.0, 2.0 * kPi).stroke();
 
   // The glint on a dark glass, above and to the left, is what makes it a glass. A lit one is all light.
   if (!look.lit) {
-    control_drawing::disc(ctx, look.glass.blend(0.6f, Color(255, 255, 255)), cx - radius * 0.32f, cy - radius * 0.32f,
-                          std::max(0.6f * unit, radius * 0.24f), 0.8f);
+    ctx.fillStyle = graphics::Ink{look.glass.blend(0.6f, Color(255, 255, 255)), 0.8f};
+    ctx.beginPath().arc(cx - radius * 0.32f, cy - radius * 0.32f,
+                        std::max(0.6f * unit, radius * 0.24f), 0.0, 2.0 * kPi).fill();
   }
 }
 
-// The picture of a lamp, painted once for each look and cell size: a meter bridge draws many, every frame. A float
-// one where the display takes them, which holds the lit glass's light past white. UI thread only, as drawing is.
-const Picture & lampPicture(const LampLook & look, int width, int height, float unit, bool prefer_float) {
-  static std::map<uint64_t, Picture> pictures;
-  control_drawing::PictureHash hash;
-  // The lit glass is past white, which the hash's 8-bit colours do not tell apart: `lit` does.
-  hash.add(look.lit ? 1u : 0u).add(look.background).add(look.glass).add(look.rim).add(prefer_float ? 1u : 0u);
-  hash.add(static_cast<uint64_t>(width)).add(static_cast<uint64_t>(height)).add(static_cast<uint64_t>(std::lround(unit * 100.0f)));
-  const auto found = pictures.find(hash.value());
-  if (found != pictures.end()) return found->second;
-  if (pictures.size() >= 64) pictures.clear();
-  StageTimer timer(Stage::PICTURE_RENDER);
-  Picture picture;
-  const auto w = static_cast<unsigned>(width), h = static_cast<unsigned>(height);
-  LinearContext drawn = nativeLinearContext(w, h, 1.0f, prefer_float);
-  if (drawn.context) {
-    paintLamp(*drawn.context, look, static_cast<float>(width), static_cast<float>(height), unit);
-    picture = readPicture(drawn, w, h, 1.0f);
-  }
-  return pictures.emplace(hash.value(), std::move(picture)).first->second;
+// Lamps share immutable drawings, not bitmaps. Retain the small set of looks
+// even while a lamp changes state; the renderer alone owns the raster cache.
+std::shared_ptr<const Graphics> lampGraphics(const LampLook & look, int width, int height, float unit) {
+  // Use the actual linear HDR colour components, not their quantised sRGB hash.
+  auto components = [](const Color & color) { return std::array{color.r(), color.g(), color.b()}; };
+  auto key = std::tuple{look.lit, components(look.background), components(look.glass), components(look.rim), width, height, unit};
+  thread_local std::map<decltype(key), std::shared_ptr<const Graphics>> recordings;
+  const auto found = recordings.find(key);
+  if (found != recordings.end()) return found->second;
+  if (recordings.size() >= 64) recordings.clear();
+  graphics::Context ctx(static_cast<unsigned>(width), static_cast<unsigned>(height));
+  paintLamp(ctx, look, static_cast<float>(width), static_cast<float>(height), unit);
+  return recordings.emplace(key, std::move(ctx).finish()).first->second;
 }
 
 }  // namespace
@@ -76,11 +71,10 @@ void drawLamp(Plane & plane, int row, int col, bool lit, const Color & backgroun
   if (plane.cellPixelSize(cell_h, cell_w) && cell_h > 0 && cell_w > 0) {
     const LampLook look{lit, background, styles.lampColor(lit, background), styles.lampRimColor(background)};
     const float unit = std::max(1.0f, static_cast<float>(plane.displayScale()));
-    const Picture & picture = lampPicture(look, cell_w, cell_h, unit, plane.hdrPictures());
-    if (picture.width > 0) {
+    if (auto drawing = lampGraphics(look, cell_w, cell_h, unit)) {
       // The cell under the picture holds no dot of an earlier drawing.
       plane.putstr(row, col, " ");
-      drawPictureAt(plane, row, col, picture, 0, clip_top, clip_bottom);
+      plane.drawGraphicsAt(row, col, std::move(drawing), 0, clip_top, clip_bottom);
       return;
     }
   }

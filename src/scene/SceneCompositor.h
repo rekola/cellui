@@ -86,7 +86,12 @@ class SceneCompositor {
   using HatchKey = std::array<int64_t, 12>;
   std::map<HatchKey, std::shared_ptr<const Image>> hatch_images_, hatch_used_;
   std::shared_ptr<const Image> graphicsImage(const std::shared_ptr<const Graphics> & graphics);
-  std::unordered_map<std::shared_ptr<const Graphics>, std::shared_ptr<const Image>> graphics_images_, graphics_used_;
+  void pruneGraphicsCache();
+  struct CachedGraphics {
+    std::shared_ptr<const Image> image;
+    bool used = false;
+  };
+  std::map<std::weak_ptr<const Graphics>, CachedGraphics, std::owner_less<>> graphics_cache_;
   void addBandBorders(const Band & band, int row, int col, int row_lo, int row_hi, int col_lo, int col_hi);
   int frameRun(const View & view, std::vector<int> & map, int mark, int row = 0, int col = 0);
   static bool blended(const Effects & e) { return e.blend != BlendMode::NORMAL || e.blend_alpha < 1.0f; }

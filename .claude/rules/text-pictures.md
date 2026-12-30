@@ -63,6 +63,8 @@ paths:
 - `graphics::Context` records canvas-style drawing calls as immutable owned values. `drawGraphicsAt()` publishes
   the recording, and only the compositor rasterises it; drawing does not create hit regions. Add operations
   and state only when a migrated painter needs them.
+- Lamps share immutable drawings across placements and on/off states, not raster pixels. The compositor caches the
+  rasters while the shared recording is alive (within its inactive-picture budget).
 
 ## Charts (`Charts.h`)
 
@@ -70,7 +72,7 @@ paths:
   `Backend::createCharts()` supplies the display's; `Application::charts()` stays valid when the display changes. A background
   producer makes a renderer of its own.
 - Pixel waveforms and sparklines publish immutable Graphics recordings; the compositor rasterises them using canvas. Other
-  pixel painters still draw pictures directly. Cell versions are by hand (`term/CellCharts.h`), never through canvas.
+  pixel chart painters still draw pictures directly. Cell versions are by hand (`term/CellCharts.h`), never through canvas.
   A window never substitutes the cell version.
 - `trace_image` rasterises a plain trace (line and fill) itself, as a table draws dozens between two frames; one with marks, a
   cursor or dashed stretches goes through canvas.
