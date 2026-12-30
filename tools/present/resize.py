@@ -124,7 +124,7 @@ def main():
                 if gens < 3:
                     log("WARNING insufficient generation changes")
                 if not args.headless:
-                    log("Visible recovery and intact borders — " + input("Describe recovery and borders: "))
+                    log("Visible recovery and intact borders — " + input("After release, did counters resume promptly and all four borders fit the final size? "))
                 log("Change from stationary (ms)                    p99        max")
                 for name in sorted(stats.keys() & baseline.keys()):
                     diff = [a-b for a, b in zip(stats[name], baseline[name])]

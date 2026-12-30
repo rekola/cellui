@@ -211,17 +211,44 @@ dimensions for 2 s followed by 1 s recovery. Times in ms, stationary / invalidat
 
 Repeated invalidation alone can prevent commits for seconds while timer service continues.
 The largest timer delays mostly overlapped application poll. No physical input, interactive
-resize or visible recovery was measured. Run `tools/present/resize.py` on GNOME Wayland
-before classifying the hardware freeze or selecting a remedy. B2 stays blocked.
+resize or visible recovery was measured.
 
-Worker reuse cannot help the initial starvation here because there is no completed image.
-During a real drag, copying an overlap alone leaves newly exposed pixels undefined and may
-keep obsolete layout or borders. A candidate would need to produce valid current-size content
-cheaply, even on growth, with the checks above. A worker sleeping through a resize also
-cannot commit until it wakes. If hardware confirms stale streaks with prompt input, first
-measure how much work can be cancelled on generation change and whether any complete valid
-image can be produced before the next change. Cancellation alone cannot guarantee progress.
-If descriptor delays grow, inspect overlapping pump, read and lock spans first.
+**Trial 2 diagnostics — real hardware, unresolved.** Ubuntu 24.04, GNOME Wayland,
+Intel Iris Xe RPL-P, Mesa 25.2.8, source-built SDL 3.5.3 (reported setup).
+Each 12 s run delivered 1,200 timer expirations. Paired values are stationary / resize.
+Times in ms. Final measures the last generation change to the first matching commit,
+not when the compositor showed it.
+
+| Worker delay | fd p99 | Pump p99 | Max commit gap | Commits | Longest stale streak | Final |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.184 / 6.775 | 0.088 / 7.601 | 59.6 / 47.3 | 714 / 717 | 0 / 1 | 7.1 / 1.8 |
+| 16 | 0.195 / 5.950 | 0.102 / 7.351 | 76.1 / 1938.5 | 364 / 166 | 0 / 106 | 22.2 / 19.5 |
+| 33 | 0.181 / 6.931 | 0.115 / 7.633 | 87.6 / 844.0 | 240 / 184 | 0 / 23 | 40.4 / 44.3 |
+| 100 | 0.170 / 6.747 | 0.113 / 7.673 | 137.3 / 1949.7 | 103 / 41 | 0 / 18 | 107.0 / 122.8 |
+
+Normal resize looked good. All delayed runs were sluggish with intact borders. Shift was
+briefly held in the 33 ms resize. Resize generation counts varied (518, 461, 236, 381),
+so these runs cannot rank delays reliably. Visible recovery time was not established.
+
+- **Application delivery deteriorates even at zero added delay.** Every worst timer
+  delay overlapped the event pump almost entirely at generation 2, including stationary
+  cases. Isolate startup before attributing maxima to dragging. Application lock waits
+  stayed below 0.04 ms during resize and explicit reads on either thread below 0.53 ms.
+  The worker sometimes waited for the application lock while the pump ran. Compare
+  post-startup timer deadlines with individual SDL poll calls and resize events before
+  changing synchronization. SDL-internal waits remain inside pump time. No resize key
+  samples and only 15–82 pointer samples per resize preclude a physical input verdict.
+- **Presentation starves independently of multi-second application stalls.** The worst
+  resize timer delay was under 40 ms. Repeated generation rejection explains how a worker
+  can go nearly two seconds without a commit. In the trial, Worker::available clears
+  free old-size slots and skips busy ones. Even an accessible prior image has the wrong
+  borders after a shrink and lacks newly exposed pixels after growth. Copying it alone
+  cannot produce a correct frame. The worker also cannot service a resize during its
+  artificial sleep. Investigate interruptible work and a cheap current-size redraw of
+  size-dependent regions from retained content only where validity can be established.
+  Cancellation alone can starve too. Require the generation recheck, full pixel coverage,
+  three-buffer bound and newest scene due as above. No workaround or architecture
+  change adopted. B2 stays blocked.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
