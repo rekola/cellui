@@ -2175,3 +2175,42 @@ TEST(vulkan_scene_cost_uses_optional_gpu_queries_without_presentation) {
   CHECK(!f.renderer->render(wrong_size, params, target, &error));
   CHECK(!f.renderer->lastSceneGpuMs());
 }
+
+// A list scrolled by part of a cell has its cells in a plane of their own, below the frame.
+TEST(vulkan_render_a_shadow_does_not_fall_on_the_raised_cells_of_a_scrolled_plane) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 8;
+  params.default_bg = Color(255, 255, 255);
+  const Color body(200, 50, 50);
+  cellui::ScrollContent content;
+  content.cells = CellBuffer(5, 6);
+  for (int r = 0; r < 5; r++)
+    for (int c = 0; c < 6; c++) content.cells.put(r, c, cellWithBg(body));
+  content.shift_rows = 0.5;
+  cellui::FrameInfo info;
+  info.backdrops.push_back(scrolledLayer(6, 8, params.default_bg, 1, 1, 4, 6, content));
+  CellBuffer frame(6, 8);  // shows the plane through
+  cellui::ElevatedArea a;
+  a.row = 1;
+  a.col = 1;
+  a.rows = 4;
+  a.cols = 3;
+  a.elevation = 2.0f;
+  a.shadow = true;
+  a.layer = 1;
+  info.elevations.push_back(a);
+  a.col = 4;  // a neighbour of the same height
+  info.elevations.push_back(a);
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 8, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(frame, params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(is(p.at(31, 20), body));                                    // each side of the join, exactly
+  CHECK(is(p.at(32, 20), body));
+  CHECK(lightOf(p.at(32, 41)) < lightOf(p.at(63, 0)) * 0.97f);      // with its shadow still under it
+}

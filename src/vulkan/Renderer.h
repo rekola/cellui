@@ -68,7 +68,7 @@ class Renderer {
     return render(frame, params, images, FrameInfo{}, target, error);
   }
   // And what the frame says of the planes above the base (`info.elevations`):
-  // each height's shadows, with the areas at that height and above drawn again
+  // each height's shadows, with the areas at that height and above put back
   // over them, so a shadow falls only on what is lower.
   bool render(const CellBuffer & frame, const FrameParams & params, const std::vector<cellui::ImagePlacement> & images, const FrameInfo & info,
               Image & target, std::string * error);
