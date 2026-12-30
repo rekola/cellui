@@ -38,6 +38,10 @@ mentions still has an edge. It is built an edge at a time, with no lists.
 - The edges have to point somewhere: `GraphEdge` has `from` and `to` but says it has no direction. It gets one, with an
   arrowhead as a shared style.
 - An edge from a node to itself is skipped by the drawing today. It is drawn as a loop.
+- A face is an edge group too: its half-edges, so a side shared by two faces is two edges, one in each. A style for all
+  edge groups paints them all.
+- Only a group whose edges close into a cycle has an area to fill, found by following each edge's `to` to the next one's
+  `from`. A post's group is a star: it is lit or stroked, not filled.
 - Many posts between the same two people are many edges between them. Whether they pull the two closer in the layout,
   and how they are drawn apart, is decided when this is built.
 
@@ -53,7 +57,7 @@ say that it cannot read the file: it cannot be faked without changing what the g
 | Ports, where on a node an edge ends | |
 | Typed attributes on nodes and edges | The application's model holds its data |
 | Labels on edges | |
-| Faces, shells and meshes in the topology | A face can be drawn as a filled path through anchors; layout ignores it |
+| Shells, solids and meshes with places of their own | Faces are edge groups; a shell is at most faces that share sides |
 | Changing a large topology in place | A change is a new topology |
 | Dragging nodes, selecting several, editing | |
 
