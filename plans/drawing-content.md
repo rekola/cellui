@@ -216,8 +216,14 @@ Reuse the backend text infrastructure, not a new text system: `GlyphSheet`, `Tex
 using canvas. Extract/reuse their font measuring, fallback and glyph/run rasterisation as needed for Shapes text
 at logical sizes and arbitrary positions, without forcing a run into cells. Composite the coverage into the
 FP16 picture using the same HDR colour/alpha rules as other primitives (preserve colour glyphs if present).
-Ordinary cell text keeps its current path and caches. The text service can change implementation later without
-changing the Shapes description.
+Ordinary cell text keeps its current path and caches during migration. The intended final text provider is a
+dedicated font/text library used directly, not the canvas wrapper: start by extracting GTK's Pango text code
+on Linux (PangoCairo can draw offscreen without GTK; PangoFT2 is another candidate), reuse DirectWrite on
+Windows and use Core Text on macOS. Vulkan's current glyph/run atlases still use canvas for rasterisation;
+keep the atlases and replace that lower-level provider, not the text pipeline. Use the same provider for
+cell text and Shapes text on a platform, including measurement, where practical. The text service can change
+implementation later without changing the Shapes description. The dedicated provider is the direction;
+the migration and complete removal of canvas are a separate step ([canvas-replacement.md](canvas-replacement.md)).
 
 Keep the contract in [render-thread.md](render-thread.md). The application's `TextMeasure` owns its own font resources
 and measures locally without consulting the worker. Use the same metrics/shaping implementation, selected face/fallback,
@@ -226,8 +232,9 @@ resources; where native text is used use its corresponding metrics, not Cairo to
 Keep independent instances (or share only immutable font descriptors or shaped data). A display/font change invalidates
 both measurement and raster caches; metrics and raster results identify the same font/scale generation.
 
-Moving existing measurement and raster resources to their proper owners is in scope. Replacing the font stack,
-glyph atlases, or all cell text rendering is not. Test advance, bearings, baseline, fallback, wide/combining characters,
+Moving existing measurement and raster resources to their proper owners is in scope. Replacing the low-level
+canvas text calls with a dedicated provider can be done separately; rewriting the font stack, glyph atlases,
+or all cell text rendering is not a goal. Test advance, bearings, baseline, fallback, wide/combining characters,
 emoji and proportional runs against the rendered result on each platform.
 
 ## Raster caching and bounded work
@@ -334,9 +341,10 @@ native primitives; preserve ordering and compositor semantics. Do not duplicate 
 ### Separate proposal: complete removal of canvas
 
 The preferred geometry renderer replaces the need for canvas geometry, not necessarily the canvas dependency.
-Keep the existing text rasterisation/measurement and colour mapping until there is reason to change them. Complete
-removal of canvas is a separate proposal ([canvas-replacement.md](canvas-replacement.md)), not an acceptance
-condition of Shapes. Do not add a competing text stack just to remove an include.
+Keep the existing text rasterisation/measurement and colour mapping until the direct text provider and colour
+mapping changes have been verified. The target is own geometry and a dedicated text library, not permanent
+canvas-backed text. Complete removal of canvas is a separate proposal ([canvas-replacement.md](canvas-replacement.md)),
+not an acceptance condition of Shapes. Do not add a competing text stack just to remove an include.
 
 ## Done when
 
