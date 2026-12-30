@@ -111,7 +111,7 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 
 Wayland, SDL 3.5.3 (3005003), Intel Iris Xe (RPL-P), Mesa 25.2.8-0ubuntu0.24.04.5.
 The separate Vulkan diagnostic reported 1.4.318 on Intel, with NVIDIA RTX A500 and llvmpipe unused.
-The trial uses shared memory. Ubuntu 24.04 with SDL built from source, default Ubuntu Wayland session (likely GNOME, unconfirmed).
+The trial uses shared memory. Ubuntu 24.04 with SDL built from source, Ubuntu GNOME Wayland session (ubuntu:GNOME).
 The same display previously reported 60.001 Hz under X.org and now reports 59.963 Hz in a Wayland application.
 The trial window was not fully visible throughout the minute. The operator saw all four borders and the changing
 counters while watching. The trial draws no other animation.
@@ -144,8 +144,7 @@ with SMOKE unset. The standard action sequence begins after 66 seconds.
 **Real hardware, manual follow-up, trial 2 blocked.** With automatic changes out of the way,
 the operator could neither move nor resize the window. No resize cursor appeared at an edge,
 and dragging did nothing. The trial requests SDL_WINDOW_RESIZABLE and already redraws on expose.
-The one-pixel test border is part of the picture. Title bar presence, libdecor build and runtime
-availability, and whether resize requests reach the compositor are still unknown. Check these before
+The one-pixel test border is part of the picture. No title bar. The operator confirmed ubuntu:GNOME with libdecor-0-0 and libdecor-0-plugin-1-cairo 0.2.2-1build2 installed. The package list lacks libdecor-0-dev. Check the actual SDL build for libdecor support before
 attributing the failure to worker presentation or proceeding to further trials.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
