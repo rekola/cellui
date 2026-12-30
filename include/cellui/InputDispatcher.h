@@ -64,6 +64,10 @@ class InputDispatcher {
   // An existing synchronous dialog captures input at its logical root, even
   // if another root was active when the modal opened.
   ModalDialog * activeModal() const { return modals_.empty() ? nullptr : modals_.back().dialog; }
+  // Whether `dialog` is up, on top or under another.
+  bool modalOpen(const ModalDialog * dialog) const {
+    return std::any_of(modals_.begin(), modals_.end(), [&](const Modal & modal) { return modal.dialog == dialog; });
+  }
   void modalChanged(Widget & root) {
     auto * dialog = root.activeModal();
     // Closing a nested dialog restores the earlier entry, without raising
@@ -162,6 +166,7 @@ class InputDispatcher {
     return route(eligibleFocus(), event);
   }
   Handled paste(const Paste & event) { return route(eligibleFocus(), event); }
+  Handled composition(const Composition & event) { return route(eligibleFocus(), event); }
   Handled keyUp(const KeyUp & event) { return route(eligibleFocus(), event); }
 
   Handled mouseDown(const MouseDown & event) {

@@ -35,7 +35,6 @@ class TestBackend : public Backend {
   EventLoop & eventLoop() override { return loop_; }
   // When a frame the gate holds back may start, so a loop that waits on it (Application::run()) does not sleep past it.
   std::optional<TimePoint> nextDeadline() const { return gate_.deadline(); }
-  std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {},
                const std::vector<ImagePlacement> & images = {}, const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
@@ -60,6 +59,8 @@ class TestBackend : public Backend {
   void setClipboardText(const std::string & text) override { clipboard_ = text; }
   const std::string & clipboardText() const { return clipboard_; }
   void releaseCapsLock() override { caps_lock_releases_++; }
+  void clearComposition() override { compositions_cleared_++; }
+  int compositionsCleared() const { return compositions_cleared_; }
   int capsLockReleases() const { return caps_lock_releases_; }
   bool setFullscreen(bool on) override { return fullscreen_ = on, true; }
   bool fullscreen() const override { return fullscreen_; }
@@ -82,6 +83,8 @@ class TestBackend : public Backend {
   // The pointer moving to a cell: a drag when a button is held (the dispatcher knows).
   void pushMotion(int y, int x, unsigned mods = 0);
   void pushPaste(const std::string & text);
+  // An input method's unfinished text; empty ends it.
+  void pushComposition(const std::string & text, int start = 0, int length = 0) { push(BackendEvent::makeComposition(text, start, length)); }
   // The terminal's size changes; the next poll() reports it.
   void resize(int rows, int cols);
   // The window gains or loses the focus.
@@ -103,6 +106,7 @@ class TestBackend : public Backend {
   const FrameInfo & info() const { return info_; }
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> &) override { return queue_.empty() ? gate_.deadline() : TimePoint{}; }
   bool checkWait(std::span<const Wait>) override { return !queue_.empty(); }
 
@@ -124,6 +128,7 @@ class TestBackend : public Backend {
   bool native_selection_ = false;
   std::string clipboard_;
   int caps_lock_releases_ = 0;
+  int compositions_cleared_ = 0;
   bool fullscreen_ = false;
   bool hover_reported_ = true, shapes_followed_ = true;
 };

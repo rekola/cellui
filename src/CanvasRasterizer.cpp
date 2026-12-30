@@ -210,6 +210,12 @@ class CanvasRasterizer : public CellRasterizer {
           Color cell_fg = cell.fg.value_or(default_fg);
           if (cell.image > 0 || cell.bold() != first.bold() || cell.italic != first.italic || cell_fg.toSrgb8() != fg8 || drawShape(none, cell, 0, 0, 1, 1, Color()))
             break;
+          // Under the character however it is drawn below, over all of its cells.
+          if (cell.underline) {
+            const double thickness = std::max(1.0, cell_h / 14.0);
+            const int wide = std::max(1, utf8::displayWidth(cell.text));
+            ctx.fillRect((c - col) * cell_w, (r - row) * cell_h + cell_h - 2.0 * thickness, wide * cell_w, thickness);
+          }
           const std::string & other = fonts_.familyFor(firstCodepoint(cell.text));
           if (!other.empty()) {
             // A character of another font stands alone in its cell.
@@ -226,10 +232,6 @@ class CanvasRasterizer : public CellRasterizer {
           // One cell at a time, so the glyphs sit on the grid whatever the
           // font's advances are (a space is not always as wide as a letter).
           if (cell.text != " ") draw(cell.text, c, family_);
-          if (cell.underline) {
-            double thickness = std::max(1.0, cell_h / 14.0);
-            ctx.fillRect((c - col) * cell_w, (r - row) * cell_h + cell_h - 2.0 * thickness, cell_w, thickness);
-          }
         }
       }
     }

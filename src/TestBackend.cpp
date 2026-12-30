@@ -14,12 +14,13 @@ std::unique_ptr<Charts> TestBackend::createCharts() const {
 
 TestBackend::TestBackend(int rows, int cols, DisplayInfo display)
   : display_(std::move(display)), rows_(rows), cols_(cols), frame_(rows, cols) {
+  display_.fullscreen = true;
   frames_hook_ = loop_.onFrame([this] { gate_.run(FrameGate::Clock::now()); });
 }
 
 TestBackend::~TestBackend() = default;
 
-std::vector<BackendEvent> TestBackend::poll() {
+std::vector<BackendEvent> TestBackend::readEvents() {
   std::vector<BackendEvent> out(queue_.begin(), queue_.end());
   queue_.clear();
   return out;

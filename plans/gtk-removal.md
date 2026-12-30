@@ -10,7 +10,7 @@ Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8,
 | Question | Answer |
 |---|---|
 | What opens when no GPU has Vulkan 1.3? | **The same SDL window, with a 2D renderer that draws on the processor**, on the render worker, which also shows the frames. After that the terminal |
-| What has to be added to the SDL window first? | A caret in text fields (without it neither input methods **nor dead keys** work), text being composed, capitals typed with Shift, selecting text in dialogs, releasing Caps Lock |
+| What has to be added to the SDL window first? | Selecting text in dialogs, releasing Caps Lock. Text input is in place: the caret, so input methods and dead keys, text being composed, and capitals typed with Shift |
 | What gets better at once? | Input methods, which the GTK window never had. And the Vulkan window opens on GNOME: where a program is linked with GTK 4 too, **it hangs there today** |
 | What is lost? | The lighting planned for Vulkan on machines without Vulkan 1.3. Ubuntu 24.04 keeps its window, but has to be given SDL3, which it does not package |
 | When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion once the 2D window runs on its render worker and has passed the acceptance tests (step 9). The render worker for Vulkan does not wait for it |
@@ -98,7 +98,7 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 
 | Trial | Non-hardware observation | Real hardware |
 |---|---|---|
-| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. No input injected. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Pending |
+| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Pending |
 | 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Pending |
 | 3 | No decorations in kiosk. | Pending |
 | 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
@@ -188,14 +188,14 @@ renderer has no lighting is a different thing, a capability it lacks, like colou
 
 ## 2. What the GTK window does that the SDL window does not
 
-Composing was tried with real engines in a text field: Pinyin in IBus and in Fcitx 5 on X11 (Xvfb), Pinyin and Hangul in IBus on a real GNOME Shell without a screen. Keys were sent by the X server and by the shell.
+Composing was tried with real engines in a text field: Pinyin and Hangul in IBus on X11 (Xvfb) and on a real GNOME Shell without a screen, and before the fields set a caret, Pinyin in Fcitx 5 on X11 with a caret set by the trial program. Keys were sent by the X server and by the shell.
 
 | | GTK today | SDL today | Then |
 |---|---|---|---|
-| **Input methods** (X11 and Wayland) | **None.** It uses `GtkIMContextSimple`, which knows dead keys and Compose only: Pinyin gave "nihao" on X11 and on GNOME | **Work only where the focused widget has a caret**, and `TextInput` sets none, so the same "nihao". With a caret set by the trial program: 你好, with the list of choices beside the field, in IBus and Fcitx on X11 and in IBus on GNOME | **To be added**: the widgets that take text set their caret |
-| Dead keys | Yes: "aéü" | **No, for the same reason**: "aeu". With a caret: "aéü" | **To be added**, with the caret |
-| Text being composed, drawn in the field | No | No: SDL reports it (`SDL_EVENT_TEXT_EDITING`) and cellui ignores it. Pinyin shows it in its own list; with Hangul the syllable being typed was **invisible** until it was finished | **To be added**: an event with the text and its cursor, drawn underlined by the field |
-| Capitals | Yes | **No: Shift with a letter types the small letter** in a text field, on X11 with SDL 3.4.2. `!` and the like are right | **To be mended**, now and by itself: `SdlHost::Impl::key()` gives the key's own character and not the one typed |
+| **Input methods** (X11 and Wayland) | **None.** It uses `GtkIMContextSimple`, which knows dead keys and Compose only: Pinyin gave "nihao" on X11 and on GNOME | Every widget that takes text says where its cursor is: 你好, with the list of choices beside the field. On X11, through XIM, the locale must be a UTF-8 one | There already |
+| Dead keys | Yes: "aéü" | Yes | There already |
+| Text being composed, drawn in the field | No | Yes, underlined at the cursor. Keys the input method uses while composing do not reach the field | There already |
+| Capitals | Yes | Yes | There already |
 | **Decorations on GNOME** | Its own | Through libdecor, which looks right and like the desktop's. Without libdecor's plugin the window has **no title bar** | There already. The plugin's package becomes a recommended dependency |
 | The same, in a program linked with GTK 4 | | **The window never opens.** libdecor's plugin loads GTK 3, which cannot live beside GTK 4, and waits for ever in `gtk_buildable_get_type()`. From SDL's source, a compositor that decorates windows itself does not come to this. Seen with libdecor 0.2.2; newer versions were not tried | Gone with GTK |
 | **Clipboard** | Both ways, with characters beyond Latin | The same (tried on X11 with `xclip`) | There already |
@@ -236,7 +236,7 @@ Each step leaves cellui and the programs that use it building and passing.
 
 | # | Step | Needs |
 |---|---|---|
-| A | **Text in the SDL window**: capitals; the caret; text being composed. Capitals and the caret first, as they are wrong today | |
+| A | **Text in the SDL window**: capitals; the caret; text being composed. **Done** | |
 | B1 | **The trials of showing a frame from a worker**, before anything else of B. Small programs that need nothing of cellui, so they can be made at any time | |
 | B2 | **The 2D renderer**: glyphs apart from Vulkan's images; SDL apart from Vulkan in the build and in the sources; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | B1 |
 | C | **The rest of the table**: selection in dialogs, Caps Lock. The GTK tests worth keeping move to the SDL window | |

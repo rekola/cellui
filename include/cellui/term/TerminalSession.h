@@ -98,9 +98,6 @@ class TerminalSession : public Backend {
   void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
   void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
 
-  // Every event available now, as the application sees them. A resize is
-  // reported with the new size, already read from the terminal.
-  std::vector<BackendEvent> poll() override;
   // The same events as the terminal sent them, queries' replies aside.
   std::vector<TermEvent> pollTerm();
 
@@ -134,6 +131,11 @@ class TerminalSession : public Backend {
   // The session's part in a wait, for a program that takes pollTerm()'s events with a source of its own.
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
   bool checkWait(std::span<const Wait> waits) override;
+
+ protected:
+  // Every event available now, as the application sees them. A resize is
+  // reported with the new size, already read from the terminal.
+  std::vector<BackendEvent> readEvents() override;
 
  private:
   TerminalSession() = default;

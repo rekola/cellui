@@ -882,6 +882,55 @@ TEST(vulkan_render_a_blur_spreads_an_edge_and_leaves_the_far_side_and_the_screen
   CHECK(is(p.at(120, 40), Color::linear(0, 0, 0)));
 }
 
+// A wide blur must take in every pixel: samples spaced apart turn fine stripes into a pattern.
+TEST(vulkan_backdrop_blur_of_fine_stripes_is_even) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = 2;
+  params.cell_h = 20;
+  CellBuffer below(8, 120);
+  for (int r = 0; r < 8; r++)
+    for (int c = 0; c < 120; c++) below.put(r, c, cellWithBg(c % 2 ? Color::linear(1, 1, 1) : Color::linear(0, 0, 0)));
+  std::string error;
+  Image target = f.renderer->makeTarget(8, 120, params, &error);
+  if (!target) return;
+  for (int blur = 1; blur <= cellui::Backdrop::kMaxBlur; blur++) {
+    cellui::FrameInfo info;
+    info.backdrops.push_back(layerOf(below, cellui::Backdrop{blur, 0.0f}, 0, 0, 8, 120));
+    CHECK(f.renderer->render(CellBuffer(8, 120), params, {}, info, target, &error));
+    Picture p;
+    CHECK(read(f, target, p));
+    for (int x = 100; x < 140; x++) CHECK(std::abs(p.at(x, 80)[0] - 0.5f) < 0.02f);
+  }
+}
+
+TEST(vulkan_backdrop_blurs_the_borders_under_it) {
+  Fixture f;
+  if (!f) return;
+  FrameParams params;
+  params.cell_w = params.cell_h = 8;
+  cellui::FrameInfo info;
+  cellui::ElevatedArea card{1, 1, 4, 10, 0.0f};
+  card.shadow = false;
+  card.border_px = 1;
+  card.border_color = Color::linear(0, 1, 0);
+  info.elevations.push_back(card);
+  // Glass over the card's right half.
+  info.backdrops.push_back(layerOf(CellBuffer(6, 16), cellui::Backdrop{1, 0.0f}, 0, 6, 6, 10));
+  std::string error;
+  Image target = f.renderer->makeTarget(6, 16, params, &error);
+  if (!target) return;
+  CHECK(f.renderer->render(CellBuffer(6, 16), params, {}, info, target, &error));
+  Picture p;
+  CHECK(read(f, target, p));
+  CHECK(p.at(20, 8)[1] > 0.5f);  // the border's top, clear of the glass
+  CHECK(p.at(70, 8)[1] < 0.5f);  // under it, spread out
+  CHECK(p.at(70, 8)[1] > 0.02f);
+  CHECK(p.at(70, 11)[1] > 0.02f);  // and past its own pixel
+  CHECK(p.at(20, 11)[1] < 0.01f);  // which the sharp one is not
+}
+
 TEST(vulkan_partial_backdrop_blur_does_not_read_old_scratch_pixels) {
   Fixture f;
   if (!f) return;
@@ -1910,23 +1959,6 @@ TEST(vulkan_render_an_italic_part_of_a_run_is_drawn_slanted_in_the_runs_colour) 
   float red, green;
   lightIn(slanted, 0, 80, 16, red, green);
   CHECK(green > 0.5f && red < 0.01f);
-}
-
-TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
-  Fixture f;
-  if (!f) return;
-  FrameParams params;
-  params.cell_w = 8;
-  params.cell_h = 16;
-  std::string error;
-  const double wide = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
-  const double narrow = f.renderer->textWidth("iiii", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
-  const double bold = f.renderer->textWidth("MMMM", params, 700, false, cellui::TextFont::PROPORTIONAL, &error);
-  CHECK(narrow > 0.0 && wide > narrow);
-  CHECK(bold >= wide);
-  // A monospace run is as wide as its characters are numerous.
-  const double mono = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::MONOSPACE, &error);
-  CHECK_NEAR(mono, 4.0, 0.3);
 }
 
 #if !defined(__APPLE__) && !defined(_WIN32)

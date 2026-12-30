@@ -754,6 +754,7 @@ void Window::Impl::measure(const WindowOptions & options) {
   display_info.precise_mouse = true;
   display_info.hover = true;
   display_info.drag_drop = true;
+  display_info.fullscreen = true;
 }
 
 void Window::Impl::allocated(int width, int height) {
@@ -2719,7 +2720,7 @@ std::optional<Backend::TimePoint> Window::prepareWait(std::vector<Wait> &) {
 }
 bool Window::checkWait(std::span<const Wait>) { return !impl_->queue.empty(); }
 
-std::vector<BackendEvent> Window::poll() {
+std::vector<BackendEvent> Window::readEvents() {
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;
@@ -2795,6 +2796,15 @@ void Window::setQualityPin(std::optional<QualityLevel> pin) {
 void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
   impl_->link.pinCadence(pin);
   impl_->frame_gate.setCadence(impl_->link.status().cadence);
+}
+
+std::unique_ptr<TextMeasure> Window::makeTextMeasure() const {
+  struct Measure : TextMeasure {
+    explicit Measure(const Window & w) : window(w) { }
+    double width(const std::string & text, const TextFace & face) override { return window.textWidth(text, face); }
+    const Window & window;
+  };
+  return std::make_unique<Measure>(*this);
 }
 
 double Window::textWidth(const std::string & text, const TextFace & face) const {

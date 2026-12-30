@@ -164,7 +164,7 @@ class SurfacePlane : public Plane {
   // are shown unshifted otherwise (root only).
   void setSmoothScroll(bool smooth) { setDisplayValue(smooth_scroll_, smooth); }
   bool smoothScroll() const override { return root().smooth_scroll_; }
-  // How the display measures text it lays out itself (Backend::textWidth()); unset, cells' own width.
+  // How the display measures text it lays out itself (TextMeasure); unset, cells' own width.
   void setTextMeasure(std::function<double(const std::string &, const TextFace &)> measure) { text_measure_ = std::move(measure); }
   double textWidth(const std::string & text, const TextFace & face) const override {
     return root().text_measure_ && root().proportional_text_ ? root().text_measure_(text, face) : Plane::textWidth(text, face);
@@ -271,7 +271,8 @@ class SurfacePlane : public Plane {
     setDisplayValue(display_scale_, scale);
   }
   double displayScale() const override { return root().display_scale_; }
-  // Where the composed frame places its visible caret (root only).
+  // The composed frame's caret, a hidden one included, and where it places a visible one (both root only).
+  std::optional<scene::Caret> composedCaret() const;
   std::optional<std::pair<int, int>> cursorPosition() const;
   // This plane's top-left corner on the screen.
   std::pair<int, int> screenPosition() const override;

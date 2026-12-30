@@ -161,13 +161,14 @@ TEST(vulkan_backend_follows_the_hosts_size_and_draws_the_new_one) {
   CHECK(f.host->shown().width() == 40 && f.host->shown().height() == 48);
 }
 
-TEST(vulkan_backend_text_width_is_the_renderers_and_in_cells) {
+TEST(vulkan_backend_measures_text_as_its_runs_are_set_in_cells) {
   Fixture f;
   if (!f) return;
-  const double wide = f.backend->textWidth("MMMM", cellui::kPlainFace);
-  const double narrow = f.backend->textWidth("iiii", cellui::kPlainFace);
+  const auto measure = f.backend->makeTextMeasure();
+  const double wide = measure->width("MMMM", cellui::kPlainFace);
+  const double narrow = measure->width("iiii", cellui::kPlainFace);
   CHECK(narrow > 0.0 && wide > narrow);
-  CHECK(f.backend->textWidth("MMMM", cellui::kBoldFace) >= wide);
+  CHECK(measure->width("MMMM", cellui::kBoldFace) >= wide);
 }
 
 TEST(vulkan_backend_shows_the_gallery_page_and_draws_it_the_same_every_time) {
@@ -274,19 +275,25 @@ struct ScriptedFixture {
   explicit operator bool() const { return backend != nullptr; }
 };
 
+// What the backend said of failures since it was last asked.
+std::vector<cellui::BackendEvent> failures(Backend & backend) {
+  auto events = backend.poll();
+  std::erase_if(events, [](const cellui::BackendEvent & e) { return e.type != cellui::BackendEvent::Type::FAILURE; });
+  return events;
+}
+
 }  // namespace
 
 TEST(vulkan_backend_says_a_failure_once_however_often_it_recurs_and_gives_up_on_a_run_of_them) {
   ScriptedFixture f;
   if (!f) return;
-  std::vector<std::pair<std::string, bool>> said;
-  f.backend->setFailureHandler([&](const std::string & message, bool fatal) { said.emplace_back(message, fatal); });
   CellBuffer frame(4, 6);
   f.backend->present(frame);
-  CHECK(f.backend->frameCount() == 1 && said.empty());
+  CHECK(f.backend->frameCount() == 1 && failures(*f.backend).empty());
   f.host->next = Host::Shown::FAILED;
   for (int i = 0; i < 3; i++) f.backend->present(frame);
-  CHECK(said.size() == 1 && !said[0].second && said[0].first == "scripted");
+  auto said = failures(*f.backend);
+  CHECK(said.size() == 1 && !said[0].fatal && said[0].text == "scripted");
   CHECK(!f.backend->dead());
   // A frame that gets through starts the count again.
   f.host->next = Host::Shown::SHOWN;
@@ -295,34 +302,31 @@ TEST(vulkan_backend_says_a_failure_once_however_often_it_recurs_and_gives_up_on_
   f.host->next = Host::Shown::FAILED;
   for (int i = 0; i < 10 && !f.backend->dead(); i++) f.backend->present(frame);
   CHECK(f.backend->dead());
-  CHECK(said.size() >= 2 && said.back().second);
-  const size_t reported = said.size();
+  said = failures(*f.backend);
+  CHECK(!said.empty() && said.back().fatal);
   const int shows = f.host->shows;
   f.backend->present(frame);
-  CHECK(said.size() == reported && f.host->shows == shows);  // nothing more is drawn or said
+  CHECK(failures(*f.backend).empty() && f.host->shows == shows);  // nothing more is drawn or said
   CHECK(!f.backend->lastError().empty());
 }
 
 TEST(vulkan_backend_a_lost_host_is_fatal_at_once) {
   ScriptedFixture f;
   if (!f) return;
-  std::vector<bool> fatal;
-  f.backend->setFailureHandler([&](const std::string &, bool is_fatal) { fatal.push_back(is_fatal); });
   f.host->next = Host::Shown::LOST;
   f.backend->present(CellBuffer(4, 6));
   CHECK(f.backend->dead());
-  CHECK(fatal.size() == 1 && fatal[0]);
+  const auto said = failures(*f.backend);
+  CHECK(said.size() == 1 && said[0].fatal);
 }
 
 TEST(vulkan_backend_a_skipped_frame_is_no_failure_and_is_asked_for_again_a_bounded_number_of_times) {
   ScriptedFixture f;
   if (!f) return;
-  int said = 0;
-  f.backend->setFailureHandler([&](const std::string &, bool) { said++; });
   f.host->next = Host::Shown::SKIPPED;
   f.host->want_retry = true;
   f.backend->present(CellBuffer(4, 6));
-  CHECK(said == 0 && !f.backend->dead() && f.backend->frameCount() == 0);
+  CHECK(failures(*f.backend).empty() && !f.backend->dead() && f.backend->frameCount() == 0);
   CHECK(f.backend->nextDeadline().has_value());
   for (int i = 0; i < 40; i++) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -331,7 +335,7 @@ TEST(vulkan_backend_a_skipped_frame_is_no_failure_and_is_asked_for_again_a_bound
   // The first try and five more, and then it waits for the next resize, expose or frame.
   CHECK(f.host->shows == 6);
   CHECK(!f.backend->nextDeadline().has_value());
-  CHECK(said == 0 && !f.backend->dead());
+  CHECK(failures(*f.backend).empty() && !f.backend->dead());
   // The surface comes back: the next frame is shown and the count starts again.
   f.host->next = Host::Shown::SHOWN;
   f.backend->present(CellBuffer(4, 6));
