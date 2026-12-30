@@ -28,8 +28,8 @@ short and long animation intervals. There are no named cadence tiers.
 | 144 | 144 | 3 | 3 | 3 | 48 |
 
 A divisor does not reduce visual features. Use
-`backend.setCadencePin(4)` for a quarter-reference target or
-`backend.setCadencePin(std::nullopt)` for automatic policy.
+`app.setCadencePin(4)` for a quarter-reference target or
+`app.setCadencePin(std::nullopt)` for automatic policy.
 `parseCadenceDivisor()` accepts `auto`, `1/N` or a positive integer N;
 old absolute-rate menu options should be explicitly migrated, not passed
 as divisor strings. Divisors are limited to the largest representable
@@ -106,7 +106,7 @@ optional previews; do not disable them because of quality or cadence.
 Essential information, keyboard access and explicit interaction remain
 available.
 
-`backend.setQualityPin(QualityLevel::REDUCED)` selects a profile;
+`app.setQualityPin(QualityLevel::REDUCED)` selects a profile;
 `std::nullopt` returns to automatic. `parseQualityLevel()` accepts
 `auto`, `full`, `economy`, `reduced`, `low` and `minimal`.
 

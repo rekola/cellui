@@ -120,8 +120,11 @@ class FormModal : public ModalDialog {
 
  protected:
   void layout(Plane & screen, int rows, int cols) override;
+  std::optional<std::pair<int, int>> textCursor() const override;
   void keyDown(const KeyDown & e) override;
   void paste(const Paste & e) override;
+  void compose(const Composition & e) override;
+  bool composing() const override { return focus_ < editors_.size() && editors_[focus_].editor().composing(); }
   void mouseDown(const MouseDown & e) override;
   void mouseMove(const MouseMove & e) override;
   void mouseUp(const MouseUp & e) override;
@@ -165,6 +168,8 @@ class FormModal : public ModalDialog {
   int pressed_ = -1;        // the button the left button is held on
   bool over_ = false;       // and the pointer is still over it
   int top_ = 0, left_ = 0;
+  // The focused text field's cursor, in the dialog's own cells.
+  std::optional<std::pair<int, int>> text_cursor_;
   std::vector<Spot> field_spots_;
   Spot ok_, cancel_;
   std::unique_ptr<Plane> plane_;

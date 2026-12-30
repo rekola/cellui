@@ -170,8 +170,13 @@ QualityLevel QualityClassifier::update(TimePoint now, QualityLevel indicated, Qu
   return current_;
 }
 
+void LinkMonitor::notify() {
+  status_.revision++;
+  if (handler_) handler_(status_);
+}
+
 void LinkMonitor::notifyIfChanged(const LinkStatus & before) {
-  if ((before.quality_level != status_.quality_level || before.quality_pinned != status_.quality_pinned || before.quality_available != status_.quality_available || before.cadence != status_.cadence) && handler_) handler_(status_);
+  if ((before.quality_level != status_.quality_level || before.quality_pinned != status_.quality_pinned || before.quality_available != status_.quality_available || before.cadence != status_.cadence)) notify();
 }
 
 void LinkMonitor::pinQuality(std::optional<QualityLevel> pin) {
@@ -193,7 +198,7 @@ void LinkMonitor::pinQuality(std::optional<QualityLevel> pin) {
 void LinkMonitor::setDescription(std::string description, bool tell) {
   if (description == status_.description) return;
   status_.description = std::move(description);
-  if (tell && handler_) handler_(status_);
+  if (tell) notify();
 }
 
 void LinkMonitor::updateQuality(TimePoint now, QualityLevel indicated, QualityLevel indicated_with_margin) {
@@ -446,6 +451,7 @@ void LinkMonitor::set(const LinkStatus & status) {
   LinkStatus before = status_;
   invalidateRenderingCostHistory();
   status_ = status;
+  status_.revision = before.revision;
   notifyIfChanged(before);
 }
 

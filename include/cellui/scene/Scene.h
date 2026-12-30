@@ -96,7 +96,8 @@ struct Scroll {
   bool operator==(const Scroll &) const = default;
 };
 
-enum class CaretShape { BAR, BLOCK, UNDERLINE };
+// HIDDEN is never drawn: it only says where text is taken (CursorRequest::takes_text).
+enum class CaretShape { BAR, BLOCK, UNDERLINE, HIDDEN };
 struct Caret {
   int row = 0, col = 0;  // in the node's own cells
   CaretShape shape = CaretShape::BAR;

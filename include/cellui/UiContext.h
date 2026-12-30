@@ -75,6 +75,10 @@ class UiContext {
   void setClock(std::shared_ptr<UiClock> clock) { clock_ = clock ? std::move(clock) : std::make_shared<UiClock>(); }
 
   bool insertIntoReader(const std::string & text);
+  bool readerActive() const { return active_reader_ != nullptr; }
+  // As insertIntoReader(), for what an input method is composing.
+  bool composeInReader(const std::string & text, int start, int length);
+  bool readerComposing() const;
 
  private:
   friend class Reader;

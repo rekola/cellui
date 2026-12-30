@@ -357,7 +357,7 @@ if(CELLUI_ENABLE_VULKAN)
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag bloom_downsample.frag bloom_compare.comp output.frag output_hdr10.frag runs.vert runs.frag)
+  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag downsample.frag bloom_compare.comp output.frag output_hdr10.frag runs.vert runs.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
     # Fixed compute workgroups need no optional maintenance4 feature.
@@ -585,6 +585,7 @@ add_executable(cellui_tests
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp
+  tests/TextCursorTests.cpp
   tests/FormModalTests.cpp
   tests/ChartModalTests.cpp
   tests/ChoiceListTests.cpp

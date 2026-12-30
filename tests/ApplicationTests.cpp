@@ -7,6 +7,7 @@
 #include <cellui/Label.h>
 #include <cellui/InfoModal.h>
 #include <cellui/MenuBar.h>
+#include <cellui/NoScreenBackend.h>
 #include <cellui/PopupMenu.h>
 #include <cellui/TestBackend.h>
 
@@ -51,21 +52,74 @@ TEST(application_root_starts_at_the_display_size) {
 TEST(application_rendering_budget_follows_independent_backend_policies) {
   Fixture f;
   int notifications = 0;
-  f.backend->setLinkHandler([&](const LinkStatus &) { notifications++; });
+  auto told = f.app->link_changed.connect([&](const LinkStatus &) { notifications++; });
   LinkStatus measured;
   measured.cadence = graphicalCadence(240, RefreshSource::MODE);
   f.backend->setLinkStatus(measured);
+  f.app->settle();
   CHECK(f.app->renderingBudget().cadence.autonomous_hz == 240);
-  f.backend->setCadencePin(4);
+  f.app->setCadencePin(4);
+  f.app->settle();
   CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
   CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
-  f.backend->setQualityPin(QualityLevel::LOW);
+  f.app->setQualityPin(QualityLevel::LOW);
+  f.app->settle();
   CHECK(f.app->renderingBudget().cadence.autonomous_hz == 60);
   CHECK(f.app->renderingBudget().quality.backdrop_mode == BackdropMode::STATIC);
-  f.backend->setQualityPin(std::nullopt);
+  f.app->setQualityPin(std::nullopt);
+  f.app->settle();
   CHECK(f.app->renderingBudget().quality.level == QualityLevel::FULL);
+  CHECK(f.app->linkStatus() == f.backend->linkStatus());
   CHECK(notifications == 4);
-  f.backend->setLinkHandler({});
+}
+
+TEST(application_keeps_what_the_display_last_said_until_the_event_of_a_change) {
+  Fixture f(10, 40);
+  int fullscreen_size = 0;
+  auto sized = f.app->resized.connect([&](int rows, int) { fullscreen_size = rows; });
+  // What was asked for shows once the loop has turned, and a size only with its event.
+  CHECK(f.app->setFullscreen(true));
+  CHECK(!f.app->fullscreen() && f.backend->fullscreen());
+  f.app->step();
+  CHECK(f.app->fullscreen());
+  HdrInfo hdr;
+  hdr.available = true;
+  f.backend->setHdr(hdr);
+  f.backend->resize(12, 40);
+  f.backend->resize(20, 60);
+  CHECK(!f.app->display().hdr && f.app->rows() == 10);
+  f.app->step();
+  CHECK(f.app->display().hdr == hdr);
+  CHECK(f.app->rows() == 20 && f.app->cols() == 60 && fullscreen_size == 20);
+}
+
+TEST(application_asks_a_display_that_cannot_for_no_full_screen) {
+  auto backend = std::make_unique<NoScreenBackend>(false, 0, false);
+  auto app = Application::adopt(std::move(backend));
+  CHECK(!app->setFullscreen(true) && !app->fullscreen());
+}
+
+TEST(application_a_measurement_of_the_link_draws_no_frame_and_tells_nobody) {
+  Fixture f;
+  f.app->settle();
+  int notifications = 0;
+  auto told = f.app->link_changed.connect([&](const LinkStatus &) { notifications++; });
+  const auto frames = f.backend->frameCount();
+  LinkStatus status = f.backend->linkStatus();
+  status.costs = RenderingCostStats{3.0, std::nullopt};
+  f.backend->setLinkStatus(status);
+  f.app->settle();
+  CHECK(f.app->linkStatus().costs == status.costs);
+  CHECK(notifications == 0 && f.backend->frameCount() == frames);
+}
+
+TEST(application_ends_with_a_failure_status_when_the_display_cannot_go_on) {
+  Fixture f;
+  f.backend->push(BackendEvent::makeFailure("lost for now", false));
+  f.app->step();
+  CHECK(!f.app->quitting());
+  f.backend->push(BackendEvent::makeFailure("lost", true));
+  CHECK(f.app->run() == 1);
 }
 
 TEST(application_graphical_budget_preserves_picture_and_backdrop_fidelity) {
@@ -80,7 +134,8 @@ TEST(application_graphical_budget_preserves_picture_and_backdrop_fidelity) {
     owned->setLinkStatus(status);
     auto app = Application::adopt(std::move(owned));
     for (auto level : {QualityLevel::ECONOMY, QualityLevel::REDUCED, QualityLevel::LOW, QualityLevel::MINIMAL}) {
-      app->backend().setQualityPin(level);
+      app->setQualityPin(level);
+      app->settle();
       const auto budget = app->renderingBudget().quality;
       CHECK(budget.picture_quality == PictureQuality::FULL);
       CHECK(budget.backdrop_mode == BackdropMode::STATIC);

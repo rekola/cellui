@@ -1272,6 +1272,7 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   impl.display_info.key_release = true;
   impl.display_info.precise_mouse = true;
   impl.display_info.hover = true;
+  impl.display_info.fullscreen = true;
 
   // The window's outer size for the wanted client size.
   impl.rows = options.rows;
@@ -1338,7 +1339,7 @@ int Window::cols() const { return impl_->cols; }
 EventLoop & Window::eventLoop() { return impl_->loop; }
 void * Window::nativeHandle() const { return impl_->hwnd; }
 
-std::vector<BackendEvent> Window::poll() {
+std::vector<BackendEvent> Window::readEvents() {
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
   return out;

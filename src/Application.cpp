@@ -1,5 +1,5 @@
 #include <cellui/Application.h>
-#include "scene/DialogSelection.h"
+#include "DialogSelection.h"
 #include <cellui/LatencyStats.h>
 #include <cellui/StageStats.h>
 #include <cellui/InfoModal.h>
@@ -44,7 +44,7 @@ namespace cellui {
 // it, and it follows the display when its pictures, cell size or scale change.
 class Application::DisplayCharts : public Charts {
  public:
-  void reset(const Backend & backend) { inner_ = backend.createCharts(); }
+  void reset(std::shared_ptr<const Charts> charts) { inner_ = std::move(charts); }
 
   int sparklineSteps(const Plane & plane, int rows) const override { return inner_->sparklineSteps(plane, rows); }
   int traceSteps(const Plane & plane, int rows) const override { return inner_->traceSteps(plane, rows); }
@@ -68,7 +68,7 @@ class Application::DisplayCharts : public Charts {
   }
 
  private:
-  std::unique_ptr<Charts> inner_;
+  std::shared_ptr<const Charts> inner_;
 };
 
 namespace {
@@ -341,13 +341,14 @@ struct Application::Deadlines final : EventSource {
 
 Application::Application(std::unique_ptr<Backend> backend, std::vector<std::string> arguments, ApplicationOptions options, PlatformSelection platform, bool light)
     : backend_(std::move(backend)),
+      known_(backend_->takeState()),
       arguments_(std::move(arguments)),
       own_theme_(!options.styles),
       styles_(options.styles ? std::move(options.styles) : std::make_unique<StyleProvider>()),
       kind_(platform.kind),
       rule_(std::move(platform.rule)),
       light_(light),
-      buffer_(backend_->rows(), backend_->cols()),
+      buffer_(known_.display.rows, known_.display.cols),
       ui_context_(std::make_shared<UiContext>(std::move(options.app_context))),
       root_plane_(buffer_, ui_context_, *styles_),
       charts_(std::make_unique<DisplayCharts>()),
@@ -368,7 +369,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     std::optional<InputLatency> latency;
     if (event.type == BackendEvent::Type::INPUT) latency.emplace(event.input.getTimestamp());
     handle(event);
-    requestFrame();
+    // These say nothing that a frame shows, unless a handler asks for one.
+    if (event.type != BackendEvent::Type::LINK && event.type != BackendEvent::Type::FULLSCREEN && event.type != BackendEvent::Type::FAILURE) requestFrame();
   });
   deadlines_ = backend_->eventLoop().add(std::make_shared<Deadlines>(*this));
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
@@ -382,15 +384,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   if (own_theme_) applyTheme(options.theme);
   configurePlane();
   makeTooltipService();
-  dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
-  // A window that cannot show frames says so once on stderr (it has no screen of ours to say it on), and where it
-  // cannot go on the program ends with a failure status.
-  if (kind_ == BackendKind::VULKAN) {
-    backend_->setFailureHandler([this](const std::string & text, bool fatal) {
-      std::fprintf(stderr, "%s: %s%s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), text.c_str(), fatal ? " (giving up)" : "");
-      if (fatal) quit(1);
-    });
-  }
+  dispatcher_->setDragDropEnabled(display().drag_drop);
   // A bare Escape waits for the key after it, in case it was an Alt prefix,
   // unless what has the focus wants it at once, or the palette or a modal dialog is up.
   key_reader_.takeEscape = [this](const Input & escape) {
@@ -418,7 +412,7 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
   // Emacs's C-l: a terminal's screen can be damaged from outside (a message written over it, a
   // resize that left debris), so the next frame is drawn whole, pictures included.
   commands_.defineBuiltin("redraw-screen", "Draw the whole screen again", [this] {
-    backend_->redraw();
+    redrawScreen();
     requestFrame();
   });
   keymap_.bind(KeymapProfile::TERMINAL, "C-l", Command{"redraw-screen"});
@@ -668,7 +662,7 @@ void Application::installRootHandlers(Widget & root) {
   },
                                             Phase::capture));
   root_handlers.push_back(root.on<CopyToClipboard>([this](const CopyToClipboard & e, EventContext &) {
-    backend_->setClipboardText(e.text);
+    setClipboardText(e.text);
     return Handled::yes;
   }));
   root_handlers.push_back(root.on<KeyUp>([this, yes](const KeyUp &, EventContext &) { return yes(palette_.isOpen()); }, Phase::capture));
@@ -816,6 +810,19 @@ void Application::paletteResult(CommandPalette::Result result) {
   executeOrReport(command);
 }
 
+void Application::redrawScreen() { backend_->send(RedrawScreen{}); }
+void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
+void Application::setNativeSelection(bool on) { backend_->send(SetNativeSelection{on}); }
+void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
+void Application::setQualityPin(std::optional<QualityLevel> pin) { backend_->send(SetQualityPin{pin}); }
+void Application::setCadencePin(std::optional<CadenceDivisor> pin) { backend_->send(SetCadencePin{pin}); }
+
+bool Application::setFullscreen(bool on) {
+  if (!display().fullscreen) return false;
+  backend_->send(SetFullscreen{on});
+  return true;
+}
+
 void Application::requestFrame() {
   if (LatencyStats::enabled() && !frame_asked_) frame_asked_ = LatencyStats::Clock::now();
   backend_->requestFrame();
@@ -842,7 +849,7 @@ const Charts & Application::charts() const { return *charts_; }
 // The display's own colours decide: a terminal of 16 or 8 colours gets a theme
 // made of them, any other the modern look, light on a light background.
 void Application::applyTheme(const std::string & name) {
-  const DisplayInfo & display = backend_->display();
+  const DisplayInfo & display = known_.display.info;
   Theme theme;
   if (!name.empty() && Theme::byName(name, theme)) {
     theme_name_ = name;
@@ -897,14 +904,14 @@ bool Application::setTheme(const std::string & name) {
 }
 
 void Application::configurePlane() {
-  const DisplayInfo & display = backend_->display();
+  const DisplayInfo & display = known_.display.info;
   if (display.default_fg && display.default_bg) root_plane_.setDefaultColors(*display.default_fg, *display.default_bg);
   root_plane_.setDisplayScale(display.display_scale);
   root_plane_.setHdrPictures(display.hdr_pictures);
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
   root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
-  root_plane_.setTextMeasure([measure = std::shared_ptr<TextMeasure>(backend_->makeTextMeasure())](const std::string & text, const TextFace & face) {
+  root_plane_.setTextMeasure([measure = known_.display.text](const std::string & text, const TextFace & face) {
     return measure->width(text, face);
   });
   root_plane_.setSmoothScroll(display.smooth_scroll);
@@ -917,7 +924,7 @@ void Application::configurePlane() {
   } else {
     root_plane_.setCellPixelSize(0, 0);
   }
-  charts_->reset(*backend_);
+  charts_->reset(known_.display.charts);
 }
 
 void Application::setRootWidget(Widget & root) {
@@ -929,7 +936,7 @@ void Application::setRootWidget(Widget & root) {
   dispatcher_.reset();
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
-  dispatcher_->setDragDropEnabled(backend_->display().drag_drop);
+  dispatcher_->setDragDropEnabled(display().drag_drop);
   installRootHandlers();
 }
 
@@ -958,17 +965,18 @@ void Application::resizeTo(int rows, int cols) {
 }
 
 void Application::handle(const BackendEvent & event) {
-  syncQualityMotion();
   switch (event.type) {
     case BackendEvent::Type::CLOSE:
       if (quit_on_close_) quit();
       closed.emit();
       break;
-    case BackendEvent::Type::RESIZE: resizeTo(backend_->rows(), backend_->cols()); break;
+    case BackendEvent::Type::RESIZE: resizeTo(event.rows, event.cols); break;
     case BackendEvent::Type::DISPLAY:
+      if (!event.display) break;
+      known_.display = *event.display;
       invalidateRenderingCostHistory();
       configurePlane();
-      resizeTo(backend_->rows(), backend_->cols());
+      resizeTo(known_.display.rows, known_.display.cols);
       layoutPalette();
       display_changed.emit();
       break;
@@ -995,6 +1003,7 @@ void Application::handle(const BackendEvent & event) {
         }
       }
       break;
+    case BackendEvent::Type::COMPOSITION: compose(Composition{event.text, event.start, event.length}); break;
     case BackendEvent::Type::LINE:
       if (shell_ && !quitting_) runLine(event.text);
       break;
@@ -1004,12 +1013,89 @@ void Application::handle(const BackendEvent & event) {
       pointer_left.emit();
       requestFrame();
       break;
+    case BackendEvent::Type::LINK: {
+      if (!event.link) break;
+      const bool worth_showing = event.link->revision != known_.link.revision;
+      known_.link = *event.link;
+      syncQualityMotion();
+      if (worth_showing) link_changed.emit(known_.link);
+      break;
+    }
+    case BackendEvent::Type::FULLSCREEN: known_.fullscreen = event.fullscreen; break;
+    // Said on stderr, as there is no screen to say it on.
+    case BackendEvent::Type::FAILURE:
+      std::fprintf(stderr, "%s: %s%s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), event.text.c_str(), event.fatal ? " (giving up)" : "");
+      if (event.fatal) quit(1);
+      break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
+      if (!event.focused) dropComposition();
       focus_changed.emit(event.focused);
       break;
     default: break;
   }
+  checkComposition();
+}
+
+Application::Composing Application::textTarget() const {
+  Composing target;
+  target.palette = palette_.isOpen();
+  if (!target.palette) target.dialog = dispatcher_->activeModal();
+  if (!target.palette && !target.dialog) {
+    target.reader = ui_context_->readerActive();
+    if (!target.reader) {
+      if (Widget * focused = dispatcher_->focused()) {
+        target.widget = focused;
+        target.life = focused->life();
+      }
+    }
+  }
+  return target;
+}
+
+void Application::compose(const Composition & composed) {
+  checkComposition();
+  if (palette_.isOpen()) {
+    palette_.compose(composed.text, composed.start, composed.length);
+    layoutPalette();
+    requestFrame();
+  } else if (dispatcher_->activeModal() || !ui_context_->composeInReader(composed.text, composed.start, composed.length)) {
+    dispatcher_->composition(composed);
+  }
+  if (composed.text.empty()) composing_.reset();
+  else composing_ = textTarget();
+}
+
+// Whatever lost the input since the last look, the field with composed text drops it.
+void Application::checkComposition() {
+  if (!composing_) return;
+  const Composing now = textTarget();
+  const bool same = now.palette == composing_->palette && now.dialog == composing_->dialog && now.reader == composing_->reader &&
+                    now.widget == composing_->widget;
+  const bool held = now.palette ? palette_.composing()
+                    : now.dialog ? now.dialog->composing()
+                    : now.reader ? ui_context_->readerComposing()
+                                 : now.widget && now.widget->composing();
+  if (!same || !held) dropComposition();
+}
+
+void Application::dropComposition() {
+  if (!composing_) return;
+  const Composing old = *std::exchange(composing_, std::nullopt);
+  const Composition end;
+  if (old.palette) {
+    palette_.compose("", 0, 0);
+    if (palette_.isOpen()) layoutPalette();
+  } else if (old.dialog) {
+    // A closed dialog is gone, fields and all.
+    if (dispatcher_->modalOpen(old.dialog)) old.dialog->compose(end);
+  } else if (old.reader) {
+    ui_context_->composeInReader("", 0, 0);
+  } else if (old.widget && !old.life.expired()) {
+    old.widget->postDirect(end);
+  }
+  backend_->send(ClearComposition{});
+  requestFrame();
 }
 
 void Application::makeTooltipService() {
@@ -1032,7 +1118,7 @@ void Application::offerInput(const Input & in) {
     // a dialog has the key: what is typed there is text, and the lock is the person's.
     for (Widget * w = dispatcher_->focused(); w; w = w->parent()) {
       if (w->capsLockKey()) {
-        backend_->releaseCapsLock();
+        backend_->send(ReleaseCapsLock{});
         break;
       }
     }
@@ -1070,11 +1156,10 @@ struct RenderingFrame {
 
 void Application::invalidateRenderingCostHistory() {
   FeatureStageCapture::discardActive();
-  backend_->invalidateRenderingCostHistory();
+  backend_->send(ForgetRenderingCosts{});
 }
 
 void Application::present() {
-  syncQualityMotion();
   const auto now = this->now();
   FeatureStageCapture stages;
   presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now(), stages);
@@ -1087,13 +1172,14 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   if (clock_driven_) frame_time_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
   // Retain the idle-jump guard but allow the elapsed time of a deliberately
   // slow cadence, so an animation does not slow down merely because of a pin.
-  const auto interval = backend_->linkStatus().cadence.autonomousInterval();
+  const auto interval = known_.link.cadence.autonomousInterval();
   const double max_step = interval ? std::max(0.1, std::chrono::duration<double>(*interval).count()) : 0.1;
   const double seconds = last_frame_us_ ? std::clamp(static_cast<double>(frame_time_us - *last_frame_us_) / 1e6, 0.0, max_step) : 0.0;
   last_frame_us_ = frame_time_us;
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
+  checkComposition();
   dispatcher_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
@@ -1109,15 +1195,14 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   if (LatencyStats::enabled()) LatencyStats::add(Latency::FRAME_STEP, committed - preparation_start);
   root_plane_.refresh();
   dispatcher_->setHitAreas(root_plane_.takeHitAreas());
-  CursorRequest cursor;
-  if (auto at = root_plane_.cursorPosition()) cursor = {true, at->first, at->second};
+  const CursorRequest cursor = cursorRequest();
   FrameInfo info;
   info.backdrops = root_plane_.takeBackdropLayers();
   info.elevations = root_plane_.takeElevations();
   info.text_runs = root_plane_.takeTextRuns();
   info.mouse_cursors = root_plane_.takeMouseCursors();
   info.borders = root_plane_.takeBorders();
-  if (backend_->wantsFrameInfo()) {
+  if (known_.wants_frame_info) {
     info.planes = root_plane_.describe();
     if (focus_name_) info.focus = focus_name_();
   }
@@ -1136,14 +1221,33 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   LatencyStats::addSince(Latency::RENDER, committed);
 }
 
+// The cursor to show and the cell text is taken at. That is asked of what has the input now: the palette, a dialog,
+// an open prompt (whose plane has a caret of its own) or the focused widget.
+CursorRequest Application::cursorRequest() const {
+  const ModalDialog * dialog = dispatcher_->activeModal();
+  const bool over = palette_.isOpen() || dialog;
+  CursorRequest cursor;
+  if (const auto caret = root_plane_.composedCaret()) {
+    const bool shown = caret->shape != scene::CaretShape::HIDDEN;
+    // A hidden caret is a field's under a palette or dialog, which has the keys.
+    if (shown || !over) cursor = {shown, caret->row, caret->col, true};
+  }
+  std::optional<std::pair<int, int>> at;
+  if (palette_.isOpen()) at = palette_.textCursor();
+  else if (dialog) at = dialog->textCursor();
+  else if (!ui_context_->readerActive()) {
+    if (const Widget * focused = dispatcher_->focused()) at = focused->textCursor();
+  }
+  if (at) cursor = {false, at->first, at->second, true};
+  return cursor;
+}
+
 void Application::wireLoop() {
-  syncQualityMotion();
   backend_->setFrameHandler([this](int64_t frame_time_us) {
     const auto preparation_start = std::chrono::steady_clock::now();
     if (const auto asked = std::exchange(frame_asked_, std::nullopt)) LatencyStats::add(Latency::FRAME_WAIT, preparation_start - *asked);
     FeatureStageCapture stages;
     RenderingFrame rendering(rendering_frame_);
-    syncQualityMotion();
     // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
     // opened or changed gets its commit, without which its writer would wait.
     const bool tooltip_changed = tooltips_->takeChanged();
@@ -1153,14 +1257,10 @@ void Application::wireLoop() {
     }
   });
   EventLoop & loop = backend_->eventLoop();
-  loop.setBefore([this] {
-    syncQualityMotion();
-    return before_turn_ ? before_turn_() : -1;
-  });
+  loop.setBefore([this] { return before_turn_ ? before_turn_() : -1; });
   loop.setAfter([this](bool woken) {
     tooltips_->tick(now());
     if (after_turn_) after_turn_(woken);
-    syncQualityMotion();
   });
 }
 

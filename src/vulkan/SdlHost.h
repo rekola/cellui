@@ -34,6 +34,8 @@ class SdlHost final : public Host {
   void setTextCursor(bool visible, int row, int col) override;
   void setMouseCursors(const std::vector<CursorArea> & areas) override;
   void setClipboardText(const std::string & text) override;
+  bool canFullscreen() const override { return true; }
+  void clearComposition() override;
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
   // Failures a test makes the next frames meet, to see them recovered from: the next queue submit returns

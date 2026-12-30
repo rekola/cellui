@@ -77,6 +77,14 @@ class TextInput : public Widget {
     return ActionResult::Applied;
   }
 
+  std::optional<std::pair<int, int>> textCursor() const override {
+    if (!focused_ || !enabled() || !hasPlane()) return std::nullopt;
+    const auto [row, col] = screenPosition();
+    return std::pair(row, col + kPadding + cursor_column_);
+  }
+
+  bool composing() const override { return field_.editor().composing(); }
+
   Signal<> changed;
   Signal<> edited;
   Signal<> submitted;
@@ -97,6 +105,7 @@ class TextInput : public Widget {
     const TextField::Ink ink{fg, bg};
     // One cell stays clear at each side: the cursor may stand one past the text, in the right one.
     const TextField::Drawn view = field_.draw(getPlane(), 0, kPadding, std::max(1, cols - 2 * kPadding), &ink);
+    cursor_column_ = view.cursor_column;
     if (view.text.empty() && !here && !hint_.empty()) {
       setFgColor(styles.theme.text_secondary);
       putstr(0, kPadding, utf8::truncateToWidth(hint_, std::max(0, cols - 2 * kPadding)));
@@ -111,13 +120,17 @@ class TextInput : public Widget {
         at += utf8::displayWidth(cluster);
       }
       getPlane().setLift(kCursorLift, false, false);
+      getPlane().setUnderline(view.composedAt(view.selection_begin));
       putstr(0, kPadding + view.selection_begin, shown);
+      getPlane().setUnderline(false);
       getPlane().setLift(0);
     } else if (here) {
       setFgColor(styles.highlight_fg_color);
       setBgColor(styles.highlight_bg_color);
       getPlane().setLift(kCursorLift, false, false);
+      getPlane().setUnderline(view.composedAt(view.cursor_column));
       putstr(0, kPadding + view.cursor_column, TextField::cellUnder(view));
+      getPlane().setUnderline(false);
       getPlane().setLift(0);
     }
     getPlane().setCornerRadius(kCornerRadius);
@@ -198,6 +211,11 @@ class TextInput : public Widget {
       rest_ = 0;
       return Handled::no;
     });
+    handle<Composition>([this](const Composition & e, EventContext &) {
+      field_.editor().compose(e.text, e.start, e.length);
+      render();
+      return Handled::yes;
+    });
     handle<Paste>([this](const Paste & e, EventContext &) {
       pasteText(e.text);
       return Handled::yes;
@@ -270,6 +288,7 @@ class TextInput : public Widget {
   bool invalid_ = false;
   bool dragging_ = false;
   int drag_column_ = 0;
+  int cursor_column_ = 0;  // as last drawn
   double rest_ = 0;
   double last_press_ = -1;
   int last_column_ = -1;
