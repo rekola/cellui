@@ -164,10 +164,9 @@ after the drag. Freeze duration was not measured, so the one-second threshold is
 
 **Real hardware, 10 s slow follow-up.** 35 submissions, 598 ticks, 84 events, zero scripted actions,
 two slots, 61 discarded draws, main CPU 55.0536 ms/submission (19.3% of one core), maximum measured
-lock wait 0.0217 ms, close 19.68 ms. Intended as a stationary control, actual interaction unconfirmed.
+lock wait 0.0217 ms, close 19.68 ms. The operator confirmed rapid manual resizing in both runs. Neither is a stationary control.
 Trial 2 already checks the size generation and forces redraws on expose. Only a pixel size change,
-hide/show or shutdown can invalidate a draw here. Investigate size and visibility events before
-drawing conclusions about the CPU cost or proceeding. Trial 2 remains blocked.
+hide/show or shutdown can invalidate a draw here. Rapid resizing is consistent with the discarded draws. A stationary comparison is still needed to isolate the CPU cost. Trial 2 remains blocked.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
