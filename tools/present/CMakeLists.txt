@@ -10,3 +10,4 @@ target_link_libraries(present-trial PRIVATE SDL3::SDL3 Threads::Threads PkgConfi
 target_compile_features(present-trial PRIVATE cxx_std_20)
 add_executable(texture-control texture.cpp)
 target_link_libraries(texture-control PRIVATE SDL3::SDL3)
+target_compile_features(texture-control PRIVATE cxx_std_20)

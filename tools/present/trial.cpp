@@ -13,6 +13,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <format>
+#include <iostream>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -445,13 +447,13 @@ bool run(int n, int w, int h, int target, int seconds) {
   t.notify();
   if (worker.joinable()) worker.join();
   SDL_DestroyWindow(window);
-  printf("frames=%d ticks=%d events=%d actions=%d slots=%d discarded=%d main_ms=%.4f lock_max_ms=%.4f close_ms=%.2f\n",
+  std::cout << std::format("frames={} ticks={} events={} actions={} slots={} discarded={} main_ms={:.4f} lock_max_ms={:.4f} close_ms={:.2f}\n",
          t.frames.load(), ticks,events,changes,t.peak,t.dropped,cost/std::max(1,baseline?ticks:t.frames.load()),
          t.longest,ms(Clock::now()-end));
-  if (n == 6) printf("pump_ms=%.5f size=%dx%d\n",pump/std::max(1,baseline?ticks:t.frames.load()),t.scene.w,t.scene.h);
+  if (n == 6) std::cout << std::format("pump_ms={:.5f} size={}x{}\n",pump/std::max(1,baseline?ticks:t.frames.load()),t.scene.w,t.scene.h);
   if (!t.times.empty()) {
     std::sort(t.times.begin(), t.times.end());
-    printf("worker_ms median=%.4f p99=%.4f\n",t.times[t.times.size()/2],t.times[(t.times.size()*99-1)/100]);
+    std::cout << std::format("worker_ms median={:.4f} p99={:.4f}\n",t.times[t.times.size()/2],t.times[(t.times.size()*99-1)/100]);
   }
   check(baseline || quit || (t.frames && t.frames >= target), "incomplete");
   return !quit;

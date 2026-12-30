@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <format>
+#include <iostream>
 #include <cstdlib>
 #include <vector>
 
@@ -29,7 +31,7 @@ int main() {
         samples.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
       }
       std::sort(samples.begin(),samples.end());
-      printf("%s %dx%d update %dx%d submit_ms median=%.4f p99=%.4f\n",
+      std::cout << std::format("{} {}x{} update {}x{} submit_ms median={:.4f} p99={:.4f}\n",
              SDL_GetRendererName(renderer),w,h,rect.w,rect.h,samples[499],samples[989]);
     }
     SDL_DestroyTexture(texture);
