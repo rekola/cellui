@@ -190,7 +190,7 @@ compressed (the brightest channel to 1, drifting toward white), the value is sRG
 encoded and rounded to a level with the interleaved-gradient dither of the terminal's
 stage B, a function of the pixel's place alone. The HDR encodes (PQ, scRGB) are phase 8.
 Elevation passes work on the frame's own cells; the planes of lower layers are not handled yet. Where a
-backdrop lies over an area, its border, edges and shadow are left out under it, as in the window.
+backdrop lies over an area, its border, edges and shadow are drawn into its layer first, and blurred with it.
 Not done yet: a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
 little brighter than the window's), and drawing an area's own instances only

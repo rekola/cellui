@@ -1439,7 +1439,6 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
         };
         // The frame's own cells, which the elevation passes draw again.
         auto drawCells = [&] { drawPass(passes[layers.size()]); };
-        auto drawCellsIn = [&](const std::array<float, 4> & r) { drawPass(passes[layers.size()], std::floor(r[1]), std::ceil(r[1] + r[3])); };
         const VkRect2D whole{{0, 0}, {target.width(), target.height()}};
         auto scissorTo = [&](const std::array<float, 4> & r, VkRect2D * out = nullptr) {
           const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
@@ -1623,6 +1622,94 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           vkCmdSetScissor(commands, 0, 1, &whole);
           if (op.frozen) copyBackdrop(op, false);
         };
+        // The shadows, corners, edges and borders of the areas in group `which`, over what is composed so far.
+        // Those near glass go into the layer their cells are in, before its blur, so that they are blurred with them.
+        std::vector<size_t> group(areas.size(), layers.size());
+        for (size_t k = 0; k < areas.size(); k++) {
+          const ElevatedArea & a = areas[k];
+          // How far past its rectangle it draws, in cells: a shadow's reach, else the border's own cell.
+          const float px = a.shadow ? a.elevation * static_cast<float>(params.cell_w) : 0.0f;
+          const int rows = static_cast<int>(std::ceil(2.5f * px / static_cast<float>(params.cell_h))) + 1;
+          const int cols = static_cast<int>(std::ceil(2.3f * px / static_cast<float>(params.cell_w))) + 1;
+          if (areaReachCovered(layers, a, rows, cols)) group[k] = a.layer;
+        }
+        size_t drawing = layers.size();
+        // The pixels of the areas from `first` on, from one image to the other; ends with the target being drawn
+        // into. An area's cells may be in a layer below the frame, so what is composed is copied, not drawn again.
+        std::vector<VkImageCopy> area_copies;
+        auto copyAreas = [&](size_t first, Image & from, Image & to) {
+          area_copies.clear();
+          for (size_t j = first; j < areas.size(); j++) {
+            if (areas[j].scrim || group[j] != drawing) continue;
+            const std::array<float, 4> & r = ops[j].rect;
+            const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
+            const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
+            const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
+            if (x1 <= x0 || y1 <= y0) continue;
+            VkImageCopy copy{};
+            copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.dstSubresource = copy.srcSubresource;
+            copy.srcOffset = copy.dstOffset = {x0, y0, 0};
+            copy.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0), 1};
+            area_copies.push_back(copy);
+          }
+          if (area_copies.empty()) return;
+          Image::endRendering(commands);
+          from.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+          to.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+          vkCmdCopyImage(commands, from.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         static_cast<uint32_t>(area_copies.size()), area_copies.data());
+          target.beginRendering(commands, false);
+        };
+        auto decorate = [&](size_t which) {
+          drawing = which;
+          if (std::find(group.begin(), group.end(), which) == group.end()) return;
+          if (!shadow_quads.empty()) copyAreas(0, target, s.snapshot);
+          // A range of cells {row, col, rows, cols} in pixels.
+          auto pixelsOfCells = [&](const std::array<int, 4> & c) {
+            return std::array<float, 4>{static_cast<float>(c[1] * params.cell_w), static_cast<float>(c[0] * params.cell_h),
+                                        static_cast<float>(c[3] * params.cell_w), static_cast<float>(c[2] * params.cell_h)};
+          };
+          for (const Level & level : levels) {
+            bool any_shadow = false;
+            for (size_t k = level.first; k < level.last; k++) {
+              if (group[k] != drawing || ops[k].shadow < 0) continue;
+              drawShadow(ops[k].shadow);
+              any_shadow = true;
+            }
+            // Each area at this height or above as it was, so a shadow falls only on what is lower.
+            if (any_shadow) copyAreas(level.first, s.snapshot, target);
+            for (size_t k = level.first; k < level.last; k++) {
+              const AreaOps & op = ops[k];
+              if (group[k] != drawing) continue;
+              if (op.ears >= 0) {
+                // What lay under the corners the radius cuts away, and the area's own shadow over it.
+                drawShapes(op.ears, 4);
+                if (op.shadow >= 0) {
+                  for (int c = 0; c < 4; c++) {
+                    const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
+                                                   op.radius, op.radius};
+                    if (!scissorTo(ear)) continue;
+                    drawShadow(op.shadow);
+                  }
+                  vkCmdSetScissor(commands, 0, 1, &whole);
+                }
+              }
+              if (op.edges >= 0) drawShapes(op.edges, 2);
+            }
+          }
+          for (size_t k = 0; k < areas.size(); k++) {
+            if (group[k] != drawing || ops[k].border < 0) continue;
+            drawShapes(ops[k].border, 1);
+            // What a plane painted after this one shows over the border goes back over it.
+            for (const std::array<int, 4> & cover : areas[k].covers) {
+              const std::array<float, 4> r = pixelsOfCells(cover);
+              if (!scissorTo(r)) continue;
+              drawPass(passes[drawing], std::floor(r[1]), std::ceil(r[1] + r[3]));
+            }
+            vkCmdSetScissor(commands, 0, 1, &whole);
+          }
+        };
         for (size_t k = 0; k < layers.size(); k++) {
           drawPass(passes[k]);
           if (layers[k].scroll) {
@@ -1670,100 +1757,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
               vkCmdSetScissor(commands, 0, 1, &whole);
             }
           }
+          decorate(k);
           if (layer_ops[k].active) applyBackdrop(layer_ops[k]);
         }
         drawCells();
-        // The pixels of the areas from `first` on, from one image to the other; ends with the target being drawn
-        // into. An area's cells may be in a layer below the frame, so what is composed is copied, not drawn again.
-        std::vector<VkImageCopy> area_copies;
-        auto copyAreas = [&](size_t first, Image & from, Image & to) {
-          area_copies.clear();
-          for (size_t j = first; j < areas.size(); j++) {
-            if (areas[j].scrim) continue;
-            const std::array<float, 4> & r = ops[j].rect;
-            const int x0 = std::max(0, static_cast<int>(std::floor(r[0]))), y0 = std::max(0, static_cast<int>(std::floor(r[1])));
-            const int x1 = std::min(static_cast<int>(target.width()), static_cast<int>(std::ceil(r[0] + r[2])));
-            const int y1 = std::min(static_cast<int>(target.height()), static_cast<int>(std::ceil(r[1] + r[3])));
-            if (x1 <= x0 || y1 <= y0) continue;
-            VkImageCopy copy{};
-            copy.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.dstSubresource = copy.srcSubresource;
-            copy.srcOffset = copy.dstOffset = {x0, y0, 0};
-            copy.extent = {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0), 1};
-            area_copies.push_back(copy);
-          }
-          if (area_copies.empty()) return;
-          Image::endRendering(commands);
-          from.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-          to.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-          vkCmdCopyImage(commands, from.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.vk(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         static_cast<uint32_t>(area_copies.size()), area_copies.data());
-          target.beginRendering(commands, false);
-        };
-        if (!shadow_quads.empty()) copyAreas(0, target, s.snapshot);
-        // A range of cells {row, col, rows, cols} in pixels.
-        auto pixelsOfCells = [&](const std::array<int, 4> & c) {
-          return std::array<float, 4>{static_cast<float>(c[1] * params.cell_w), static_cast<float>(c[0] * params.cell_h),
-                                      static_cast<float>(c[3] * params.cell_w), static_cast<float>(c[2] * params.cell_h)};
-        };
-        for (const Level & level : levels) {
-          bool any_shadow = false;
-          for (size_t k = level.first; k < level.last; k++) {
-            if (ops[k].shadow < 0) continue;
-            any_shadow = true;
-            // A shadow falls past the rectangle, so glass near an area covers part of it: it goes only where no
-            // glass lies over it.
-            const ElevatedArea & a = areas[k];
-            const float px = a.elevation * static_cast<float>(params.cell_w);
-            const int reach_rows = static_cast<int>(std::ceil(2.5f * px / static_cast<float>(params.cell_h))) + 1;
-            const int reach_cols = static_cast<int>(std::ceil(2.3f * px / static_cast<float>(params.cell_w))) + 1;
-            if (!areaEdgeCovered(layers, a) && !areaReachCovered(layers, a, reach_rows, reach_cols)) {
-              drawShadow(ops[k].shadow);
-              continue;
-            }
-            const std::array<int, 4> around{a.row - reach_rows, a.col - reach_cols, a.rows + 2 * reach_rows, a.cols + 2 * reach_cols};
-            for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, a, around))
-              if (scissorTo(pixelsOfCells(piece))) drawShadow(ops[k].shadow);
-            vkCmdSetScissor(commands, 0, 1, &whole);
-          }
-          // Each area at this height or above as it was, so a shadow falls only on what is lower.
-          if (any_shadow) copyAreas(level.first, s.snapshot, target);
-          for (size_t k = level.first; k < level.last; k++) {
-            const AreaOps & op = ops[k];
-            // Its corners and edges lie at its rim: under glass that reaches the rim they are left out.
-            if (areaEdgeCovered(layers, areas[k])) continue;
-            if (op.ears >= 0) {
-              // What lay under the corners the radius cuts away, and the area's own shadow over it.
-              drawShapes(op.ears, 4);
-              if (op.shadow >= 0) {
-                for (int c = 0; c < 4; c++) {
-                  const std::array<float, 4> ear{c % 2 ? op.rect[0] + op.rect[2] - op.radius : op.rect[0], c / 2 ? op.rect[1] + op.rect[3] - op.radius : op.rect[1],
-                                                 op.radius, op.radius};
-                  if (!scissorTo(ear)) continue;
-                  drawShadow(op.shadow);
-                }
-                vkCmdSetScissor(commands, 0, 1, &whole);
-              }
-            }
-            if (op.edges >= 0) drawShapes(op.edges, 2);
-          }
-        }
-        for (size_t k = 0; k < areas.size(); k++) {
-          if (ops[k].border < 0) continue;
-          // Where glass lies over the area the border is left out, under it, and kept on the rest of the rim.
-          for (const std::array<int, 4> & piece : areaUncoveredPieces(layers, areas[k])) {
-            const std::array<float, 4> part = pixelsOfCells(piece);
-            if (!scissorTo(part)) continue;
-            drawShapes(ops[k].border, 1);
-            // What a plane painted after this one shows over the border goes back over it.
-            for (const std::array<int, 4> & cover : areas[k].covers) {
-              const std::array<float, 4> r = intersect(part, pixelsOfCells(cover));
-              if (!scissorTo(r)) continue;
-              drawCellsIn(r);
-            }
-          }
-          vkCmdSetScissor(commands, 0, 1, &whole);
-        }
+        decorate(layers.size());
         if (caret_quad >= 0) {
           bindQuads(s.cells, dim_buffer, size, sizeof size);
           vkCmdDraw(commands, 4, 1, 0, static_cast<uint32_t>(caret_quad));

@@ -905,7 +905,7 @@ TEST(vulkan_backdrop_blur_of_fine_stripes_is_even) {
   }
 }
 
-TEST(vulkan_backdrop_covers_the_borders_under_it) {
+TEST(vulkan_backdrop_blurs_the_borders_under_it) {
   Fixture f;
   if (!f) return;
   FrameParams params;
@@ -925,7 +925,10 @@ TEST(vulkan_backdrop_covers_the_borders_under_it) {
   Picture p;
   CHECK(read(f, target, p));
   CHECK(p.at(20, 8)[1] > 0.5f);  // the border's top, clear of the glass
-  CHECK(p.at(70, 8)[1] < 0.1f);  // and under it
+  CHECK(p.at(70, 8)[1] < 0.5f);  // under it, spread out
+  CHECK(p.at(70, 8)[1] > 0.02f);
+  CHECK(p.at(70, 11)[1] > 0.02f);  // and past its own pixel
+  CHECK(p.at(20, 11)[1] < 0.01f);  // which the sharp one is not
 }
 
 TEST(vulkan_partial_backdrop_blur_does_not_read_old_scratch_pixels) {
