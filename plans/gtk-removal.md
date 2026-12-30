@@ -159,8 +159,15 @@ now has the expected Ubuntu appearance but uses the light variant. Other title b
 **Real hardware, trial 2 with 100 ms worker delay**, GTK_THEME=Yaru-dark, 30 seconds.
 85 submissions, 1,796 ticks, 43 events, no automated actions, two slots and 203 discarded draws.
 Main CPU 69.4191 ms per submission (5.90 CPU seconds in 30 seconds), maximum measured lock
-wait 0.0096 ms, close 17.27 ms. Responsiveness and final fit not yet confirmed. Compare
-against a stationary run with the same delay and decorations to investigate CPU cost.
+wait 0.0096 ms, close 17.27 ms. The operator reported slow resizing with simultaneous content freezes. Content caught up correctly
+after the drag. Freeze duration was not measured, so the one-second threshold is unresolved.
+
+**Real hardware, 10 s slow follow-up.** 35 submissions, 598 ticks, 84 events, zero scripted actions,
+two slots, 61 discarded draws, main CPU 55.0536 ms/submission (19.3% of one core), maximum measured
+lock wait 0.0217 ms, close 19.68 ms. Intended as a stationary control, actual interaction unconfirmed.
+Trial 2 already checks the size generation and forces redraws on expose. Only a pixel size change,
+hide/show or shutdown can invalidate a draw here. Investigate size and visibility events before
+drawing conclusions about the CPU cost or proceeding. Trial 2 remains blocked.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
