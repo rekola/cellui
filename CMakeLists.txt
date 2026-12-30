@@ -358,7 +358,7 @@ if(CELLUI_ENABLE_VULKAN)
   set(CELLUI_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${CELLUI_SHADER_DIR})
   set(CELLUI_SHADER_HEADERS)
-  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag bloom_downsample.frag bloom_compare.comp output.frag output_hdr10.frag runs.vert runs.frag)
+  foreach(shader solid.vert solid.frag sample.frag cells.vert cells.frag glyphs.vert glyphs.frag pictures.vert pictures.frag shadow.vert shadow.frag shape.vert shape.frag blur.vert blur.frag blend.frag bloom_extract.frag bloom_composite.frag downsample.frag bloom_compare.comp output.frag output_hdr10.frag runs.vert runs.frag)
     string(REPLACE "." "_" shader_var ${shader})
     set(header ${CELLUI_SHADER_DIR}/${shader}.h)
     # Fixed compute workgroups need no optional maintenance4 feature.
@@ -690,4 +690,9 @@ endif()
 # Nothing in the library may reach into the application.
 add_test(NAME cellui_includes_nothing_from_src
   COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_includes.cmake)
+endif()
+
+option(CELLUI_PRESENT_TRIALS "Standalone SDL worker presentation trials (Linux)" OFF)
+if(CELLUI_PRESENT_TRIALS)
+  add_subdirectory(tools/present)
 endif()

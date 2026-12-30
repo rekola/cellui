@@ -94,7 +94,7 @@ TEST(text_measure_is_in_cells_and_proportional) {
   CHECK(narrow > 0.0 && wide > narrow);
   CHECK(measure->width("MMMM", kBoldFace) >= wide);
   CHECK(measure->width("", kPlainFace) == 0.0);
-  CHECK_NEAR(wide, set->width("MMMM", 400, false, TextFont::PROPORTIONAL) / 8, 1e-9);
+  CHECK_NEAR(wide, (set->width("MMMM", 400, false, TextFont::PROPORTIONAL) + set->margin()) / 8, 1e-9);
   // A monospace run is as wide as its characters are numerous.
   CHECK_NEAR(set->width("MMMM", 400, false, TextFont::MONOSPACE) / 8, 4.0, 0.3);
 }
@@ -112,7 +112,8 @@ TEST(text_run_is_drawn_as_wide_as_it_is_measured) {
     const auto right = inkColumns(plain, 320);
     CHECK(left.first >= 0 && inkColumns(strong, 320).first < 0);
     // Set against the right edge, the text moves by the room its measured width leaves.
-    CHECK_NEAR(right.first - left.first, 320 - measure->width(text, kPlainFace) * 8, 1.5);
+    // The measure has one margin in it, the box keeps one at either end it is set against.
+    CHECK_NEAR(right.first - left.first, 320 - measure->width(text, kPlainFace) * 8 - set->margin(), 1.5);
   }
 }
 
@@ -143,4 +144,21 @@ TEST(text_is_measured_on_one_thread_while_another_draws_it) {
   for (int i = 0; i < 40; i++) same = same && measure->width(textOf(i), kPlainFace) == alone[static_cast<size_t>(i)];
   drawing.join();
   CHECK(same);
+}
+
+TEST(proportional_text_keeps_a_margin_from_the_edge_it_is_set_against) {
+  auto set = fonts();
+  if (!set) return;
+  CHECK(set->margin() == 2);
+  std::vector<uint8_t> plain, strong;
+  CHECK(set->draw(runOf("HHHH"), 1, 40, plain, strong));
+  CHECK(inkColumns(plain, 320).first >= set->margin());
+  CHECK(set->draw(runOf("HHHH", TextAlign::RIGHT), 1, 40, plain, strong));
+  CHECK(inkColumns(plain, 320).second < 320 - set->margin());
+  // Cut text keeps it too.
+  CHECK(set->draw(runOf("HHHHHHHHHHHHHHHHHHHH", TextAlign::RIGHT), 1, 4, plain, strong));
+  CHECK(inkColumns(plain, 32).second < 32 - set->margin());
+  // A display with twice the pixels has a margin of twice as many.
+  const auto dense = TextRunRasterizer::create(16, 32, "sans-serif", "monospace", 2.0);
+  CHECK(dense && dense->margin() == 4);
 }

@@ -1,0 +1,85 @@
+# Worker presentation trials (B1)
+
+Use SDL 3.4.2, Wayland client, Xlib and Xext development packages. No GTK linkage.
+From the repository root, build only the trials (or enable CELLUI_PRESENT_TRIALS in a regular build).
+
+```sh
+cmake -S tools/present -B b1 -DCMAKE_BUILD_TYPE=Release && cmake --build b1
+p=./b1/present-trial
+export SDL_VIDEO_DRIVER=wayland   # x11 for 5 and the X half of 6–8
+```
+
+Record SDL, compositor, GPU/driver, refresh, scale, stdout and a high-speed screen capture.
+Keep WAYLAND_DEBUG=1 stderr for any failure. Repeat timings without tracing. Use a disposable
+session for the unlocked control and stalls. Stop at a failure and consult the table in
+[the plan](../../plans/gtk-removal.md). No automated result constitutes acceptance.
+
+- 1 (Wayland) or 5 (X11). Use a dedicated test seat with python-evdev and access to
+  /dev/uinput. Focus the window and centre the pointer within five seconds. Leave
+  input alone until the 40-second sequence ends. The baseline maps one static picture.
+  Compare p99 (increase at most 2 ms), check 1,000 ordered events. Review capture for
+  first frame, increasing numbers and 100 opens. Check SDL's own frame callbacks in the trace.
+
+```sh
+n=1  # 5 for X
+BASELINE=1 python3 tools/present/input.py baseline.log "$p" "$n"
+python3 tools/present/input.py active.log "$p" "$n"
+```
+
+- 2, 3 and 5. Drag edges and corners for the first minute (for 5, after the input
+  sequence), then watch 200 cycles of maximize, fullscreen and hide, each with its inverse.
+  Check actions=1200. Change output scale through 1, 1.25, 1.5, 2 and cross outputs.
+  No missing edge or stretch for over one refresh, no one-second freeze. For 3 check
+  the new title at 63 seconds with no content change, buttons, and decoration alignment.
+  Repeat 1 and 2 on GNOME with libdecor and KDE with server decorations.
+  For 5 cover and expose, test depth 24/30 with compositing, plain and no WM, an X server
+  started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Check depth and shm in stdout.
+
+```sh
+"$p" 2
+SLOW=1 "$p" 2
+cmake -S tools/present -B b1-ts -DCMAKE_CXX_FLAGS="-g -O1 -fsanitize=thread" && cmake --build b1-ts
+./b1-ts/present-trial 2
+"$p" 3
+```
+
+- 4. Drag throughout. Compare the size at attach with the last acknowledged size in the
+  trace. The unlocked run deliberately widens the check-to-attach race. For hardware
+  without viewporter use a compositor with that global disabled or a private SDL build
+  omitting the wp_viewporter registry binding. The private Weston relay hides it for smoke tests.
+
+```sh
+WAYLAND_DEBUG=1 "$p" 4 2>locked.log
+UNLOCKED=1 WAYLAND_DEBUG=1 "$p" 4 2>unlocked.log
+NO_VIEWPORT=1 python3 tools/present/weston.py "$p" 4
+```
+
+- 6. Confirm actual pixel dimensions on an output large enough, scale 1. Run each
+  with GPU acceleration and software only, also with every core busy. Compare median
+  and p99 with a quarter refresh interval. Check max lock wait ≤0.5 ms. pump_ms includes
+  all SDL event processing, so compare to BASELINE=1 and profile SDL callbacks separately
+  if over 0.1 ms. The texture control submits draws without swapping and excludes presentation.
+
+```sh
+"$p" 6
+QUARTER=1 "$p" 6
+BASELINE=1 "$p" 6
+./b1/texture-control
+```
+
+- 7. Leave idle, let it minimise at 62 s. Cover completely at 122 s, switch workspaces at
+  182 s, return at 242 s. It hides, resizes, shows and closes hidden. Check sleep in a
+  scheduler trace, no idle frames, newest scene within two refreshes, prompt close.
+- 8. The private Weston relay holds replies for ten seconds. Repeat on a separate test
+  desktop with a second session ready to resume the server. Stop only that dedicated
+  compositor or X server about 2.95 s after startup for 10 s, then resume it. Repeat X
+  with PLAIN=1. Check 1,000 application-side sizes, peak slots ≤3, bounded RSS and
+  only the final scene on recovery. The last synthetic size equals the real window.
+
+```sh
+"$p" 7
+python3 tools/present/weston.py "$p" 8
+/usr/bin/time -v "$p" 8
+```
+
+For smoke runs only, SMOKE=1 shortens a case and starts its actions immediately.

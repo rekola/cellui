@@ -43,6 +43,7 @@ class Backend : public cellui::Backend {
   }
   std::unique_ptr<TextMeasure> makeTextMeasure() const override;
   void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
+  void releaseCapsLock() override { host_->releaseCapsLock(); }
   void clearComposition() override { host_->clearComposition(); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 #include <thread>
@@ -460,6 +461,9 @@ TEST(sdl_window_shortcuts_are_the_unshifted_key_and_type_nothing) {
   }
 }
 
+// The pixels round the cells: 2 at scale 1.
+static int margin(const TestWindow & w) { return static_cast<int>(std::lround(2 * w.backend->display().display_scale)); }
+
 TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   TestWindow w;
   if (!w) return;
@@ -467,8 +471,8 @@ TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(cw * 5 + cw / 2);
-  move.motion.y = static_cast<float>(ch * 3 + ch / 2);
+  move.motion.x = static_cast<float>(margin(w) + cw * 5 + cw / 2);
+  move.motion.y = static_cast<float>(margin(w) + ch * 3 + ch / 2);
   SDL_PushEvent(&move);
   SDL_Event press{};
   press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -496,8 +500,8 @@ TEST(sdl_window_reports_pointer_departure_and_reentry_at_the_same_position) {
   w.events();
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(w.backend->display().cell_px_width * 3);
-  move.motion.y = static_cast<float>(w.backend->display().cell_px_height * 2);
+  move.motion.x = static_cast<float>(margin(w) + w.backend->display().cell_px_width * 3);
+  move.motion.y = static_cast<float>(margin(w) + w.backend->display().cell_px_height * 2);
   SDL_PushEvent(&move);
   w.events();
 
@@ -520,8 +524,8 @@ TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(cw * 2);
-  move.motion.y = static_cast<float>(ch * 2);
+  move.motion.x = static_cast<float>(margin(w) + cw * 2);
+  move.motion.y = static_cast<float>(margin(w) + ch * 2);
   SDL_PushEvent(&move);
   w.events();
   cellui::FrameInfo info;
@@ -529,7 +533,7 @@ TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is
   w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()), {}, {}, &info);
   CHECK(host.shownCursor() == cellui::MouseCursor::TEXT);
   // The pointer leaves the area: the arrow.
-  move.motion.x = static_cast<float>(cw * 20);
+  move.motion.x = static_cast<float>(margin(w) + cw * 20);
   SDL_PushEvent(&move);
   w.events();
   CHECK(host.shownCursor() == cellui::MouseCursor::DEFAULT);
@@ -932,4 +936,51 @@ TEST(sdl_window_a_swap_chain_is_published_only_whole) {
     CHECK(w.backend->lastError().empty());
   }
   CHECK(host.presentCount() == before + 4);
+}
+
+TEST(sdl_window_releases_the_server_caps_lock_on_x11) {
+  // Inject only on the dedicated display used for window tests.
+  if (!std::getenv("CELLUI_REQUIRE_DISPLAY") && !std::getenv("CELLUI_TEST_X11_CAPS_LOCK")) return;
+  TestWindow w;
+  if (!w || std::string(SDL_GetCurrentVideoDriver()) != "x11") return;
+  if (std::system("command -v xdotool >/dev/null && command -v xset >/dev/null") != 0) return;
+  auto locked = [](const char * state) {
+    return std::system((std::string("LC_ALL=C xset q | grep -Eq 'Caps Lock: +") + state + "'").c_str()) == 0;
+  };
+  CHECK(locked("off"));
+  if (!locked("off")) return;
+  w.events();
+  int count = 0;
+  SDL_Window ** windows = SDL_GetWindows(&count);
+  if (!windows || count != 1) {
+    SDL_free(windows);
+    CHECK(false);
+    return;
+  }
+  auto props = SDL_GetWindowProperties(windows[0]);
+  SDL_free(windows);
+  auto id = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+  CHECK(id > 0);
+  if (!id) return;
+  auto send = [&](const char * key) {
+    const auto command = "xdotool windowfocus " + std::to_string(id) + " key " + key;
+    CHECK(std::system(command.c_str()) == 0);
+    std::vector<cellui::Input> inputs;
+    for (int i = 0; i < 100 && inputs.size() < 2; ++i) {
+      SDL_Delay(5);
+      for (const auto & event : w.events())
+        if (event.type == cellui::BackendEvent::Type::INPUT && (event.input.getId() == cellui::Key::CapsLock || event.input.getId() == 'a')) inputs.push_back(event.input);
+    }
+    return inputs;
+  };
+  for (int i = 0; i < 2; ++i) {
+    auto keys = send("Caps_Lock");
+    CHECK(keys.size() == 2 && keys[0].getId() == cellui::Key::CapsLock && keys[0].getKind() == cellui::Input::Kind::PRESS &&
+          keys[1].getId() == cellui::Key::CapsLock && keys[1].getKind() == cellui::Input::Kind::RELEASE);
+    CHECK(locked("on"));
+    w.backend->releaseCapsLock();
+    CHECK(locked("off"));
+  }
+  auto letters = send("a");
+  CHECK(!letters.empty() && letters.front().getTrueCaseId() == 'a');
 }

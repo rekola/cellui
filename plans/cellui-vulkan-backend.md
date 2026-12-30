@@ -163,7 +163,8 @@ layer's rectangle, and the frame's cells go over the last one. The blur is
 separable and Gaussian (sigma from the blur rows as the window's is, taps spaced
 sigma/4 apart and read with linear filtering, mirrored at the screen's edge), in
 FP16 linear light through a scratch image, so light above white is spread, not
-clipped; the dim is in the second pass, or one quad when there is no blur.
+clipped; the dim is in the second pass, or one quad when there is no blur. A wide blur
+first reduces the scene 2 to 16 times, so that the kernel's samples are next to each other, and enlarges the result.
 A layer's scrolled plane (`ScrollContent`) is drawn shifted by its fraction of a
 cell and cut to its rectangle (its pictures are not drawn yet). Its band goes over it
 unshifted: a fill (normal: one premultiplied quad; any other mode: laid over a copy
@@ -188,8 +189,9 @@ lightness and hue (the same OKLab search as the cell version), light past white 
 compressed (the brightest channel to 1, drifting toward white), the value is sRGB
 encoded and rounded to a level with the interleaved-gradient dither of the terminal's
 stage B, a function of the pixel's place alone. The HDR encodes (PQ, scRGB) are phase 8.
-Elevation passes work on the frame's own cells; the planes of lower layers and areas a backdrop covers are not handled yet.
-Not done yet: areas a backdrop covers, a fractional scroll shift in the
+Elevation passes work on the frame's own cells; the planes of lower layers are not handled yet. Where a
+backdrop lies over an area, its border, edges and shadow are drawn into its layer first, and blurred with it.
+Not done yet: a fractional scroll shift in the
 scissor, the edge highlight in sRGB-encoded terms (it is a linear alpha, so a
 little brighter than the window's), and drawing an area's own instances only
 rather than every instance under a scissor.
