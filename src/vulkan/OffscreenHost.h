@@ -7,7 +7,10 @@
 
 #include <cellui/PlatformEventLoop.h>
 
+#include <atomic>
 #include <deque>
+#include <functional>
+#include <mutex>
 
 namespace cellui::vulkan {
 
@@ -16,6 +19,8 @@ class OffscreenHost : public Host {
   explicit OffscreenHost(const HostMetrics & metrics = {});
 
   HostMetrics metrics() const override { return metrics_; }
+  HostMetrics frameMetrics() const override;
+  void endFrames() override { shown_ = Image(); }
   EventLoop & eventLoop() override { return loop_; }
   std::optional<EventSource::TimePoint> prepareWait(std::vector<Wait> &) override {
     return queue_.empty() ? std::nullopt : std::optional<EventSource::TimePoint>(EventSource::TimePoint{});
@@ -32,13 +37,17 @@ class OffscreenHost : public Host {
   // What was shown last, as 8-bit sRGB, and how many times something was.
   Image & shown() { return shown_; }
   size_t shownCount() const { return shown_count_; }
+  // Called with each frame shown, on the thread that makes it and before it goes on. Set before the backend is made.
+  std::function<void()> on_show;
 
  private:
   PlatformEventLoop loop_;
   HostMetrics metrics_;
+  mutable std::mutex mutex_;
+  HostMetrics frame_metrics_;  // as poll() handed them over
   std::deque<BackendEvent> queue_;
   Image shown_;
-  size_t shown_count_ = 0;
+  std::atomic<size_t> shown_count_ = 0;
 };
 
 }  // namespace cellui::vulkan

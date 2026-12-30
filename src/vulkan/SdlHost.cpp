@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -19,9 +20,11 @@
 #include <chrono>
 #include <ctime>
 #include <limits>
+#include <mutex>
 #include <ostream>
 #include <set>
 #include <thread>
+#include <type_traits>
 
 #include <dlfcn.h>
 
@@ -165,6 +168,132 @@ class PreparedRead {
  private:
   explicit PreparedRead(const DisplayWait & wait) : wait_(&wait) { }
   const DisplayWait * wait_;
+};
+
+// The compositor's word that it can use another picture (wl_surface.frame), asked for and heard by the thread that makes the
+// frames. A driver would wait for it without an end, and a hidden window never gets one: here it is waited for where a message
+// can end the wait. It has an event queue of its own, so SDL never dispatches it, and reads the connection as DisplayWait does.
+class FrameCallback final : public EventSource {
+ public:
+  // Null where the window is not on Wayland or the library lacks something.
+  static std::shared_ptr<FrameCallback> create(SDL_Window * window) {
+    auto made = std::shared_ptr<FrameCallback>(new FrameCallback(window));
+    return made->surface_ ? made : nullptr;
+  }
+  ~FrameCallback() override {
+    forget();
+    if (surface_) wrapper_destroy_(surface_);
+    if (queue_) queue_destroy_(queue_);
+  }
+
+  // The next commit of the surface asks for the word; what was asked before no longer matters.
+  void ask() {
+    forget();
+    if (broken_) return;
+    constexpr uint32_t kSurfaceFrame = 3;  // the request's number in the core protocol
+    callback_ = make_(surface_, kSurfaceFrame, interface_, nullptr);
+    if (callback_) listen_(callback_, reinterpret_cast<void (**)()>(&listener_), this);
+  }
+  void forget() {
+    if (callback_) proxy_destroy_(std::exchange(callback_, nullptr));
+  }
+  bool outstanding() const { return callback_ != nullptr; }
+
+  std::optional<TimePoint> prepare(std::vector<Wait> & waits) override {
+    if (!callback_) return std::nullopt;
+    while (prepare_read_(display_, queue_) != 0) {
+      if (dispatch_(display_, queue_) < 0) {
+        fail();
+        return TimePoint{};
+      }
+    }
+    prepared_ = true;
+    if (!callback_) return TimePoint{};
+    const bool full = flush_(display_) < 0 && errno == EAGAIN;
+    waits.push_back({fd_, full ? Ready::READ | Ready::WRITE : Ready::READ});
+    return std::nullopt;
+  }
+  bool check(std::span<const Wait> waits) override {
+    if (!std::exchange(prepared_, false)) return false;
+    if (!waits.empty() && any(waits[0].ready & (Ready::READ | Ready::HANGUP | Ready::FAILED))) {
+      if (read_(display_) < 0 && errno != EAGAIN) fail();
+    } else {
+      cancel_(display_);
+    }
+    if (!broken_ && dispatch_(display_, queue_) < 0) fail();
+    return false;  // the frame is made after every turn of the loop, not here
+  }
+  void cancel() override {
+    if (std::exchange(prepared_, false)) cancel_(display_);
+  }
+  void dispatch() override { }
+
+ private:
+  explicit FrameCallback(SDL_Window * window) {
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    display_ = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+    void * surface = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+    if (!display_ || !surface) return;
+    const char * lib = "libwayland-client.so.0";
+    bool all = true;
+    auto get = [&](auto & fn, const char * name) {
+      fn = loaded<std::remove_reference_t<decltype(fn)>>(lib, name);
+      all = all && fn;
+    };
+    void * (*create_queue)(void *) = nullptr;
+    void * (*create_wrapper)(void *) = nullptr;
+    void (*set_queue)(void *, void *) = nullptr;
+    int (*get_fd)(void *) = nullptr;
+    get(create_queue, "wl_display_create_queue");
+    get(create_wrapper, "wl_proxy_create_wrapper");
+    get(set_queue, "wl_proxy_set_queue");
+    get(get_fd, "wl_display_get_fd");
+    get(queue_destroy_, "wl_event_queue_destroy");
+    get(wrapper_destroy_, "wl_proxy_wrapper_destroy");
+    get(proxy_destroy_, "wl_proxy_destroy");
+    get(make_, "wl_proxy_marshal_constructor");
+    get(listen_, "wl_proxy_add_listener");
+    get(interface_, "wl_callback_interface");
+    get(prepare_read_, "wl_display_prepare_read_queue");
+    get(dispatch_, "wl_display_dispatch_queue_pending");
+    get(read_, "wl_display_read_events");
+    get(cancel_, "wl_display_cancel_read");
+    get(flush_, "wl_display_flush");
+    if (!all) return;
+    fd_ = get_fd(display_);
+    queue_ = create_queue(display_);
+    // A wrapper, so that what is made from it is on our queue from the start and the surface itself stays on SDL's.
+    if (queue_) surface_ = create_wrapper(surface);
+    if (surface_) set_queue(surface_, queue_);
+  }
+  // The connection is gone, which SDL says to the application: nothing is waited for any more.
+  void fail() {
+    broken_ = true;
+    forget();
+  }
+  static void done(void * self, void * /*callback*/, uint32_t /*time*/) { static_cast<FrameCallback *>(self)->forget(); }
+
+  struct Listener {
+    void (*done)(void *, void *, uint32_t);
+  };
+  Listener listener_{&FrameCallback::done};
+  void * display_ = nullptr;
+  void * queue_ = nullptr;
+  void * surface_ = nullptr;
+  void * callback_ = nullptr;
+  int fd_ = -1;
+  bool prepared_ = false, broken_ = false;
+  void (*queue_destroy_)(void *) = nullptr;
+  void (*wrapper_destroy_)(void *) = nullptr;
+  void (*proxy_destroy_)(void *) = nullptr;
+  void * (*make_)(void *, uint32_t, const void *, ...) = nullptr;
+  int (*listen_)(void *, void (**)(), void *) = nullptr;
+  const void * interface_ = nullptr;
+  int (*prepare_read_)(void *, void *) = nullptr;
+  int (*dispatch_)(void *, void *) = nullptr;
+  int (*read_)(void *) = nullptr;
+  void (*cancel_)(void *) = nullptr;
+  int (*flush_)(void *) = nullptr;
 };
 
 // A Vulkan surface on an X11 connection of its own. The driver waits for its frames' completions on the surface's
@@ -322,6 +451,17 @@ struct Sdl {
   }
 };
 
+// What a frame needs to know of the window. SDL tells it on the main thread only, so it goes to the frames by value.
+struct WindowState {
+  HostMetrics metrics;
+  int margin = kMargin;
+  int pixel_w = 0, pixel_h = 0;
+  bool minimised = false;
+  HdrObservation hdr;
+  SDL_DisplayID display = 0;
+  double refresh_hz = 0;
+};
+
 struct SdlHost::Impl {
   SdlHost * owner = nullptr;
   std::shared_ptr<Sdl> sdl;
@@ -335,7 +475,10 @@ struct SdlHost::Impl {
   // Until when what follows an event of the display may still come up in a pump: a change of the focus on X11, which SDL
   // settles a moment later, and an input method's answer to a key.
   std::optional<EventSource::TimePoint> settle_at;
-  bool output_changed = false;  // poll() has news that is no event of SDL's
+  // News of the window that poll() hands over when it has read all there is.
+  struct News {
+    bool recheck_output = false, repaint = false, other_display = false, any = false;
+  } news;
   HostMetrics m;
   double density = 1.0;  // pixels to a point
   int margin = kMargin;  // round the cells, in pixels
@@ -356,7 +499,22 @@ struct SdlHost::Impl {
   }
   void updateCursor();
 
-  // Presenting.
+  // Between the two threads.
+  struct Handover {
+    std::mutex mutex;
+    WindowState window;
+    News news;
+  } handover;
+  WindowState windowState() const;
+  void handOver();
+  // On the frames' thread.
+  void takeOver();
+
+  // The rest is the frames' alone.
+  WindowState seen;
+  std::shared_ptr<FrameCallback> frame_callback;
+  Connection frame_callback_source;
+
   Device * device = nullptr;
   Renderer * renderer = nullptr;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -389,6 +547,7 @@ struct SdlHost::Impl {
 
   void measure();
   void setSize(int pixel_w, int pixel_h);
+  double displayHz() const;
   void translate(const SDL_Event & event);
   // `text` is the character text input made of the press, 0 where the keymap has to say.
   void key(const SDL_KeyboardEvent & e, int text = 0);
@@ -415,10 +574,47 @@ struct SdlHost::Impl {
   // leaves the slot's fence one that signals. False when it could not, which is a device that is gone.
   bool recoverSlot(Slot & slot);
   bool repaint = false;
-  size_t presented = 0;
+  std::atomic<size_t> presented = 0;
   Faults faults;
   void push(BackendEvent e) { queue.push_back(std::move(e)); }
 };
+
+WindowState SdlHost::Impl::windowState() const {
+  WindowState w;
+  w.metrics = m;
+  w.margin = margin;
+  SDL_GetWindowSizeInPixels(window, &w.pixel_w, &w.pixel_h);
+  w.minimised = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+  w.hdr = observeHdr(window, hdr_preview);
+  w.display = SDL_GetDisplayForWindow(window);
+  w.refresh_hz = displayHz();
+  return w;
+}
+
+void SdlHost::Impl::handOver() {
+  if (!std::exchange(news.any, false)) return;
+  const WindowState now = windowState();
+  std::lock_guard<std::mutex> lock(handover.mutex);
+  handover.window = now;
+  handover.news.any = true;
+  handover.news.recheck_output |= news.recheck_output;
+  handover.news.other_display |= news.other_display;
+  handover.news.repaint = !now.minimised && (handover.news.repaint || news.repaint);
+  news = {};
+}
+
+void SdlHost::Impl::takeOver() {
+  News now;
+  {
+    std::lock_guard<std::mutex> lock(handover.mutex);
+    if (!handover.news.any) return;
+    now = std::exchange(handover.news, {});
+    seen = handover.window;
+  }
+  recheck_output |= now.recheck_output;
+  repaint |= now.repaint;
+  if (now.other_display) latest_present_id = observed_present_id = 0;
+}
 
 void SdlHost::Impl::updateCursor() {
   const MouseCursor shape = mouseCursorAt(cursor_areas, last_row, last_col);
@@ -623,16 +819,18 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
   switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
-    case SDL_EVENT_WINDOW_EXPOSED: repaint = true; break;
+    case SDL_EVENT_WINDOW_EXPOSED: news.any = news.repaint = true; break;
     case SDL_EVENT_WINDOW_RESTORED:
-    case SDL_EVENT_WINDOW_SHOWN: recheck_output = true; repaint = true; break;
-    case SDL_EVENT_WINDOW_MINIMIZED: recheck_output = true; repaint = false; break;
+    case SDL_EVENT_WINDOW_SHOWN: news.any = news.recheck_output = news.repaint = true; break;
+    case SDL_EVENT_WINDOW_MINIMIZED:
+      news.any = news.recheck_output = true;
+      news.repaint = false;
+      break;
     case SDL_EVENT_WINDOW_HDR_STATE_CHANGED:
-      if (event.window.windowID == SDL_GetWindowID(window)) recheck_output = true;
+      if (event.window.windowID == SDL_GetWindowID(window)) news.any = news.recheck_output = true;
       break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
-      recheck_output = true;
-      repaint = true;
+      news.any = news.recheck_output = news.repaint = true;
       const int rows = m.rows, cols = m.cols;
       setSize(event.window.data1, event.window.data2);
       if (rows != m.rows || cols != m.cols) push(BackendEvent::makeResize(m.rows, m.cols));
@@ -640,8 +838,7 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     }
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED: {
-      recheck_output = true;
-      latest_present_id = observed_present_id = 0;
+      news.any = news.recheck_output = news.other_display = true;
       measure();
       push(BackendEvent::makeDisplay());
       push(BackendEvent::makeResize(m.rows, m.cols));
@@ -649,8 +846,7 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     }
     case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
       if (event.display.displayID == SDL_GetDisplayForWindow(window)) {
-        recheck_output = true;
-        latest_present_id = observed_present_id = 0;
+        news.any = news.recheck_output = news.other_display = true;
         push(BackendEvent::makeDisplay());
       }
       break;
@@ -722,7 +918,7 @@ bool SdlHost::Impl::recoverSlot(Slot & slot) {
 }
 
 void SdlHost::Impl::publishOutput(std::optional<OutputProfile> profile) {
-  if (output.install(profile)) output_changed = true;
+  output.install(profile);
 }
 
 Host::OutputReady SdlHost::Impl::outputFailure(const char * what, VkResult result, std::string * error) {
@@ -734,6 +930,17 @@ Host::OutputReady SdlHost::Impl::outputFailure(const char * what, VkResult resul
   }
   return OutputReady::FAILED;
 }
+
+namespace {
+
+bool hasMailbox(const Device & device) {
+  VkPresentModeKHR modes[16];
+  uint32_t count = std::size(modes);
+  const VkResult r = vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical(), device.surface(), &count, modes);
+  return (r == VK_SUCCESS || r == VK_INCOMPLETE) && std::find(modes, modes + count, VK_PRESENT_MODE_MAILBOX_KHR) != modes + count;
+}
+
+}  // namespace
 
 void SdlHost::Impl::logOutput(const OutputChoice & choice) {
   if (!hdr_preview) return;
@@ -754,10 +961,9 @@ Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
   VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device->physical(), device->surface(), &caps);
   if (r != VK_SUCCESS) return outputFailure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r, error);
 
-  int pw = 0, ph = 0;
-  SDL_GetWindowSizeInPixels(window, &pw, &ph);
+  const int pw = seen.pixel_w, ph = seen.pixel_h;
   VkExtent2D want = caps.currentExtent;
-  if (faults.minimised || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || pw <= 0 || ph <= 0) want = {0, 0};
+  if (faults.minimised || seen.minimised || pw <= 0 || ph <= 0) want = {0, 0};
   else if (want.width == 0xFFFFFFFFu) {
     want.width = std::clamp(static_cast<uint32_t>(pw), caps.minImageExtent.width, caps.maxImageExtent.width);
     want.height = std::clamp(static_cast<uint32_t>(ph), caps.minImageExtent.height, caps.maxImageExtent.height);
@@ -773,8 +979,8 @@ Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
   OutputSupport support;
   r = queryOutputSupport(*device, caps.supportedUsageFlags, support, error);
   if (r != VK_SUCCESS) return outputFailure(nullptr, r, error);
-  const HdrObservation hdr = observeHdr(window, hdr_preview);
-  const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+  const HdrObservation & hdr = seen.hdr;
+  const SDL_DisplayID display = seen.display;
   OutputChoice choice = output.select(support, hdr, hdr_preview, display);
   if (!choice.profile) {
     if (error) *error = choice.reason;
@@ -819,7 +1025,7 @@ Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
   info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   info.preTransform = caps.currentTransform;
   info.compositeAlpha = alpha;
-  info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+  info.presentMode = frame_callback && hasMailbox(*device) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
   info.clipped = VK_TRUE;
 
   auto create = [&](const OutputProfile & profile, VkSwapchainKHR & made) {
@@ -899,17 +1105,43 @@ Host::OutputReady SdlHost::Impl::makeSwapchain(std::string * error) {
 
 SdlHost::SdlHost() : impl_(new Impl) { impl_->owner = this; }
 
-SdlHost::~SdlHost() {
-  if (impl_->device) {
-    impl_->device->waitIdle(nullptr);
-    for (Impl::Slot & slot : impl_->slots) {
-      slot.encoded = Image();
-      if (slot.acquired) vkDestroySemaphore(impl_->device->vk(), slot.acquired, nullptr);
-      if (slot.done) vkDestroyFence(impl_->device->vk(), slot.done, nullptr);
-      if (slot.commands) vkFreeCommandBuffers(impl_->device->vk(), impl_->device->commandPool(), 1, &slot.commands);
-    }
-    impl_->dropSwapchain();
+void SdlHost::beginFrames(EventLoop & loop) {
+  if (impl_->frame_callback) impl_->frame_callback_source = loop.add(impl_->frame_callback);
+}
+
+void SdlHost::endFrames() {
+  Impl & s = *impl_;
+  s.frame_callback_source.disconnect();
+  s.frame_callback.reset();
+  if (!s.device) return;
+  s.device->waitIdle(nullptr);
+  for (Impl::Slot & slot : s.slots) {
+    slot.encoded = Image();
+    if (slot.acquired) vkDestroySemaphore(s.device->vk(), slot.acquired, nullptr);
+    if (slot.done) vkDestroyFence(s.device->vk(), slot.done, nullptr);
+    if (slot.commands) vkFreeCommandBuffers(s.device->vk(), s.device->commandPool(), 1, &slot.commands);
+    slot = {};
   }
+  s.dropSwapchain();
+  s.device = nullptr;
+  s.renderer = nullptr;
+}
+
+bool SdlHost::canUseWorker() const {
+  // On SDL's own connection the driver would read our input, and one SDL has no descriptor for is only looked at now and then.
+  return impl_->waiting->kind != DisplayWait::Kind::POLLED && !impl_->xcb->shared;
+}
+
+// The driver may still be using the window, so it cannot be destroyed. Hiding it also withdraws what SDL has exported of it
+// (xdg-foreign): mutter 46.2 uses freed memory, and may take the session with it, when a client ends without.
+void SdlHost::leaveBehind() {
+  SDL_HideWindow(impl_->window);
+  if (impl_->waiting->kind != DisplayWait::Kind::WAYLAND) return;
+  if (auto roundtrip = loaded<int (*)(void *)>("libwayland-client.so.0", "wl_display_roundtrip")) roundtrip(impl_->waiting->display);
+}
+
+SdlHost::~SdlHost() {
+  endFrames();
   // The surface goes with the device, and the window after it.
   impl_.reset();
 }
@@ -953,6 +1185,8 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
   s.hdr_preview = hdrPreviewRequested();
   s.measure();
   s.waiting.emplace(s.window);
+  s.news.any = true;
+  s.handOver();
   s.input_method = dbusInputMethod();
   SDL_Window * window = s.window;
   std::shared_ptr<Sdl> keep = s.sdl;
@@ -1013,13 +1247,24 @@ bool SdlHost::probeOutput(const Device & device, std::ostream & out, std::string
 
 HostMetrics SdlHost::metrics() const { return impl_->m; }
 
+HostMetrics SdlHost::frameMetrics() const { return impl_->seen.metrics; }
+
+double SdlHost::refreshHz() const { return impl_->seen.refresh_hz; }
+
+bool SdlHost::waitsForDisplay() const { return impl_->frame_callback && impl_->frame_callback->outstanding(); }
+
+bool SdlHost::hasWindowNews() const {
+  std::lock_guard<std::mutex> lock(impl_->handover.mutex);
+  return impl_->handover.news.any;
+}
+
 std::string SdlHost::windowSystem() const {
   const char * driver = SDL_GetCurrentVideoDriver();
   return driver ? driver : "";
 }
 
-double SdlHost::refreshHz() const {
-  const SDL_DisplayID display = SDL_GetDisplayForWindow(impl_->window);
+double SdlHost::Impl::displayHz() const {
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
   const SDL_DisplayMode * mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
   if (!mode) return 0;
   if (mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0)
@@ -1071,8 +1316,10 @@ void SdlHost::setPresentationTarget(std::optional<std::chrono::steady_clock::tim
 
 const SurfaceProvider * SdlHost::surface() const { return &impl_->provider; }
 
-bool SdlHost::attach(Device & device, Renderer & renderer, std::string * error) {
+bool SdlHost::attach(Device & device, Renderer & renderer, bool on_worker, std::string * error) {
   impl_->device = &device;
+  impl_->takeOver();
+  if (on_worker) impl_->frame_callback = FrameCallback::create(impl_->window);
   impl_->renderer = &renderer;
   for (Impl::Slot & slot : impl_->slots) {
     VkSemaphoreCreateInfo semaphore{};
@@ -1111,6 +1358,7 @@ bool SdlHost::takeOutputChanged() { return impl_->output.takeChanged(); }
 
 Host::OutputReady SdlHost::updateOutput(std::string * error) {
   Impl & s = *impl_;
+  s.takeOver();
   if (!s.recheck_output) return OutputReady::READY;
   const auto previous = s.output.installed();
   const VkExtent2D old_extent = s.extent;
@@ -1189,7 +1437,7 @@ std::optional<EventSource::TimePoint> SdlHost::prepareWait(std::vector<Wait> & w
   if (s.settle_at && now >= *s.settle_at) s.settle_at.reset();
   // Everything the connection holds is taken in before anything is waited for.
   SDL_PumpEvents();
-  if (s.output_changed || SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) return EventSource::TimePoint{};
+  if (SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST)) return EventSource::TimePoint{};
   if (s.waiting->kind == Kind::POLLED || s.xcb->shared) return now + 8ms;
   if (s.waiting->kind == Kind::X11) {
     if (s.waiting->flush) s.waiting->flush(s.waiting->display);  // what the pump asked for after its last look
@@ -1218,13 +1466,12 @@ bool SdlHost::checkWait(std::span<const Wait> waits) {
     SDL_PumpEvents();
     if (s.waiting->kind == DisplayWait::Kind::X11 || s.input_method) s.settle_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
   }
-  return s.output_changed || SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+  return SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
 }
 
 void SdlHost::cancelWait() { impl_->reading.reset(); }
 
 std::vector<BackendEvent> SdlHost::poll() {
-  impl_->output_changed = false;
   std::vector<SDL_Event> raw;
   SDL_Event event;
   while (SDL_PollEvent(&event)) raw.push_back(event);
@@ -1246,11 +1493,13 @@ std::vector<BackendEvent> SdlHost::poll() {
   }
   std::vector<BackendEvent> out(impl_->queue.begin(), impl_->queue.end());
   impl_->queue.clear();
+  impl_->handOver();
   return out;
 }
 
 Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * error, bool * retry) {
   Impl & s = *impl_;
+  if (s.faults.in_show) s.faults.in_show();
   Impl::Slot & slot = s.slots[s.next_slot];
   // The slot's last frame has to be over before its picture is drawn again.
   const VkResult waited = vkWaitForFences(s.device->vk(), 1, &slot.done, VK_TRUE, UINT64_MAX);
@@ -1262,6 +1511,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
 
   bool shown = false;
   for (int attempt = 0; attempt < Impl::kAcquireAttempts; attempt++) {
+    s.takeOver();
     if (s.dirty || s.recheck_output) {
       const OutputReady made = s.makeSwapchain(error);
       if (made == OutputReady::FAILED) return Shown::FAILED;
@@ -1304,10 +1554,10 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     const VkImage target = s.swap_images[index];
     // The scene lies inside the margin, cut where the window has no room for it.
-    const uint32_t margin = static_cast<uint32_t>(s.margin);
+    const uint32_t margin = static_cast<uint32_t>(s.seen.margin);
     const uint32_t x = std::min(margin, s.extent.width), y = std::min(margin, s.extent.height);
     const uint32_t w = std::min(s.extent.width - x, scene.width()), h = std::min(s.extent.height - y, scene.height());
-    const Color bg = s.m.default_bg;
+    const Color bg = s.seen.metrics.default_bg;
     VkCommandBuffer commands = slot.commands;
     vkResetCommandBuffer(commands, 0);
     VkCommandBufferBeginInfo begin{};
@@ -1333,7 +1583,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdPipelineBarrier2(commands, &dep);
     };
     const VkImageLayout scene_layout = scene.layout();  // put back if the commands never run
-    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg, s.margin);
+    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg, s.seen.margin);
     else renderer.recordSdr(commands, s.next_slot, scene, slot.encoded);
     slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
@@ -1452,7 +1702,9 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       present.pNext = &times;
     }
     s.last_present_call = std::chrono::steady_clock::now();
+    if (s.frame_callback) s.frame_callback->ask();
     r = vkQueuePresentKHR(s.device->queue(), &present);
+    if (s.frame_callback && r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) s.frame_callback->forget();  // nothing was committed
     // Let the real present consume the semaphore before simulating a status.
     if (r == VK_SUCCESS && s.faults.present != VK_SUCCESS) r = std::exchange(s.faults.present, VK_SUCCESS);
     if (s.device->hasDisplayTiming() && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR))
@@ -1482,8 +1734,9 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
 }
 
 bool SdlHost::takeRepaint() {
-  const bool was = impl_->repaint;
-  impl_->repaint = false;
+  const bool was = std::exchange(impl_->repaint, false);
+  // The window may be back from where the compositor asks for nothing.
+  if (was && impl_->frame_callback) impl_->frame_callback->forget();
   return was;
 }
 

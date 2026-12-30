@@ -8,16 +8,24 @@
 #include <cellui/Backend.h>
 #include <cellui/FrameGate.h>
 
+#include <mutex>
+
 namespace cellui::vulkan {
 
 class Backend : public cellui::Backend {
  public:
+  // Which thread makes the frames.
+  enum class Frames {
+    WITH_APPLICATION,
+    ON_WORKER,         // unless the driver is one it has not been tried with, or the window cannot
+    ON_WORKER_ALWAYS,  // whatever the driver: for trying one
+  };
   // Null, with why in `error`, when there is no usable Vulkan device (`allow_cpu`: a software one counts).
-  static std::unique_ptr<Backend> create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error);
+  static std::unique_ptr<Backend> create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error, Frames frames = Frames::WITH_APPLICATION);
   ~Backend() override;
 
   const DisplayInfo & display() const override { return display_; }
-  std::string description() const override;
+  std::string description() const override { return description_; }
   int rows() const override { return host_->metrics().rows; }
   int cols() const override { return host_->metrics().cols; }
   EventLoop & eventLoop() override { return host_->eventLoop(); }
@@ -26,6 +34,11 @@ class Backend : public cellui::Backend {
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
+  bool framesApart() const override { return on_worker_; }
+  bool framesOnWorker() const override { return on_worker_; }
+  void beginFrames(EventLoop & loop) override;
+  void endFrames() override;
+  void leaveBehind() override { host_->leaveBehind(); }
   bool lastFrameShown() const override { return last_shown_ok_; }
   void redraw() override { redraws_++; }
   void requestFrame() override { gate_.request(); }
@@ -48,7 +61,7 @@ class Backend : public cellui::Backend {
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }
 
-  // The pieces, for the host's owner and for tests.
+  // The pieces, for the host's owner and for tests. Those of the frames are the worker's where there is one.
   Host & host() { return *host_; }
   Device & device() { return *device_; }
   Renderer & renderer() { return *renderer_; }
@@ -66,12 +79,25 @@ class Backend : public cellui::Backend {
  protected:
   std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
-  bool checkWait(std::span<const Wait> waits) override { return host_->checkWait(waits); }
+  bool checkWait(std::span<const Wait> waits) override;
   void cancelWait() override { host_->cancelWait(); }
 
  private:
   Backend() = default;
-  void refresh();
+  std::string describe() const;
+  // What the host says of the window now, for the application and for the frames.
+  void refreshDisplay();
+  void refreshFrames();
+  // Takes over what readEvents() left for the frames: shows a window that was resized, restored or exposed its scene again.
+  void followWindow();
+  // One turn of the thread that makes the frames: one, if it is due.
+  void frameTurn();
+  // To the window's thread: the output that was installed, and where the frame has text and pointer shapes.
+  void tellOutput();
+  void tellPlaces(const CursorRequest & cursor, const FrameInfo * info);
+  bool framesHaveNews() const;
+  // Everything of the device goes.
+  void release();
   // Shows the scene again, or for the first time; says whether it reached the screen.
   bool showScene();
   void retryShow(FrameGate::TimePoint now);
@@ -80,6 +106,31 @@ class Backend : public cellui::Backend {
   // A frame begun at `start` was shown: how many a second there are goes in the link's description.
   void measureFrame(FrameGate::TimePoint start);
 
+  struct TextPlace {
+    bool visible = false;
+    int row = 0, col = 0;
+    friend bool operator==(const TextPlace &, const TextPlace &) = default;
+  };
+  // What crosses between the two threads: the last of each kind. Without a worker one thread writes and reads it.
+  struct ForFrames {
+    bool resized = false, display = false;
+  };
+  struct FromFrames {
+    std::optional<std::optional<HdrInfo>> output;
+    std::optional<TextPlace> text;
+    std::optional<std::vector<CursorArea>> cursors;
+  };
+  mutable std::mutex mutex_;
+  ForFrames for_frames_;
+  FromFrames from_frames_;
+  EventLoop * frames_loop_ = nullptr;  // the worker's, while it makes frames
+
+  // The application's.
+  DisplayInfo display_;
+  std::string description_;
+  bool on_worker_ = false;
+
+  // The rest is the frames', but for the host's part of the window.
   // Declared in the order they are made: they go the other way round, the host's images before the device.
   std::unique_ptr<Device> device_;
   std::unique_ptr<Renderer> renderer_;
@@ -87,7 +138,10 @@ class Backend : public cellui::Backend {
   FrameGate gate_;
   LinkMonitor link_{{}, graphicalCadence()};
   std::optional<RenderingCostSample> next_preparation_;
-  Connection frames_hook_;
+  Connection frames_hook_, frames_deadline_;
+  // Told last.
+  std::optional<TextPlace> told_text_;
+  std::vector<CursorArea> told_cursors_;
   // What is known of the last frame the gate let through, for the rate.
   struct ShownFrame {
     FrameGate::TimePoint start, end;
@@ -98,7 +152,6 @@ class Backend : public cellui::Backend {
   int64_t rate_told_us_ = 0;
   bool shown_in_gate_ = false;
   bool last_shown_ok_ = true;
-  DisplayInfo display_;
   FrameParams params_;
   Image scene_;
   size_t frames_ = 0, redraws_ = 0;

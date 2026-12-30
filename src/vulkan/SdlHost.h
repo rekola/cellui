@@ -8,6 +8,7 @@
 #include <cellui/PlatformEventLoop.h>
 
 #include <deque>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -22,12 +23,19 @@ class SdlHost final : public Host {
 
   HostMetrics metrics() const override;
   bool probeOutput(const Device & device, std::ostream & out, std::string * error) const;
+  HostMetrics frameMetrics() const override;
   double refreshHz() const override;
+  bool waitsForDisplay() const override;
+  bool hasWindowNews() const override;
+  bool canUseWorker() const override;
+  void leaveBehind() override;
+  void beginFrames(EventLoop & loop) override;
+  void endFrames() override;
   std::string windowSystem() const override;
   std::optional<PresentationTiming> presentationTiming() override;
   void setPresentationTarget(std::optional<std::chrono::steady_clock::time_point> target) override;
   const SurfaceProvider * surface() const override;
-  bool attach(Device & device, Renderer & renderer, std::string * error) override;
+  bool attach(Device & device, Renderer & renderer, bool on_worker, std::string * error) override;
   std::optional<HdrInfo> hdr() const override;
   OutputReady updateOutput(std::string * error) override;
   bool takeOutputChanged() override;
@@ -48,6 +56,7 @@ class SdlHost final : public Host {
     bool publish = false;
     bool minimised = false;  // A window with no presentable extent.
     VkResult present = VK_SUCCESS;  // Status simulated after a real present.
+    std::function<void()> in_show;  // Called with each frame before it is shown: a driver that keeps it.
   };
   Faults & faults();
   // How many frames have been handed to the display, for a test.

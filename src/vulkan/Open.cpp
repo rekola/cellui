@@ -3,6 +3,7 @@
 #include "Backend.h"
 
 #include <cstdlib>
+#include <string_view>
 #ifdef CELLUI_HAS_SDL
 #include "SdlHost.h"
 #endif
@@ -18,7 +19,11 @@ std::unique_ptr<cellui::Backend> open(const std::string & title, std::string * e
 #ifdef CELLUI_HAS_SDL
   std::unique_ptr<SdlHost> host = SdlHost::create(title, error, allow_cpu);
   if (!host) return nullptr;
-  return Backend::create(std::move(host), allow_cpu, error);
+  // Frames on a thread of their own are for trying until scrolling is on it too: "force" also with a driver not tried yet.
+  const char * worker = std::getenv("CELLUI_VULKAN_WORKER");
+  const std::string_view asked = worker ? worker : "";
+  const auto frames = asked == "force" ? Backend::Frames::ON_WORKER_ALWAYS : asked == "1" ? Backend::Frames::ON_WORKER : Backend::Frames::WITH_APPLICATION;
+  return Backend::create(std::move(host), allow_cpu, error, frames);
 #else
   (void)title;
   (void)allow_cpu;

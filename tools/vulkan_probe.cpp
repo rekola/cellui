@@ -28,7 +28,7 @@ int main(int argc, char ** argv) {
       if (device) {
         renderer = Renderer::create(*device, &error);
         if (renderer) {
-          const bool attached = host->attach(*device, *renderer, &error);
+          const bool attached = host->attach(*device, *renderer, false, &error);
           std::string report_error;
           const bool reported = host->probeOutput(*device, std::cout, &report_error);
           if (attached && reported) return 0;

@@ -61,6 +61,7 @@ struct Candidate {
   uint32_t queue_family = 0;
   int max_image_size = 0;
   double timestamp_period_ns = 0;
+  VkDriverId driver_id{};
   uint32_t timestamp_bits = 0;
   DeviceInfo info;
   bool google_display_timing = false;
@@ -133,6 +134,7 @@ std::vector<Candidate> gather(VkInstance instance, VkSurfaceKHR surface = VK_NUL
       more.pNext = &driver;
       vkGetPhysicalDeviceProperties2(pd, &more);
       c.info.driver = driver.driverName;
+      c.driver_id = driver.driverID;
       if (driver.driverInfo[0]) c.info.driver += std::string(c.info.driver.empty() ? "" : " ") + driver.driverInfo;
     }
     c.max_image_size = static_cast<int>(props.limits.maxImageDimension2D);
@@ -303,6 +305,7 @@ std::unique_ptr<Device> Device::create(bool allow_cpu, std::string * error, cons
   s.max_image_size_ = chosen->max_image_size;
   s.queue_family_ = chosen->queue_family;
   s.timestamp_period_ns_ = chosen->timestamp_period_ns;
+  s.driver_id_ = chosen->driver_id;
   s.timestamp_bits_ = chosen->timestamp_bits;
   s.info_ = chosen->info;
   for (const Candidate & c : candidates)

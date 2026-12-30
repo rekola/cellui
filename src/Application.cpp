@@ -942,6 +942,7 @@ Application::~Application() {
   std::fprintf(stderr, "%s: the display has not taken a frame for %d s; leaving its thread behind\n",
                app_name_.empty() ? "cellui" : app_name_.c_str(), static_cast<int>(RenderWorker::kStopWithin.count()));
   backend_->setEventHandler({});
+  backend_->leaveBehind();
   if (stuck_renderer_) stuck_renderer_();
   keepForever(std::move(backend_));
 }
