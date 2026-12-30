@@ -9,27 +9,32 @@ the widget. A backend that shows a graph in three dimensions can use none of it.
 
 | Part | Holds |
 |---|---|
-| `Graph`, the widget | The model, the layout, the cursor, hover and press, commands, signals, semantics |
-| `GraphPresenter`, from the display | The view or camera, projection, where labels go, picking, drawing, everything about tiles and pictures |
-| The scene | What the presenter produces |
+| `Graph`, the widget | The model, the cursor, hover and press, commands, signals, semantics |
+| The scene | The graph with no geometry: nodes, edges, colours, labels, and which node is marked |
+| `GraphPresenter`, from the display | The layout, the view or camera, projection, where labels go, picking, drawing, tiles and pictures |
 
 - The display supplies the presenter, as it supplies `Charts` now. The widget never asks which backend it is on.
-- There is one raster presenter, shared by every display that shows pictures or cells. No backend copies it.
-- The widget gives the presenter the graph as values: topology, positions, colours, the labels asked for, and which node
-  is the cursor, hovered or pressed. It gives view changes as intents: pan, zoom at a point, fit, reveal a node.
-- The presenter answers what is at a point and where a node is on the screen. `nodeAt()`, `cellOf()` and the directional
-  cursor commands go through it, as "the node to the left" depends on the view.
+- There is one raster presenter, shared by every display that shows pictures or cells, with the present
+  `SpringLayout`. No backend copies it. Another backend lays the graph out as it likes, in three dimensions too.
+- The widget gives view changes as intents: pan, zoom at a point, fit, reveal a node.
+- The widget knows the neighbours, so it moves along edges and by the model's order by itself.
+- What depends on the layout is asked of the presenter: what is at a point, where a node is, and "move left". Nothing
+  need be compatible, so the spatial commands may also go.
+- Until the nodes are placed, a spatial request does nothing: the application never waits for a frame.
+- The layout's controls (choosing it, stop, resume, `layout_settled`) become requests to the presenter and reports from
+  it. Places kept across a new model, by `nodeKey()`, are its too.
+- `GraphModel` is asked on the UI thread, so the render worker cannot call it. The scene carries the labels the
+  presenter asked for, or an immutable set of them.
 - No interface for three dimensions, and no other layer, until something needs it.
 
 ## Scene content
 
-A presenter that emitted only flat shapes could not show a graph in three dimensions, so the boundary is the presenter
-and not a shape interface.
+Flat shapes could not show a graph in three dimensions, so the widget publishes the graph, and the presenter makes shapes
+or pictures from it.
 
 1. **The raster presenter keeps publishing pictures and cells**, as the widget does now. Nothing in the scene changes.
-2. **Drawing content in the scene**, later: an immutable list of shapes that the render worker rasterises, or draws on the
-   GPU. The presenter emits it where the display takes it, and tiles remain only where pictures do. Scrolling moves the
-   node and changes no content. This is not the graph's alone and needs a plan of its own.
+2. **Shapes** ([drawing-content.md](drawing-content.md)), later: the presenter emits them where the display takes them,
+   and tiles remain only where pictures do. Scrolling moves the node and changes no content.
 
 ## Picking goes by what is shown
 
