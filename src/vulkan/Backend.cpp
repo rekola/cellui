@@ -263,7 +263,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
 }
 
 std::unique_ptr<TextMeasure> Backend::makeTextMeasure() const {
-  return canvasTextMeasure(params_.cell_w, params_.cell_h, params_.proportional_family, params_.family);
+  return canvasTextMeasure(params_.cell_w, params_.cell_h, params_.proportional_family, params_.family, params_.display_scale);
 }
 
 }  // namespace cellui::vulkan

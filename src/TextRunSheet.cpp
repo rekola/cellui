@@ -19,12 +19,12 @@ std::string keyOf(const TextRun & run, int rows, int cols) {
 }  // namespace
 
 std::unique_ptr<TextRunSheet> TextRunSheet::create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
-                                                   const AtlasSize & size, std::string * error) {
+                                                   const AtlasSize & size, std::string * error, double scale) {
   if (cell_w <= 0 || cell_h <= 0 || size.width < 2 * cell_w || size.initial_height < cell_h || size.max_height < size.initial_height) {
     if (error) *error = "a run atlas too small for its cells";
     return nullptr;
   }
-  auto rasterizer = TextRunRasterizer::create(cell_w, cell_h, proportional_family, monospace_family);
+  auto rasterizer = TextRunRasterizer::create(cell_w, cell_h, proportional_family, monospace_family, scale);
   if (!rasterizer) {
     if (error) *error = "no canvas backend to draw text with";
     return nullptr;

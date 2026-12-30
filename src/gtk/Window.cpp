@@ -11,6 +11,7 @@
 #include <cellui/Utf8.h>
 #include <cellui/gtk/GlibEventLoop.h>
 #include "X11CapsLock.h"
+#include "TextMargin.h"
 
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
@@ -1472,10 +1473,6 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   pango_layout_set_font_description(layout, font);
   pango_font_description_free(font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
-  if (run.overflow == TextOverflow::ELLIPSIS) {
-    pango_layout_set_width(layout, static_cast<int>(w) * PANGO_SCALE);
-    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
-  }
   if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty()) {
     PangoAttrList * attrs = pango_attr_list_new();
     if (run.underline) pango_attr_list_insert(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
@@ -1499,10 +1496,16 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   }
   int text_w = 0, text_h = 0;
   pango_layout_get_pixel_size(layout, &text_w, &text_h);
-  graphene_rect_t clip = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
-  // Shorter text sits in its box as asked; longer is cut where the box ends.
-  float slack = std::max(0.0f, w - static_cast<float>(text_w));
-  float dx = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0f : 0.0f;
+  const TextRoom room = textRoom(w, text_w, run.align, textMargin(display_info.display_scale));
+  if (run.overflow == TextOverflow::ELLIPSIS && text_w > room.width) {
+    pango_layout_set_width(layout, static_cast<int>(room.width) * PANGO_SCALE);
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+    pango_layout_get_pixel_size(layout, &text_w, &text_h);
+  }
+  // Shorter text sits in its box as asked; longer is cut where its room ends.
+  graphene_rect_t clip = GRAPHENE_RECT_INIT(static_cast<float>(room.left), 0.0f, static_cast<float>(room.width), h);
+  float slack = std::max(0.0f, static_cast<float>(room.width) - static_cast<float>(text_w));
+  float dx = static_cast<float>(room.left) + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0f : 0.0f);
   // The baseline stays where the face puts it; a fallback font's taller line must not move it.
   float baseline = static_cast<float>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
   float row_top = box_rows == 1 ? proportional_baseline - baseline : std::max(0.0f, (h - static_cast<float>(text_h)) / 2.0f);
@@ -2298,8 +2301,9 @@ std::string Window::Impl::runPiece(const TextRun & run, int box_cols, int from, 
   pango_layout_set_single_paragraph_mode(layout, TRUE);
   int text_w = 0, text_h = 0;
   pango_layout_get_pixel_size(layout, &text_w, &text_h);
-  const double slack = std::max(0.0, static_cast<double>(box_cols) * cell_w - text_w);
-  const double dx = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0;
+  const TextRoom room = textRoom(static_cast<double>(box_cols) * cell_w, text_w, run.align, textMargin(display_info.display_scale));
+  const double slack = std::max(0.0, room.width - text_w);
+  const double dx = room.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
   auto indexAt = [&](double x) {
     int index = 0, trailing = 0;
     pango_layout_xy_to_index(layout, static_cast<int>((x - dx) * PANGO_SCALE), 0, &index, &trailing);
@@ -2820,6 +2824,8 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   pango_layout_get_pixel_size(layout, &w, &h);
   g_object_unref(layout);
   pango_font_description_free(font);
+  // With the margin, so a box sized by this keeps all of it.
+  if (w > 0) w += textMargin(i.display_info.display_scale);
   return static_cast<double>(w) / i.cell_w;
 }
 

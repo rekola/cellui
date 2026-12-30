@@ -16,7 +16,7 @@ namespace cellui {
 class TextRunSheet {
  public:
   static std::unique_ptr<TextRunSheet> create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
-                                              const AtlasSize & size, std::string * error);
+                                              const AtlasSize & size, std::string * error, double scale = 1.0);
 
   int cellWidth() const { return rasterizer_->cellWidth(); }
   int cellHeight() const { return rasterizer_->cellHeight(); }
