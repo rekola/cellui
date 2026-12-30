@@ -1311,8 +1311,10 @@ TEST(vulkan_render_light_past_white_blooms_into_its_neighbours_and_adds_to_them)
 TEST(vulkan_bloom_of_lights_that_come_go_and_move_is_that_of_a_first_frame) {
   Fixture f;
   if (!f) return;
+  // Cells whose halo is blurred on a grid 2 and 4 times coarser; the second leaves partial blocks at the far edges.
+  for (const int cell : {16, 33}) {
   FrameParams params;
-  params.cell_w = params.cell_h = 16;
+  params.cell_w = params.cell_h = cell;
   std::string error;
   const Color light = Color::linear(6, 3, 1);
   using Places = std::vector<std::array<int, 2>>;
@@ -1330,9 +1332,10 @@ TEST(vulkan_bloom_of_lights_that_come_go_and_move_is_that_of_a_first_frame) {
     CHECK(kept.rgba == first.rgba);
     // Each light glows: just past its cell is brighter than a place far from all of them.
     for (const auto & p : places) {
-      const int x = p[1] > 0 ? p[1] * 16 - 1 : 16, y = p[0] * 16 + 8;
-      CHECK(first.at(x, y)[0] > first.at(8 * 16, 5 * 16)[0]);
+      const int x = p[1] > 0 ? p[1] * cell - 1 : cell, y = p[0] * cell + cell / 2;
+      CHECK(first.at(x, y)[0] > first.at(8 * cell, 5 * cell)[0]);
     }
+  }
   }
 }
 

@@ -7,6 +7,7 @@
 #include "Output.h"
 
 #include "bloom_composite.frag.h"
+#include "bloom_downsample.frag.h"
 #include "bloom_extract.frag.h"
 #include "blend.frag.h"
 #include "blur.frag.h"
@@ -99,6 +100,14 @@ struct ShapeQuad {
   float colour[4];  // linear Rec.2020, alpha
 };
 static_assert(sizeof(ShapeQuad) == 64);
+
+struct CompositePush {
+  float target[2];
+  float gains[2];  // core, halo
+  float halo_bounds[4];
+  float factor;
+};
+static_assert(offsetof(CompositePush, halo_bounds) == 16);
 
 // One pass of a blur: along `dir` with precomputed weights, optionally
 // mirrored at the target's edge, then pulled `dim` of the way to `tint`.
@@ -300,13 +309,16 @@ struct Renderer::Impl {
   SamplerSets output_sets;
   std::array<VkDescriptorSet, kOutputSlots> output_set{};
   Pipeline blend;
-  Pipeline bloom_extract, bloom_composite;
+  Pipeline bloom_extract, bloom_downsample, bloom_composite;
   std::unique_ptr<BloomReuse> bloom_reuse;
   bool bloom_reuse_tried = false;
   size_t bloom_comparisons = 0, bloom_reuses = 0;
   SamplerSets pair_sets;
   VkDescriptorSet pair_set = VK_NULL_HANDLE, blur_from_excess = VK_NULL_HANDLE;
   cellui::vulkan::Image excess, core_blur, halo_blur;  // the light past white, and its two blurs
+  // The halo's coarser grid (haloGridFactor()): the core's blur reduced to it, and the halo's first pass. Unused at factor 1.
+  cellui::vulkan::Image halo_small, halo_scratch;
+  VkDescriptorSet blur_from_core = VK_NULL_HANDLE, blur_from_small = VK_NULL_HANDLE, blur_from_halo_scratch = VK_NULL_HANDLE;
   SamplerSets blend_sets;
   VkDescriptorSet blend_set = VK_NULL_HANDLE;
   cellui::vulkan::Image snapshot, plane_layer;  // a copy of what is below, and a plane drawn on its own
@@ -566,12 +578,15 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   s.shapes = Pipeline::create(device, shadow, error);
   if (!s.shapes) return nullptr;
 
-  s.blur_sets = SamplerSets::create(device, 1, 3, error);
+  s.blur_sets = SamplerSets::create(device, 1, 6, error);
   if (!s.blur_sets) return nullptr;
   s.blur_from_target = s.blur_sets.allocate(error);
   s.blur_from_scratch = s.blur_sets.allocate(error);
   s.blur_from_excess = s.blur_sets.allocate(error);
-  if (!s.blur_from_target || !s.blur_from_scratch || !s.blur_from_excess) return nullptr;
+  s.blur_from_core = s.blur_sets.allocate(error);
+  s.blur_from_small = s.blur_sets.allocate(error);
+  s.blur_from_halo_scratch = s.blur_sets.allocate(error);
+  if (!s.blur_from_target || !s.blur_from_scratch || !s.blur_from_excess || !s.blur_from_core || !s.blur_from_small || !s.blur_from_halo_scratch) return nullptr;
   PipelineDesc blur;
   blur.vert = blur_vert_spv;
   blur.vert_bytes = sizeof blur_vert_spv;
@@ -596,11 +611,17 @@ std::unique_ptr<Renderer> Renderer::create(const Device & device, const Renderer
   extract.push_bytes = sizeof(float) * 2;
   s.bloom_extract = Pipeline::create(device, extract, error);
   if (!s.bloom_extract) return nullptr;
+  PipelineDesc downsample = blur;
+  downsample.frag = bloom_downsample_frag_spv;
+  downsample.frag_bytes = sizeof bloom_downsample_frag_spv;
+  downsample.push_bytes = sizeof(int32_t);
+  s.bloom_downsample = Pipeline::create(device, downsample, error);
+  if (!s.bloom_downsample) return nullptr;
   PipelineDesc composite = blur;
   composite.frag = bloom_composite_frag_spv;
   composite.frag_bytes = sizeof bloom_composite_frag_spv;
   composite.blend = PipelineDesc::Blend::ADDITIVE;
-  composite.push_bytes = sizeof(float) * 4;
+  composite.push_bytes = sizeof(CompositePush);
   composite.set_layout = s.pair_sets.layout();
   s.bloom_composite = Pipeline::create(device, composite, error);
   if (!s.bloom_composite) return nullptr;
@@ -1258,21 +1279,39 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
   const float sigma_core = look.core_radius * static_cast<float>(params.cell_h) / 2.0f;
   const float sigma_halo = look.halo_radius * static_cast<float>(params.cell_h) / 2.0f;
   std::vector<PixelRect> glow;  // the light and all it reaches, in rectangles that do not overlap: no other pixel changes
+  // The halo is smooth, so it is blurred on a grid this many times coarser.
+  const int32_t factor = haloGridFactor(sigma_halo);
+  const uint32_t low_w = (target.width() + static_cast<uint32_t>(factor) - 1) / static_cast<uint32_t>(factor);
+  const uint32_t low_h = (target.height() + static_cast<uint32_t>(factor) - 1) / static_cast<uint32_t>(factor);
+  // The halo is blurred from the core's result, which has no detail too fine for that grid to hold steady, so
+  // it adds only what the core's deviation lacks of its own.
+  const BlurKernel core_kernel = BlurKernel::gaussian(sigma_core);
+  const BlurKernel halo_kernel = BlurKernel::gaussian(std::sqrt(std::max(sigma_halo * sigma_halo - sigma_core * sigma_core, 0.0f)) / static_cast<float>(factor));
   if (bloom_on) {
-    const auto reach = static_cast<int32_t>(std::max(BlurKernel::gaussian(sigma_core).reach(), BlurKernel::gaussian(sigma_halo).reach()));
+    // The halo reaches past the core by its blur on the coarse grid, and one texel of it more when enlarged again.
+    const auto reach = static_cast<int32_t>(core_kernel.reach()) + (static_cast<int32_t>(halo_kernel.reach()) + 1) * factor;
     const PixelRect everything{0, 0, static_cast<int32_t>(target.width()), static_cast<int32_t>(target.height())};
-    for (const PixelRect & r : lit) glow.push_back(r.grownBy(reach).clippedTo(everything));
+    // On whole blocks of the coarse grid, so rectangles that do not overlap share no texel of it either.
+    for (const PixelRect & r : lit) glow.push_back(r.grownBy(reach).clippedTo(everything).alignedTo(factor).clippedTo(everything));
     glow = disjoint(glow);
-    for (Image * image : {&s.excess, &s.core_blur, &s.halo_blur}) {
-      if (*image && image->width() == target.width() && image->height() == target.height()) continue;
+    auto sized = [&](Image & image, uint32_t width, uint32_t height) {
+      if (image && image.width() == width && image.height() == height) return true;
       if (s.bloom_reuse) s.bloom_reuse->invalidate();
       ImageDesc desc;
-      desc.width = target.width();
-      desc.height = target.height();
+      desc.width = width;
+      desc.height = height;
       desc.format = kTargetFormat;
       desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-      *image = Image::create(*s.device, desc, error);
-      if (!*image) return false;
+      image = Image::create(*s.device, desc, error);
+      return static_cast<bool>(image);
+    };
+    if (!sized(s.excess, target.width(), target.height()) || !sized(s.core_blur, target.width(), target.height()) || !sized(s.halo_blur, low_w, low_h))
+      return false;
+    s.blur_sets.write(s.blur_from_core, 0, s.core_blur, s.linear);
+    if (factor > 1) {
+      if (!sized(s.halo_small, low_w, low_h) || !sized(s.halo_scratch, low_w, low_h)) return false;
+      s.blur_sets.write(s.blur_from_small, 0, s.halo_small, s.linear);
+      s.blur_sets.write(s.blur_from_halo_scratch, 0, s.halo_scratch, s.linear);
     }
     s.blur_sets.write(s.blur_from_excess, 0, s.excess, s.linear);
     s.pair_sets.write(s.pair_set, 0, s.core_blur, s.linear);
@@ -1602,50 +1641,74 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
           Image::endRendering(commands);
           s.excess.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
           if (compare_bloom) s.bloom_reuse->compare(commands);
+          // A rectangle of pixels on a grid `n` times coarser.
+          auto onGrid = [](const PixelRect & r, int32_t n) { return PixelRect{r.x0 / n, r.y0 / n, (r.x1 + n - 1) / n, (r.y1 + n - 1) / n}; };
+          auto drawReused = [&]() {
+            if (compare_bloom) s.bloom_reuse->draw(commands);
+            else vkCmdDraw(commands, 4, 1, 0, 0);
+          };
           // What lies outside a rectangle is left over from other frames. It has no light, so nothing is read there, nor
           // in the half pixel by the edge where filtering would.
-          auto drawBlur = [&](BlurPush & blur) {
-            for (const PixelRect & r : glow) {
+          auto drawBlur = [&](BlurPush & blur, int32_t n) {
+            for (const PixelRect & full : glow) {
+              const PixelRect r = onGrid(full, n);
               scissorOver(r);
               blur.bounds[0] = r.x0 == 0 ? 0.0f : static_cast<float>(r.x0) + 0.5f;
               blur.bounds[1] = r.y0 == 0 ? 0.0f : static_cast<float>(r.y0) + 0.5f;
-              blur.bounds[2] = static_cast<float>(r.x1) == size[0] ? size[0] : static_cast<float>(r.x1) - 0.5f;
-              blur.bounds[3] = static_cast<float>(r.y1) == size[1] ? size[1] : static_cast<float>(r.y1) - 0.5f;
+              blur.bounds[2] = static_cast<float>(r.x1) == blur.target[0] ? blur.target[0] : static_cast<float>(r.x1) - 0.5f;
+              blur.bounds[3] = static_cast<float>(r.y1) == blur.target[1] ? blur.target[1] : static_cast<float>(r.y1) - 0.5f;
               s.blur.push(commands, &blur, sizeof blur);
-              if (compare_bloom) s.bloom_reuse->draw(commands);
-              else vkCmdDraw(commands, 4, 1, 0, 0);
+              drawReused();
             }
           };
-          auto blurInto = [&](Image & out, float sigma) {
+          auto blurInto = [&](Image & out, VkDescriptorSet from, Image & through, VkDescriptorSet from_through, const BlurKernel & kernel, int32_t n) {
             BlurPush blur{};
-            blur.target[0] = size[0];
-            blur.target[1] = size[1];
-            blur.kernel = BlurKernel::gaussian(sigma);
-            s.scratch.beginRendering(commands, false);
+            blur.target[0] = static_cast<float>(out.width());
+            blur.target[1] = static_cast<float>(out.height());
+            blur.kernel = kernel;
+            through.beginRendering(commands, false);
             s.blur.bind(commands);
-            s.blur.bindSet(commands, s.blur_from_excess);
+            s.blur.bindSet(commands, from);
             blur.dir[0] = 1.0f;
-            drawBlur(blur);
+            drawBlur(blur, n);
             Image::endRendering(commands);
-            s.scratch.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            through.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             out.beginRendering(commands, false);
             s.blur.bind(commands);
-            s.blur.bindSet(commands, s.blur_from_scratch);
+            s.blur.bindSet(commands, from_through);
             blur.dir[0] = 0.0f;
             blur.dir[1] = 1.0f;
-            drawBlur(blur);
+            drawBlur(blur, n);
             Image::endRendering(commands);
             out.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
           };
-          blurInto(s.core_blur, sigma_core);
-          blurInto(s.halo_blur, sigma_halo);
+          blurInto(s.core_blur, s.blur_from_excess, s.scratch, s.blur_from_scratch, core_kernel, 1);
+          if (factor > 1) {
+            s.halo_small.beginRendering(commands, false);
+            s.bloom_downsample.bind(commands);
+            s.bloom_downsample.bindSet(commands, s.blur_from_core);
+            s.bloom_downsample.push(commands, &factor, sizeof factor);
+            for (const PixelRect & r : glow) {
+              scissorOver(onGrid(r, factor));
+              drawReused();
+            }
+            Image::endRendering(commands);
+            s.halo_small.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+          }
+          if (factor > 1) blurInto(s.halo_blur, s.blur_from_small, s.halo_scratch, s.blur_from_halo_scratch, halo_kernel, factor);
+          else blurInto(s.halo_blur, s.blur_from_core, s.scratch, s.blur_from_scratch, halo_kernel, 1);
           target.beginRendering(commands, false);
-          const float gains[4] = {size[0], size[1], look.core_gain, look.halo_gain};
+          CompositePush composite{{size[0], size[1]}, {look.core_gain, look.halo_gain}, {}, static_cast<float>(factor)};
           s.bloom_composite.bind(commands);
           s.bloom_composite.bindSet(commands, s.pair_set);
-          s.bloom_composite.push(commands, gains, sizeof gains);
           for (const PixelRect & r : glow) {
             scissorOver(r);
+            const PixelRect low = onGrid(r, factor);
+            composite.halo_bounds[0] = static_cast<float>(low.x0) + 0.5f;
+            composite.halo_bounds[1] = static_cast<float>(low.y0) + 0.5f;
+            composite.halo_bounds[2] = static_cast<float>(low.x1) - 0.5f;
+            composite.halo_bounds[3] = static_cast<float>(low.y1) - 0.5f;
+            s.bloom_composite.push(commands, &composite, sizeof composite);
             vkCmdDraw(commands, 4, 1, 0, 0);
           }
         }
