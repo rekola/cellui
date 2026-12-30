@@ -483,6 +483,20 @@ and a reader of our own that behaves, so they do not show it. It is tried first,
 - with a stand-in, which announces a read, waits 100 ms and calls it off: this has to show up in the measurement;
 - with Mesa's and NVIDIA's drivers, a hidden window and one that is covered, where compositors withhold the frame callbacks a FIFO acquire waits for.
 
+The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), with a command for each driver. **It has run on software rendering only so far** (Mesa 25.2.8's llvmpipe, SDL 3.4.2, Weston 13 and Xvfb), so the question above is still open. What it showed there:
+
+| | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
+|---|---|---|
+| Stand-in, Wayland | 79 ms | 100 ms |
+| Worker in the driver for 5 s, hidden or minimised, Wayland | 0.5 ms | 0.9 ms |
+| Worker in the driver for 0.1 s a frame, Wayland, X11 | 3.5, 0.2 ms | 0.8, 0.4 ms |
+| The surface on SDL's connection, on one of its own, X11 | 16, 0.2 ms | 11, 0.7 ms |
+
+**The worker itself is the problem on a hidden Wayland window.** With FIFO, Mesa waits in `vkQueuePresentKHR()` for the compositor's callback for the frame before, without an end, where the compositor lacks `wp_fifo_v1`. A window that is hidden or minimised gets none. The application is free, but its worker cannot be ended: each program closed like that would take the two seconds of a stuck
+worker and leave its thread behind. Showing the window again did not free it on Weston either.
+
+**Proposed for step 6, to be settled by the hardware runs:** on Wayland mailbox instead of FIFO, which did not wait there in any of these runs, and the worker keeps the pace itself with a frame callback of its own, as the 2D window is to do. While one is outstanding it makes no frame, and it sleeps where a message can wake it. Mailbox has run in the trial; the callback has not been tried.
+
 If a driver does it, there is no small remedy: a reader thread beside SDL would not help, since SDL's pump reads too, and a Wayland surface cannot be given a connection of its own. What is left is to give SDL and its window the main thread and the application
 another, for the programs and drivers concerned, by the optional start function above. That would change `main()` for them, so it has to be known before the rest of the step is built.
 
