@@ -85,9 +85,10 @@ void Backend::refresh() {
   display_.precise_mouse = true;
   display_.hover = true;
   display_.drag_drop = true;
+  display_.fullscreen = host_->canFullscreen();
 }
 
-std::vector<BackendEvent> Backend::poll() {
+std::vector<BackendEvent> Backend::readEvents() {
   std::vector<BackendEvent> events = host_->poll();
   Host::OutputReady output = Host::OutputReady::READY;
   if (!dead_) {
@@ -173,11 +174,10 @@ void Backend::fail(bool fatal) {
     error_ += " (" + std::to_string(failures_) + " frames in a row)";
   }
   if (fatal) dead_ = true;
-  if (!failure_handler_) return;
   if (fatal ? reported_fatal_ : error_ == reported_) return;
   reported_ = error_;
   reported_fatal_ |= fatal;
-  failure_handler_(error_, fatal);
+  report(BackendEvent::makeFailure(error_, fatal));
 }
 
 // Retained-scene repaints and retries cannot bypass the refresh bound.

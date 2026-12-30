@@ -40,7 +40,7 @@ paths:
 - Text an input method is still composing comes as `BackendEvent::Type::COMPOSITION` and goes, as `Composition`, where
   text is taken: the palette, a dialog (`compose()`), a `Reader`, else the focused widget. When that changes, the field
   no longer says `composing()` or the window loses the focus, the application sends the old one an empty `Composition`
-  and calls `Backend::clearComposition()`. No field has to do that itself.
+  and sends the backend a `ClearComposition`. No field has to do that itself.
 
 ## Events
 

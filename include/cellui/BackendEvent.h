@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cellui/BackendState.h>
 #include <cellui/Input.h>
 
+#include <memory>
 #include <string>
 
 namespace cellui {
@@ -13,10 +15,13 @@ struct BackendEvent {
     RESIZE,  // rows, cols hold the new size
     PASTE,   // text holds the pasted text
     CLOSE,   // the backend is gone: end of input, hang-up or a closed window
-    DISPLAY, // the display's description changed: display() has the new one
+    DISPLAY, // the display's description changed: display holds all of it, the size too
     FOCUS,   // the window gained or lost the focus: focused holds which
     LINE,    // a line of the command prompt (line platform): text holds it, without its newline
     POINTER_LEAVE, // the pointer left the display; no position is available
+    LINK,    // the link's status changed, if only in a measurement: link holds it
+    FULLSCREEN, // the window fills the screen or no longer does: fullscreen holds which
+    FAILURE, // frames do not reach the screen: text says why; fatal: nothing more will be shown
     COMPOSITION, // an input method's unfinished text (see Composition): text, start, length
   };
 
@@ -29,6 +34,10 @@ struct BackendEvent {
   // A paste asked for with the paste shortcut (Ctrl+V in a window): where nothing takes the text, the key is
   // offered as an ordinary one, so a program's own paste command runs.
   bool from_shortcut = false;
+  bool fullscreen = false;
+  bool fatal = false;
+  std::shared_ptr<const DisplayState> display;  // filled in by Backend::poll()
+  std::shared_ptr<const LinkStatus> link;
 
   static BackendEvent makeInput(const Input & input) {
     BackendEvent e;
@@ -76,6 +85,25 @@ struct BackendEvent {
   static BackendEvent makePointerLeave() {
     BackendEvent e;
     e.type = Type::POINTER_LEAVE;
+    return e;
+  }
+  static BackendEvent makeLink(LinkStatus status) {
+    BackendEvent e;
+    e.type = Type::LINK;
+    e.link = std::make_shared<const LinkStatus>(std::move(status));
+    return e;
+  }
+  static BackendEvent makeFullscreen(bool on) {
+    BackendEvent e;
+    e.type = Type::FULLSCREEN;
+    e.fullscreen = on;
+    return e;
+  }
+  static BackendEvent makeFailure(std::string why, bool fatal) {
+    BackendEvent e;
+    e.type = Type::FAILURE;
+    e.text = std::move(why);
+    e.fatal = fatal;
     return e;
   }
   static BackendEvent makeClose() {

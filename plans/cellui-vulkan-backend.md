@@ -394,7 +394,7 @@ Follow-up fixes (after the first merge):
   reason, before the program is up. A window with no pixels yet is a state, not a failure.
 - `Host::show()` says SHOWN, SKIPPED, FAILED or LOST. A skipped frame (minimised; out of date three acquires in
   a row) is asked for again, a frame apart, five times at most, and each new frame or repaint has its own five.
-  Failures reach `Backend::setFailureHandler()` once for each distinct message; five in a row, or LOST, are
+  Failures reach the application as `FAILURE` events, once for each distinct message; five in a row, or LOST, are
   fatal (nothing more is drawn). The application prints it on stderr and quits with status 1; the gallery too.
 - Recovery in `SdlHost::show()`: a submit that fails after the acquire takes the acquire's semaphore back with a
   wait-only submit on the slot's fence (or makes the fence again, signalled), drops the slot's 8-bit picture (its

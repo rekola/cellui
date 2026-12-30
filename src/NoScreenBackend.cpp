@@ -109,7 +109,7 @@ std::optional<Backend::TimePoint> NoScreenBackend::prepareWait(std::vector<Wait>
 
 bool NoScreenBackend::checkWait(std::span<const Wait> waits) { return !waits.empty() && any(waits[0].ready); }
 
-std::vector<BackendEvent> NoScreenBackend::poll() {
+std::vector<BackendEvent> NoScreenBackend::readEvents() {
   std::vector<BackendEvent> events;
   wake_.drain();
   if (g_shutdown) {
@@ -184,7 +184,7 @@ void NoScreenBackend::inputEnded(std::vector<BackendEvent> & events) {
   pending_.clear();
 }
 
-std::vector<BackendEvent> NoScreenBackend::poll() {
+std::vector<BackendEvent> NoScreenBackend::readEvents() {
   std::vector<BackendEvent> events;
   wake_.drain();
   if (g_shutdown) {

@@ -35,7 +35,6 @@ class TestBackend : public Backend {
   EventLoop & eventLoop() override { return loop_; }
   // When a frame the gate holds back may start, so a loop that waits on it (Application::run()) does not sleep past it.
   std::optional<TimePoint> nextDeadline() const { return gate_.deadline(); }
-  std::vector<BackendEvent> poll() override;
   void present(const CellBuffer & frame, const CursorRequest & cursor = {},
                const std::vector<ImagePlacement> & images = {}, const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
@@ -107,6 +106,7 @@ class TestBackend : public Backend {
   const FrameInfo & info() const { return info_; }
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> &) override { return queue_.empty() ? gate_.deadline() : TimePoint{}; }
   bool checkWait(std::span<const Wait>) override { return !queue_.empty(); }
 

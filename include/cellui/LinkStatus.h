@@ -61,8 +61,14 @@ struct LinkStatus {
   bool quality_available = false;
   CadenceBudget cadence;
   std::optional<RenderingCostStats> costs;
+  // Goes up with a change worth showing at once. One without it is a measurement, for whoever draws anyway.
+  uint64_t revision = 0;
 
-  bool operator==(const LinkStatus &) const = default;
+  // What the status says; the revision only counts how often it was said.
+  bool operator==(const LinkStatus & o) const {
+    return quality_level == o.quality_level && description == o.description && quality_pinned == o.quality_pinned &&
+           quality_available == o.quality_available && cadence == o.cadence && costs == o.costs;
+  }
 };
 
 std::string linkStatusText(const LinkStatus & status);
@@ -185,6 +191,7 @@ class LinkMonitor {
   void set(const LinkStatus & status);
 
  private:
+  void notify();
   void notifyIfChanged(const LinkStatus & before);
   void resetCostEvidence();
   bool adaptCadence(TimePoint now, double cost_ms);

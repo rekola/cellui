@@ -66,7 +66,8 @@ class Host {
 
   // The areas planes asked a pointer shape for (see mouseCursorAt()), after each frame.
   virtual void setMouseCursors(const std::vector<CursorArea> &) { }
-  // The window fills the screen, or not; says whether the host can.
+  virtual bool canFullscreen() const { return false; }
+  // The window fills the screen, or not; says whether it could be asked for.
   virtual bool setFullscreen(bool) { return false; }
   // The text goes on the system clipboard.
   virtual void setClipboardText(const std::string &) { }

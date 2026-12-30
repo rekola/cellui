@@ -40,7 +40,15 @@ struct TestWindow {
   }
   explicit operator bool() const { return backend != nullptr; }
   // What the window reports after `push` put one more event to it.
-  std::vector<cellui::BackendEvent> events() { return backend->poll(); }
+  std::vector<cellui::BackendEvent> events() {
+    auto out = backend->poll();
+    for (const auto & e : out) {
+      if (e.type == cellui::BackendEvent::Type::FAILURE) said.push_back(e.text);
+    }
+    return out;
+  }
+  // Why frames did not reach the screen, of the events read so far.
+  std::vector<std::string> said;
 };
 
 void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = false, SDL_Keymod mod = SDL_KMOD_NONE) {
@@ -847,13 +855,12 @@ TEST(sdl_window_a_failed_submit_after_an_acquire_leaves_the_next_frame_able_to_s
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   for (int i = 0; i < 3; i++) w.backend->present(frame);
   CHECK(w.backend->frameCount() == 3);
-  std::vector<std::string> said;
-  w.backend->setFailureHandler([&](const std::string & message, bool) { said.push_back(message); });
   host.faults().submit = VK_ERROR_OUT_OF_HOST_MEMORY;
   w.backend->present(frame);
   CHECK(w.backend->frameCount() == 3);
   CHECK(w.backend->lastError().find("vkQueueSubmit2") != std::string::npos);
-  CHECK(said.size() == 1 && !w.backend->dead());
+  w.events();
+  CHECK(w.said.size() == 1 && !w.backend->dead());
   // The slot's fence still signals and the acquire's semaphore was taken back: frames go on, in every slot.
   for (int i = 0; i < 6; i++) {
     w.backend->present(frame);
@@ -870,8 +877,6 @@ TEST(sdl_window_a_surface_that_keeps_going_out_of_date_is_skipped_and_asked_agai
   settle(w);
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   w.backend->present(frame);
-  int said = 0;
-  w.backend->setFailureHandler([&](const std::string &, bool) { said++; });
   const size_t before = host.presentCount();
   // Enough to eat the first try and all its retries: three acquires each, six tries.
   host.faults().out_of_date = 1000;
@@ -884,7 +889,8 @@ TEST(sdl_window_a_surface_that_keeps_going_out_of_date_is_skipped_and_asked_agai
   }
   CHECK(host.faults().out_of_date == 1000 - 3 * 6);
   CHECK(!w.backend->nextDeadline().has_value());
-  CHECK(said == 0 && !w.backend->dead());
+  w.events();
+  CHECK(w.said.empty() && !w.backend->dead());
   // Out of date a few times and then fine: shown by the retry, with no frame from the application.
   host.faults().out_of_date = 4;
   w.backend->present(frame);
@@ -894,7 +900,8 @@ TEST(sdl_window_a_surface_that_keeps_going_out_of_date_is_skipped_and_asked_agai
   }
   CHECK(host.presentCount() > before);
   CHECK(host.faults().out_of_date == 0);
-  CHECK(said == 0);
+  w.events();
+  CHECK(w.said.empty());
 }
 
 TEST(sdl_window_a_swap_chain_is_published_only_whole) {
@@ -905,8 +912,6 @@ TEST(sdl_window_a_swap_chain_is_published_only_whole) {
   settle(w);
   CellBuffer frame(w.backend->rows(), w.backend->cols());
   w.backend->present(frame);
-  std::vector<std::string> said;
-  w.backend->setFailureHandler([&](const std::string & message, bool) { said.push_back(message); });
   // The next swap chain is made and then fails before it is whole.
   host.faults().publish = true;
   int width = 0, height = 0;
@@ -918,9 +923,9 @@ TEST(sdl_window_a_swap_chain_is_published_only_whole) {
   }
   const size_t before = host.presentCount();
   resizeWindow(width + std::max(1, w.backend->display().cell_px_width / 4), height);
-  CHECK(waitFor(w, seen, [&] { return !said.empty(); }));
+  CHECK(waitFor(w, seen, [&] { return !w.said.empty(); }));
   CHECK(host.presentCount() == before);
-  CHECK(said.size() == 1 && !w.backend->dead());
+  CHECK(w.said.size() == 1 && !w.backend->dead());
   // It is made again, whole, by the next frame, and no half of the old one is used.
   for (int i = 0; i < 4; i++) {
     w.backend->present(frame);
