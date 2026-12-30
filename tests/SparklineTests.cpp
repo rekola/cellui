@@ -282,7 +282,7 @@ TEST(sparkline_label_space_shows_the_bars_and_block_glyphs_have_no_peak) {
   CHECK(b.at(0, 0).text == " ");  // no peak marker up top
 }
 
-TEST(pixel_charts_publish_shapes_and_only_changed_lists_are_rasterised) {
+TEST(pixel_charts_publish_graphics_and_only_changed_lists_are_rasterised) {
   StyleProvider styles;
   CellBuffer cells(6, 12);
   SurfacePlane root(cells, styles);
@@ -294,10 +294,10 @@ TEST(pixel_charts_publish_shapes_and_only_changed_lists_are_rasterised) {
   charts->drawSparkline(root, 0, 0, 3, SparklineReading{0.6f, 0.9f}, meter, 0, 3, 10);
   charts->drawWaveformRow(root, 4, 0, 6, {0.5f, 1.0f}, wave);
   root.refresh();
-  int shape_nodes = 0;
+  int graphics_nodes = 0;
   for (const auto & node : root.sceneOwner().describe())
-    if (std::holds_alternative<std::shared_ptr<const ShapeList>>(node.content)) ++shape_nodes;
-  CHECK(shape_nodes == 2);
+    if (std::holds_alternative<std::shared_ptr<const Graphics>>(node.content)) ++graphics_nodes;
+  CHECK(graphics_nodes == 2);
   CHECK(root.images().size() == 2);
   if (root.images().size() != 2) return;
   const auto meter_image = root.images()[0].image;
@@ -313,9 +313,34 @@ TEST(pixel_charts_publish_shapes_and_only_changed_lists_are_rasterised) {
   CHECK(root.images()[0].image == meter_image);
   CHECK(root.images()[1].image != wave_image);
   CHECK(root.images()[1].image->pixels != wave_image->pixels);
-  // A format change invalidates the raster, not the shape list.
+  // A format change invalidates the raster, not the recording.
   root.setHdrPictures(true);
   root.refresh();
   CHECK(root.images().size() == 2);
   if (root.images().size() == 2) CHECK(root.images()[0].image != meter_image);
+}
+
+TEST(graphics_replay_applies_coordinate_scale_and_drawing_order) {
+  StyleProvider styles;
+  CellBuffer cells(2, 2);
+  SurfacePlane root(cells, styles);
+  root.setCellPixelSize(8, 8);
+  const Color bg(20, 40, 60), fg(80, 120, 160);
+  graphics::Context ctx(16, 16, 2.0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 8, 8);
+  ctx.fillStyle = fg;
+  ctx.fillRect(2, 1, 3, 4);
+  root.drawGraphicsAt(0, 0, std::move(ctx).finish());
+  root.refresh();
+  CHECK(root.images().size() == 1);
+  if (root.images().size() != 1) return;
+  const auto & image = *root.images().front().image;
+  CHECK(image.width == 16 && image.height == 16);
+  if (image.pixels.size() != 256) { CHECK(false); return; }
+  CHECK(same(at(image.pixels, 16, 3, 5), bg));
+  CHECK(same(at(image.pixels, 16, 4, 2), fg));
+  CHECK(same(at(image.pixels, 16, 9, 9), fg));
+  CHECK(same(at(image.pixels, 16, 10, 9), bg));
+  CHECK(same(at(image.pixels, 16, 4, 10), bg));
 }

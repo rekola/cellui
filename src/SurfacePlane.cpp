@@ -447,15 +447,15 @@ void SurfacePlane::drawImageAt(int row, int col, const std::vector<uint32_t> & p
   placeImage(row, col, identity, explicit_id, clip_top, clip_bottom, equal, fresh);
 }
 
-void SurfacePlane::drawShapesAt(int row, int col, std::shared_ptr<const ShapeList> shapes, uint64_t id, int clip_top, int clip_bottom) {
-  if (!shapes) return;
-  auto equal = [&](const PlacedImage & placed) { return placed.shapes() && (placed.shapes() == shapes.get() || *placed.shapes() == *shapes); };
+void SurfacePlane::drawGraphicsAt(int row, int col, std::shared_ptr<const Graphics> graphics, uint64_t id, int clip_top, int clip_bottom) {
+  if (!graphics) return;
+  auto equal = [&](const PlacedImage & placed) { return placed.graphics() && (placed.graphics() == graphics.get() || *placed.graphics() == *graphics); };
   // Implicit identities are a coarse fingerprint; equality is always checked.
-  // Size and primitive count narrow the search without hashing pixel-sized data.
+  // Size and command count narrow the search without hashing pixel-sized data.
   constexpr uint64_t prime = 1099511628211ull;
-  const uint64_t identity = id ? id : (static_cast<uint64_t>(shapes->width()) * prime ^ static_cast<uint64_t>(shapes->height())) * prime ^
-                                          static_cast<uint64_t>(shapes->shapes().size());
-  placeImage(row, col, identity, id != 0, clip_top, clip_bottom, equal, [&]() -> scene::Content { return shapes; });
+  const uint64_t identity = id ? id : (static_cast<uint64_t>(graphics->width()) * prime ^ static_cast<uint64_t>(graphics->height())) * prime ^
+                                          static_cast<uint64_t>(graphics->commands().size());
+  placeImage(row, col, identity, id != 0, clip_top, clip_bottom, equal, [&]() -> scene::Content { return graphics; });
 }
 
 bool SurfacePlane::showErasedImageAt(int row, int col, uint64_t id) {

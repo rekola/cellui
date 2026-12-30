@@ -110,7 +110,7 @@ class PixelCharts : public Charts {
     else slots.assign(readings.begin(), readings.end());
     if (slots.size() % 2) slots.push_back(std::nullopt);
     unsigned width = static_cast<unsigned>(slots.size() / 2 * static_cast<size_t>(cell_w)), height = static_cast<unsigned>(rows * cell_h);
-    plane.drawShapesAt(row, col, sparkline_image::shapes(slots, look, width, height, plane.getStyles(), static_cast<float>(plane.displayScale()),
+    plane.drawGraphicsAt(row, col, sparkline_image::record(slots, look, width, height, plane.getStyles(), static_cast<float>(plane.displayScale()),
                                                        static_cast<float>(cell_h)), id, clip_top, clip_bottom);
   }
   void drawTrace(Plane & plane, int row, int col, int rows, int cols, std::span<const float> values, const TraceLook & look, int clip_top,
@@ -169,7 +169,7 @@ class PixelCharts : public Charts {
     int cell_h = 0, cell_w = 0;
     if (width <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
     unsigned pixel_w = static_cast<unsigned>(width * cell_w), pixel_h = static_cast<unsigned>(cell_h);
-    plane.drawShapesAt(row, col, waveform_image::shapes(slices, look.fg, look.bg, look.guide, pixel_w, pixel_h, static_cast<float>(plane.displayScale())));
+    plane.drawGraphicsAt(row, col, waveform_image::record(slices, look.fg, look.bg, look.guide, pixel_w, pixel_h, static_cast<float>(plane.displayScale())));
   }
   void drawGraph(Plane & plane, int row, int col, int rows, int cols, const GraphDrawing & graph, const GraphLook & look, uint64_t id) const override {
     int cell_h = 0, cell_w = 0;

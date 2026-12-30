@@ -475,7 +475,7 @@ TEST(everything_at_once_with_a_renderer_that_stalls_now_and_then) {
   CHECK(steps > 10);
 }
 
-TEST(shape_commits_do_not_rasterise_while_the_render_worker_is_stalled) {
+TEST(graphics_commits_do_not_rasterise_while_the_render_worker_is_stalled) {
   Threaded f(6, 40, kPictures);
   struct StatsScope {
     bool was_enabled = StageStats::enabled();
@@ -492,8 +492,11 @@ TEST(shape_commits_do_not_rasterise_while_the_render_worker_is_stalled) {
   const auto before = StageStats::totals()[stage];
   const auto render_before = StageStats::renderTotals()[stage];
   for (int i = 0; i < 10; ++i) {
-    auto list = ShapeList::make(32, 16, 1.0, {shape::Rect{0, 0, 32, 16, shape::Ink{Color(10 + i, 20, 30)}}});
-    f.app->root().drawShapesAt(1, 1, list, 5);
+    graphics::Context ctx(32, 16);
+    ctx.fillStyle = Color(10 + i, 20, 30);
+    ctx.fillRect(0, 0, 32, 16);
+    auto list = std::move(ctx).finish();
+    f.app->root().drawGraphicsAt(1, 1, list, 5);
     f.app->root().putstr(0, 0, std::to_string(i) + " latest");
     f.app->present();
   }

@@ -55,9 +55,9 @@ void SurfacePlane::freeze(scene::Transaction & tx, int cell_height, int cell_wid
     if (cell_height > 0 && cell_width > 0) {
       if (const auto * image = placed.image())
         box = {std::min(image->coveredRows(cell_height), placement.max_rows), std::min(image->coveredCols(cell_width), placement.max_cols)};
-      else if (const auto * shapes = placed.shapes())
-        box = {std::min((shapes->height() - 1) / cell_height + 1, placement.max_rows),
-               std::min((shapes->width() - 1) / cell_width + 1, placement.max_cols)};
+      else if (const auto * graphics = placed.graphics())
+        box = {std::min((graphics->height() - 1) / cell_height + 1, placement.max_rows),
+               std::min((graphics->width() - 1) / cell_width + 1, placement.max_cols)};
     }
     if (!(box == pic.size)) {
       tx.resize(pic.node, box);

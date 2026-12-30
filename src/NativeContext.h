@@ -1,7 +1,7 @@
 #ifndef CELLUI_NATIVECONTEXT_H
 #define CELLUI_NATIVECONTEXT_H
 
-#include <cellui/Picture.h>
+#include <cellui/PictureData.h>
 
 #include <canvas/Context.h>
 

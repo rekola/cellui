@@ -23,7 +23,7 @@ paths:
 - A transaction may stay open for long: it drops what later operations replaced, and nodes both created and destroyed in it.
 - An operation on a dead, foreign, root or not yet created node, a cycle, or a create past `max_nodes` is dropped and counted
   (`Owner::counters()`), and from a `StrictScope` thread fails loudly.
-- Content is one immutable value, a `CellGrid`, `Image` or `ShapeList`. `publish()` is refused at the call when not ready, gone, hidden or
+- Content is one immutable value, a `CellGrid`, `Image` or `Graphics`. `publish()` is refused at the call when not ready, gone, hidden or
   paused. It raises `unconsumed`, which `Owner::consume()` lowers when a frame took that content: what came after the
   frame's copy stays unconsumed.
 
@@ -38,8 +38,8 @@ paths:
    `CellBuffer` (a test's) has one of its own and hands out the parts through `take*()` (`FrameState`); an application's root
    only writes the scene.
 
-- A picture, shape list or image slot is a node under its plane, drawn with its parent's cells and under its other children.
-- Shape lists never carry canvas handles or UI pointers. The compositor rasterises and retains their pictures, keyed by immutable identity and raster parameters.
+- A picture, graphics recording or image slot is a node under its plane, drawn with its parent's cells and under its other children.
+- Graphics recordings never carry canvas handles, UI pointers or hit identities. Drawing commands create no hit regions. The compositor rasterises and retains their pictures, keyed by immutable identity and raster parameters.
 - What a plane last froze is its own (`published_`), and nothing is keyed by an address but the plane's owner tag (hit areas).
 - When nothing was committed since the last frame, the last one is handed out again (`sceneReuses()`), in microseconds;
   `composeNextRefresh()` is for a caller that wrote over the cells it was given.

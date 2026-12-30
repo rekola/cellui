@@ -319,15 +319,18 @@ TEST(commit_a_closed_slot_is_closed_for_its_writer_before_the_refresh) {
   CHECK(!b.open() && !c.open() && !of_child.open());
 }
 
-TEST(commit_shapes_are_immutable_content_and_share_picture_placement) {
+TEST(commit_graphics_are_immutable_content_and_share_picture_placement) {
   Recorded s;
   auto plane = s.child();
   const auto parent = Recorded::id(plane);
   auto make = [&] {
-    return ShapeList::make(16, 32, 2.0, {shape::Rect{0, 0, 8, 16, shape::Ink{s.styles.window_bg_color}}});
+    graphics::Context ctx(16, 32, 2.0);
+    ctx.fillStyle = s.styles.window_bg_color;
+    ctx.fillRect(0, 0, 8, 16);
+    return std::move(ctx).finish();
   };
   auto list = make();
-  plane->drawShapesAt(-1, 2, list, 7, 0, 1);
+  plane->drawGraphicsAt(-1, 2, list, 7, 0, 1);
   CHECK(s.pictures(parent).empty());
   s.root.refresh();
   auto pictures = s.pictures(parent);
@@ -335,16 +338,17 @@ TEST(commit_shapes_are_immutable_content_and_share_picture_placement) {
   if (pictures.size() != 1) return;
   auto original = pictures.front();
   CHECK(original.content == scene::Content(list));
+  CHECK(!original.effects.hit);  // drawing does not create an interactive part
   CHECK(original.position == scene::Position({-1, 2}));
   CHECK(original.size == scene::Size({2, 2}));
   CHECK(original.effects.picture->clip_top == 0 && original.effects.picture->clip_bottom == 1);
 
   s.ops.clear();
-  plane->drawShapesAt(-1, 2, make(), 7, 0, 1);
+  plane->drawGraphicsAt(-1, 2, make(), 7, 0, 1);
   s.root.refresh();
   CHECK(s.ops.empty());  // equivalent geometry keeps its identity
   plane->erase();
-  plane->drawShapesAt(0, 3, make(), 7, 0, 1);
+  plane->drawGraphicsAt(0, 3, make(), 7, 0, 1);
   s.root.refresh();
   CHECK(s.node(original.id).content == scene::Content(list));
   CHECK(s.node(original.id).position == scene::Position({0, 3}));
@@ -352,10 +356,58 @@ TEST(commit_shapes_are_immutable_content_and_share_picture_placement) {
   plane->drawImageAt(0, 3, std::vector<uint32_t>(16 * 32, 0xff00ff00u), 16, 32, 7);
   s.root.refresh();
   CHECK(std::holds_alternative<std::shared_ptr<const Image>>(s.node(original.id).content));
-  plane->drawShapesAt(0, 3, list, 7);
+  plane->drawGraphicsAt(0, 3, list, 7);
   s.root.refresh();
   CHECK(s.node(original.id).content == scene::Content(list));
   plane->erase();
   s.root.refresh();
   CHECK(s.pictures(parent).empty());
+}
+
+TEST(graphics_recording_captures_paint_and_text_state_in_order) {
+  graphics::Context ctx(24, 32, 2.0);
+  const Color bg(20, 40, 60), fg(80, 120, 160);
+  ctx.fillStyle = bg;
+  ctx.fillRect(1, 2, 3, 4);
+  auto gradient = ctx.createLinearGradient(0, 0, 0, 16);
+  gradient.addColorStop(0.0f, fg);
+  gradient.addColorStop(1.0f, graphics::Ink{bg, 0.5f});
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 12, 16);
+  // Canvas gradients are values: neither changing the original gradient nor
+  // changing state can modify an already recorded operation.
+  gradient.addColorStop(0.5f, bg);
+  ctx.fillStyle = fg;
+  ctx.font.family = "serif";
+  ctx.font.size = 8.5f;
+  ctx.textBaseline = graphics::TextBaseline::MIDDLE;
+  std::string label = "label";
+  ctx.fillText(label, 2, 9);
+  ctx.fillStyle = bg;
+  ctx.font.family = "sans-serif";
+  ctx.font.size = 10.0f;
+  ctx.textBaseline = graphics::TextBaseline::ALPHABETIC;
+  label.clear();
+  ctx.fillText("second", 0, 0);
+
+  const auto list = std::move(ctx).finish();
+  CHECK(list && list->width() == 24 && list->height() == 32 && list->scale() == 2.0);
+  CHECK(list && list->commands().size() == 4);
+  if (!list || list->commands().size() != 4) return;
+  const auto & first = std::get<graphics::FillRect>(list->commands()[0]);
+  CHECK(first.x == 1 && first.y == 2 && first.width == 3 && first.height == 4);
+  CHECK(std::get<graphics::Ink>(first.paint).color == bg);
+  const auto & second = std::get<graphics::FillRect>(list->commands()[1]);
+  const auto & paint = std::get<graphics::LinearGradient>(second.paint);
+  CHECK(paint.y1 == 16 && paint.stops.size() == 2);
+  CHECK(paint.stops[0].ink.color == fg && paint.stops[1].ink.alpha == 0.5f);
+  const auto & text = std::get<graphics::FillText>(list->commands()[2]);
+  CHECK(text.text == "label" && text.x == 2 && text.y == 9);
+  CHECK(text.font.family == "serif" && text.font.size == 8.5f);
+  CHECK(text.baseline == graphics::TextBaseline::MIDDLE && text.align == graphics::TextAlign::LEFT);
+  CHECK(std::get<graphics::Ink>(text.paint).color == fg);
+  const auto & last = std::get<graphics::FillText>(list->commands()[3]);
+  CHECK(last.font.family == "sans-serif" && last.font.size == 10.0f && last.baseline == graphics::TextBaseline::ALPHABETIC);
+  CHECK(!graphics::Context(0, 32).finish());
+  CHECK(!graphics::Context(24, 32, 0.0).finish());
 }
