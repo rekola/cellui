@@ -85,6 +85,7 @@ void Backend::refresh() {
   display_.precise_mouse = true;
   display_.hover = true;
   display_.drag_drop = true;
+  display_.toolkit_selection = true;
   display_.fullscreen = host_->canFullscreen();
 }
 

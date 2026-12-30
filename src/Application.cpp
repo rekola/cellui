@@ -1,4 +1,5 @@
 #include <cellui/Application.h>
+#include "DialogSelection.h"
 #include <cellui/LatencyStats.h>
 #include <cellui/StageStats.h>
 #include <cellui/InfoModal.h>
@@ -805,7 +806,16 @@ void Application::paletteResult(CommandPalette::Result result) {
 
 void Application::redrawScreen() { backend_->send(RedrawScreen{}); }
 void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
-void Application::setNativeSelection(bool on) { backend_->send(SetNativeSelection{on}); }
+void Application::setNativeSelection(bool on) {
+  if (!display().toolkit_selection) {
+    backend_->send(SetNativeSelection{on});
+    return;
+  }
+  if (bool(selection_) == on) return;
+  selection_ = on ? std::make_unique<DialogSelection>() : nullptr;
+  selection_changed_ = true;
+  requestFrame();
+}
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) { backend_->send(SetQualityPin{pin}); }
 void Application::setCadencePin(std::optional<CadenceDivisor> pin) { backend_->send(SetCadencePin{pin}); }
@@ -973,6 +983,10 @@ void Application::handle(const BackendEvent & event) {
       display_changed.emit();
       break;
     case BackendEvent::Type::INPUT: {
+      if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
+        selection_changed_ = true;
+        break;
+      }
       // Through the reader, which folds a bare Escape and the key after it into one Meta key.
       key_reader_.push(event.input);
       Input in(0, -1, -1, false, false, false, false);
@@ -1194,12 +1208,18 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
     info.planes = root_plane_.describe();
     if (focus_name_) info.focus = focus_name_();
   }
+  selection_changed_ = false;
+  std::optional<CellBuffer> highlighted;
+  if (selection_ && selection_->update(buffer_, info)) {
+    highlighted = buffer_;
+    selection_->highlight(*highlighted, styles_->highlight_bg_color);
+  }
   // Stop the clock before backend submission/presentation can block. An
   // unused frame opportunity never reaches this measurement.
   if (stages.valid()) backend_->recordFramePreparation(RenderingCostSample{
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count(),
       std::nullopt, stages.costs()});
-  backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
+  backend_->presentTaking(highlighted ? *highlighted : buffer_, cursor, root_plane_.images(), std::move(info));
   LatencyStats::addSince(Latency::RENDER, committed);
 }
 
@@ -1233,7 +1253,7 @@ void Application::wireLoop() {
     // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
     // opened or changed gets its commit, without which its writer would wait.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_ || root_plane_.slotsChanged()) {
+    if (!frame_hook_ || frame_hook_() || tooltip_changed || selection_changed_ || motion_change_pending_ || root_plane_.slotsChanged()) {
       presentFrame(frame_time_us, preparation_start, stages);
       frames_presented_++;
     }

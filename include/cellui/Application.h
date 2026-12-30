@@ -439,6 +439,8 @@ class Application {
   std::string rule_;
   bool light_;
   CellBuffer buffer_;
+  std::unique_ptr<class DialogSelection> selection_;
+  bool selection_changed_ = false;
   std::shared_ptr<UiContext> ui_context_;
   bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;

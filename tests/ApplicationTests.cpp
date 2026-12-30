@@ -1432,3 +1432,62 @@ TEST(application_popup_menu_wheel_scrolls_only_what_overflows_and_the_highlight_
     CHECK(turn >= 4);
   }
 }
+
+TEST(application_dialog_selection_stays_on_the_card_and_copies_in_reading_order) {
+  DisplayInfo display;
+  display.toolkit_selection = true;
+  auto owned = std::make_unique<test::TestBackend>(10, 40, display);
+  auto * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  auto card = app->root().createChild();
+  card->setElevation(2);
+  card->resize(4, 12);
+  card->move(2, 5);
+  card->putstr(0, 1, "alpha beta");
+  card->putstr(1, 1, "gamma delta");
+  app->root().putstr(0, 0, "outside");
+  app->setNativeSelection(true);
+  app->present();
+  auto before = backend->frame().at(2, 9).bg;
+  auto drag = [&](int y, int x, int row, int col) {
+    backend->pushMouse(y, x, Key::Button1);
+    backend->pushMotion(row, col);
+    backend->pushMouse(row, col, Key::Button1, 0, Input::Kind::RELEASE);
+    backend->pushKey('c', kModCtrl);
+    app->eventLoop().iterate(false);
+    app->present();
+  };
+  drag(0, 0, 0, 6);
+  CHECK(backend->clipboardText().empty());
+  drag(3, 7, 2, 9);
+  CHECK(backend->clipboardText() == "ha beta\n ga");
+  CHECK(backend->frame().at(2, 9).bg != before);
+  drag(2, 6, 3, 35);
+  CHECK(backend->clipboardText() == "alpha beta\n gamma delta");
+  auto stale = [&] {
+    backend->setClipboardText("untouched");
+    app->present();
+    backend->pushKey('c', kModCtrl);
+    app->eventLoop().iterate(false);
+    CHECK(backend->clipboardText() == "untouched");
+  };
+  card->putstr(0, 1, "other text");
+  stale();
+  drag(2, 6, 2, 10);
+  card.reset();
+  card = app->root().createChild();
+  card->setElevation(2);
+  card->resize(4, 12);
+  card->move(2, 5);
+  card->putstr(0, 1, "other text");
+  stale();
+  drag(2, 6, 2, 10);
+  backend->pushMouse(2, 6, Key::Button5);
+  stale();
+  drag(2, 6, 2, 10);
+  card.reset();
+  stale();
+  app->setNativeSelection(false);
+  app->present();
+  CHECK(backend->frame().at(2, 9).bg == before);
+}
