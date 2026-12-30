@@ -333,8 +333,10 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
 void Table::dragThumb(int screen_row) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
+  const double before = rows_.shown();
   rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), localCell(screen_row, 0).first - 1));
-  render();
+  // The pointer is reported far more finely than the thumb moves, and a redraw that shows the same rows only delays the next.
+  if (rows_.shown() != before) render();
 }
 
 int Table::dragPosition(int screen_row, bool scroll) {

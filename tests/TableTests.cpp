@@ -281,6 +281,25 @@ TEST(trace_cursor_is_a_hairline_through_the_whole_height) {
   CHECK(plain[2 * 41 + 30] == marked[2 * 41 + 30]);
 }
 
+TEST(a_plain_trace_picture_has_its_fill_under_the_line_and_nothing_outside_its_time_span) {
+  TraceLook look{Color(10, 10, 10), Color(60, 180, 80), Color(60, 180, 80)};
+  const std::vector<float> values{1, 1};
+  const std::vector<double> at{5.0, 10.0};
+  look.at = at;
+  look.domain = {0.0, 10.0};  // the line begins half way
+  for (bool hdr : {false, true}) {
+    const Picture p = trace_image::renderPicture(values, look, 40, 20, 1.0f, hdr);
+    auto differs = [&](int x, int y, int x2, int y2) {
+      const size_t i = static_cast<size_t>(y * 40 + x), j = static_cast<size_t>(y2 * 40 + x2);
+      return hdr ? p.hdr[i * 4 + 1] != p.hdr[j * 4 + 1] : p.pixels[i] != p.pixels[j];
+    };
+    CHECK(!differs(5, 10, 5, 2));   // left of the span: background from the line's height up
+    CHECK(!differs(5, 14, 5, 2));   // and below it
+    CHECK(differs(30, 10, 30, 2));  // the line, level in the middle
+    CHECK(differs(30, 14, 30, 2));  // the fill under it
+  }
+}
+
 TEST(trace_in_cells_shows_no_cursor) {
   StyleProvider styles;
   CellBuffer plain_buffer(4, 20), marked_buffer(4, 20);
