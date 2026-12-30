@@ -24,11 +24,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
+
+template <class... Args>
+void print(std::format_string<Args...> text, Args &&... args) {
+  std::fputs(std::format(text, std::forward<Args>(args)...).c_str(), stdout);
+}
 
 using Clock = std::chrono::steady_clock;
 using std::chrono::milliseconds;
@@ -682,7 +689,7 @@ int run(Mode mode, const char * name, int seconds) {
                  {pump_ms.at(.99), pump_ms.at(1)},
                  read_ms.at(1)};
   const bool held = r.pipe[1] > 20 || r.server[1] > 20;
-  std::printf("%-10s %5d | %8.1f %8.1f %8.1f %8.1f %8.1f | %6.2f %7.2f %7.2f | %6.2f %7.2f %7.2f | %7.2f %7.2f | %s", name, frames,
+  print("{:<10} {:5} | {:8.1f} {:8.1f} {:8.1f} {:8.1f} {:8.1f} | {:6.2f} {:7.2f} {:7.2f} | {:6.2f} {:7.2f} {:7.2f} | {:7.2f} {:7.2f} | {}", name, frames,
               longest[Driver::FENCE], longest[Driver::ACQUIRE], longest[Driver::PRESENT], longest[Driver::SWAPCHAIN], gap, r.pipe[0], r.pipe[1], r.pipe[2],
               r.server[0], r.server[1], r.server[2], r.pump[1], r.read_max, held ? "HELD UP" : "free");
   if (pipe_ms.ms.size() < 50 || server.events.ms.size() < 50) std::printf(", FEW SAMPLES (%zu, %zu)", pipe_ms.ms.size(), server.events.ms.size());
@@ -693,7 +700,7 @@ int run(Mode mode, const char * name, int seconds) {
     std::fflush(stdout);
     std::_Exit(3);
   }
-  if (end_ms > 100) std::printf(", ended after %.0f ms", end_ms);
+  if (end_ms > 100) print(", ended after {:.0f} ms", end_ms);
   std::printf("\n");
   std::fflush(stdout);
   worker.join();
@@ -721,7 +728,7 @@ void describe() {
   const char * desktop = std::getenv("XDG_CURRENT_DESKTOP");
   const SDL_DisplayMode * display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
   Driver driver(window, video == "x11");
-  std::printf("%s, %s, %s\n%s%s on %s, SDL %d.%d.%d, %.2f Hz\n\n", driver.name.c_str(), driver.driver.c_str(), flag("MAILBOX") ? "mailbox" : "FIFO", video.c_str(),
+  print("{}, {}, {}\n{}{} on {}, SDL {}.{}.{}, {:.2f} Hz\n\n", driver.name.c_str(), driver.driver.c_str(), flag("MAILBOX") ? "mailbox" : "FIFO", video.c_str(),
               video == "x11" ? (flag("SHARED") ? " (surface on SDL's connection)" : " (surface on a connection of its own)") : "",
               desktop ? desktop : "an unnamed desktop", SDL_VERSIONNUM_MAJOR(version), SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version),
               display ? static_cast<double>(display->refresh_rate) : 0);
