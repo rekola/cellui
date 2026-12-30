@@ -642,10 +642,15 @@ void SurfacePlane::composeNextRefresh() {
 size_t SurfacePlane::sceneComposes() const { return root().presenter_ ? root().presenter_->composes() : 0; }
 size_t SurfacePlane::sceneReuses() const { return root().presenter_ ? root().presenter_->reuses() : 0; }
 
-std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
+std::optional<scene::Caret> SurfacePlane::composedCaret() const {
   Presenter * host = root().presenter_.get();
-  if (!host || !host->frame().caret_) return std::nullopt;
-  return std::pair(host->frame().caret_->row, host->frame().caret_->col);
+  return host ? host->frame().caret_ : std::nullopt;
+}
+
+std::optional<std::pair<int, int>> SurfacePlane::cursorPosition() const {
+  const auto caret = composedCaret();
+  if (!caret || caret->shape == scene::CaretShape::HIDDEN) return std::nullopt;
+  return std::pair(caret->row, caret->col);
 }
 
 // Each part of the last frame is handed out once; a publication-only tree has none.

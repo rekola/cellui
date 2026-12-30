@@ -9,6 +9,8 @@
 #include <cellui/Widget.h>
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace cellui {
@@ -21,6 +23,7 @@ namespace cellui {
 // that a modal dialog has the input (Widget::activeModal()) so as not to
 // offer it the events itself.
 class ModalDialog : public SemanticDialog {
+  friend class Application;  // composed text
  public:
   // `root` is the widget tree the events come through, `screen` the plane the
   // dialog is drawn under, `loop` the one showModal() runs.
@@ -40,6 +43,10 @@ class ModalDialog : public SemanticDialog {
   // Draws it again for the current screen size; the application calls it
   // when the screen is resized.
   void relayout();
+  // The screen cell of the text cursor of the field that has the dialog's keys, as Widget::textCursor().
+  virtual std::optional<std::pair<int, int>> textCursor() const { return std::nullopt; }
+  // As Widget::composing().
+  virtual bool composing() const { return false; }
   // Whether it is still moving, so another frame is due.
   virtual bool animating() const { return false; }
   // Whether the display's own text selection should work over it, instead of
@@ -55,6 +62,8 @@ class ModalDialog : public SemanticDialog {
   virtual void keyDown(const KeyDown &) {}
   virtual void keyUp(const KeyUp &) {}
   virtual void paste(const Paste &) {}
+  // An empty text ends the composition in whichever field holds one.
+  virtual void compose(const Composition &) {}
   virtual void mouseDown(const MouseDown &) {}
   virtual void mouseMove(const MouseMove &) {}
   virtual void mouseUp(const MouseUp &) {}

@@ -6,6 +6,7 @@
 
 #include <cellui/SurfacePlane.h>
 #include <cellui/Gallery.h>
+#include <cellui/InputDispatcher.h>
 
 #include <SDL3/SDL.h>
 
@@ -245,6 +246,14 @@ void pushText(const char * text) {
   e.text.text = text;
   SDL_PushEvent(&e);
 }
+void pushEditing(const char * text, int start = 0, int length = 0) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_TEXT_EDITING;
+  e.edit.text = text;
+  e.edit.start = start;
+  e.edit.length = length;
+  SDL_PushEvent(&e);
+}
 // Tells the window a text field has the cursor, as the next frame would.
 void editing(TestWindow & w) {
   CellBuffer frame(w.backend->rows(), w.backend->cols());
@@ -295,6 +304,85 @@ TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
   CHECK(events[0].input.getId() == 0xF6 && events[2].input.getId() == 'k');
 }
 
+TEST(sdl_window_reports_composed_text) {
+  TestWindow w;
+  if (!w) return;
+  CHECK(std::string(SDL_GetHint(SDL_HINT_IME_IMPLEMENTED_UI)) == "composition");
+  w.events();  // what opening it brought
+  pushEditing("xy", 1, 1);
+  pushEditing("");
+  const auto events = w.events();
+  CHECK(events.size() == 2);
+  if (events.size() != 2) return;
+  CHECK(events[0].type == cellui::BackendEvent::Type::COMPOSITION && events[0].text == "xy" && events[0].start == 1 && events[0].length == 1);
+  CHECK(events[1].type == cellui::BackendEvent::Type::COMPOSITION && events[1].text.empty());
+}
+
+TEST(sdl_window_leaves_an_input_methods_keys_to_it_while_it_composes) {
+  TestWindow w;
+  if (!w) return;
+  const auto tap = [](SDL_Keycode key, SDL_Scancode scancode) {
+    pushKey(key, scancode, true);
+    pushKey(key, scancode, false);
+  };
+  w.events();  // what opening it brought
+  pushEditing("xy");
+  tap(SDLK_RETURN, SDL_SCANCODE_RETURN);
+  tap(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+  tap(SDLK_LEFT, SDL_SCANCODE_LEFT);
+  tap(SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+  CHECK(w.events().size() == 1);
+  pushEditing("");
+  tap(SDLK_RETURN, SDL_SCANCODE_RETURN);
+  CHECK(w.events().size() == 3);
+}
+
+TEST(sdl_window_takes_text_where_a_frame_says_so_with_or_without_a_cursor_shown) {
+  TestWindow w;
+  if (!w) return;
+  int n = 0;
+  SDL_Window ** windows = SDL_GetWindows(&n);
+  SDL_Window * window = n ? windows[0] : nullptr;
+  SDL_free(windows);
+  CHECK(window);
+  const CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame, cellui::CursorRequest{false, 1, 1, true});
+  CHECK(SDL_TextInputActive(window));
+  w.backend->present(frame);
+  CHECK(!SDL_TextInputActive(window));
+}
+
+TEST(sdl_window_a_keypad_digit_is_typed_once) {
+  TestWindow w;
+  if (!w) return;
+  editing(w);
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, true, false, SDL_KMOD_NUM);
+  pushText("1");
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, false, false, SDL_KMOD_NUM);
+  auto events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == '1');
+  // A layout whose keypad has a decimal comma types that.
+  pushKey(SDLK_KP_PERIOD, SDL_SCANCODE_KP_PERIOD, true, false, SDL_KMOD_NUM);
+  pushText(",");
+  pushKey(SDLK_KP_PERIOD, SDL_SCANCODE_KP_PERIOD, false, false, SDL_KMOD_NUM);
+  events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == ',');
+  // The keys that are shortcuts of their own type their character in a field.
+  pushKey(SDLK_KP_DIVIDE, SDL_SCANCODE_KP_DIVIDE, true);
+  pushText("/");
+  pushKey(SDLK_KP_DIVIDE, SDL_SCANCODE_KP_DIVIDE, false);
+  events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == '/');
+  // With no text behind it the key is still a key.
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, true);
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, false);
+  events = w.events();
+  CHECK(events.size() == 2);
+}
+
 TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
   TestWindow w;
   if (!w) return;
@@ -303,6 +391,65 @@ TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
   pushKey(SDLK_APOSTROPHE, SDL_SCANCODE_APOSTROPHE, true);
   auto events = w.events();
   CHECK(events.size() == 1);
+}
+
+namespace {
+// The one press `events` holds, as what a widget would be handed.
+cellui::KeyDown pressed(const std::vector<cellui::BackendEvent> & events) {
+  for (const auto & e : events)
+    if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getKind() != cellui::Input::Kind::RELEASE)
+      return cellui::InputDispatcher::keyDownFor(e.input);
+  return {};
+}
+}  // namespace
+
+TEST(sdl_window_shift_with_a_letter_types_the_capital_and_stays_that_key) {
+  TestWindow w;
+  if (!w) return;
+  editing(w);
+  struct Case { SDL_Keycode key; SDL_Scancode scancode; SDL_Keymod mod; const char * text; int id; bool shift; };
+  const Case cases[] = {
+    {SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_LSHIFT, "Z", 'z', true},
+    {SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_CAPS, "Z", 'z', false},
+    {SDLK_Z, SDL_SCANCODE_Z, static_cast<SDL_Keymod>(SDL_KMOD_CAPS | SDL_KMOD_LSHIFT), "z", 'z', true},
+    // Outside ASCII: a key of a layout that has such a letter.
+    {0xE4, SDL_SCANCODE_APOSTROPHE, SDL_KMOD_LSHIFT, "\xC3\x84", 0xE4, true},
+    {0xE4, SDL_SCANCODE_APOSTROPHE, SDL_KMOD_CAPS, "\xC3\x84", 0xE4, false},
+    // A key whose text is not its own id: a layout whose shortcuts go by Latin letters.
+    {SDLK_F, SDL_SCANCODE_F, SDL_KMOD_NONE, "f", 'f', false},
+  };
+  for (const Case & c : cases) {
+    pushKey(c.key, c.scancode, true, false, c.mod);
+    pushText(c.text);
+    pushKey(c.key, c.scancode, true, true, c.mod);
+    pushText(c.text);
+    pushKey(c.key, c.scancode, false, false, c.mod);
+    const auto events = w.events();
+    CHECK(events.size() == 3);
+    if (events.size() != 3) continue;
+    for (int i = 0; i < 2; i++) {
+      const cellui::KeyDown down = cellui::InputDispatcher::keyDownFor(events[static_cast<size_t>(i)].input);
+      CHECK(down.key == c.id && down.mods.shift == c.shift && down.text == c.text && down.repeat == (i == 1));
+    }
+    CHECK(events[2].input.getId() == c.id && events[2].input.getKind() == cellui::Input::Kind::RELEASE);
+  }
+}
+
+TEST(sdl_window_shortcuts_are_the_unshifted_key_and_type_nothing) {
+  TestWindow w;
+  if (!w) return;
+  for (const bool typing : {false, true}) {
+    if (typing) editing(w);
+    for (const SDL_Keymod mod : {SDL_KMOD_LCTRL, SDL_KMOD_LALT, SDL_KMOD_LGUI}) {
+      for (const SDL_Keymod shift : {SDL_KMOD_NONE, SDL_KMOD_LSHIFT, SDL_KMOD_CAPS}) {
+        const auto both = static_cast<SDL_Keymod>(mod | shift);
+        pushKey(SDLK_Z, SDL_SCANCODE_Z, true, false, both);
+        pushKey(SDLK_Z, SDL_SCANCODE_Z, false, false, both);
+        const cellui::KeyDown down = pressed(w.events());
+        CHECK(down.key == 'z' && down.text.empty() && down.mods.shift == (shift == SDL_KMOD_LSHIFT));
+      }
+    }
+  }
 }
 
 TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
