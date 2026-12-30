@@ -13,7 +13,7 @@ Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8,
 | What has to be added to the SDL window first? | Selecting text in dialogs, releasing Caps Lock. Text input is in place: the caret, so input methods and dead keys, text being composed, and capitals typed with Shift |
 | What gets better at once? | Input methods, which the GTK window never had. And the Vulkan window opens on GNOME: where a program is linked with GTK 4 too, **it hangs there today** |
 | What is lost? | The lighting planned for Vulkan on machines without Vulkan 1.3. Ubuntu 24.04 keeps its window, but has to be given SDL3, which it does not package |
-| When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion once the 2D window runs on its render worker and has passed the acceptance tests (step 9). The render worker for Vulkan does not wait for it |
+| When? | Fallback and additions while the proposal's steps 4 and 5 go on, the deletion once the 2D window runs on its render worker and has passed the acceptance tests (step 9). The render worker for Vulkan does not wait for it |
 
 ## 1. The fallback
 
@@ -200,16 +200,13 @@ Composing was tried with real engines in a text field: Pinyin and Hangul in IBus
 | The same, in a program linked with GTK 4 | | **The window never opens.** libdecor's plugin loads GTK 3, which cannot live beside GTK 4, and waits for ever in `gtk_buildable_get_type()`. From SDL's source, a compositor that decorates windows itself does not come to this. Seen with libdecor 0.2.2; newer versions were not tried | Gone with GTK |
 | **Clipboard** | Both ways, with characters beyond Latin | The same (tried on X11 with `xclip`) | There already |
 | Paste of the primary selection (middle button) | No | No | Not planned. It may be added alone |
-| Selecting text in a dialog with the mouse, and copying it (`setNativeSelection()`) | Yes, within the raised plane it began in | No | **To be added**, in the toolkit rather than in the backend: the scene knows the cells and planes |
 | **Files dropped from outside** | No | No. SDL reports them; cellui has no event for them | Not a loss. To be added when a program wants it |
 | **HDR** | 8 bits, with bloom drawn in | HDR10 on Wayland (preview), and the same bloom | There already, better. `HdrSplit` goes, `HdrBloom` stays |
 | **Pointer shapes** | All, with a closed hand for dragging | All, with the four arrows for dragging, as SDL has no closed hand | Given up, or a cursor of our own |
-| Caps Lock used as a key: the lock is released (X11) | Yes | No, though it says that the key is reported | **To be added**: the small X11 file moves to the SDL window. On Wayland neither can |
 | Light or dark after the system's theme | Yes | Always dark, as the light look is not finished there | To be added when the light look is done |
 | Size of cells at a fractional scale | Whole steps | Exact | There already |
 | Frame clock, predicted time of showing | Yes | An estimate from the refresh rate | Given up. Presentation feedback of Vulkan can give it later |
 | Statistics of painting (`CELLUI_WINDOW_STATS`) | Yes | The instruments of `LatencyStats` and `StageStats` | Given up |
-| Keypad without Num Lock | Handled apart | SDL reports it | To be checked by a test when the tests move |
 | Native file dialogs, menus, accessibility | None used | None | |
 
 Not tried, for want of the systems: KDE, Fcitx on Wayland, NVIDIA's driver, dragging a window between screens of different scale, anything on a real screen or GPU, and showing a frame from a worker without Vulkan.
@@ -236,14 +233,12 @@ Each step leaves cellui and the programs that use it building and passing.
 
 | # | Step | Needs |
 |---|---|---|
-| A | **Text in the SDL window**: capitals; the caret; text being composed. **Done** | |
 | B1 | **The trials of showing a frame from a worker**, before anything else of B. Small programs that need nothing of cellui, so they can be made at any time | |
 | B2 | **The 2D renderer**: glyphs apart from Vulkan's images; SDL apart from Vulkan in the build and in the sources; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | B1 |
-| C | **The rest of the table**: selection in dialogs, Caps Lock. The GTK tests worth keeping move to the SDL window | |
-| D | **Programs stop asking for GTK**: each sets `CELLUI_ENABLE_GTK=OFF`, drops its own GTK code and packages, and says what its window needs | A, B2, C |
+| D | **Programs stop asking for GTK**: each sets `CELLUI_ENABLE_GTK=OFF`, drops its own GTK code and packages, and says what its window needs | B2 |
 | E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job has SDL3 since B2 | D, and **step 9 of the proposal done**: the 2D backend on its render worker, with that step's acceptance tests passed on real hardware. That the trials of B1 passed is not enough |
 
-**Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B2 begins with the split that step 3's `TextMeasure` needs, so the two share it. Until step 6 it draws and shows on the application's thread like the others, with the same code: what shows a frame belongs to whichever thread draws. Its worker is the one of step 6, with memory in place of a swapchain, and comes after it. **E waits for that**, step 9 of the proposal with its acceptance tests: until the 2D window is known to hold up nobody, as the small programs alone do not show, the GTK window stays as what opens without Vulkan. Nothing waits for E: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
+**Among the proposal's steps.** B1 and B2 touch the SDL window and the start of a program, and steps 4 and 5 the application's side, so they can go on side by side. Reuse the existing TextMeasure split in B2. Until step 6 it draws and shows on the application's thread like the others, with the same code: what shows a frame belongs to whichever thread draws. Its worker is the one of step 6, with memory in place of a swapchain, and comes after it. **E waits for that**, step 9 of the proposal with its acceptance tests: until the 2D window is known to hold up nobody, as the small programs alone do not show, the GTK window stays as what opens without Vulkan. Nothing waits for E: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
 
 ## What becomes simpler in the render thread's design
 

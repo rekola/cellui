@@ -10,7 +10,7 @@ paths:
 
 # The scene and drawing from other threads
 
-`docs/scene.md` explains the API; `plans/concurrent-scene-proposal.md` is the design. The plane tree is moving onto it.
+`docs/scene.md` explains the scene API and surface ownership.
 
 ## The scene (`cellui/scene/Scene.h`)
 

@@ -7,7 +7,7 @@ displays, and in the end surrounds a person in VR; and which of these to build f
 
 Read against cellui `1912b88`, synth `9950cf2` and stocks `e2a6a54`. Based on reading the
 sources and the platforms' documentation; nothing was built or run for it except where it
-says so. It extends [concurrent-scene-proposal.md](concurrent-scene-proposal.md) and
+says so. It extends [the scene API](../docs/scene.md) and
 [separation-semantics-testing-proposal.md](separation-semantics-testing-proposal.md) (called
 "the semantics proposal" below).
 
