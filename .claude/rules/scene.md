@@ -51,7 +51,7 @@ paths:
 - `Application::frameStep()` is the application's: the frame hook, the animations, the program's drawing, and the commit, with
   `FrameNotes` (where text goes, the planes and the focus for a backend that wants them).
 - `FrameRenderer` makes frames: it copies the scene, composes it and gives it to the backend. The halves share the scene and
-  `FrameFeedback` (the last frame's number and time, the hit areas by frame) and nothing else.
+  `FrameFeedback` (the last frame's number and time, the hit areas by frame), and while they are one thread the `DialogSelection`.
 - **A step that changes nothing makes no frame**, however often it is asked for. `redrawScreen()`, `present()`, a new
   size, display or quality level force one, and a frame that did not reach the screen (`Backend::lastFrameShown()`) is made
   again.

@@ -15,7 +15,7 @@ namespace cellui {
 class DialogSelection;
 
 // The half of an application that makes frames: composes the scene that the other half commits to and hands the frame to
-// the backend. The two share the scene and the feedback, and nothing else.
+// the backend. The two share the scene, the feedback and, while they are one thread, the dialog selection.
 class FrameRenderer {
  public:
   using TimePoint = Backend::TimePoint;

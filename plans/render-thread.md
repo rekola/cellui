@@ -415,7 +415,7 @@ The two loops and the application's own clock are switched on by `Backend::frame
 thread a clock of its own would gain nothing, since the application waits for the renderer all the same, and it would cost an even scroll, for the reason given under [Animations](#animations): a late step has to be a late frame. For the same reason the costs of the
 two halves are added there and are one figure, as they are one thread's.
 
-What holds on every backend: the halves share the scene and what comes back, and nothing else; a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
+What holds on every backend: the halves share the scene and what comes back, and besides only the dialog selection (below); a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
 
 Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
 
