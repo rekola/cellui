@@ -14,6 +14,7 @@
 #include <cellui/TextStyle.h>
 #include <cellui/Utf8.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -83,6 +84,15 @@ class Backend {
     present(frame, cursor, images, &info);
   }
   virtual bool wantsFrameInfo() const { return false; }
+  // Whether the frame presented last reached the screen. One that did not is made again when a frame is next asked for,
+  // though nothing has changed.
+  virtual bool lastFrameShown() const { return true; }
+  // Whether frames are made apart from the application's drawing: it then draws on its own clock and commits, and the
+  // frame handler shows what was committed last. Otherwise it draws when the handler is called, as a part of the frame.
+  // Asked once.
+  virtual bool framesApart() const { return false; }
+  // The number of the frame shown last, for the events collected from now on (BackendEvent::generation). Any thread.
+  void setShownGeneration(uint64_t generation) { shown_generation_.store(generation); }
   // The next frame is drawn in full.
   virtual void redraw() = 0;
 
@@ -160,6 +170,7 @@ class Backend {
   // Whether poll() has news that is not the display's.
   bool hasNews() const;
   std::vector<BackendEvent> reported_;
+  std::atomic<uint64_t> shown_generation_{0};
   // What the application was last told; unset while nobody took the state.
   struct Told {
     LinkStatus link;

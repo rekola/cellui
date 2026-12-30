@@ -1,4 +1,8 @@
 #include <cellui/Application.h>
+
+#include "FrameRenderer.h"
+#include "StepPacer.h"
+
 #include <cellui/LatencyStats.h>
 #include <cellui/StageStats.h>
 #include <cellui/InfoModal.h>
@@ -302,6 +306,13 @@ std::unique_ptr<Application> Application::adopt(std::unique_ptr<Backend> backend
   return std::unique_ptr<Application>(new Application(std::move(backend), {}, std::move(options), {BackendKind::TERMINAL, "adopted"}, false));
 }
 
+struct Application::Apart {
+  StepPacer pacer;
+  LinkMonitor costs{{}, graphicalCadence()};
+  LinkStatus link;  // the backend's and the one of `costs`, together
+  Connection turn;
+};
+
 struct Application::Deadlines final : EventSource {
   Application & app;
   explicit Deadlines(Application & a) : app(a) { }
@@ -314,6 +325,7 @@ struct Application::Deadlines final : EventSource {
     sooner(app.key_reader_.escapeDue());
     if (!app.quitting_) sooner(app.prompt_due_);
     sooner(app.tooltips_->due());
+    if (app.apart_) sooner(app.apart_->pacer.due());
     return due;
   }
   std::optional<TimePoint> prepare(std::vector<Wait> &) override {
@@ -347,15 +359,25 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       kind_(platform.kind),
       rule_(std::move(platform.rule)),
       light_(light),
-      buffer_(known_.display.rows, known_.display.cols),
       ui_context_(std::make_shared<UiContext>(std::move(options.app_context))),
-      root_plane_(buffer_, ui_context_, *styles_),
+      root_plane_(known_.display.rows, known_.display.cols, *styles_, ui_context_),
+      feedback_(std::make_shared<FrameFeedback>()),
+      renderer_(std::make_unique<FrameRenderer>(root_plane_.sceneOwner(), *backend_, feedback_)),
+      apart_(known_.frames_apart ? std::make_unique<Apart>() : nullptr),
       charts_(std::make_unique<DisplayCharts>()),
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
       keymap_override_(options.keymap),
       app_name_(options.title),
       app_version_(options.version),
-      frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
+      frame_requests_(backend_->eventLoop(), [this] {
+        requestAutonomousFrame();
+        // A writer's publish is a commit of its own, which no step of ours has to follow.
+        if (apart_) backend_->requestAutonomousFrame();
+      }) {
+  if (apart_) {
+    apart_->turn = backend_->eventLoop().onFrame([this] { ownStep(); });
+    updateApartLink();
+  }
   own_root_widget_.setUiContext(uiContext());
   if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) LatencyStats::enable();
   backend_->setEventHandler([this](const BackendEvent & event) {
@@ -636,7 +658,7 @@ void Application::installRootHandlers(Widget & root) {
 
   // A widget drew: a frame is due. Never taken, so a program's own handler hears it too.
   root_handlers.push_back(root.on<Invalidated>([this](const Invalidated &, EventContext &) {
-    if (rendering_frame_) backend_->requestAutonomousFrame();
+    if (rendering_frame_) requestAutonomousFrame();
     else requestFrame();
     return Handled::no;
   }));
@@ -803,12 +825,21 @@ void Application::paletteResult(CommandPalette::Result result) {
   executeOrReport(command);
 }
 
-void Application::redrawScreen() { backend_->send(RedrawScreen{}); }
+void Application::redrawScreen() {
+  renderer_->force();
+  backend_->send(RedrawScreen{});
+}
 void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
 void Application::setNativeSelection(bool on) { backend_->send(SetNativeSelection{on}); }
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
-void Application::setQualityPin(std::optional<QualityLevel> pin) { backend_->send(SetQualityPin{pin}); }
-void Application::setCadencePin(std::optional<CadenceDivisor> pin) { backend_->send(SetCadencePin{pin}); }
+void Application::setQualityPin(std::optional<QualityLevel> pin) {
+  if (apart_) apart_->costs.pinQuality(pin);
+  backend_->send(SetQualityPin{pin});
+}
+void Application::setCadencePin(std::optional<CadenceDivisor> pin) {
+  if (apart_) apart_->costs.pinCadence(pin);
+  backend_->send(SetCadencePin{pin});
+}
 
 bool Application::setFullscreen(bool on) {
   if (!display().fullscreen) return false;
@@ -818,7 +849,45 @@ bool Application::setFullscreen(bool on) {
 
 void Application::requestFrame() {
   if (LatencyStats::enabled() && !frame_asked_) frame_asked_ = LatencyStats::Clock::now();
-  backend_->requestFrame();
+  if (apart_) apart_->pacer.request();
+  else backend_->requestFrame();
+}
+
+void Application::requestAutonomousFrame() {
+  if (apart_) apart_->pacer.requestAutonomous();
+  else backend_->requestAutonomousFrame();
+}
+
+const LinkStatus & Application::linkStatus() const { return apart_ ? apart_->link : known_.link; }
+
+RenderingBudget Application::renderingBudget() const {
+  RenderingBudget budget = renderingBudgetFor(linkStatus());
+  // On a display each cost is met with what it is made of: what the application does, or what is drawn of it. A link is
+  // relieved by both.
+  if (!apart_ || known_.link.cadence.kind == PresentationKind::TRANSPORT) return budget;
+  const QualityBudget frames = renderingBudgetFor(known_.link).quality;
+  budget.quality = renderingBudgetFor(apart_->costs.status()).quality;
+  budget.quality.backdrop_mode = frames.backdrop_mode;
+  budget.quality.picture_quality = frames.picture_quality;
+  budget.quality.pointer_shapes = frames.pointer_shapes;
+  return budget;
+}
+
+// The two costs as one status: the longer cadence and the lower level.
+void Application::updateApartLink() {
+  LinkMonitor & costs = apart_->costs;
+  const CadenceBudget & cadence = known_.link.cadence;
+  if (cadence.refresh_hz && (cadence.refresh_hz != costs.status().cadence.refresh_hz || cadence.refresh_source != costs.status().cadence.refresh_source))
+    costs.setGraphicalRefresh(*cadence.refresh_hz, cadence.refresh_source);
+  const LinkStatus & own = costs.status();
+  LinkStatus link = known_.link;
+  link.quality_level = std::max(link.quality_level, own.quality_level);
+  link.quality_available |= own.quality_available;
+  link.revision += own.revision;
+  const auto theirs = cadence.autonomousInterval(), ours = own.cadence.autonomousInterval();
+  if (theirs && ours && cadence.refresh_hz && *ours > *theirs) link.cadence = own.cadence;
+  apart_->link = std::move(link);
+  apart_->pacer.setInterval(apart_->link.cadence.autonomousInterval());
 }
 
 Application::~Application() {
@@ -929,6 +998,7 @@ void Application::setRootWidget(Widget & root) {
   dispatcher_ = std::make_unique<InputDispatcher>(root);
   makeTooltipService();
   dispatcher_->setDragDropEnabled(display().drag_drop);
+  aimAt();
   installRootHandlers();
 }
 
@@ -945,9 +1015,8 @@ void Application::setKeymapProfile(KeymapProfile profile) {
 }
 
 void Application::resizeTo(int rows, int cols) {
-  if (rows == buffer_.rows() && cols == buffer_.cols()) return;
+  if (rows == this->rows() && cols == this->cols()) return;
   invalidateRenderingCostHistory();
-  buffer_ = CellBuffer(rows, cols);
   root_plane_.resize(rows, cols);
   if (screen_) screen_->resize(rows, cols);
   layoutPalette();
@@ -962,10 +1031,14 @@ void Application::handle(const BackendEvent & event) {
       if (quit_on_close_) quit();
       closed.emit();
       break;
-    case BackendEvent::Type::RESIZE: resizeTo(event.rows, event.cols); break;
+    case BackendEvent::Type::RESIZE:
+      renderer_->force();
+      resizeTo(event.rows, event.cols);
+      break;
     case BackendEvent::Type::DISPLAY:
       if (!event.display) break;
       known_.display = *event.display;
+      renderer_->force();
       invalidateRenderingCostHistory();
       configurePlane();
       resizeTo(known_.display.rows, known_.display.cols);
@@ -976,7 +1049,9 @@ void Application::handle(const BackendEvent & event) {
       // Through the reader, which folds a bare Escape and the key after it into one Meta key.
       key_reader_.push(event.input);
       Input in(0, -1, -1, false, false, false, false);
+      aimAt(event.generation);
       while (key_reader_.next(&in)) offerInput(in);
+      aimAt();
       break;
     }
     case BackendEvent::Type::PASTE:
@@ -1004,9 +1079,12 @@ void Application::handle(const BackendEvent & event) {
     case BackendEvent::Type::LINK: {
       if (!event.link) break;
       const bool worth_showing = event.link->revision != known_.link.revision;
+      // The backend may draw the same scene another way at another level.
+      if (event.link->quality_level != known_.link.quality_level) renderer_->force();
       known_.link = *event.link;
+      if (apart_) updateApartLink();
       syncQualityMotion();
-      if (worth_showing) link_changed.emit(known_.link);
+      if (worth_showing) link_changed.emit(linkStatus());
       break;
     }
     case BackendEvent::Type::FULLSCREEN: known_.fullscreen = event.fullscreen; break;
@@ -1144,99 +1222,128 @@ struct RenderingFrame {
 
 void Application::invalidateRenderingCostHistory() {
   FeatureStageCapture::discardActive();
+  if (apart_) apart_->costs.invalidateRenderingCostHistory();
   backend_->send(ForgetRenderingCosts{});
 }
 
-void Application::present() {
-  const auto now = this->now();
-  FeatureStageCapture stages;
-  presentFrame(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), std::chrono::steady_clock::now(), stages);
+void Application::aimAt(std::optional<uint64_t> generation) {
+  dispatcher_->setHitAreas(feedback_->areasOf(generation.value_or(feedback_->report().generation)));
 }
 
-void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const FeatureStageCapture & stages) {
-  motion_change_pending_ = false;
+void Application::present() {
+  const auto now = std::chrono::duration_cast<std::chrono::microseconds>(this->now().time_since_epoch()).count();
+  const auto begun = std::chrono::steady_clock::now();
+  FeatureStageCapture stages;
+  frameStep(now, false);
+  if (apart_) {
+    backend_->requestFrame();
+    return;
+  }
+  const FrameRenderer::Step step{begun, stages};
+  renderer_->force();
+  renderer_->render(now, &step);
+  aimAt();
+}
+
+bool Application::frameStep(int64_t frame_time_us, bool asked) {
+  const auto begun = LatencyStats::Clock::now();
+  if (const auto since = std::exchange(frame_asked_, std::nullopt); since && asked) LatencyStats::add(Latency::FRAME_WAIT, begun - *since);
   RenderingFrame rendering(rendering_frame_);
+  if (asked) {
+    // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
+    // opened or changed gets its commit, without which its writer would wait.
+    const bool tooltip_changed = tooltips_->takeChanged();
+    if (frame_hook_ && !frame_hook_() && !tooltip_changed && !motion_change_pending_ && !root_plane_.slotsChanged()) return false;
+  }
+  steps_++;
+  motion_change_pending_ = false;
   const auto now = this->now();
-  if (clock_driven_) frame_time_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
+  if (clock_driven_ && !apart_) frame_time_us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
   // Retain the idle-jump guard but allow the elapsed time of a deliberately
   // slow cadence, so an animation does not slow down merely because of a pin.
-  const auto interval = known_.link.cadence.autonomousInterval();
+  const auto interval = linkStatus().cadence.autonomousInterval();
   const double max_step = interval ? std::max(0.1, std::chrono::duration<double>(*interval).count()) : 0.1;
   const double seconds = last_frame_us_ ? std::clamp(static_cast<double>(frame_time_us - *last_frame_us_) / 1e6, 0.0, max_step) : 0.0;
   last_frame_us_ = frame_time_us;
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
-  tooltips_->takeChanged();  // this frame shows it
+  tooltips_->takeChanged();  // this step commits it
   checkComposition();
   dispatcher_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
-  // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.
+  // The open palette's list eases where the display scrolls smoothly: it moves with each step and asks for the next.
   if (palette_.isOpen() && palette_.animating()) {
     StageTimer timer(Stage::SCROLL_EASING);
     palette_.tick(seconds);
     layoutPalette();
-    if (palette_.animating()) backend_->requestAutonomousFrame();
+    if (palette_.animating()) requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
-  root_plane_.flushScene();
-  const auto committed = LatencyStats::Clock::now();
-  if (LatencyStats::enabled()) LatencyStats::add(Latency::FRAME_STEP, committed - preparation_start);
-  root_plane_.refresh();
-  dispatcher_->setHitAreas(root_plane_.takeHitAreas());
-  const CursorRequest cursor = cursorRequest();
-  FrameInfo info;
-  info.backdrops = root_plane_.takeBackdropLayers();
-  info.elevations = root_plane_.takeElevations();
-  info.text_runs = root_plane_.takeTextRuns();
-  info.mouse_cursors = root_plane_.takeMouseCursors();
-  info.borders = root_plane_.takeBorders();
-  if (known_.wants_frame_info) {
-    info.planes = root_plane_.describe();
-    if (focus_name_) info.focus = focus_name_();
-  }
-  // Stop the clock before backend submission/presentation can block. An
-  // unused frame opportunity never reaches this measurement.
-  if (stages.valid()) backend_->recordFramePreparation(RenderingCostSample{
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparation_start).count(),
-      std::nullopt, stages.costs()});
-  backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
-  LatencyStats::addSince(Latency::RENDER, committed);
+  if (root_plane_.flushScene([this](bool changed) { return frameNotes(changed); }) && LatencyStats::enabled()) renderer_->committed(LatencyStats::Clock::now());
+  LatencyStats::addSince(Latency::FRAME_STEP, begun);
+  return true;
 }
 
-// The cursor to show and the cell text is taken at. That is asked of what has the input now: the palette, a dialog,
-// an open prompt (whose plane has a caret of its own) or the focused widget.
-CursorRequest Application::cursorRequest() const {
+// A step of the application's own, when its pace allows one.
+void Application::ownStep() {
+  StepPacer & pacer = apart_->pacer;
+  pacer.reported(feedback_->report());
+  aimAt();
+  const auto due = pacer.due();
+  if (!due || now() < *due) return;
+  const bool urgent = pacer.urgent();
+  const auto begun = now();
+  const auto time = pacer.begin(begun);
+  FeatureStageCapture stages;
+  const uint64_t before = root_plane_.sceneOwner().sequence();
+  const bool taken = frameStep(std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count(), true);
+  const auto ended = now();
+  pacer.ended(ended);
+  if (root_plane_.sceneOwner().sequence() != before) {
+    if (urgent) backend_->requestFrame();
+    else backend_->requestAutonomousFrame();
+  }
+  if (!taken || !stages.valid()) return;
+  const uint64_t revision = apart_->costs.status().revision;
+  apart_->costs.observeRenderingCost(ended, {std::chrono::duration<double, std::milli>(ended - begun).count(), std::nullopt, stages.costs()});
+  updateApartLink();
+  if (apart_->costs.status().revision == revision) return;
+  syncQualityMotion();
+  link_changed.emit(linkStatus());
+}
+
+// What has the input now says where text goes: the palette, a dialog, an open prompt (whose plane has a caret of its own)
+// or the focused widget.
+std::shared_ptr<const FrameNotes> Application::frameNotes(bool changed) {
+  auto notes = std::make_shared<FrameNotes>();
   const ModalDialog * dialog = dispatcher_->activeModal();
-  const bool over = palette_.isOpen() || dialog;
-  CursorRequest cursor;
-  if (const auto caret = root_plane_.composedCaret()) {
-    const bool shown = caret->shape != scene::CaretShape::HIDDEN;
-    // A hidden caret is a field's under a palette or dialog, which has the keys.
-    if (shown || !over) cursor = {shown, caret->row, caret->col, true};
-  }
-  std::optional<std::pair<int, int>> at;
-  if (palette_.isOpen()) at = palette_.textCursor();
-  else if (dialog) at = dialog->textCursor();
+  notes->covered = palette_.isOpen() || dialog;
+  if (palette_.isOpen()) notes->text_at = palette_.textCursor();
+  else if (dialog) notes->text_at = dialog->textCursor();
   else if (!ui_context_->readerActive()) {
-    if (const Widget * focused = dispatcher_->focused()) at = focused->textCursor();
+    if (const Widget * focused = dispatcher_->focused()) notes->text_at = focused->textCursor();
   }
-  if (at) cursor = {false, at->first, at->second, true};
-  return cursor;
+  if (known_.wants_frame_info && focus_name_) notes->focus = focus_name_();
+  // The planes are the same as long as nothing was written.
+  if (notes_sent_ && notes_sent_->sameInput(*notes) && (!changed || !known_.wants_frame_info)) return nullptr;
+  if (known_.wants_frame_info) notes->planes = root_plane_.describe();
+  return notes_sent_ = std::move(notes);
 }
 
 void Application::wireLoop() {
   backend_->setFrameHandler([this](int64_t frame_time_us) {
-    const auto preparation_start = std::chrono::steady_clock::now();
-    if (const auto asked = std::exchange(frame_asked_, std::nullopt)) LatencyStats::add(Latency::FRAME_WAIT, preparation_start - *asked);
-    FeatureStageCapture stages;
-    RenderingFrame rendering(rendering_frame_);
-    // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
-    // opened or changed gets its commit, without which its writer would wait.
-    const bool tooltip_changed = tooltips_->takeChanged();
-    if (!frame_hook_ || frame_hook_() || tooltip_changed || motion_change_pending_ || root_plane_.slotsChanged()) {
-      presentFrame(frame_time_us, preparation_start, stages);
-      frames_presented_++;
+    if (apart_) {
+      renderer_->render(frame_time_us);
+      return;
     }
+    // Drawing is a part of the frame here: what the display is late with, the animations are late with too, and still move
+    // by as much as the time that passed.
+    const auto begun = std::chrono::steady_clock::now();
+    FeatureStageCapture stages;
+    if (!frameStep(frame_time_us, true)) return;
+    const FrameRenderer::Step step{begun, stages};
+    renderer_->render(frame_time_us, &step);
+    aimAt();
   });
   EventLoop & loop = backend_->eventLoop();
   loop.setBefore([this] { return before_turn_ ? before_turn_() : -1; });
@@ -1260,10 +1367,10 @@ int Application::settle(int max_turns) {
   EventLoop & loop = backend_->eventLoop();
   int turns = 0;
   while (turns < max_turns) {
-    const size_t frames = frames_presented_;
+    const size_t steps = steps_;
     const bool ready = loop.iterate(false);
     turns++;
-    if (!ready && frames == frames_presented_) break;
+    if (!ready && steps == steps_) break;
   }
   return turns;
 }

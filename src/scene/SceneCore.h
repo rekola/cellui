@@ -63,6 +63,7 @@ struct Core : std::enable_shared_from_this<Core> {
   std::unordered_map<uint64_t, TreeNode> table;
   std::shared_ptr<NodeState> root;
   Display display;
+  std::shared_ptr<const FrameNotes> notes;
   std::function<void(const Failure &)> failure;
 
   std::atomic<uint64_t> next_id{ 2 };  // 1 is the root
@@ -85,6 +86,7 @@ struct Core : std::enable_shared_from_this<Core> {
     std::vector<TreeNode> nodes;
     std::vector<Content> contents;
     std::vector<std::shared_ptr<const StyleProvider>> styles;
+    std::vector<std::shared_ptr<const FrameNotes>> notes;
     std::vector<Failure> failures;
   };
 

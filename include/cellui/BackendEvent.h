@@ -3,7 +3,9 @@
 #include <cellui/BackendState.h>
 #include <cellui/Input.h>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace cellui {
@@ -27,6 +29,9 @@ struct BackendEvent {
 
   Type type = Type::INPUT;
   Input input{ Key::Invalid, -1, -1, false, false, false, false };
+  // The frame that was on the screen when the event was collected (Backend::poll()): a pointer event is about what stood
+  // there then. Unset, it is about the last.
+  std::optional<uint64_t> generation;
   int rows = 0, cols = 0;
   std::string text;
   bool focused = true;

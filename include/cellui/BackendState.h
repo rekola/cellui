@@ -27,6 +27,8 @@ struct BackendState {
   bool fullscreen = false;
   // Whether present() uses the planes and the focus in its FrameInfo.
   bool wants_frame_info = false;
+  // Backend::framesApart().
+  bool frames_apart = false;
 };
 
 }  // namespace cellui

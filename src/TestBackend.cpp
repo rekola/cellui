@@ -15,7 +15,7 @@ std::unique_ptr<Charts> TestBackend::createCharts() const {
 TestBackend::TestBackend(int rows, int cols, DisplayInfo display)
   : display_(std::move(display)), rows_(rows), cols_(cols), frame_(rows, cols) {
   display_.fullscreen = true;
-  frames_hook_ = loop_.onFrame([this] { gate_.run(FrameGate::Clock::now()); });
+  frames_hook_ = loop_.onFrame([this] { gate_.run(clock_ ? clock_->now() : FrameGate::Clock::now()); });
 }
 
 TestBackend::~TestBackend() = default;
@@ -69,6 +69,8 @@ void TestBackend::pushEnd() {
 
 void TestBackend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images,
                            const FrameInfo * info) {
+  lost_ = losing_;
+  if (lost_) return;
   info_ = info ? *info : FrameInfo();
   cursor_ = cursor;
   images_ = images;

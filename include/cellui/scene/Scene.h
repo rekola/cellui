@@ -28,6 +28,10 @@ namespace cellui {
 class StyleProvider;
 }
 
+namespace cellui {
+struct FrameNotes;
+}
+
 namespace cellui::scene {
 
 namespace detail {
@@ -230,7 +234,7 @@ class Node {
 
 // One operation of a commit, as plain data.
 struct Op {
-  enum class Kind { CREATE, DESTROY, REPARENT, PLACE, RESIZE, SHOW, ORDER, EFFECTS, SCROLL, CARET, TAG, CONTENT, DISPLAY };
+  enum class Kind { CREATE, DESTROY, REPARENT, PLACE, RESIZE, SHOW, ORDER, EFFECTS, SCROLL, CARET, TAG, CONTENT, DISPLAY, NOTES };
   Kind kind = Kind::PLACE;
   uint64_t node = 0;    // the node the operation is on (for CREATE the new one)
   uint64_t parent = 0;  // CREATE, REPARENT
@@ -245,6 +249,7 @@ struct Op {
   std::optional<Caret> caret;
   Content content;
   Display display;
+  std::shared_ptr<const FrameNotes> notes;
   std::shared_ptr<detail::NodeState> state;  // the nodes the operation names, for apply (not part of the data)
   std::shared_ptr<detail::NodeState> parent_state;
 };
@@ -285,6 +290,7 @@ class Transaction {
   // frame. Returns the commit's sequence number, 0 for an empty transaction or a gone scene. `ask_frame` false is for a
   // change that shows nothing new by itself, or made while a frame is being composed.
   uint64_t commit(bool ask_frame = true);
+  bool empty() const { return commit_.ops.empty(); }
 
  protected:
   friend class Node;
@@ -300,10 +306,12 @@ class Transaction {
   size_t compact_at_ = kCompactAt;
 };
 
-// A transaction of the application's: the only one with display().
+// A transaction of the application's: the only one with display() and notes().
 class OwnerTransaction : public Transaction {
  public:
   void display(const Display &);
+  // What else a frame made from here on needs of the application. The scene hands it on and does not look at it.
+  void notes(std::shared_ptr<const FrameNotes>);
 
  private:
   friend class Owner;
@@ -325,12 +333,14 @@ struct NodeInfo {
   std::optional<Caret> caret;
   Content content;
   uint64_t content_version = 0;  // counts every content the node was given
+  bool pauses_under_backdrop = false;
 };
 
 // The whole scene at one moment, between two commits: what a frame is made from.
 struct SceneState {
   uint64_t sequence = 0;  // of the last commit in it
   Display display;
+  std::shared_ptr<const FrameNotes> notes;
   std::vector<NodeInfo> nodes;  // the live ones, by id
 };
 
@@ -377,6 +387,8 @@ class Owner {
   void setFrameRequester(FrameRequester frames);
   // A paused node keeps its content on screen, is not asked for another, and refuses publishes.
   void setPaused(const Node &, bool paused);
+  // The same for a node as it was in a frame's copy.
+  void setPaused(const NodeInfo &, bool paused);
   void setPauseUnderBackdrop(const Node &, bool on);
   bool pausesUnderBackdrop(const Node &) const;
 

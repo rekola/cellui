@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1 and 2 are built, and no thread is yet.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1 to 4 are built, and no thread is yet.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -42,7 +42,7 @@ deterministic; the threaded arrangement has tests of its own.
 
 ## Today
 
-One thread does all of it. `Application::presentFrame()` ticks the animations, lets widgets draw, refreshes the planes (freeze, commit, apply, compose) and
+One thread does all of it. `Application::frameStep()` ticks the animations, lets widgets draw, freezes and commits; then `FrameRenderer` composes and
 calls `Backend::presentTaking()`, which draws and may wait for the GPU and the swapchain. An event that arrives meanwhile waits for the whole of it.
 
 The scene has most of what is needed: any thread commits, each commit is applied whole and in order, content is immutable, a frame is composed from the
@@ -164,7 +164,7 @@ before anything is drawn with less, and frames that follow from input skip the d
 | Application's frame step | A longer cadence for the autonomous steps; then what makes a step cheaper: `chart_update_interval`, `decorative_update_interval`, previews, `reduced_motion` |
 
 A window keeps its full fidelity at every level already, so most of what its levels change saves the application's time. To judge by the worker alone would leave those without a measurement. The cadence is the longer of the two, and `RenderingBudget` stays one
-value with the lower of the two levels for each item.
+value: on a display each item follows the cost it is made of (backdrops, pictures and pointer shapes the worker's, the rest the application's), and on a terminal's link, which both relieve, the lower of the two levels.
 
 ## The application thread
 
@@ -207,7 +207,7 @@ Nothing here changes for a program that has none of them. For one that does:
 ### Animations
 
 They are stepped by the application's clock and not by a frame being made. A frame report has the time and period of the display's refresh, and the timer adjusts its phase to them,
-so that steps fall evenly between frames. Without reports it runs on with the last values. A hidden window is reported as such and pauses them.
+so that steps fall evenly between frames. Without reports it runs on with the last values. A step that is a little late draws for the time it was due at, so that it does not move by more than its share. A hidden window is reported as such and pauses them.
 
 **Steps on one clock and frames on another make an even movement uneven.** A step a little late misses its frame: that frame shows the old position, and the next one makes up for it with twice the distance. With one thread the step is part of the frame, so a late step is a late frame and moves by
 as much as the time that passed. So until the worker eases, a scroll moves *less* evenly than today when the application has other work. A small model of both arrangements shows it ([Tried](#tried)); adjusting the phase helps an application that is idle and not one that is busy.
@@ -404,14 +404,26 @@ mixed state in between is not a goal.
 |---|---|---|
 | 1 | **Instruments** (built): input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on. The time an event lies in the system's queue is not in them until a thread of its own reads it, or the display's time of it is used | `LatencyStats.h`, `Application.cpp` |
 | 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once (built; the limits on how often a step is made come with the two loops of step 4) | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
-| 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
-| 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
+| 3 | **The application asks the backend nothing** (built): values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
+| 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs (built; what a backend with one thread keeps: [below](#one-thread-as-after-step-4)) | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
 | 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal** | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
 | 10 | **Win32** | `win32/` |
+
+### One thread, as after step 4
+
+The two loops and the application's own clock are switched on by `Backend::framesApart()`, which only the test backend says yet, and later each backend whose step has come. Elsewhere the frame step stays a part of the frame, made when the gate opens. On one
+thread a clock of its own would gain nothing, since the application waits for the renderer all the same, and it would cost an even scroll, for the reason given under [Animations](#animations): a late step has to be a late frame. For the same reason the costs of the
+two halves are added there and are one figure, as they are one thread's.
+
+What holds on every backend: the halves share the scene and what comes back, and nothing else; a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
+
+Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
+
+Not in it: a hidden window does not pause the animations yet. No backend with frames apart has a window to hide, so it comes with step 6.
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
 **Vulkan's worker is not made the default before step 7 is in**, its scroll and its clicks measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.

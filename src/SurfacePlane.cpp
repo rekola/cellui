@@ -132,6 +132,7 @@ void SurfacePlane::setOwnerTag(uint64_t tag) {
 }
 
 const scene::Owner & SurfacePlane::sceneOwner() const { return root().scene_->owner(); }
+scene::Owner & SurfacePlane::sceneOwner() { return root().scene_->owner(); }
 
 void SurfacePlane::move(int y, int x) {
   const bool same = getPosition() == std::pair(y, x);
@@ -330,10 +331,9 @@ void SurfacePlane::setSceneLog(std::function<void(const scene::Commit &)> log) {
   if (SurfaceScene * scene = surfaceScene()) scene->setLog(std::move(log));
 }
 
-void SurfacePlane::flushScene() {
-  if (parent_) { root().flushScene(); return; }
-  if (!scene_) return;
-  scene_->update();
+bool SurfacePlane::flushScene(const std::function<std::shared_ptr<const FrameNotes>(bool)> & notes) {
+  SurfaceScene * scene = surfaceScene();
+  return scene && scene->update(notes);
 }
 
 bool SurfacePlane::slotsChanged() const { return root().scene_ && root().scene_->slotsChanged(); }
@@ -355,7 +355,7 @@ void SurfacePlane::retireSlots(SurfaceScene & scene) {
 void SurfacePlane::refresh() {
   SurfacePlane & top = root();
   top.flushScene();
-  if (top.presenter_) top.presenter_->present(*top.scene_, *top.target_);
+  if (top.presenter_) top.presenter_->present(top.scene_->owner(), *top.target_);
 }
 
 bool SurfacePlane::pixelSize(int & height, int & width) const {

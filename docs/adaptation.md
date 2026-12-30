@@ -195,7 +195,7 @@ app->requestAutonomousFrame();  // Animation, meters, scopes, previews.
 app->requestFrame();            // Essential state change or explicit interaction.
 ```
 
-The backend selects the next suitable opportunity. Input already requests
+A frame is shown only if what is drawn for it changes something. The backend selects the next suitable opportunity. Input already requests
 an explicit frame; widgets invalidating themselves during a frame and
 the application palette animation request autonomous continuations.
 `app->frameRequester()` is the coalesced, thread-safe autonomous
