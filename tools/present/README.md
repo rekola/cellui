@@ -14,35 +14,17 @@ Keep WAYLAND_DEBUG=1 stderr for any failure. Repeat timings without tracing. Use
 session for the unlocked control and stalls. Stop at a failure and consult the table in
 [the plan](../../plans/gtk-removal.md). No automated result constitutes acceptance.
 
-### Next hardware run — trial 1
+### Wayland input trial suspended
 
-Use the Intel Iris Xe GNOME Wayland session first. Keep the system's normal
-decorations. No plugin comparison is required. Repeat Wayland coverage on
-KDE, a wlroots compositor and Weston. Use a dedicated test seat with Python
-evdev and access to /dev/uinput. Virtual keyboard, click and motion events go
-to the seat. The focus check can detect a change only after SDL reports it.
-Keep other applications closed, and do not run the desktop trial as root.
-
-```sh
-python3 tools/present/input.py --pair ./b1/present-trial
-```
-
-Start high-speed capture before the first prompt. For each of the two one-minute
-runs, focus the window and centre the pointer within five seconds, then leave
-the window fully visible and the input devices alone. The driver sends 1,000
-events over about 40 seconds. The baseline maps one static picture. The active
-run also opens 99 more windows. Keep the final ten-second window visible for
-a separate callback trace. The script compares event order and p99 (increase
-at most 2 ms), counts completed opens and reports main-surface callback replies.
-The worker requests one per frame. Extra replies indicate another stream.
-Review continuity in the trace and check first appearance, frame order and
-all four edges in the capture. Send comparison.txt from the printed directory
-and observations, with refresh, scale, compositor, GPU and driver. Keep the
-raw logs locally for diagnosis. The script cannot verify visible presentation.
+The paired input trial coincided with a GNOME session loss. Do not repeat it.
+See the incident in plans/gtk-removal.md. No acceptance result was obtained.
+The input driver currently accepts only trial 5 on a dedicated native X11
+test seat with Python evdev and /dev/uinput access. Virtual input is seat-wide.
+Do not run the desktop trial as root or use Xwayland as an isolation boundary.
 
 ### Remaining hardware checks
 
-- 5 (X11). Use the same input setup. Keep the two p99 reports for comparison
+- 5 (native X11). Focus the window and centre the pointer within five seconds. Leave input alone for the 40-second sequence. Keep the two p99 reports for comparison
   and follow the resize procedure below in the same runs.
 
 ```sh

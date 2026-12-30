@@ -19,7 +19,12 @@ def compare(expected, lines):
     return latency[(len(latency)*99-1)//100]
 
 
+WAYLAND_HOLD = "Wayland input trial suspended after a GNOME session loss. Do not retry."
+
+
 def run(path, cmd, env, save=False):
+    if len(cmd) != 2 or cmd[1] != "5" or env.get("SDL_VIDEO_DRIVER") != "x11":
+        raise RuntimeError(WAYLAND_HOLD)
     from evdev import UInput, ecodes as e
 
     expected = []
@@ -133,7 +138,7 @@ def pair(binary):
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "--pair":
-            pair(sys.argv[2])
+            sys.exit(WAYLAND_HOLD)
         elif len(sys.argv) >= 4:
             print("1000 in order, p99 ms", run(Path(sys.argv[1]), sys.argv[2:], os.environ))
         else:

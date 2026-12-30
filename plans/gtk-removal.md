@@ -118,8 +118,7 @@ sleep and driver behavior still need hardware. Keep normal system decorations.
   windows. A separate 10 s trace counted 728 completed frame callbacks on the
   main surface for 364 worker submissions. The untraced 3 s smoke had 110 frames.
   No /dev/uinput here. Mock injection checked 1,000 ordered events, missing and
-  lost focus, duplicates, omissions, order and p99. Use the paired hardware
-  command in [the trial guide](../tools/present/README.md) next.
+  lost focus, duplicates, omissions, order and p99. The paired hardware run is suspended.
 - **2.** Full 320 s runs, each requesting 200 cycles. The TSan smoke also
   completed 13 actions and 40 frames. Counts below describe requests, not
   observed compositor state changes.
@@ -159,6 +158,22 @@ quarter 0.222 / 0.384, at 1917 × 1008 whole 1.149 / 2.752, quarter 0.650 / 1.56
   draws. Sampled resident memory plateaued at 25,992 KiB during the hold.
   The sole submission after replies resumed was scene 1180 at 2048 × 1200.
   This does not measure scanout or replace the stopped-server tests.
+
+#### Trial 1 incident — real hardware, 2026-12-31, GNOME Wayland
+
+**Stop. Do not rerun the Wayland input driver. B1 and B2 remain blocked.**
+The window appeared, the desktop froze and the operator returned to GDM.
+At 01:44:07 local time a Wayland client reported a broken pipe. Login followed
+at 01:44:14 on the same boot. The error-level journal does not identify a
+crashing process. No input result or evidence that injection began.
+
+The driver creates virtual devices before opening the window. After five
+seconds the first focus check can fail before the first event. Exception
+cleanup can then kill the child without withdrawing the exported window.
+Compare the Mutter 46.2 incident in render-thread.md. This is a hypothesis.
+Check the full journal and available crash metadata before attribution.
+Do not resume until shutdown and failure handling have been reviewed in
+isolation. Preserve the existing acceptance criteria.
 
 #### Trial 1 on real hardware, 2026-12-30
 
