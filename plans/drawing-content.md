@@ -61,8 +61,8 @@ canvas also draws all the text of the windows and picture terminals: the glyph a
 platform's fonts and fallback on Cairo, Quartz and GDI+. Its replacement rasterises glyphs into Pixels and is drawn
 through the Text run shape.
 
-**Not decided:** FreeType and HarfBuzz everywhere, or each platform's own (Core Text, DirectWrite). This needs an answer,
-with emoji and fallback tried, before step 5 is planned in detail.
+The Text run shape draws it, so this is work and no open question. Whether glyphs come from FreeType and HarfBuzz
+everywhere or from each platform's own (Core Text, DirectWrite) is chosen at step 5, with emoji and fallback tried.
 
 ## What else leans on canvas
 
