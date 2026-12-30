@@ -99,7 +99,7 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 | Trial | Non-hardware observation | Real hardware |
 |---|---|---|
 | 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Partial, mixed visibility. See the hardware log below. |
-| 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Blocked. No interactive resize, see below. |
+| 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Partial. Manual resize works after libdecor follow-up. |
 | 3 | No decorations in kiosk. | Pending |
 | 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
 | 5 | Xvfb startup blocked before first window. | Pending |
@@ -141,11 +141,17 @@ The automatic changes prevented dragging. Manual resizing, visual correctness an
 200 cycles remain unverified. For a minute of manual dragging run `SECONDS_LIMIT=60 ./b1/present-trial 2`
 with SMOKE unset. The standard action sequence begins after 66 seconds.
 
-**Real hardware, manual follow-up, trial 2 blocked.** With automatic changes out of the way,
+**Real hardware, manual follow-up, initial trial 2 blocker, since resolved.** With automatic changes out of the way,
 the operator could neither move nor resize the window. No resize cursor appeared at an edge,
 and dragging did nothing. The trial requests SDL_WINDOW_RESIZABLE and already redraws on expose.
 The one-pixel test border is part of the picture. No title bar. The operator confirmed ubuntu:GNOME with libdecor-0-0 and libdecor-0-plugin-1-cairo 0.2.2-1build2 installed. The package list lacks libdecor-0-dev. Check the actual SDL build for libdecor support before
 attributing the failure to worker presentation or proceeding to further trials.
+
+**Real hardware, trial 2 retest.** Following the SDL libdecor build advice, moving and resizing
+worked on Ubuntu GNOME Wayland. The operator reported a nonstandard title bar. The previously
+reported package list showed the Cairo plugin only. In 30 seconds with no automatic actions:
+1,815 submissions, 1,798 ticks, 222 events, two slots, 91 discarded draws, 1.0179 ms main CPU
+per submission, maximum lock wait 0.0465 ms, close 17.30 ms. Full trial 2 and decoration checks remain open.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
