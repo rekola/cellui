@@ -3,6 +3,7 @@
 #include <cellui/SurfacePlane.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/Lamp.h>
+#include <cellui/Graphics.h>
 
 #include <algorithm>
 #include <cmath>
@@ -84,4 +85,67 @@ TEST(lamp_is_a_picture_of_one_cell_where_there_are_pictures) {
     while (rim < 10 && at(off, rim, 8) == corner) rim++;
     CHECK(rim < 5 && at(off, rim + 1, 8) != corner);
   }
+}
+
+TEST(lamps_share_recordings_and_reuse_rasters_across_state_changes) {
+  StyleProvider styles;
+  CellBuffer b(3, 8);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(19, 10);
+  const Color bg(10, 20, 30);
+  auto show = [&](bool lit) {
+    drawLamp(root, 1, 3, lit, bg, 0, 3);
+    drawLamp(root, 1, 5, lit, bg, 0, 3);
+    root.refresh();
+  };
+  show(true);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  auto lit = root.images()[0].image;
+  CHECK(root.images()[1].image == lit);
+  show(false);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  auto off = root.images()[0].image;
+  CHECK(off != lit && root.images()[1].image == off);
+  show(true);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  CHECK(root.images()[0].image == lit && root.images()[1].image == lit);
+  show(false);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  CHECK(root.images()[0].image == off && root.images()[1].image == off);
+  // A format change invalidates even the reusable states.
+  root.setHdrPictures(true);
+  show(true);
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  CHECK(root.images()[0].image != lit && root.images()[0].image == root.images()[1].image);
+}
+
+TEST(graphics_arc_and_stroke_replay_at_recording_scale) {
+  StyleProvider styles;
+  CellBuffer b(3, 8);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(16, 8);
+  graphics::Context ctx(32, 32, 2.0);
+  ctx.fillStyle = Color(128, 128, 128);
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = Color(255, 255, 255);
+  ctx.beginPath().arc(8, 8, 4, 0, 6.283185307179586).fill();
+  ctx.strokeStyle = Color(0, 0, 0);
+  ctx.lineWidth = 2.0f;
+  ctx.stroke();
+  root.drawGraphicsAt(0, 0, std::move(ctx).finish());
+  root.refresh();
+  CHECK(root.images().size() == 1);
+  if (root.images().size() != 1) return;
+  const auto & image = *root.images()[0].image;
+  CHECK(image.width == 32 && image.height == 32 && image.pixels.size() == 32 * 32);
+  if (image.pixels.size() != 32 * 32) return;
+  const auto at = [&](size_t x, size_t y) { return Image::red(image.pixels[y * 32 + x]); };
+  CHECK(at(16, 16) > 240);  // centre of the fill
+  CHECK(at(23, 16) < 16 && at(25, 16) < 16);  // stroke spans four physical pixels
+  CHECK(at(28, 16) > 100 && at(28, 16) < 160);  // outside the arc and stroke
 }

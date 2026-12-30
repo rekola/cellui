@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -67,7 +68,21 @@ struct FillText {
   bool operator==(const FillText &) const = default;
 };
 
-using Command = std::variant<FillRect, FillText>;
+// Only arcs are needed by the first path painter (lamps). Keep the path
+// in local coordinates; replay its geometry, not a flattened raster.
+struct Arc {
+  double x, y, radius, from, to;
+  bool anticlockwise;
+  bool operator==(const Arc &) const = default;
+};
+struct DrawPath {
+  std::vector<Arc> path;
+  Paint paint;
+  std::optional<float> strokeWidth;  // absent for a fill
+  bool operator==(const DrawPath &) const = default;
+};
+
+using Command = std::variant<FillRect, FillText, DrawPath>;
 class Context;
 
 }  // namespace graphics
@@ -105,6 +120,8 @@ class Context {
       : width_(width), height_(height), scale_(scale) {}
 
   Paint fillStyle = Ink{Color(0, 0, 0)};
+  Paint strokeStyle = Ink{Color(0, 0, 0)};
+  float lineWidth = 1.0f;
   Font font;
   TextBaseline textBaseline = TextBaseline::ALPHABETIC;
   TextAlign textAlign = TextAlign::LEFT;
@@ -121,6 +138,26 @@ class Context {
     return *this;
   }
 
+  Context & beginPath() {
+    path_.clear();
+    return *this;
+  }
+  Context & arc(double x, double y, double radius, double from, double to, bool anticlockwise = false) {
+    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(radius) && radius > 0 &&
+        std::isfinite(from) && std::isfinite(to))
+      path_.push_back({x, y, radius, from, to, anticlockwise});
+    return *this;
+  }
+  Context & fill() {
+    if (!path_.empty()) commands_.emplace_back(DrawPath{path_, fillStyle, std::nullopt});
+    return *this;
+  }
+  Context & stroke() {
+    if (!path_.empty() && std::isfinite(lineWidth) && lineWidth > 0)
+      commands_.emplace_back(DrawPath{path_, strokeStyle, lineWidth});
+    return *this;
+  }
+
   // Consume the recorder and publish only its immutable drawing data.
   std::shared_ptr<const Graphics> finish() && {
     if (!width_ || !height_ || width_ > std::numeric_limits<int>::max() || height_ > std::numeric_limits<int>::max() ||
@@ -133,6 +170,7 @@ class Context {
   unsigned width_, height_;
   double scale_;
   std::vector<Command> commands_;
+  std::vector<Arc> path_;
 };
 
 }  // namespace graphics
