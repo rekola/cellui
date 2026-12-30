@@ -483,7 +483,7 @@ and a reader of our own that behaves, so they do not show it. It is tried first,
 - with a stand-in, which announces a read, waits 100 ms and calls it off: this has to show up in the measurement;
 - with Mesa's and NVIDIA's drivers, a hidden window and one that is covered, where compositors withhold the frame callbacks a FIFO acquire waits for.
 
-The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), with a command for each driver. **It has run on software rendering only so far** (Mesa 25.2.8's llvmpipe, SDL 3.4.2, Weston 13 and Xvfb), so the question above is still open. What it showed there:
+The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), with a command for each driver. On software rendering (Mesa 25.2.8's llvmpipe, SDL 3.4.2, Weston 13 and Xvfb) it showed:
 
 | | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
 |---|---|---|
@@ -492,10 +492,22 @@ The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), wit
 | Worker in the driver for 0.1 s a frame, Wayland, X11 | 3.5, 0.2 ms | 0.8, 0.4 ms |
 | The surface on SDL's connection, on one of its own, X11 | 16, 0.2 ms | 11, 0.7 ms |
 
+**On hardware, Mesa does not do it, as far as it has run**: Intel Iris Xe, Mesa 25.2.8, SDL 3.5.3, GNOME on Wayland, FIFO, 8 s each. Open are frames that wait for the fence, a covered window, resizing, mailbox and X11 on that GPU, and **all of NVIDIA's driver**.
+
+| Intel Iris Xe | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
+|---|---|---|
+| Driver idle | 0.2 ms | 0.7 ms |
+| Stand-in | 78 ms | 99 ms |
+| A frame each refresh | 0.2 ms | 1.5 ms |
+| Worker in `vkQueuePresentKHR()` for 7.9 s, window hidden | 0.2 ms | 1.3 ms |
+
 **The worker itself is the problem on a hidden Wayland window.** With FIFO, Mesa waits in `vkQueuePresentKHR()` for the compositor's callback for the frame before, without an end, where the compositor lacks `wp_fifo_v1`. A window that is hidden or minimised gets none. The application is free, but its worker cannot be ended: each program closed like that would take the two seconds of a stuck
 worker and leave its thread behind. Showing the window again did not free it on Weston either.
 
 **Proposed for step 6, to be settled by the hardware runs:** on Wayland mailbox instead of FIFO, which did not wait there in any of these runs, and the worker keeps the pace itself with a frame callback of its own, as the 2D window is to do. While one is outstanding it makes no frame, and it sleeps where a message can wake it. Mailbox has run in the trial; the callback has not been tried.
+
+**A window that is left behind has to be hidden first, on Wayland.** SDL exports every window (xdg-foreign), and mutter 46.2 uses freed memory when a client ends without withdrawing that (`meta_wayland_xdg_exported_destroy()`). It took down a GNOME session during the trial. Hiding the window withdraws it, so `SdlHost` has to do that when its worker is stuck, before the program goes on to its
+end. A cellui program that is killed or crashes on such a compositor does the same harm today, as any SDL program does.
 
 If a driver does it, there is no small remedy: a reader thread beside SDL would not help, since SDL's pump reads too, and a Wayland surface cannot be given a connection of its own. What is left is to give SDL and its window the main thread and the application
 another, for the programs and drivers concerned, by the optional start function above. That would change `main()` for them, so it has to be known before the rest of the step is built.

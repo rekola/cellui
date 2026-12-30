@@ -44,9 +44,29 @@ int64_t nowNs() { return Clock::now().time_since_epoch() / std::chrono::nanoseco
 double msSince(int64_t ns) { return static_cast<double>(nowNs() - ns) / 1e6; }
 bool flag(const char * name) { return std::getenv(name) != nullptr; }
 
+SDL_Window * main_window = nullptr;  // the main thread's
+std::atomic<bool> failed{false};
+thread_local bool on_worker = false;
+
+// Ends the process while the driver may still be using the window. Hiding it first withdraws what SDL has exported of it
+// (xdg-foreign): mutter 46.2 uses freed memory, and may take the session with it, when a client goes without.
+[[noreturn]] void leave(int status) {
+  std::fflush(stdout);
+  if (main_window) {
+    SDL_HideWindow(main_window);
+    const SDL_PropertiesID props = SDL_GetWindowProperties(main_window);
+    if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) wl_display_roundtrip(static_cast<wl_display *>(w));
+  }
+  std::_Exit(status);
+}
+
 [[noreturn]] void die(const std::string & what) {
   std::fprintf(stderr, "driver-wait: %s\n", what.c_str());
-  std::_Exit(1);
+  if (on_worker) {
+    failed = true;  // the main thread leaves
+    for (;;) pause();
+  }
+  leave(1);
 }
 void check(VkResult r, const char * what) {
   if (r != VK_SUCCESS) die(std::string(what) + " returned " + std::to_string(r));
@@ -517,6 +537,7 @@ int run(Mode mode, const char * name, int seconds) {
   if (mode == Mode::COVER) flags |= SDL_WINDOW_FULLSCREEN;
   SDL_Window * window = SDL_CreateWindow((std::string("driver-wait ") + name).c_str(), 900, 576, flags);
   if (!window) die(SDL_GetError());
+  main_window = window;
   SDL_SyncWindow(window);
   Server server(window);
   Driver driver(window, x11);
@@ -531,6 +552,7 @@ int run(Mode mode, const char * name, int seconds) {
   std::atomic<bool> stop{false}, ended{false};
   const bool animates = mode != Mode::IDLE && mode != Mode::STANDIN && mode != Mode::COVER;
   std::thread worker([&] {
+    on_worker = true;
     // Mailbox paces nothing, so the frames go by a clock, as they do in cellui.
     const bool clocked = flag("MAILBOX");
     auto next = Clock::now();
@@ -589,6 +611,7 @@ int run(Mode mode, const char * name, int seconds) {
 
   // One turn of a loop such as cellui's: take in, then one wait for everything.
   auto turn = [&](int timeout_ms) {
+    if (failed) leave(1);
     int64_t begun = nowNs();
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -660,10 +683,6 @@ int run(Mode mode, const char * name, int seconds) {
     SDL_SetWindowSize(window, small ? 700 : 900, small ? 450 : 576);
   });
   measuring = server.measuring = false;
-  if (mode == Mode::COVER) {
-    std::_Exit(0);
-  }
-
   const int frames = driver.frames;
   double longest[Driver::kStages];
   for (int s = 0; s < Driver::kStages; s++) longest[s] = driver.longestMs(s);
@@ -688,20 +707,20 @@ int run(Mode mode, const char * name, int seconds) {
                  {server.events.at(.5), server.events.at(.99), server.events.at(1)},
                  {pump_ms.at(.99), pump_ms.at(1)},
                  read_ms.at(1)};
+  const bool cover_only = mode == Mode::COVER;
   const bool held = r.pipe[1] > 20 || r.server[1] > 20;
-  print("{:<10} {:5} | {:8.1f} {:8.1f} {:8.1f} {:8.1f} {:8.1f} | {:6.2f} {:7.2f} {:7.2f} | {:6.2f} {:7.2f} {:7.2f} | {:7.2f} {:7.2f} | {}", name, frames,
+  if (!cover_only) print("{:<10} {:5} | {:8.1f} {:8.1f} {:8.1f} {:8.1f} {:8.1f} | {:6.2f} {:7.2f} {:7.2f} | {:6.2f} {:7.2f} {:7.2f} | {:7.2f} {:7.2f} | {}", name, frames,
               longest[Driver::FENCE], longest[Driver::ACQUIRE], longest[Driver::PRESENT], longest[Driver::SWAPCHAIN], gap, r.pipe[0], r.pipe[1], r.pipe[2],
               r.server[0], r.server[1], r.server[2], r.pump[1], r.read_max, held ? "HELD UP" : "free");
-  if (pipe_ms.ms.size() < 50 || server.events.ms.size() < 50) std::printf(", FEW SAMPLES (%zu, %zu)", pipe_ms.ms.size(), server.events.ms.size());
+  if (!cover_only && (pipe_ms.ms.size() < 50 || server.events.ms.size() < 50)) std::printf(", FEW SAMPLES (%zu, %zu)", pipe_ms.ms.size(), server.events.ms.size());
   if (mode == Mode::RESIZE) std::printf(", last size %s", caught_up ? "shown" : "NOT SHOWN");
   if (animates && !by_itself) std::printf(", worker did not end while the window was like this");
   if (!ended) {
     std::printf(", STUCK in %s\n", Driver::kStageNames[driver.stage]);
-    std::fflush(stdout);
-    std::_Exit(3);
+    leave(3);
   }
-  if (end_ms > 100) print(", ended after {:.0f} ms", end_ms);
-  std::printf("\n");
+  if (!cover_only && end_ms > 100) print(", ended after {:.0f} ms", end_ms);
+  if (!cover_only) std::printf("\n");
   std::fflush(stdout);
   worker.join();
   ticker.join();
@@ -713,6 +732,7 @@ int run(Mode mode, const char * name, int seconds) {
     wl_proxy_wrapper_destroy(server.wrapper);
     wl_event_queue_destroy(server.queue);
   }
+  main_window = nullptr;
   SDL_DestroyWindow(window);
   SDL_Quit();
   return 0;
@@ -727,12 +747,14 @@ void describe() {
   const int version = SDL_GetVersion();
   const char * desktop = std::getenv("XDG_CURRENT_DESKTOP");
   const SDL_DisplayMode * display = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+  main_window = window;
   Driver driver(window, video == "x11");
   print("{}, {}, {}\n{}{} on {}, SDL {}.{}.{}, {:.2f} Hz\n\n", driver.name.c_str(), driver.driver.c_str(), flag("MAILBOX") ? "mailbox" : "FIFO", video.c_str(),
               video == "x11" ? (flag("SHARED") ? " (surface on SDL's connection)" : " (surface on a connection of its own)") : "",
               desktop ? desktop : "an unnamed desktop", SDL_VERSIONNUM_MAJOR(version), SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version),
               display ? static_cast<double>(display->refresh_rate) : 0);
   driver.destroy();
+  main_window = nullptr;
   SDL_DestroyWindow(window);
   SDL_Quit();
   std::printf("%-16s | %44s | %-22s | %-22s | main thread's\n", "ms", "longest in the driver, and between presents", "application's own fd", "server's events");

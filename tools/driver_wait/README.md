@@ -18,17 +18,17 @@ Linux, with SDL 3.4 or newer and the development packages of Vulkan, Wayland, X1
 cmake -S tools/driver_wait -B dw -DCMAKE_BUILD_TYPE=Release && cmake --build dw
 ```
 
-A run opens windows for about two minutes and needs nobody. Leave the machine alone while it goes on, on a workspace of its
-own, with other work saved. `GPU` picks one by a part of its name, and where it fits none the names are listed.
+**On GNOME run it nested**, which needs the `mutter` package. The runs then have a compositor of their own in a window of the
+session. Run directly it has taken a GNOME session down (see below). The second argument is a part of the GPU's name; where it
+fits none, the names are listed.
 
 ```sh
-GPU=Intel SDL_VIDEO_DRIVER=wayland ./dw/driver-wait
-GPU=Intel SDL_VIDEO_DRIVER=wayland MAILBOX=1 ./dw/driver-wait
-GPU=Intel SDL_VIDEO_DRIVER=x11 ./dw/driver-wait
-GPU=NVIDIA SDL_VIDEO_DRIVER=wayland ./dw/driver-wait
-GPU=NVIDIA SDL_VIDEO_DRIVER=wayland MAILBOX=1 ./dw/driver-wait
-GPU=NVIDIA SDL_VIDEO_DRIVER=x11 ./dw/driver-wait
+tools/driver_wait/nested.sh ./dw/driver-wait Intel 2>&1 | tee intel.txt
+tools/driver_wait/nested.sh ./dw/driver-wait NVIDIA 2>&1 | tee nvidia.txt
 ```
+
+Each takes about five minutes and needs nobody, but the nested window has to stay in sight and the screen on. The three tables are Wayland with
+FIFO, Wayland with mailbox, and X11. On another desktop, or for one by one, run the program itself with `GPU`, `SDL_VIDEO_DRIVER` and `MAILBOX=1`.
 
 `driver-wait MODE SECONDS` does one run, and `driver-wait help` lists them. `SHARED=1` puts the X11 surface on SDL's own connection, for
 comparison.
@@ -42,3 +42,10 @@ comparison.
 - `resize` can also be dragged by hand meanwhile. The gap is the longest time between two presents.
 - Weston 13 can crash in `resize` with libdecor's decorations and a software driver. `SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR=0`
   avoids it.
+
+## A client that dies takes mutter 46.2 with it
+
+SDL exports each Wayland window (xdg-foreign). When a client ends without destroying that, mutter 46.2 cleans up in the wrong
+order and uses the surface it has freed (`meta_wayland_xdg_exported_destroy()`), with a crash now and then. It needs no driver and no second
+thread: an idle SDL window that is killed does it. Hiding the window withdraws the export, so the program does that before every exit.
+**Killing it with SIGKILL still does harm.**
