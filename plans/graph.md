@@ -27,6 +27,12 @@ the widget. A backend that shows a graph in three dimensions can use none of it.
   immutable set, or, for a large graph, those the presenter has asked for.
 - No interface for three dimensions, and no other layer, until something needs it.
 
+## A small model that says much
+
+The model is made of few, general things: nodes, edges with a direction and a weight, a group number on an edge, and
+styles. A feature that these express gets no type of its own: a post, a face and a loop are all edges. Add to the model
+only what they cannot say, and leave out a feature before the generality that would allow it.
+
 ## Edge groups
 
 Something that joins several nodes, such as a post by one person that mentions others, is a set of ordinary edges with
