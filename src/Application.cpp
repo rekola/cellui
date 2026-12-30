@@ -104,7 +104,7 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
     }
     case BackendKind::VULKAN: {
 #ifdef CELLUI_HAS_VULKAN
-      auto backend = vulkan::openBackend(options.title, error);
+      auto backend = vulkan::openBackend(options.title, error, true);
       if (backend) {
         if (auto bg = backend->display().default_bg) light = bg->luminance() > 0.2f;
       }
