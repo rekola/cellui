@@ -123,9 +123,14 @@ counters while watching. The trial draws no other animation.
 - 65 events (59 motions, three key presses and three releases). No scripted baseline, clicks or p99 comparison.
   Visible first frame, ordering and SDL callback continuity still need verification.
 
+**Real hardware, 10-second follow-up** (`SMOKE=1 SECONDS_LIMIT=10`, SDL 3.5.3 Wayland).
+The requested visible-window check submitted 597 frames for 600 ticks (59.7/s), one motion event,
+one slot, zero discarded draws, main CPU 0.2271 ms/submission, maximum lock wait 0.0009 ms,
+close 12.93 ms. This is close to the reported output rate. It does not isolate callback CPU or
+verify screen presentation. The full minute with ordered input and the baseline comparison remain open.
+
 **Open.** The mixed-visibility average cannot establish the visible frame rate. The worker normally
-waits for the compositor's frame callback, which may be withheld when covered. Repeat fully visible
-before diagnosing pacing. The two reported refresh rates differ by only about two frames per minute.
+waits for the compositor's frame callback, which may be withheld when covered. The short run shows no sustained deficit of the earlier magnitude. The two reported refresh rates differ by only about two frames per minute.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
