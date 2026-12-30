@@ -166,7 +166,15 @@ after the drag. Freeze duration was not measured, so the one-second threshold is
 two slots, 61 discarded draws, main CPU 55.0536 ms/submission (19.3% of one core), maximum measured
 lock wait 0.0217 ms, close 19.68 ms. The operator confirmed rapid manual resizing in both runs. Neither is a stationary control.
 Trial 2 already checks the size generation and forces redraws on expose. Only a pixel size change,
-hide/show or shutdown can invalidate a draw here. Rapid resizing is consistent with the discarded draws. A stationary comparison is still needed to isolate the CPU cost. Trial 2 remains blocked.
+hide/show or shutdown can invalidate a draw here. Rapid resizing is consistent with the discarded draws. See the stationary comparison below. Trial 2 remains blocked.
+
+**Real hardware, stationary slow control.** Same 100 ms delay and Yaru-dark override, 10 s:
+95 submissions, 598 ticks, one event, no scripted actions, two slots, one discarded draw,
+1.6660 ms main CPU/submission, 0.0011 ms maximum measured lock wait, 86.78 ms close.
+Main CPU was 1.58% of one core versus 19.27% and 19.67% during the two rapid resizes.
+The stationary result is consistent with the deliberate delay. The resize-specific stalls
+remain unresolved. Measure gaps between commits and SDL pump durations during a drag to
+distinguish stale draws from blocked input. The maximum measured lock wait alone cannot do so.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
