@@ -15,6 +15,11 @@ class DialogSelection {
  public:
   bool input(const Input & in, Backend & backend, const Plane & plane) {
     const int id = in.getId();
+    if (id == Key::Button4 || id == Key::Button5) {
+      area_.reset();
+      dragging_ = false;
+      return false;
+    }
     if (id == Key::Button1 || id == Key::Motion) {
       if (id == Key::Button1 && in.getKind() != Input::Kind::RELEASE) {
         area_ = top(in.getY(), in.getX());
@@ -24,6 +29,7 @@ class DialogSelection {
         end_ = {std::clamp(in.getY(), area_->row, area_->row + area_->rows - 1),
                 std::clamp(in.getX(), area_->col, area_->col + area_->cols - 1)};
         if (id == Key::Button1) dragging_ = false;
+        if (top(end_.first, end_.second) != area_) { area_.reset(); dragging_ = false; }
       }
       return true;
     }
@@ -36,6 +42,10 @@ class DialogSelection {
 
   // The caller can still submit the original buffer if no highlight is needed.
   bool update(const CellBuffer & frame, const FrameInfo & info) {
+    auto previous = std::move(cells_);
+    auto old_runs = std::move(runs_);
+    auto old_scroll = std::move(scroll_);
+    scroll_.clear();
     cells_ = frame;
     areas_ = info.elevations;
     runs_ = info.text_runs;
@@ -62,9 +72,29 @@ class DialogSelection {
       };
       if (it->scroll) {
         const auto & s = *it->scroll;
+        scroll_.emplace_back(s.row, s.col, s.shift_rows, s.shift_cols);
         add(s.cells, s.row, s.col, s.rows, s.cols, int(std::floor(s.shift_rows + .5)), int(std::floor(s.shift_cols + .5)));
       }
       add(it->cells, 0, 0, frame.rows(), frame.cols(), 0, 0);
+    }
+    // Never let an old drag select the new contents of the same rectangle.
+    if (area_) {
+      bool stale = scroll_ != old_scroll;
+      rows([&](int r, int a, int b) {
+        for (int c = a; !stale && c <= b; ++c) {
+          const auto & before = previous.at(r, c);
+          const auto & after = cells_.at(r, c);
+          stale = before.text != after.text || before.continuation != after.continuation ||
+                  before.text_run != after.text_run || top(r, c) != area_;
+          const size_t id = size_t(after.text_run);
+          if (!stale && id)
+            stale = id > runs_.size() || id > old_runs.size() || runs_[id-1] != old_runs[id-1];
+        }
+      });
+      if (stale) {
+        area_.reset();
+        dragging_ = false;
+      }
     }
     return selected();
   }
@@ -82,20 +112,20 @@ class DialogSelection {
  private:
   struct Area {
     int row, col, rows, cols;
-    std::string name;
+    uint64_t node;
     bool operator==(const Area &) const = default;
   };
   std::optional<Area> top(int r, int c) const {
     if (r < 0 || c < 0 || r >= cells_.rows() || c >= cells_.cols()) return {};
     const ElevatedArea * best = nullptr;
     for (const auto & a : areas_) {
-      if (a.scrim || !a.shadow || r < a.row || c < a.col || r >= a.row + a.rows || c >= a.col + a.cols) continue;
+      if (!a.node_id || a.scrim || !a.shadow || r < a.row || c < a.col || r >= a.row + a.rows || c >= a.col + a.cols) continue;
       if (!best || a.elevation >= best->elevation) best = &a;
     }
     if (!best) return {};
     int y = std::max(0, best->row), x = std::max(0, best->col);
     return Area{y, x, std::min(cells_.rows(), best->row + best->rows) - y,
-                std::min(cells_.cols(), best->col + best->cols) - x, best->name};
+                std::min(cells_.cols(), best->col + best->cols) - x, best->node_id};
   }
   bool selected() const { return area_ && start_ != end_; }
   template<class F> void rows(F fn) const {
@@ -152,6 +182,7 @@ class DialogSelection {
   CellBuffer cells_{0, 0};
   std::vector<ElevatedArea> areas_;
   std::vector<TextRun> runs_;
+  std::vector<std::tuple<int, int, double, double>> scroll_;
   std::optional<Area> area_;
   std::pair<int, int> start_, end_;
   bool dragging_ = false;

@@ -55,7 +55,7 @@ class TestBackend : public Backend {
   void setCadencePin(std::optional<CadenceDivisor> pin) override { link_.pinCadence(pin); gate_.setCadence(link_.status().cadence); }
   // The link is this from now on; the handler is told if its class changed.
   void setLinkStatus(const LinkStatus & status) { link_.set(status); gate_.setCadence(status.cadence); }
-  void setNativeSelection(bool on) override { native_selection_ = on; Backend::setNativeSelection(on); }
+  void setNativeSelection(bool on) override { native_selection_ = on; }
   void setClipboardText(const std::string & text) override { clipboard_ = text; }
   const std::string & clipboardText() const { return clipboard_; }
   void releaseCapsLock() override { caps_lock_releases_++; }

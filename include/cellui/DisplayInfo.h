@@ -79,6 +79,7 @@ struct DisplayInfo {
   bool key_release = false;
   // The Caps Lock key as a key (Key::CapsLock); a terminal is told nothing of it, so there a hint names another key.
   bool caps_lock_key = false;
+  bool toolkit_selection = false;  // Application handles dialog drags and copying.
   // Pointer positions finer than a cell (MouseDown::x and y have fractions).
   bool precise_mouse = false;
   // The pointer moving with no button held (MouseMove, Enter and Leave); a
