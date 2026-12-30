@@ -27,6 +27,36 @@ the widget. A backend that shows a graph in three dimensions can use none of it.
   immutable set, or, for a large graph, those the presenter has asked for.
 - No interface for three dimensions, and no other layer, until something needs it.
 
+## Edge groups
+
+Something that joins several nodes, such as a post by one person that mentions others, is a set of ordinary edges with
+the same group number: from the poster to each person mentioned, and from the poster to itself, so that a post with no
+mentions still has an edge. It is built an edge at a time, with no lists.
+
+- The topology gets an optional group for each edge. Layout and neighbours see ordinary edges.
+- A group can be given a style, a label and a pick id, and lit as a whole.
+- The edges have to point somewhere: `GraphEdge` has `from` and `to` but says it has no direction. It gets one, with an
+  arrowhead as a shared style.
+- An edge from a node to itself is skipped by the drawing today. It is drawn as a loop.
+- Many posts between the same two people are many edges between them. Whether they pull the two closer in the layout,
+  and how they are drawn apart, is decided when this is built.
+
+## Not supported
+
+Common features of graph formats and libraries that there is no place for. A reader that meets one has to drop it or
+say that it cannot read the file: it cannot be faked without changing what the graph is.
+
+| Not supported | Instead |
+|---|---|
+| Hyperedges, as a list of an edge's members | Edge groups |
+| Nested graphs, subgraphs, collapsed groups | |
+| Ports, where on a node an edge ends | |
+| Typed attributes on nodes and edges | The application's model holds its data |
+| Labels on edges | |
+| Faces, shells and meshes in the topology | A face can be drawn as a filled path through anchors; layout ignores it |
+| Changing a large topology in place | A change is a new topology |
+| Dragging nodes, selecting several, editing | |
+
 ## Scene content
 
 Shapes with positions could not show a graph in three dimensions, and the widget has none to give. It states what is at or
@@ -107,10 +137,7 @@ not from Gephi's source, whose licence (GPL/CDDL) is not ours.
 
 ## Not in the first version
 
-Arrowheads (a movement can sound better one way than back, so the demo may
-want them first), edge labels, dragging nodes (the layout interface then needs pinned
-nodes), several selected nodes, collapsed groups, editing, layout on the GPU, and
-changing a large topology in place (a change is a new topology).
+See "Not supported" above. Layout on the GPU is later too.
 
 ## Follow-ups, outside this plan
 

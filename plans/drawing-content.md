@@ -58,6 +58,21 @@ dimensions.
 "At a node", "beside a node" and "drop where it overlaps" are what the graph needs. No rule is added before something
 needs it.
 
+## Shared styles
+
+A call for each node and edge does not serve thousands of them. Content with anchors states a rule once for a whole set:
+
+    layout(topology)
+    styles(nodeStyles)                 a few: radius, fill, text
+    edges(edge, width 1.5 px)          every link; its weight scales the width
+    nodes(classOfNode)                 a style number for each node
+    node(cursor, highlight)            the few exceptions
+
+- What differs between elements is in plain arrays (style numbers, labels), immutable and shared between publishes.
+- Moving the cursor or the pointer changes only the exceptions.
+- The renderer draws by style, which suits a GPU.
+- Single shapes remain for traces, controls and one-off marks.
+
 ## Who draws them
 
 - **One CPU rasteriser** in cellui, for every display without its own: image terminals, tests, the windows.
