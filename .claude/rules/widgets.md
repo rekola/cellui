@@ -22,6 +22,8 @@ The comment on each class is its reference. This is the map, and what they have 
   there, `placeIn()` on the plane it was made on.
 - Keys are named commands in the widget's own keymap, for both profiles; no bare letters. Escape and Tab are left to the
   keymap and the focus order.
+- A widget that takes text overrides `textCursor()` with the screen cell of its cursor, none while it takes no text
+  (`ModalDialog` and `CommandPalette` have their own). It draws the cursor itself; the display shows no second one.
 - Easing is on `FrameStarted`: move on, draw, and `invalidate()` while still moving.
 - A user-operated control needs `setAccessibleName()`, and one that is part of a dialog `setDialog(this)`, or its actions
   are `Unavailable` while the dialog is up (`semantics-testing.md`).

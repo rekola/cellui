@@ -27,6 +27,10 @@ paths:
 - The loop waits for the display server's connection itself, since `SDL_WaitEvent()` can wait for nothing else (`DisplayWait`
   in `SdlHost.cpp`). Another thread must not read input out of the descriptor's sight: on X11 the Vulkan surface has a connection
   of its own (`XcbSurface`), on Wayland each wait is announced with `wl_display_prepare_read()` (`PreparedRead`).
+- SDL's text input (dead keys, input methods) is on only while the frame says text is taken (`takes_text` or a visible
+  cursor), so that a key with no field focused is a key. A key is followed by its text in the same pump: its id stays the
+  unshifted key and its text is what came. On X11 SDL talks to an input method through XIM, which needs a UTF-8 locale in
+  the environment.
 - What has no descriptor gets a deadline, only while it matters: SDL's own key repeat on Wayland, an input method on D-Bus, a
   change of the focus on X11. Any other SDL video driver, or an X11 surface that had to share SDL's connection, is looked at
   every 8 ms.

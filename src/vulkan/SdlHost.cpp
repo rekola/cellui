@@ -83,6 +83,11 @@ int keyFor(SDL_Keycode key) {
   return static_cast<int>(key);
 }
 
+// The keys of the number pad that may type a character.
+bool onKeypad(SDL_Scancode s) {
+  return (s >= SDL_SCANCODE_KP_DIVIDE && s <= SDL_SCANCODE_KP_PERIOD && s != SDL_SCANCODE_KP_ENTER) || s == SDL_SCANCODE_KP_EQUALS;
+}
+
 // A function of a library SDL has loaded, null where there is none: nothing here is linked to X11 or Wayland.
 template <class Fn>
 Fn loaded(const char * library, const char * name) {
@@ -382,7 +387,7 @@ struct SdlHost::Impl {
   void translate(const SDL_Event & event);
   // `text` is the character text input made of the press, 0 where the keymap has to say.
   void key(const SDL_KeyboardEvent & e, int text = 0);
-  // A key that types a character (not a shortcut, not the keypad), which text input then reports as text too.
+  // A key that may type a character (not a shortcut), which text input then reports as text too.
   bool makesText(const SDL_KeyboardEvent & e) const;
   // A press of such a key with the text the input method made of it (null: none came, a dead key or a sequence
   // in progress), and text that came with no key (an input method's commit).
@@ -496,7 +501,7 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e, int text) {
 bool SdlHost::Impl::makesText(const SDL_KeyboardEvent & e) const {
   if (!e.down || !text_input) return false;
   if (e.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) return false;
-  if ((e.scancode >= SDL_SCANCODE_KP_DIVIDE && e.scancode <= SDL_SCANCODE_KP_PERIOD) || e.scancode == SDL_SCANCODE_KP_EQUALS) return false;
+  if (onKeypad(e.scancode)) return true;
   const int id = keyFor(e.key);
   return id >= 0x20 && id < Key::First;
 }
@@ -527,8 +532,12 @@ void SdlHost::Impl::commit(const char * text) {
 }
 
 void SdlHost::Impl::textKey(const SDL_KeyboardEvent & e, const char * text) {
-  // Nothing came with the key: a dead key, or one that goes into a sequence. It makes no character of its own.
-  if (!text) return;
+  // Nothing came with the key: a dead key, or one that goes into a sequence, makes no character of its own. A key
+  // of the number pad without Num Lock types nothing and is still a key.
+  if (!text) {
+    if (onKeypad(e.scancode)) key(e);
+    return;
+  }
   const std::vector<int> made = codepoints(text);
   const SDL_Keycode typed = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
   // The text is what the key types, or the key's own letter in the other case (Shift or Caps Lock, on any layout):

@@ -438,6 +438,7 @@ class Application {
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
   bool motion_change_pending_ = false;
+  CursorRequest cursorRequest() const;
   void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const class FeatureStageCapture & stages);
   int exit_status_ = 0;
   std::function<int()> before_turn_;

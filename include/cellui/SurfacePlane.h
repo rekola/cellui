@@ -271,7 +271,8 @@ class SurfacePlane : public Plane {
     setDisplayValue(display_scale_, scale);
   }
   double displayScale() const override { return root().display_scale_; }
-  // Where the composed frame places its visible caret (root only).
+  // The composed frame's caret, a hidden one included, and where it places a visible one (both root only).
+  std::optional<scene::Caret> composedCaret() const;
   std::optional<std::pair<int, int>> cursorPosition() const;
   // This plane's top-left corner on the screen.
   std::pair<int, int> screenPosition() const override;

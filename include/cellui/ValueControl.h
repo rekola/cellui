@@ -48,6 +48,8 @@ class ValueControl : public Widget {
   void startEntry();
   bool entering() const { return entry_.has_value(); }
   bool turning() const { return dragging_; }
+  // In the entry, while it is open.
+  std::optional<std::pair<int, int>> textCursor() const override;
 
   bool wantsBareEscape() const override { return entering() || dragging_; }
   SemanticInfo semantics() const override;
@@ -86,6 +88,7 @@ class ValueControl : public Widget {
   float value_ = 0.0f;
   std::optional<float> default_value_;
   std::optional<LineEditor> entry_;
+  std::optional<std::pair<int, int>> entry_cursor_;  // as last drawn, in its own cells
   bool focused_ = false, hovered_ = false;
   bool pressed_ = false, dragging_ = false;
   float drag_y_ = 0.0f, drag_x_ = 0.0f, drag_fraction_ = 0.0f, drag_start_ = 0.0f;

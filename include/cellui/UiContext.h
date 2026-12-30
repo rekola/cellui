@@ -75,6 +75,7 @@ class UiContext {
   void setClock(std::shared_ptr<UiClock> clock) { clock_ = clock ? std::move(clock) : std::make_shared<UiClock>(); }
 
   bool insertIntoReader(const std::string & text);
+  bool readerActive() const { return active_reader_ != nullptr; }
 
  private:
   friend class Reader;

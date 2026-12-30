@@ -8,6 +8,7 @@
 #include <cellui/Semantics.h>
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <string>
 #include <vector>
@@ -60,6 +61,11 @@ class CommandPalette : public SemanticDialog {
   // (Re)draws the panel under `parent`, across the bottom of a screen of the
   // given size. Call again after a resize or any change.
   void show(Plane & parent, int screen_rows, int screen_cols);
+
+  // Where the query's cursor is on the screen, as Widget::textCursor(): none until it is open and shown.
+  std::optional<std::pair<int, int>> textCursor() const {
+    return open_ ? text_cursor_ : std::nullopt;
+  }
 
   // Feeds one input event; the palette swallows everything, so the caller
   // only needs the result.
@@ -120,6 +126,7 @@ class CommandPalette : public SemanticDialog {
   bool onScrollbar(int row, int col) const;
   bool pressing_ = false, started_on_command_ = false, started_outside_ = false;
   int y_ = 0, x_ = 0, rows_ = 0, width_ = 0;
+  std::optional<std::pair<int, int>> text_cursor_;
 };
 
 }  // namespace cellui

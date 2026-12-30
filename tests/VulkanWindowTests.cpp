@@ -296,6 +296,52 @@ TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
   CHECK(events[0].input.getId() == 0xF6 && events[2].input.getId() == 'k');
 }
 
+TEST(sdl_window_takes_text_where_a_frame_says_so_with_or_without_a_cursor_shown) {
+  TestWindow w;
+  if (!w) return;
+  int n = 0;
+  SDL_Window ** windows = SDL_GetWindows(&n);
+  SDL_Window * window = n ? windows[0] : nullptr;
+  SDL_free(windows);
+  CHECK(window);
+  const CellBuffer frame(w.backend->rows(), w.backend->cols());
+  w.backend->present(frame, cellui::CursorRequest{false, 1, 1, true});
+  CHECK(SDL_TextInputActive(window));
+  w.backend->present(frame);
+  CHECK(!SDL_TextInputActive(window));
+}
+
+TEST(sdl_window_a_keypad_digit_is_typed_once) {
+  TestWindow w;
+  if (!w) return;
+  editing(w);
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, true, false, SDL_KMOD_NUM);
+  pushText("1");
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, false, false, SDL_KMOD_NUM);
+  auto events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == '1');
+  // A layout whose keypad has a decimal comma types that.
+  pushKey(SDLK_KP_PERIOD, SDL_SCANCODE_KP_PERIOD, true, false, SDL_KMOD_NUM);
+  pushText(",");
+  pushKey(SDLK_KP_PERIOD, SDL_SCANCODE_KP_PERIOD, false, false, SDL_KMOD_NUM);
+  events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == ',');
+  // The keys that are shortcuts of their own type their character in a field.
+  pushKey(SDLK_KP_DIVIDE, SDL_SCANCODE_KP_DIVIDE, true);
+  pushText("/");
+  pushKey(SDLK_KP_DIVIDE, SDL_SCANCODE_KP_DIVIDE, false);
+  events = w.events();
+  CHECK(events.size() == 2);
+  CHECK(!events.empty() && events[0].input.getId() == '/');
+  // With no text behind it the key is still a key.
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, true);
+  pushKey(SDLK_KP_1, SDL_SCANCODE_KP_1, false);
+  events = w.events();
+  CHECK(events.size() == 2);
+}
+
 TEST(sdl_window_keys_are_keys_when_no_text_is_being_typed) {
   TestWindow w;
   if (!w) return;

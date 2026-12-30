@@ -380,6 +380,10 @@ class Widget {
     const auto [row, col] = screenPosition();
     return {screen_row - row, screen_col - col};
   }
+  // The screen cell its text cursor is on while what is typed goes into it, none while it takes no text. The
+  // application asks the focused widget each frame (CursorRequest::takes_text): a widget that edits text says it here
+  // and has nothing to clear when it loses the focus, is hidden or goes.
+  virtual std::optional<std::pair<int, int>> textCursor() const { return std::nullopt; }
   // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
   // with this, never with getPosition().
   std::pair<int, int> screenPosition() const {

@@ -9,6 +9,8 @@
 #include <cellui/Widget.h>
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace cellui {
@@ -40,6 +42,8 @@ class ModalDialog : public SemanticDialog {
   // Draws it again for the current screen size; the application calls it
   // when the screen is resized.
   void relayout();
+  // The screen cell of the text cursor of the field that has the dialog's keys, as Widget::textCursor().
+  virtual std::optional<std::pair<int, int>> textCursor() const { return std::nullopt; }
   // Whether it is still moving, so another frame is due.
   virtual bool animating() const { return false; }
   // Whether the display's own text selection should work over it, instead of

@@ -77,6 +77,12 @@ class TextInput : public Widget {
     return ActionResult::Applied;
   }
 
+  std::optional<std::pair<int, int>> textCursor() const override {
+    if (!focused_ || !enabled() || !hasPlane()) return std::nullopt;
+    const auto [row, col] = screenPosition();
+    return std::pair(row, col + kPadding + cursor_column_);
+  }
+
   Signal<> changed;
   Signal<> edited;
   Signal<> submitted;
@@ -97,6 +103,7 @@ class TextInput : public Widget {
     const TextField::Ink ink{fg, bg};
     // One cell stays clear at each side: the cursor may stand one past the text, in the right one.
     const TextField::Drawn view = field_.draw(getPlane(), 0, kPadding, std::max(1, cols - 2 * kPadding), &ink);
+    cursor_column_ = view.cursor_column;
     if (view.text.empty() && !here && !hint_.empty()) {
       setFgColor(styles.theme.text_secondary);
       putstr(0, kPadding, utf8::truncateToWidth(hint_, std::max(0, cols - 2 * kPadding)));
@@ -270,6 +277,7 @@ class TextInput : public Widget {
   bool invalid_ = false;
   bool dragging_ = false;
   int drag_column_ = 0;
+  int cursor_column_ = 0;  // as last drawn
   double rest_ = 0;
   double last_press_ = -1;
   int last_column_ = -1;

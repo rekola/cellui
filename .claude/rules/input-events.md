@@ -29,6 +29,15 @@ paths:
 - Where the display reports releases (kitty), a key pressed while ESC is held is Meta, the deadline counts from the ESC's
   release, and `takeEscapeOnRelease` makes a widget's take wait for it too.
 
+## Where text is taken
+
+- Each frame the application asks what has the input for its text cursor: the palette, else the modal dialog, else (with no
+  prompt open) the focused widget's `textCursor()`. `CursorRequest::takes_text` carries the cell to the backend. Nothing is
+  set on a plane, so nothing is left behind by a field that lost the focus or went.
+- A field draws its own block cursor, so its request is not `visible`: a terminal shows no cursor there, as before. A prompt
+  (`Reader`) has no block and shows the display's caret. `Dial`'s entry, which has no focus of its own, puts a
+  `CaretShape::HIDDEN` caret on its plane.
+
 ## Events
 
 - An event is any struct; widgets form a tree with `attach()`/`detach()`. `handle<E>()` is a widget's own handler, kept as long

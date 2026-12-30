@@ -1095,8 +1095,7 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   if (LatencyStats::enabled()) LatencyStats::add(Latency::FRAME_STEP, committed - preparation_start);
   root_plane_.refresh();
   dispatcher_->setHitAreas(root_plane_.takeHitAreas());
-  CursorRequest cursor;
-  if (auto at = root_plane_.cursorPosition()) cursor = {true, at->first, at->second};
+  const CursorRequest cursor = cursorRequest();
   FrameInfo info;
   info.backdrops = root_plane_.takeBackdropLayers();
   info.elevations = root_plane_.takeElevations();
@@ -1114,6 +1113,27 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
       std::nullopt, stages.costs()});
   backend_->presentTaking(buffer_, cursor, root_plane_.images(), std::move(info));
   LatencyStats::addSince(Latency::RENDER, committed);
+}
+
+// The cursor to show and the cell text is taken at. That is asked of what has the input now: the palette, a dialog,
+// an open prompt (whose plane has a caret of its own) or the focused widget.
+CursorRequest Application::cursorRequest() const {
+  const ModalDialog * dialog = dispatcher_->activeModal();
+  const bool over = palette_.isOpen() || dialog;
+  CursorRequest cursor;
+  if (const auto caret = root_plane_.composedCaret()) {
+    const bool shown = caret->shape != scene::CaretShape::HIDDEN;
+    // A hidden caret is a field's under a palette or dialog, which has the keys.
+    if (shown || !over) cursor = {shown, caret->row, caret->col, true};
+  }
+  std::optional<std::pair<int, int>> at;
+  if (palette_.isOpen()) at = palette_.textCursor();
+  else if (dialog) at = dialog->textCursor();
+  else if (!ui_context_->readerActive()) {
+    if (const Widget * focused = dispatcher_->focused()) at = focused->textCursor();
+  }
+  if (at) cursor = {false, at->first, at->second, true};
+  return cursor;
 }
 
 void Application::wireLoop() {

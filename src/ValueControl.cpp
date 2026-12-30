@@ -174,6 +174,12 @@ void ValueControl::closeEntry(bool take) {
   if (!alive.expired()) render();
 }
 
+std::optional<std::pair<int, int>> ValueControl::textCursor() const {
+  if (!entry_ || !entry_cursor_ || !enabled()) return std::nullopt;
+  const auto [row, col] = screenPosition();
+  return std::pair(row + entry_cursor_->first, col + entry_cursor_->second);
+}
+
 void ValueControl::setValue(float value) {
   if (value == value_) return;
   value_ = value;
@@ -227,6 +233,7 @@ void ValueControl::render() {
   setFgColor(look.ink);
   erase();
   fill();
+  entry_cursor_.reset();
   draw(look);
   invalidate();
 }
@@ -250,6 +257,7 @@ void ValueControl::drawReading(const ControlLook & look, int row, int col, int c
     return;
   }
   const auto view = entry_->view(cols);
+  entry_cursor_ = {row, col + std::min(view.cursor_column, cols - 1)};
   setFgColor(look.screen_ink);
   setBgColor(look.screen);
   putstr(row, col, utf8::padToWidth(view.text, cols));

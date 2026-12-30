@@ -35,6 +35,7 @@ void CommandPalette::close() {
   entries_.clear();
   shown_.clear();
   query_.setText("");
+  text_cursor_.reset();
   open_ = false;
 }
 
@@ -219,6 +220,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   // The cursor is a block on the character it is before, a space at the end.
   set(cursor_fg, cursor_bg);
   plane_->putstr(rows_ - 1, 1 + prompt_width + query_drawn.cursor_column, TextField::cellUnder(query_drawn));
+  text_cursor_ = {y_ + rows_ - 1, x_ + 1 + prompt_width + query_drawn.cursor_column};
   int hint_width = utf8::displayWidth(kHint);
   if (1 + prompt_width + query_width + 1 + hint_width + 2 <= width_) {
     plain(quiet);

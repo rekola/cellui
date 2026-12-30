@@ -135,6 +135,9 @@ void Dial::drawEntry(const Color & ink) {
   const TextFace face = kBoldFace;
   while (shown.size() > 1 && entry_plane_->textWidth(shown + "▏", face) > static_cast<double>(kCols)) shown.erase(0, 1);
   entry_plane_->putText(0, 0, kCols, shown + "▏", TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, TextAlign::LEFT});
+  // The bar is the cursor seen; this one says where text goes. A dial has no focus of its own to be asked through.
+  const int column = std::clamp(static_cast<int>(entry_plane_->textWidth(shown, face)), 0, kCols - 1);
+  entry_plane_->setCaret(scene::Caret{0, column, scene::CaretShape::HIDDEN});
 }
 
 bool Dial::contains(int screen_y, int screen_x) const {
