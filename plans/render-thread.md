@@ -266,6 +266,32 @@ Where a thread of its own collects input (Win32, the terminal), an event waits f
 
 *The test is made to provoke it* ([Tests](#tests)): the first version of step 7 is run with the stamp at collection alone, which should fail, and then with the record. If against expectation it does not fail, the record is not built. Vulkan's worker is not the default before the test passes.
 
+### One picking and dispatch path
+
+Extend the owner tag of a hit with an optional element identity when a widget has separately interactive
+parts. An ordinary button needs only the owner. A node marker and its label, for example, can name the same
+element under the graph's owner tag. A published hit description or a hit resolved by the backend/presenter
+uses the actual presented geometry, clipping and stacking order and the generation/time rules above.
+Do not test a delayed event against newer geometry. Share immutable hit data across generations where possible;
+keep the history bounded as above. No synchronous query of a worker or GPU readback is needed.
+
+The existing input dispatcher delivers events on the application thread, including press, release, cancellation
+and hover, and the widget decides whether to invoke its click or other action. No application callback or widget
+pointer is stored in the scene or run by the renderer. Resolve owner tags and element identities against the
+current model (stable item keys or revision-scoped identities), including after handlers that can change either.
+Press captures an active gesture; release or cancellation must end it exactly once even if the pointer is no
+longer over the element or the hit is stale. Focus/capture loss, model replacement and widget destruction must
+not leave an active press behind. A lost or ambiguous hit never activates another item; modal and focus rules
+still apply. Keyboard and semantic actions use the same widget actions without requiring a visual hit.
+
+The machinery for worker-owned motion is part of step 7 of this plan; ordinary widgets need no new element IDs.
+The
+[drawing-content plan](drawing-content.md) uses this contract for interactive shapes and later layout-backed
+drawings; neither the render-thread migration nor the first (non-interactive) shapes need graph topology.
+Test an ordinary button and a separately identified part with a delayed click while the scene moves, including
+replacement of the model from a handler and cancellation of a captured press. In all cases input and release
+handling must continue while the renderer is stalled.
+
 What is a call into the backend today (`setClipboardText()`, `setFullscreen()`, `releaseCapsLock()`, the pins, `setPointerDetail()`) becomes a message the other way. `setFullscreen()` answers at once from
 a capability, and the size follows as an event.
 
