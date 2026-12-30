@@ -689,3 +689,8 @@ endif()
 add_test(NAME cellui_includes_nothing_from_src
   COMMAND ${CMAKE_COMMAND} -DDIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_includes.cmake)
 endif()
+
+option(CELLUI_PRESENT_TRIALS "Standalone SDL worker presentation trials (Linux)" OFF)
+if(CELLUI_PRESENT_TRIALS)
+  add_subdirectory(tools/present)
+endif()

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(present_trials LANGUAGES CXX)
+
+find_package(SDL3 REQUIRED CONFIG)
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(TRIAL_DISPLAY REQUIRED IMPORTED_TARGET wayland-client x11 xext)
+add_executable(present-trial trial.cpp)
+target_link_libraries(present-trial PRIVATE SDL3::SDL3 Threads::Threads PkgConfig::TRIAL_DISPLAY)
+target_compile_features(present-trial PRIVATE cxx_std_20)
+add_executable(texture-control texture.cpp)
+target_link_libraries(texture-control PRIVATE SDL3::SDL3)
+target_compile_features(texture-control PRIVATE cxx_std_20)

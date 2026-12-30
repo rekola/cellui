@@ -71,6 +71,7 @@ class Host {
   virtual bool setFullscreen(bool) { return false; }
   // The text goes on the system clipboard.
   virtual void setClipboardText(const std::string &) { }
+  virtual void releaseCapsLock() { }
   virtual bool fullscreen() const { return false; }
 
   // The loop the application runs on, and the host's part in its wait (Backend::prepareWait() and the others).

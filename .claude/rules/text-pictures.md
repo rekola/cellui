@@ -25,6 +25,8 @@ paths:
 
 - `Plane::putText(y, x, cols, text, TextStyle)` gives text a box of cells and lets the display lay it out: a `TextRun` in the
   system's proportional font where `DisplayInfo::proportional_text`, else cells. Overflow and alignment are the style's.
+- Proportional text set left or right keeps 2 logical pixels from that edge (`TextMargin.h`), as a font of cells has its
+  own padding; centred text does not. A text that fits its box only without the margin gives some of it up, not letters.
 - The application never measures text by counting cells: `Plane::textWidth(text, face)` is how wide the display makes it, in
   cells and not whole ones. A dialog that wraps its text uses it. The answer is a `TextMeasure`'s, which the backend makes
   (`makeTextMeasure()`) and the application keeps until the next `DISPLAY` event: it has fonts of its own, so measuring never

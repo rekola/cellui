@@ -3,6 +3,7 @@
 #include <cellui/FrameGate.h>
 
 #include <cellui/win32/Win32EventLoop.h>
+#include "TextMargin.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -424,6 +425,12 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
     const UINT32 start = utf16_at(from), end = utf16_at(to);
     if (end > start) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_RANGE{ start, end - start });
   }
+  DWRITE_TEXT_METRICS natural;
+  TextRoom room{ 0, w };
+  if (run.font == TextFont::PROPORTIONAL && SUCCEEDED(layout->GetMetrics(&natural)))
+    room = textRoom(w, natural.widthIncludingTrailingWhitespace, run.align, textMargin(display_info.display_scale));
+  const float left = static_cast<float>(room.left), width = static_cast<float>(room.width);
+  layout->SetMaxWidth(width);
   if (run.align == TextAlign::RIGHT) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
   else if (run.align == TextAlign::CENTER) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
   if (run.overflow == TextOverflow::ELLIPSIS) {
@@ -437,8 +444,8 @@ void Window::Impl::drawTextRun(const TextRun & run, float x, float y, int box_co
   float top = 0;
   if (SUCCEEDED(layout->GetMetrics(&metrics))) top = std::max(0.0f, (h - metrics.height) / 2.0f);
   brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
-  rt_->PushAxisAlignedClip(D2D1::RectF(x, y, x + w, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
-  rt_->DrawTextLayout(D2D1::Point2F(x, y + top), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+  rt_->PushAxisAlignedClip(D2D1::RectF(x + left, y, x + left + width, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+  rt_->DrawTextLayout(D2D1::Point2F(x + left, y + top), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   rt_->PopAxisAlignedClip();
 }
 
