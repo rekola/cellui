@@ -116,6 +116,7 @@ struct DisplayWait {
   int (*read_events)(void *) = nullptr;
   void (*cancel_read)(void *) = nullptr;
   int (*flush)(void *) = nullptr;
+  int (*lock_modifiers)(void *, unsigned, unsigned, unsigned) = nullptr;
 
   explicit DisplayWait(SDL_Window * window) {
     const SDL_PropertiesID props = SDL_GetWindowProperties(window);
@@ -124,6 +125,7 @@ struct DisplayWait {
       if (auto number = loaded<int (*)(void *)>("libX11.so.6", "XConnectionNumber")) {
         fd = number(x);
         kind = Kind::X11;
+        lock_modifiers = loaded<decltype(lock_modifiers)>("libX11.so.6", "XkbLockModifiers");
         flush = loaded<int (*)(void *)>("libX11.so.6", "XFlush");
       }
     } else if (void * w = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
@@ -1133,6 +1135,18 @@ MouseCursor SdlHost::shownCursor() const { return impl_->shown_cursor; }
 
 void SdlHost::setClipboardText(const std::string & text) {
   if (!text.empty()) SDL_SetClipboardText(text.c_str());
+}
+
+void SdlHost::releaseCapsLock() {
+  const auto & connection = impl_->waiting;
+  if (!connection || !connection->lock_modifiers || !connection->flush) return;
+  // XkbUseCoreKbd and LockMask from the X11 protocol. As in DisplayWait,
+  // keep Xlib optional and leave SDL in charge of reading its connection.
+  constexpr unsigned core_keyboard = 0x0100, lock_mask = 1u << 1;
+  if (connection->lock_modifiers(connection->display, core_keyboard, lock_mask, 0)) {
+    connection->flush(connection->display);
+    SDL_SetModState(SDL_Keymod(SDL_GetModState() & ~SDL_KMOD_CAPS));
+  }
 }
 
 void SdlHost::clearComposition() {
