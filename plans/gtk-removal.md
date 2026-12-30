@@ -1,6 +1,6 @@
 # Removing the GTK backend
 
-**A report and a plan. Decided: the backend goes. Not started. How the 2D renderer that replaces it shows its frames is a design that has not been tried** ([the trials](#the-trials) come first). On Linux cellui then has the line prompt, the terminal, and one window: SDL3 with Vulkan. The reasons: GTK gives input and drawing to one thread, the one case where the rules of
+**A report and a plan. Decided: the backend goes. B1 trials in progress. How the 2D renderer that replaces it shows its frames is a design that has not been tried** ([the trials](#the-trials) come first). On Linux cellui then has the line prompt, the terminal, and one window: SDL3 with Vulkan. The reasons: GTK gives input and drawing to one thread, the one case where the rules of
 [render-thread.md](render-thread.md) cannot hold, and cellui uses none of its widgets. It cannot be deleted yet, as it is what opens when Vulkan does not.
 
 Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8, GNOME 46 and libdecor 0.2.2, on software rendering only.
@@ -27,7 +27,7 @@ SDL's own 2D renderer (`SDL_Renderer`) may be called on the main thread only, by
 - **It draws into memory**, with cellui's own code.
 - **It shows the result itself.** The main thread has no part in a frame.
 
-**This is the intended design and is not verified.** It rests on reading the sources of SDL 3.4.2 and on [the trials](#the-trials) below, which have not been made. They are made on real hardware before anything else of step B is built, and the presentation is not settled until they are.
+**This is the intended design and is not verified.** It rests on reading the sources of SDL 3.4.2 and on [the trials](#the-trials) below, which still need hardware runs. They are made on real hardware before anything else of step B is built, and the presentation is not settled until they are.
 
 | | How the worker shows a frame |
 |---|---|
@@ -88,6 +88,24 @@ in a capture of the screen. The programs that need no person are kept under `too
 | **6** | **Timing**, X11 and Wayland, each with a GPU and without: 900 × 576 and 1917 × 1008, the whole window and a quarter of it, 1000 frames each. The worker's time from a finished picture to the commit, or to the server's answer on X11; the main thread's processor time for each frame. The longest wait of the main thread for the surface lock, with every core busy. SDL's texture on the same machine beside it, for comparison. **At least one GPU with OpenGL and without Vulkan 1.3** | **The main thread does nothing of ours for a frame.** What SDL's own frame callback costs there is reported apart. The worker's time at the median and the 99th percentile | Any work of ours on the main thread; SDL's own above 0.1 ms a frame; a wait for the lock above 0.5 ms; the worker's time above a quarter of the refresh interval |
 | **7** | **Idle and hidden.** Nothing changes for a minute; the window is minimised, fully covered, and on another workspace, for a minute each, with the program going on making frames. Then it is shown, resized while hidden, and closed while hidden | Idle: no buffer attached, no callback asked for by the worker, both threads asleep. Hidden: the worker goes on taking commits and messages, and makes no frame while a callback is outstanding. Shown again: the newest state within two refreshes. Closing ends at once | A frame or a wake while idle; a worker that waits where nothing can wake it; an old picture after showing; closing that takes the two seconds of a stuck worker |
 | **8** | **A stalled compositor while the size changes.** A test compositor that releases no buffer and sends no frame callback for 10 s, and a real one stopped with `SIGSTOP`, while the window gets 1000 new sizes and the program commits at every one. Then it goes on. The X11 half: a stopped X server, with shared memory and without | Three buffers at most, counted and by the size of the process. The application's handlers run as without the stall. Afterwards one frame with the newest size and scene, within two refreshes | A fourth buffer; memory or a queue that grows with the number of sizes or commits; an old size shown after the stall; no recovery |
+
+#### B1 results, 2026-12-30
+
+**No real hardware results yet. B2 remains blocked.** [Commands and checks](../tools/present/README.md).
+All measurements below are diagnostic, on Weston 14.0.2 headless (kiosk, Pixman),
+SDL 3.4.2 without libdecor, in a shared Linux sandbox. No physical input or screen.
+Normal Weston and Xvfb could not open listening sockets. Weston used an inherited socket pair.
+
+| Trial | Non-hardware observation | Real hardware |
+|---|---|---|
+| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. No input injected. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Pending |
+| 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Pending |
+| 3 | No decorations in kiosk. | Pending |
+| 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
+| 5 | Xvfb startup blocked before first window. | Pending |
+| 6 | 30-frame smoke samples at kiosk size 2048 × 1200, worker median/p99 ms 0.038/0.097 whole with tracing and 0.006/0.032 quarter without. Quarter SDL pump total 0.114 ms/frame including non-callback work. Software SDL texture submission only, 1000 each, whole and quarter median/p99 ms at 900 × 576 2.048/4.405 and 2.029/9.372, at 1917 × 1008 2.768/5.135 and 2.273/3.460. No swap in control. | Pending |
+| 7 | 60.90 s between submissions 23 and 24 in 65 s run. No evidence yet about scheduler wakes, cover, workspace or hidden close. | Pending |
+| 8 | Initial driver skipped intermediate commits and restored a second size. Corrected driver sent all 1000, three slots peak, 95 stale draws discarded, one submission after the 10 s reply hold (scene 1180, 2048 × 1200). RSS, screen latency and stopped servers outstanding. | Pending |
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
