@@ -40,7 +40,7 @@ def summarize(path, seconds, log):
             last = end
             if gen == latest and final is None:
                 final = (end-changed)/1e6
-        else:
+        elif kind not in ("pause", "scene", "advance", "current"):
             name = thread+"."+kind
             values[name].append(duration)
             if name == "app.fd":
@@ -168,6 +168,30 @@ def calls(path, log):
     return p99, redraws
 
 
+def progress(path, log):
+    """Count resize progress and scene progress separately, including startup."""
+    times = defaultdict(list)
+    for line in path.read_text().splitlines():
+        if line.startswith("trace,"):
+            _, thread, kind, end, duration, gen = line.split(",")
+            times[kind].append(int(end))
+    begin = times["generation"][0]
+    stop = times["scene"][-1]
+    final = max(stop, times["generation"][-1])
+    caught = next((t for t in times["current"] if t >= final), None)
+    if caught is None:
+        raise ValueError(f"Newest scene and size never committed in {path}")
+    result = {}
+    for kind in ("commit", "advance"):
+        events = [begin] + [t for t in times[kind] if begin < t < stop] + [stop]
+        gap = max(b-a for a, b in zip(events, events[1:]))/1e6
+        result[kind] = gap
+        log(f"{kind} count during resize {len(events)-2}, longest gap including startup {gap:.3f} ms")
+    result["catchup"] = (caught-final)/1e6
+    log(f"Pauses {len(times['pause'])}, final scene and size in {result['catchup']:.3f} ms")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?")
@@ -175,7 +199,11 @@ def main():
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--probe", action="store_true", help="compare decorations and retained redraw")
     parser.add_argument("--scripted", action="store_true", help="repeat the 0 and 16 ms pairs automatically")
+    parser.add_argument("--progress", action="store_true", help="compare uninterrupted and sliced redraw")
     args = parser.parse_args()
+    if args.progress:
+        args.probe = True
+        args.scripted = not args.headless
     if args.scripted:
         args.probe = True
         if args.headless:
@@ -199,26 +227,35 @@ def main():
         if args.scripted:
             log("Scripted window sizes, no interactive drag")
         delays = (0, 16, 100) if args.probe else (0, 16, 33, 100)
-        for delay in ((0, 16) if args.scripted else delays):
+        if args.scripted:
+            delays = (0, 16)
+        for delay in ((16, 100) if args.progress else delays):
             valid = True
             for second in (False, True):
                 moving = second or args.probe
                 mode = ("invalidate" if args.headless else "resize") if moving else "still"
                 if args.probe:
                     mode = ("bare" if delay == 0 else "redraw") if second else "control"
+                if args.progress:
+                    mode = "sliced" if second else "redraw"
                 label = f"{delay}-{mode}"
                 env = dict(os.environ, SDL_VIDEO_DRIVER="wayland", DIAG_MS=str(delay),
                            SECONDS_LIMIT=str(seconds))
                 for key in ("DIAG_INVALIDATE", "DIAG_CALLS", "DIAG_REDRAW", "SMOKE", "BASELINE", "UNLOCKED", "QUARTER", "SLOW"):
                     env.pop(key, None)
-                env.pop("DIAG_SCRIPTED", None)
+                for key in ("DIAG_SCRIPTED", "DIAG_PROGRESS", "DIAG_SLICED"):
+                    env.pop(key, None)
+                if args.progress:
+                    env["DIAG_PROGRESS"] = "1"
+                    if second:
+                        env["DIAG_SLICED"] = "1"
                 if args.scripted:
                     print(f"Automatic resize {label}", flush=True)
                     env["DIAG_SCRIPTED"] = "1"
                 if args.probe:
                     env["DIAG_CALLS"] = "1"
                     env["SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR"] = "0" if mode == "bare" else "1"
-                    if mode == "redraw":
+                    if mode in ("redraw", "sliced"):
                         env["DIAG_REDRAW"] = "1"
                 cmd = [args.binary, "2"]
                 if args.headless:
@@ -250,9 +287,11 @@ def main():
                 if args.headless and (not stats.keys() >= {"app.read", "worker.read"} or
                                       final is None or (moving and delay == 100 and not streak)):
                     raise ValueError(f"Missing headless coverage in {path}")
+                if args.progress:
+                    gaps = progress(path, log)
                 if args.probe:
                     p99, redraws = calls(path, log)
-                    if mode == "redraw" and not redraws:
+                    if mode in ("redraw", "sliced") and not redraws:
                         valid = False
                         log("WARNING no successful redraw")
                         if args.headless:
@@ -266,6 +305,8 @@ def main():
                     log("Visible recovery and intact borders — " + input("After release, did counters resume promptly and all four borders fit the final size? "))
                 if not second:
                     baseline = stats
+                    if args.progress:
+                        reference = gaps
                     if args.probe:
                         control = p99
                     continue
@@ -274,6 +315,9 @@ def main():
                     continue
                 if args.probe:
                     log(f"Post-startup fd p99 change from control {p99-control:+.3f} ms")
+                if args.progress:
+                    for kind in gaps:
+                        log(f"{kind} change from uninterrupted redraw {gaps[kind]-reference[kind]:+.3f} ms")
                 log("Change from first run (ms)                    p99        max")
                 for name in sorted(stats.keys() & baseline.keys()):
                     diff = [a-b for a, b in zip(stats[name], baseline[name])]

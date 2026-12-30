@@ -106,6 +106,10 @@ struct Trial {
   bool unlocked = getenv("UNLOCKED"), slow = getenv("SLOW"), quarter = getenv("QUARTER");
   bool diagnostic = number == 2 && getenv("DIAG_MS");
   bool redraw = diagnostic && getenv("DIAG_REDRAW");
+  bool progress = redraw && getenv("DIAG_PROGRESS");
+  bool sliced = progress && getenv("DIAG_SLICED");
+  // A hint to interrupt work only. The locked generation check still governs attachment.
+  std::atomic<int> requested{0};
   bool detail = diagnostic && getenv("DIAG_CALLS");
   Trace app{diagnostic}, worker{diagnostic};
   int delayMs = diagnostic ? atoi(getenv("DIAG_MS")) : slow ? 100 : 0;
@@ -287,6 +291,8 @@ struct Worker {
     // that completed result, never a pointer into a released or busy buffer.
     bool retry = false;
     int completed = 0;
+    int pending = 0, remaining = 0;
+    bool paused = false;
     while (!t.stop) {
       if (!x) check(wl_display_dispatch_queue_pending(t.display, queue) >= 0, "dispatch");
       Scene s;
@@ -303,6 +309,30 @@ struct Worker {
           (!forced && (callback || s.serial == last.serial))) {
         wait();
         continue;
+      }
+      // Model interruptible, size-independent work. Finish the first scene
+      // before using it. Keep only the in-flight value and the latest request.
+      if (t.progress && !retry) {
+        if (!remaining) {
+          pending = s.serial;
+          paused = false;
+          remaining = t.delayMs;
+        }
+        while (remaining && !t.stop) {
+          int slice = std::min(remaining, 2);
+          std::this_thread::sleep_for(std::chrono::milliseconds(slice));
+          remaining -= slice;
+          // Bound interruptions so resize requests cannot monopolize the worker.
+          if (t.sliced && !paused && remaining && remaining <= t.delayMs/2 &&
+              completed && t.requested.load() != s.generation) {
+            retry = true;
+            paused = true;
+            t.worker.mark("pause");
+            break;
+          }
+        }
+        if (retry || t.stop) continue;
+        s.serial = completed = pending;
       }
       if (retry) s.serial = completed;
       t.hold(0);
@@ -323,7 +353,7 @@ struct Worker {
       paint(slot->data, s, t.frames+1, fresh ? s.w : w, fresh ? s.h : h, attr.depth == 30);
       // In the experimental arm only, model the delay as reusable work.
       // Every retry still pays for allocation and a full current-size paint.
-      if (t.delayMs && !retry) std::this_thread::sleep_for(std::chrono::milliseconds(t.delayMs));
+      if (t.delayMs && !retry && !t.progress) std::this_thread::sleep_for(std::chrono::milliseconds(t.delayMs));
       t.hold(2);
       if (!t.unlocked) t.hold(3);
       auto start = Clock::now();
@@ -333,7 +363,8 @@ struct Worker {
       if (t.stop || t.scene.hidden || s.generation != t.scene.generation ||
           (t.number == 8 && s.serial != t.scene.serial)) {
         if (!t.stop && s.generation != t.scene.generation) t.worker.mark("stale");
-        retry = t.redraw && !t.stop && !t.scene.hidden && s.generation != t.scene.generation;
+        // A stale interim repaint must also resume the pending work.
+        retry = t.redraw && !remaining && !t.stop && !t.scene.hidden && s.generation != t.scene.generation;
         completed = s.serial;
         ++t.dropped;
         continue;
@@ -361,6 +392,8 @@ struct Worker {
         wl_surface_commit(surface);
         t.worker.mark("commit");
         if (retry) t.worker.mark("redraw");
+        if (t.progress && s.serial != last.serial) t.worker.mark("advance");
+        if (t.progress && s.serial == t.scene.serial) t.worker.mark("current");
         retry = false;
         if (guard.owns_lock()) guard.unlock();
       }
@@ -538,11 +571,18 @@ bool run(int n, int w, int h, int target, int seconds) {
     if (t.diagnostic && getenv("DIAG_INVALIDATE") && tick && elapsed < std::chrono::seconds(seconds-1))
       ++s.generation;
     if (t.app.generation != s.generation) {
+      if (t.progress) t.requested.store(s.generation);
       t.app.generation = s.generation;
       t.app.mark("generation");
     }
     if (tick) {
-      if (n != 8 || elapsed < 3s) { ++s.serial; changed = true; }
+      // Stop producing scenes at the end of the drag to test convergence.
+      bool settled = t.progress && elapsed >= std::chrono::seconds(seconds-(scripted ? 2 : 1));
+      if (!settled && (n != 8 || elapsed < 3s)) {
+        ++s.serial;
+        changed = true;
+        if (t.progress) t.app.mark("scene");
+      }
       ++ticks;
       next = start + std::chrono::nanoseconds((int64_t(ms(elapsed)*60/1000)+1)*1000000000LL/60);
     }
