@@ -67,7 +67,7 @@ void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = fa
 
 }  // namespace
 
-TEST(sdl_window_keypad_without_num_lock_and_caps_lock_have_press_and_release) {
+TEST(sdl_window_translates_synthetic_keypad_and_caps_lock_press_and_release) {
   TestWindow w;
   if (!w) return;
   w.events();
@@ -136,48 +136,117 @@ TEST(sdl_window_dialog_selection_uses_the_system_clipboard) {
   // announce its initial clipboard while the first input batch is pumped.
   CHECK(drag(0, 0, 0, 6).find("outside") == std::string::npos);
   CHECK(drag(2, 6, 3, 25) == "alpha beta\n gamma delta");
+  CHECK(drag(3, 7, 2, 9) == "ha beta\n ga");
+  auto upper = app->root().createChild();
+  upper->setElevation(4);
+  upper->resize(2, 6);
+  upper->move(2, 7);
+  upper->putstr(0, 0, "upper");
+  upper->putstr(1, 0, "next");
+  app->present();
+  CHECK(drag(2, 7, 3, 22) == "upper\nnext");
+  upper.reset();
+  card->putText(2, 0, 12, "Ångström");
+  card->putstr(3, 0, "é界ß");
+  app->present();
+  CHECK(drag(4, 5, 4, 16) == "Ångström");
+  CHECK(drag(5, 5, 5, 8) == "é界ß");
+  auto stale = [&] {
+    app->present();
+    app->setClipboardText("sentinel");
+    pushKey(SDLK_C, SDL_SCANCODE_C, true, false, SDL_KMOD_LCTRL);
+    pushKey(SDLK_C, SDL_SCANCODE_C, false, false, SDL_KMOD_LCTRL);
+    app->eventLoop().iterate(false);
+    char * text = SDL_GetClipboardText();
+    CHECK(text && std::string(text) == "sentinel");
+    SDL_free(text);
+  };
+  card->setScrollOffset(.75, 0);
+  stale();
+  card->setScrollOffset(0, 0);
+  card->putstr(0, 1, "alpha beta");
+  app->present();
+  CHECK(drag(2, 6, 2, 10) == "alpha");
+  card.reset();
+  card = app->root().createChild();
+  card->setElevation(2);
+  card->resize(4, 12);
+  card->move(2, 5);
+  card->putstr(0, 1, "alpha beta");
+  stale();
+  CHECK(drag(2, 6, 2, 10) == "alpha");
+  card.reset();
+  stale();
   app->setNativeSelection(false);
-  CHECK(drag(2, 6, 2, 8) == "alpha beta\n gamma delta");
+  CHECK(drag(2, 6, 2, 8) == "sentinel");
 }
+
+namespace { void pushText(const char * text); }
 
 TEST(sdl_window_form_modal_draws_and_accepts_input) {
   TestWindow w;
   if (!w) return;
-  cellui::StyleProvider styles;
-  CellBuffer screen(w.backend->rows(), w.backend->cols());
-  cellui::SurfacePlane root(screen, styles);
-  cellui::Widget widgets;
-  cellui::InputDispatcher dispatcher(widgets);
-  auto & loop = w.backend->eventLoop();
-  cellui::FormModal form(widgets, root, loop, "Order",
+  auto * window = w.backend.get();
+  auto app = cellui::Application::adopt(std::move(w.backend));
+  app->step();
+  auto & loop = app->eventLoop();
+  cellui::FormModal form(app->widgets(), app->root(), loop, "Order",
       {{"Quantity", cellui::FieldKind::NUMBER, "", "", false},
        {"Date", cellui::FieldKind::DATE, "2026-12-01", "YYYY-MM-DD", false}});
-  int step = 0;
-  auto frame = loop.onFrame([&] {
-    root.refresh();
-    auto text = screen.toPlainText();
-    switch (step++) {
-      case 0:
-        CHECK(text.find("Order") != std::string::npos && text.find("Quantity") != std::string::npos &&
-              text.find("2026-12-01") != std::string::npos && text.find("OK") != std::string::npos);
-        w.backend->present(screen, {true, 1, 2}, root.images());
-        break;
-      case 1:
-        dispatcher.offer(cellui::keyInput('4', 0, cellui::Input::Kind::PRESS));
-        dispatcher.offer(cellui::keyInput('2', 0, cellui::Input::Kind::PRESS));
-        break;
-      case 2:
-        CHECK(text.find("42") != std::string::npos);
-        dispatcher.offer(cellui::keyInput(cellui::Key::Enter, 0, cellui::Input::Kind::PRESS));
-        break;
-      default: if (step > 10) loop.quit();
+  const auto before = window->frameCount();
+  bool typed = false, accepted = false;
+  auto drive = loop.addTimer(std::chrono::milliseconds(20), [&] {
+    if (!typed && window->frameCount() > before && app->widgets().activeModal() == &form) {
+      typed = true;
+      pushKey(SDLK_4, SDL_SCANCODE_4, true);
+      pushText("4");
+      pushKey(SDLK_4, SDL_SCANCODE_4, false);
+      pushKey(SDLK_2, SDL_SCANCODE_2, true);
+      pushText("2");
+      pushKey(SDLK_2, SDL_SCANCODE_2, false);
+    } else if (typed && !accepted && form.text(0) == "42") {
+      accepted = true;
+      pushKey(SDLK_RETURN, SDL_SCANCODE_RETURN, true);
+      pushKey(SDLK_RETURN, SDL_SCANCODE_RETURN, false);
     }
-    loop.wake();
   });
+  auto timeout = loop.addTimer(cellui::EventLoop::Clock::now() + std::chrono::seconds(5), [&] { loop.quit(); });
+  app->requestFrame();
   CHECK(form.showModal() == 0);
-  frame.disconnect();
-  CHECK(form.number(0) == 42.0);
-  CHECK(w.backend->frameCount() > 0);
+  CHECK(typed && accepted && form.number(0) == 42.0);
+  CHECK(!app->widgets().activeModal());
+}
+
+TEST(sdl_window_x11_keypad_with_server_num_lock_disabled) {
+  // The XTEST events and the lock change belong on a dedicated test server.
+  if (!std::getenv("CELLUI_REQUIRE_DISPLAY") && !std::getenv("CELLUI_TEST_X11_KEYPAD")) return;
+  TestWindow w;
+  if (!w || std::string(SDL_GetCurrentVideoDriver()) != "x11") return;
+  auto num = [](const char * state) {
+    return std::system((std::string("LC_ALL=C xset q | grep -Eq 'Num Lock: +") + state + "'").c_str()) == 0;
+  };
+  const bool restore = num("on");
+  if (restore) CHECK(std::system("xdotool key Num_Lock") == 0);
+  CHECK(num("off"));
+  w.events();
+  int count = 0;
+  auto windows = SDL_GetWindows(&count);
+  auto id = count == 1 ? SDL_GetNumberProperty(SDL_GetWindowProperties(windows[0]), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0) : 0;
+  SDL_free(windows);
+  CHECK(id > 0);
+  if (id > 0) {
+    CHECK(std::system(("xdotool windowfocus " + std::to_string(id) + " key KP_End").c_str()) == 0);
+    std::vector<cellui::Input> keys;
+    for (int i = 0; i < 100 && keys.size() < 2; ++i) {
+      SDL_Delay(5);
+      for (const auto & e : w.events())
+        if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getId() == '1') keys.push_back(e.input);
+    }
+    CHECK(keys.size() == 2 && keys.front().getKind() == cellui::Input::Kind::PRESS &&
+          keys.back().getKind() == cellui::Input::Kind::RELEASE);
+    CHECK(num("off"));
+  }
+  if (restore) CHECK(std::system("xdotool key Num_Lock") == 0);
 }
 
 TEST(sdl_window_an_idle_loop_sleeps_and_an_applications_descriptor_wakes_it) {

@@ -359,12 +359,6 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       frame_requests_(backend_->eventLoop(), [this] { backend_->requestAutonomousFrame(); }) {
   own_root_widget_.setUiContext(uiContext());
   if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) LatencyStats::enable();
-  backend_->selection_handler_ = [this](bool on) {
-    if (bool(selection_) == on) return;
-    selection_ = on ? std::make_unique<DialogSelection>() : nullptr;
-    selection_changed_ = true;
-    requestFrame();
-  };
   backend_->setEventHandler([this](const BackendEvent & event) {
     std::optional<InputLatency> latency;
     if (event.type == BackendEvent::Type::INPUT) latency.emplace(event.input.getTimestamp());
@@ -812,7 +806,16 @@ void Application::paletteResult(CommandPalette::Result result) {
 
 void Application::redrawScreen() { backend_->send(RedrawScreen{}); }
 void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
-void Application::setNativeSelection(bool on) { backend_->send(SetNativeSelection{on}); }
+void Application::setNativeSelection(bool on) {
+  if (!display().toolkit_selection) {
+    backend_->send(SetNativeSelection{on});
+    return;
+  }
+  if (bool(selection_) == on) return;
+  selection_ = on ? std::make_unique<DialogSelection>() : nullptr;
+  selection_changed_ = true;
+  requestFrame();
+}
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) { backend_->send(SetQualityPin{pin}); }
 void Application::setCadencePin(std::optional<CadenceDivisor> pin) { backend_->send(SetCadencePin{pin}); }
@@ -829,7 +832,6 @@ void Application::requestFrame() {
 }
 
 Application::~Application() {
-  backend_->selection_handler_ = {};
   if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) {
     if (FILE * out = std::fopen(path, "a")) {
       std::fputs(LatencyStats::report().c_str(), out);
