@@ -15,7 +15,7 @@ canvas::Color color(const shape::Ink & ink) {
 
 Picture rasterizeShapes(const ShapeList & shapes, bool hdr) {
   StageTimer timer(Stage::PICTURE_RENDER);
-  const unsigned w = shapes.width(), h = shapes.height();
+  const unsigned w = static_cast<unsigned>(shapes.width()), h = static_cast<unsigned>(shapes.height());
   LinearContext drawn = nativeLinearContext(w, h, 1.0f, hdr);
   if (!drawn.context) return {};
   canvas::Context & ctx = *drawn.context;

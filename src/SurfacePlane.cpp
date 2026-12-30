@@ -452,7 +452,9 @@ void SurfacePlane::drawShapesAt(int row, int col, std::shared_ptr<const ShapeLis
   auto equal = [&](const PlacedImage & placed) { return placed.shapes() && (placed.shapes() == shapes.get() || *placed.shapes() == *shapes); };
   // Implicit identities are a coarse fingerprint; equality is always checked.
   // Size and primitive count narrow the search without hashing pixel-sized data.
-  const uint64_t identity = id ? id : (uint64_t(shapes->width()) * 1099511628211ull ^ uint64_t(shapes->height())) * 1099511628211ull ^ shapes->shapes().size();
+  constexpr uint64_t prime = 1099511628211ull;
+  const uint64_t identity = id ? id : (static_cast<uint64_t>(shapes->width()) * prime ^ static_cast<uint64_t>(shapes->height())) * prime ^
+                                          static_cast<uint64_t>(shapes->shapes().size());
   placeImage(row, col, identity, id != 0, clip_top, clip_bottom, equal, [&]() -> scene::Content { return shapes; });
 }
 
