@@ -83,3 +83,25 @@ python3 tools/present/weston.py "$p" 8
 ```
 
 For smoke runs only, SMOKE=1 shortens a case and starts its actions immediately.
+
+### Trial 2 latency diagnostics (Wayland)
+
+After building, run `GTK_THEME=Yaru-dark python3 tools/present/resize.py ./b1/present-trial`
+on the affected GNOME session. Keep the window visible. Each pair lasts 12 seconds per run.
+In the second run repeatedly drag a corner, then release at 10 seconds and watch the borders
+and counters recover. If the terminal bell is muted, use a clock. Send `comparison.txt`
+from the printed directory and keep the eight logs. No keyboard codes are recorded.
+For a private kiosk Weston instrumentation check add `--headless`. That mode invalidates
+generations for two seconds without changing pixel dimensions, then allows a second for recovery.
+
+Each trace row records thread, operation, monotonic end ns, elapsed ns and generation
+(worker snapshot or latest application generation). The report pairs each delay with its own
+stationary control. Positive deltas mean longer waits. A timerfd measures service lateness
+against every absolute 10 ms deadline, including missed periods. Its extra wakeups are present
+in both conditions. Check the worst deadline against overlapping spans on each thread.
+Overlap alone cannot establish cause. Poll includes intentional sleep. Pump includes the SDL
+event drain and any internal Wayland reads. Only explicit reads appear separately.
+Key and pointer age starts at SDL's timestamp, which can miss upstream delays. A compositor
+grab may leave no samples. Missing input is inconclusive. Commit times measure submission,
+not display. A long first commit or gap with a stale streak indicates lost presentation
+opportunities. Check fd and input tails independently before attributing a freeze to rendering.

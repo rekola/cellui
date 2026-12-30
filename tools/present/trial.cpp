@@ -5,6 +5,7 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 #include <sys/eventfd.h>
+#include <sys/timerfd.h>
 #include <sys/mman.h>
 #include <sys/shm.h>
 #include <poll.h>
@@ -32,6 +33,39 @@ void check(bool ok, const char *what) {
     std::abort();
   }
 }
+
+// Single writer per trace. No output or allocation in the measured sections.
+struct Trace {
+  struct Sample { const char *kind; int64_t end, duration; int generation; };
+  std::vector<Sample> samples;
+  int generation = 0;
+  bool enabled;
+  explicit Trace(bool on) : enabled(on) {
+    if (enabled) samples.reserve(250000);
+  }
+  static int64_t now() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+  }
+  int64_t begin() const { return enabled ? now() : 0; }
+  void mark(const char *kind, int64_t start = 0) {
+    if (!enabled) return;
+    auto end = now();
+    check(samples.size() < samples.capacity(), "trace full");
+    samples.push_back({kind, end, start ? end-start : 0, generation});
+  }
+  void readDisplay(wl_display *display) {
+    auto start = begin();
+    int result = wl_display_read_events(display);
+    mark("read", start);
+    check(result == 0, "read");
+  }
+  void dump(const char *thread) const {
+    for (auto &s : samples)
+      std::cout << std::format("trace,{},{},{},{},{}\n", thread, s.kind, s.end, s.duration, s.generation);
+  }
+};
 
 struct Scene {
   int w = 0, h = 0, generation = 0, expose = 0, serial = 0;
@@ -65,6 +99,9 @@ void paint(Pixel *p, const Scene &s, int frame, int w, int h, bool deep) {
 struct Trial {
   int number, target;
   bool unlocked = getenv("UNLOCKED"), slow = getenv("SLOW"), quarter = getenv("QUARTER");
+  bool diagnostic = number == 2 && getenv("DIAG_MS");
+  Trace app{diagnostic}, worker{diagnostic};
+  int delayMs = diagnostic ? atoi(getenv("DIAG_MS")) : slow ? 100 : 0;
   wl_display *display = nullptr;
   wl_surface *surface = nullptr;
   Window xid = 0;
@@ -217,9 +254,11 @@ struct Worker {
       fds[1].fd = wl_display_get_fd(t.display);
       if (wl_display_flush(t.display) < 0 && errno == EAGAIN) fds[1].events |= POLLOUT;
     }
+    auto start = t.worker.begin();
     int result = poll(fds, 2, -1);
+    t.worker.mark("poll", start);
     if (!x) {
-      if (result > 0 && (fds[1].revents & POLLIN)) check(wl_display_read_events(t.display) == 0, "read");
+      if (result > 0 && (fds[1].revents & POLLIN)) t.worker.readDisplay(t.display);
       else wl_display_cancel_read(t.display);
     }
     if (result > 0 && fds[0].revents) t.drain();
@@ -241,7 +280,10 @@ struct Worker {
       if (!x) check(wl_display_dispatch_queue_pending(t.display, queue) >= 0, "dispatch");
       Scene s;
       {
+        auto start = t.worker.begin();
         std::lock_guard guard(t.lock);
+        t.worker.generation = t.scene.generation;
+        t.worker.mark("snapshot_lock", start);
         s = t.scene;
       }
       bool forced = s.generation != last.generation || s.expose != last.expose;
@@ -267,13 +309,16 @@ struct Worker {
       bool part = t.quarter && !forced;
       int w = part ? s.w/2 : s.w, h = part ? s.h/2 : s.h;
       paint(slot->data, s, t.frames+1, fresh ? s.w : w, fresh ? s.h : h, attr.depth == 30);
-      if (t.slow) std::this_thread::sleep_for(100ms);
+      if (t.delayMs) std::this_thread::sleep_for(std::chrono::milliseconds(t.delayMs));
       t.hold(2);
       if (!t.unlocked) t.hold(3);
       auto start = Clock::now();
+      auto locking = t.worker.begin();
       std::unique_lock guard(t.lock);
+      t.worker.mark("commit_lock", locking);
       if (t.stop || t.scene.hidden || s.generation != t.scene.generation ||
           (t.number == 8 && s.serial != t.scene.serial)) {
+        if (!t.stop && s.generation != t.scene.generation) t.worker.mark("stale");
         ++t.dropped;
         continue;
       }
@@ -298,6 +343,7 @@ struct Worker {
         };
         wl_callback_add_listener(callback, &done, this);
         wl_surface_commit(surface);
+        t.worker.mark("commit");
         if (guard.owns_lock()) guard.unlock();
       }
       t.record(start, s);
@@ -331,20 +377,40 @@ bool run(int n, int w, int h, int target, int seconds) {
   double pump = 0, cost = cpu();
   std::thread worker;
   if (baseline) t.target = 1; // Map a static Wayland window so it can get focus.
+  // Absolute deadlines keep every missed expiration visible after a stall.
+  int timer = -1;
+  int64_t deadline = 0;
+  constexpr long period = 10000000;
+  if (t.diagnostic) {
+    check(!baseline && !quickActions && !t.unlocked, "incompatible diagnostic options");
+    timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    deadline = Trace::now() + period;
+    itimerspec spec{{0, period}, {deadline/1000000000, deadline%1000000000}};
+    check(timerfd_settime(timer, TFD_TIMER_ABSTIME, &spec, nullptr) == 0, "timer");
+  }
   worker = std::thread([&] { Worker(t).run(); });
   for (;;) {
     auto now = Clock::now();
+    if (timer >= 0) {
+      uint64_t count;
+      if (read(timer, &count, sizeof count) == sizeof count) {
+        for (; count; --count, deadline += period) t.app.mark("fd", deadline);
+      } else check(errno == EAGAIN || errno == EINTR, "timer read");
+    }
     if (quit || (target && t.frames >= target) || now-start >= std::chrono::seconds(seconds)) break;
     auto elapsed = now-start;
     bool animate = n != 7 || elapsed < 1s || elapsed >= 62s;
     if (n == 3 && elapsed > 61s && elapsed < 66s) animate = false;
     bool tick = animate && now >= next;
+    auto locking = t.app.begin();
     std::unique_lock guard(t.lock);
+    t.app.mark("lock", locking);
     t.longest = std::max(t.longest, ms(Clock::now()-now));
     auto &s = t.scene;
     bool changed = false;
     SDL_Event e;
     double before = n == 6 ? cpu() : 0;
+    auto pumping = t.app.begin();
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
         case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit = true; break;
@@ -354,12 +420,21 @@ bool run(int n, int w, int h, int target, int seconds) {
         case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
         case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION:
           ++events;
+          if (t.diagnostic) {
+            auto stamp = SDL_GetTicksNS();
+            bool key = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
+            if (e.common.timestamp && stamp >= e.common.timestamp)
+              t.app.mark(key ? "key" : "pointer", Trace::now()-int64_t(stamp-e.common.timestamp));
+            else t.app.mark("invalid_timestamp");
+            break;
+          }
           printf("input %llu %u %d\n", (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
                  Clock::now().time_since_epoch()).count(), e.type,
                  e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP ? int(e.key.scancode) : 0);
           break;
       }
     }
+    t.app.mark("pump", pumping);
     if (n == 6) pump += cpu()-before;
     if (n == 4 && t.stage.exchange(0)) {
       SDL_SetWindowSize(window, 600 + changes++%200, 400);
@@ -420,6 +495,13 @@ bool run(int n, int w, int h, int target, int seconds) {
       ++s.generation;
       changed = true;
     }
+    // Kiosk Weston fixes the window size. Exercise rejection without faking pixel sizes.
+    if (t.diagnostic && getenv("DIAG_INVALIDATE") && tick && elapsed < std::chrono::seconds(seconds-1))
+      ++s.generation;
+    if (t.app.generation != s.generation) {
+      t.app.generation = s.generation;
+      t.app.mark("generation");
+    }
     if (tick) {
       if (n != 8 || elapsed < 3s) { ++s.serial; changed = true; }
       ++ticks;
@@ -433,8 +515,11 @@ bool run(int n, int w, int h, int target, int seconds) {
     if (t.display) {
       if (wl_display_prepare_read(t.display) != 0) continue;
       wl_display_flush(t.display);
-      pollfd fd{wl_display_get_fd(t.display),POLLIN,0};
-      if (poll(&fd,1,delay)>0) wl_display_read_events(t.display);
+      pollfd fds[] = {{wl_display_get_fd(t.display),POLLIN,0}, {timer,POLLIN,0}};
+      auto polling = t.app.begin();
+      int ready = poll(fds, timer >= 0 ? 2 : 1, delay);
+      t.app.mark("poll", polling);
+      if (ready > 0 && (fds[0].revents & POLLIN)) t.app.readDisplay(t.display);
       else wl_display_cancel_read(t.display);
     } else {
       pollfd fd{ConnectionNumber(xd),POLLIN,0};
@@ -446,10 +531,14 @@ bool run(int n, int w, int h, int target, int seconds) {
   t.stop = true;
   t.notify();
   if (worker.joinable()) worker.join();
+  if (timer >= 0) close(timer);
   SDL_DestroyWindow(window);
   std::cout << std::format("frames={} ticks={} events={} actions={} slots={} discarded={} main_ms={:.4f} lock_max_ms={:.4f} close_ms={:.2f}\n",
          t.frames.load(), ticks,events,changes,t.peak,t.dropped,cost/std::max(1,baseline?ticks:t.frames.load()),
          t.longest,ms(Clock::now()-end));
+  t.app.dump("app");
+  t.worker.dump("worker");
+  if (t.diagnostic) check(!quit, "early close");
   if (n == 6) std::cout << std::format("pump_ms={:.5f} size={}x{}\n",pump/std::max(1,baseline?ticks:t.frames.load()),t.scene.w,t.scene.h);
   if (!t.times.empty()) {
     std::sort(t.times.begin(), t.times.end());

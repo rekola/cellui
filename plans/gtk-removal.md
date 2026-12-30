@@ -196,6 +196,33 @@ Preserve the three-buffer limit including compositor-held buffers, retain only t
 and scene, and keep the newest scene due. The worker alone presents. If these conditions cannot be met,
 report that limitation. This investigation changes no acceptance criteria and does not authorize B2.
 
+**Trial 2 diagnostics — headless only, no acceptance credit.** Private kiosk Weston,
+pixman, SDL 3.2.10. The initial 3 s instrumentation check at 100 ms recorded 300 timer
+expirations, 19 stale draws and 7 commits. The paired run below recorded 300 expirations
+per case. Each pair compares stationary with synthetic generation invalidation at fixed
+dimensions for 2 s followed by 1 s recovery. Times in ms, stationary / invalidated.
+
+| Added delay | fd p99 | fd max | First commit | Commits | Longest stale streak | Final generation to commit |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.547 / 1.146 | 3.055 / 1.894 | 36 / 78 | 106 / 138 | 0 / 4 | 36 / 10 |
+| 16 | 0.841 / 0.665 | 1.606 / 1.060 | 29 / 2030 | 82 / 28 | 0 / 78 | 29 / 46 |
+| 33 | 0.208 / 1.862 | 3.269 / 3.915 | 54 / 2052 | 53 / 18 | 0 / 47 | 54 / 68 |
+| 100 | 0.186 / 0.707 | 1.315 / 2.735 | 112 / 2093 | 24 / 8 | 0 / 18 | 112 / 109 |
+
+Repeated invalidation alone can prevent commits for seconds while timer service continues.
+The largest timer delays mostly overlapped application poll. No physical input, interactive
+resize or visible recovery was measured. Run `tools/present/resize.py` on GNOME Wayland
+before classifying the hardware freeze or selecting a remedy. B2 stays blocked.
+
+Worker reuse cannot help the initial starvation here because there is no completed image.
+During a real drag, copying an overlap alone leaves newly exposed pixels undefined and may
+keep obsolete layout or borders. A candidate would need to produce valid current-size content
+cheaply, even on growth, with the checks above. A worker sleeping through a resize also
+cannot commit until it wakes. If hardware confirms stale streaks with prompt input, first
+measure how much work can be cancelled on generation change and whether any complete valid
+image can be produced before the next change. Cancellation alone cannot guarantee progress.
+If descriptor delays grow, inspect overlapping pump, read and lock spans first.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
