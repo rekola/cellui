@@ -1,9 +1,7 @@
-#include <cellui/StageStats.h>
 #include <cellui/SparklineImage.h>
 #include <cellui/HeatmapImage.h>
 
-#include <canvas/Context.h>
-#include "NativeContext.h"
+#include "scene/GraphicsRasterizer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,27 +10,14 @@ namespace cellui {
 
 namespace sparkline_image {
 
-namespace {
-
-// A colour as canvas takes it from a linear Rec.2020 context: the components as they are.
-canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
-
-}  // namespace
-
-Picture renderPicture(const std::vector<std::optional<SparklineReading>> & columns, const SparklineLook & look, unsigned width,
-                      unsigned height, const StyleProvider & styles, float scale, bool prefer_float, float cell_height) {
-  StageTimer timer(Stage::PICTURE_RENDER);
-  Picture blank;
-  blank.width = static_cast<int>(width);
-  blank.height = static_cast<int>(height);
-  blank.pixels.assign(static_cast<size_t>(width) * height, 0);
-  if (width == 0 || height == 0) return blank;
-
-  LinearContext drawn = nativeLinearContext(width, height, 1.0f, prefer_float);
-  if (!drawn.context) return blank;
-  canvas::Context & ctx = *drawn.context;
+std::shared_ptr<const Graphics> record(const std::vector<std::optional<SparklineReading>> & columns, const SparklineLook & look, unsigned width,
+                      unsigned height, const StyleProvider & styles, float scale, float cell_height) {
+  if (!width || !height || !std::isfinite(scale) || scale <= 0) return {};
+  // The existing painter snaps to physical pixels. Record those coordinates
+  // with scale 1, just as its executing canvas did.
+  graphics::Context ctx(width, height);
   const float w = static_cast<float>(width), h = static_cast<float>(height);
-  ctx.fillStyle = toCanvas(look.background);
+  ctx.fillStyle = look.background;
   ctx.fillRect(0, 0, w, h);
   const float thickness = std::max(1.0f, std::round(scale));
   // Every slot is the same whole number of pixels, so the bars are evenly
@@ -52,14 +37,14 @@ Picture renderPicture(const std::vector<std::optional<SparklineReading>> & colum
     const float fill = std::clamp(reading.fraction, 0.0f, 1.0f) * h;
     if (fill > 0.0f) {
       if (look.color) {
-        ctx.fillStyle = toCanvas(*look.color);
+        ctx.fillStyle = *look.color;
       } else {
         // The meter is one hue shaded by height, over the whole scale, its loud end lit past white so it glows
         // (levelLitColor()).
         auto gradient = ctx.createLinearGradient(0, h, 0, 0);
         for (int k = 0; k <= 16; k++) {
           float t = static_cast<float>(k) / 16.0f;
-          gradient.addColorStop(t, toCanvas(styles.levelLitColor(t)));
+          gradient.addColorStop(t, styles.levelLitColor(t));
         }
         ctx.fillStyle = gradient;
       }
@@ -67,9 +52,9 @@ Picture renderPicture(const std::vector<std::optional<SparklineReading>> & colum
     }
     // The peak: a line as thick as the display scale, at the peak's height, in the colour of that height.
     if (reading.peak > 0.0f) {
-      float y = std::clamp(h - std::clamp(reading.peak, 0.0f, 1.0f) * h, 0.0f, h - thickness);
+      float y = std::clamp(h - std::clamp(reading.peak, 0.0f, 1.0f) * h, 0.0f, std::max(0.0f, h - thickness));
       Color peak_color = look.color ? *look.color : styles.levelLitColor(reading.peak);
-      ctx.fillStyle = toCanvas(peak_color);
+      ctx.fillStyle = peak_color;
       ctx.fillRect(x0, y, x1 - x0, thickness);
     }
   }
@@ -77,16 +62,27 @@ Picture renderPicture(const std::vector<std::optional<SparklineReading>> & colum
   // The label over the bars along the bottom row, white at the heatmap's label strength.
   if (!look.label.empty() && cell_height > 0.0f) {
     const float label_px = cell_height * 0.6f;
-    ctx.fillStyle = canvas::Color(1.0f, 1.0f, 1.0f, heatmap_image::kLabelAlpha);
+    ctx.fillStyle = graphics::Ink{Color::linear(1.0f, 1.0f, 1.0f), heatmap_image::kLabelAlpha};
     ctx.font.family = "sans-serif";
     ctx.font.size = label_px;
-    ctx.textBaseline = canvas::TextBaseline::MIDDLE;
-    ctx.textAlign = canvas::TextAlign::LEFT;
+    ctx.textBaseline = graphics::TextBaseline::MIDDLE;
+    ctx.textAlign = graphics::TextAlign::LEFT;
     ctx.fillText(look.label, std::max(1.0f, std::round(scale)), h - cell_height / 2.0f);
   }
 
-  Picture out = readPicture(drawn, width, height, 1.0f);
-  return out.width ? out : blank;
+  return std::move(ctx).finish();
+}
+
+Picture renderPicture(const std::vector<std::optional<SparklineReading>> & columns, const SparklineLook & look, unsigned width,
+                      unsigned height, const StyleProvider & styles, float scale, bool prefer_float, float cell_height) {
+  if (auto list = record(columns, look, width, height, styles, scale, cell_height)) {
+    if (auto picture = rasterizeGraphics(*list, prefer_float); picture.width) return picture;
+  }
+  Picture blank;
+  blank.width = static_cast<int>(width);
+  blank.height = static_cast<int>(height);
+  blank.pixels.assign(static_cast<size_t>(width) * height, 0);
+  return blank;
 }
 
 std::vector<uint32_t> render(const std::vector<std::optional<SparklineReading>> & columns, const SparklineLook & look, unsigned width,

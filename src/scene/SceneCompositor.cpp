@@ -1,4 +1,5 @@
 #include "SceneCompositor.h"
+#include "GraphicsRasterizer.h"
 
 #include <algorithm>
 #include <array>
@@ -42,6 +43,9 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
 }
 
 SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
+  if (display_.hdr != display.hdr || display_.style != display.style) graphics_used_.clear();
+  graphics_images_ = std::move(graphics_used_);
+  graphics_used_.clear();
   display_ = display;
   outside_lifts_.clear();
   hatch_images_ = std::move(hatch_used_);
@@ -300,6 +304,22 @@ static CellBuffer setAside(CellBuffer & out) {
 }
 
 
+std::shared_ptr<const Image> SceneCompositor::graphicsImage(const std::shared_ptr<const Graphics> & graphics) {
+  if (auto it = graphics_used_.find(graphics); it != graphics_used_.end()) return it->second;
+  if (auto it = graphics_images_.find(graphics); it != graphics_images_.end()) return graphics_used_[graphics] = it->second;
+  Picture picture = rasterizeGraphics(*graphics, display_.hdr);
+  if (!picture.width) return {};
+  auto image = std::make_shared<Image>();
+  image->width = picture.width;
+  image->height = picture.height;
+  image->pixels = std::move(picture.pixels);
+  image->hdr = std::move(picture.hdr);
+  image->hdr_scale = picture.hdr_scale;
+  image->hdr_peak = picture.hdr_peak;
+  image->version = nextImageVersion();
+  return graphics_used_[graphics] = image;
+}
+
 void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, int col, int clip_row, int clip_col, int clip_rows, int clip_cols, float height) {
   if (!view.info->shown) return;
   std::vector<Shown> shown_images;
@@ -313,6 +333,20 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     std::shared_ptr<const Image> image;
     if (const auto * own = std::get_if<std::shared_ptr<const Image>>(&pic->info->content)) {
       image = *own;
+    } else if (const auto * graphics = std::get_if<std::shared_ptr<const Graphics>>(&pic->info->content);
+               graphics && *graphics && display_.cell_height > 0 && display_.cell_width > 0) {
+      // Only rasterise if the placement intersects the visible rectangle.
+      // Keep one extra cell at the far edge for fractional scrolling.
+      const auto at = pic->info->position;
+      const int64_t r = at.row, c = at.col;
+      const int64_t bottom = std::min<int64_t>(r + std::min(((*graphics)->height() - 1) / display_.cell_height + 1, place.max_rows), place.clip_bottom);
+      const int64_t right = c + std::min(((*graphics)->width() - 1) / display_.cell_width + 1, place.max_cols);
+      const int64_t top = std::max<int64_t>(r, place.clip_top);
+      if (std::max<int64_t>({top, 0, int64_t(clip_row) - row}) <
+          std::min<int64_t>({bottom, std::min(view.rows(), view.info->size.rows), int64_t(clip_row) + clip_rows - row + 1}) &&
+          std::max<int64_t>({c, 0, int64_t(clip_col) - col}) <
+          std::min<int64_t>({right, std::min(view.cols(), view.info->size.cols), int64_t(clip_col) + clip_cols - col + 1}))
+        image = graphicsImage(*graphics);
     }
     if (!image) continue;
     shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, image, place.key, place.shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });

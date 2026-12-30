@@ -27,9 +27,11 @@ set(visual_headers
   include/cellui/Color.h
   include/cellui/Hatch.h
   include/cellui/FrameRequester.h
+  include/cellui/Graphics.h
   include/cellui/Image.h
   include/cellui/MouseCursor.h
   include/cellui/OptionalFeature.h # data-only producer attribution carried by Image
+  include/cellui/PictureData.h # value-only raster output data, no Plane dependency
   include/cellui/SlotGeometry.h
   include/cellui/TextStyle.h
   include/cellui/Utf8.h

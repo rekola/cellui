@@ -286,8 +286,9 @@ still apply. Keyboard and semantic actions use the same widget actions without r
 
 The machinery for worker-owned motion is part of step 7 of this plan; ordinary widgets need no new element IDs.
 The
-[drawing-content plan](drawing-content.md) uses this contract for interactive shapes and later layout-backed
-drawings; neither the render-thread migration nor the first (non-interactive) shapes need graph topology.
+[drawing-content plan](drawing-content.md) uses this contract for independent hit regions and later layout-backed
+drawings. Graphics commands are not hit regions. Neither the render-thread migration nor the first graphics
+recordings need the new element identities or graph topology.
 Test an ordinary button and a separately identified part with a delayed click while the scene moves, including
 replacement of the model from a handler and cancellation of a captured press. In all cases input and release
 handling must continue while the renderer is stalled.

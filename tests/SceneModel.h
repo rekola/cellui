@@ -267,10 +267,7 @@ class Model {
 };
 
 bool sameContent(const Content & a, const Content & b) {
-  if (a.index() != b.index()) return false;
-  if (const auto * grid = std::get_if<std::shared_ptr<const CellGrid>>(&a)) return *grid == std::get<std::shared_ptr<const CellGrid>>(b);
-  if (const auto * image = std::get_if<std::shared_ptr<const Image>>(&a)) return *image == std::get<std::shared_ptr<const Image>>(b);
-  return true;
+  return a == b;
 }
 
 // The fields the fuzz sets are the ones that are compared.

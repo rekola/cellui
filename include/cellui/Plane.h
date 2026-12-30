@@ -35,6 +35,8 @@ struct SlotLink;
 // that putstr() writes with, and visual attributes.
 // SurfacePlane implements it over a private CellBuffer, publishing the visual
 // result to the scene. The plane itself is a UI-thread drawing facade.
+class Graphics;
+
 class Plane {
  public:
   // `styles` is the application's theme, which outlives every plane; a child
@@ -218,6 +220,13 @@ class Plane {
     (void)width;
     (void)height;
   }
+  // Places an immutable drawing, rasterised by the scene renderer, not here.
+  // Same placement, clipping and replacement rules as drawImageAt().
+  virtual void drawGraphicsAt(int row, int col, std::shared_ptr<const Graphics> graphics, uint64_t id = 0,
+                            int clip_top = INT_MIN, int clip_bottom = INT_MAX) {
+    (void)row; (void)col; (void)graphics; (void)id; (void)clip_top; (void)clip_bottom;
+  }
+
   // Shows the picture that drawImageAt() last drew by `id` (not 0) and erase() then took away, from cell (row, col), without its pixels:
   // for a plane that is laid out anew over pictures that have not changed. False when there is none to show.
   virtual bool showErasedImageAt(int row, int col, uint64_t id) {

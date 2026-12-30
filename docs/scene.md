@@ -13,6 +13,11 @@ This is the `cellui::scene` API (`cellui/scene/Scene.h`), not a promise that eve
 
 A commit is applied on the thread that makes it, before `commit()` returns, and receives a sequence number. Commits do not interleave: `Owner::state()`, the copy a frame is made from, has each of them whole or not at all; **that does not imply all-or-nothing rollback on an invalid operation**. The lock is held for a commit or a copy and never while a frame is composed or shown, so a renderer that stalls holds up no writer.
 
+Graphical painters may record a drawing with `graphics::Context` (see `cellui/Graphics.h`) and pass
+`std::move(ctx).finish()` to `Plane::drawGraphicsAt()`. The immutable `Graphics` value is scene content, like
+cells and pixels; only the compositor rasterises it. Drawing operations do not create hit regions or own
+widgets. Plane hit areas and event dispatch remain independent.
+
 The cells drawn on planes, and everything set on planes and slots, go to the scene in one commit at the end of `Application`'s frame step. A new `ImageSlot` or `CellSlot` therefore takes pictures from the next frame step on, which it asks for; closing one is heard by its writer at once.
 
 ### Why the structure cannot be corrupted by ordinary scene commands

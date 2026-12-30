@@ -1,8 +1,8 @@
 # Graph follow-ups
 
-Separate the graph widget from how the graph is presented, after the Shapes API is available. The changes here
+Separate the graph widget from how the graph is presented, after the Graphics API is available. The changes here
 start in step 3 of [drawing-content.md](drawing-content.md#order), followed separately by layout-backed drawings.
-They are not prerequisites for the first shapes or for the render-thread migration, and do not depend on GPU drawing
+They are not prerequisites for the first graphics or for the render-thread migration, and do not depend on GPU drawing
 or complete removal of the canvas dependency.
 
 ## The boundary
@@ -10,16 +10,17 @@ or complete removal of the canvas dependency.
 `Graph` draws its own tiles today: tile identities, margins round the view and rounding to 1024ths of a cell are all in
 the widget. A backend that shows a graph in three dimensions can use none of it.
 
-| Part | Step 3: explicit shapes | Later: layout-backed shapes |
+| Part | Step 3: explicit graphics | Later: layout-backed graphics |
 |---|---|---|
 | `Graph`, the widget | Model, cursor, hover and press, commands, signals, semantics; layout, view and label geometry | Model, cursor, hover and press, commands, signals, semantics; appearance and layout/view intents |
-| Scene | Immutable shapes with positions, styles and a separate view transform | Immutable topology and shapes with styles and anchored or explicit positions |
+| Scene | Immutable graphics and independent hit regions with a common view transform | Immutable topology and drawing descriptions with styles and anchored or explicit positions |
 | Presentation | Rendering, clipping, picture caches and tiling | Also layout, view or camera, projection, label placement and picking geometry |
 
 ### Step 3: rendering only
 
-Use the Shapes API; the widget still supplies the geometry calculated using its existing layout, including labels.
-Publish explicit graph-space geometry and a separate view transform for pan and zoom. Logical-pixel marker sizes,
+Use the Graphics API; the widget still supplies the geometry calculated using its existing layout, including labels.
+Publish explicit graph-space graphics with a view transform for pan and zoom. Keep existing hit testing where it
+can use the presented geometry; introduce independent node hit regions only when presentation needs them. Logical-pixel marker sizes,
 stroke widths and text sizes retain their meaning when zoom changes. Pan need not rebuild the geometry. The renderer
 resolves projection, clipping and placement consistently with picking; reuse raster content only where correct.
 Do not first invent a separate graph-to-bitmap presenter interface. Shared CPU rendering code handles tiles,
@@ -29,8 +30,8 @@ interactions; native GPU drawing or complete removal of the canvas dependency is
 
 ### Later: layout-backed drawings
 
-The display's presenter resolves anchored shapes using the topology, as described in
-[drawing-content.md](drawing-content.md#later-layout-backed-drawings-not-needed-by-ordinary-shapes).
+The display's presenter resolves anchored drawing descriptions and independent hit regions using the topology, as described in
+[drawing-content.md](drawing-content.md#later-layout-backed-drawings-not-needed-by-ordinary-graphics).
 Graph describes what to draw and what to do, not how to project or rasterise it.
 
 - Share the current `SpringLayout`, 2D placement, projection and label geometry wherever suitable; share raster
@@ -103,7 +104,9 @@ that meets an unsupported feature must report it or reject the file rather than 
 ## Picking goes by what is shown
 
 Use the same [input and picking contract](render-thread.md#what-comes-back) as buttons and other elements.
-A node marker and its label name the same owner and element. At step 3 the widget supplies explicit geometry and a view transform;
+A node marker and its label can contribute to the same explicit hit target, under one owner and element identity.
+Drawing commands have no hit identities; only interactive targets get regions. At step 3 the widget supplies explicit
+graphics and a view transform, with independent hit regions if needed;
 later the presenter generates the geometry. In either case hit testing uses the geometry that was actually presented,
 including label overlap, order and clipping, not the latest layout or an unseen target scroll position.
 
@@ -142,7 +145,7 @@ exposing the graph and the node under the cursor.
 ## Done when
 
 - At step 3, `Graph` and synth name no tile, picture identity, raster margin or rasterisation rounding. Graph
-  publishes shapes. CPU raster and terminal picture tests belong to the shared renderer/backend.
+  publishes graphics (and separate hit regions where needed). CPU raster and terminal picture tests belong to the shared renderer/backend.
 - In the later layout-backed phase, Graph publishes immutable topology and drawing descriptions, and no longer runs layout, projection,
   label placement or raster drawing. Widget tests exercise behaviour and semantics independently of drawing;
   presenter tests exercise layout, view, labels and the shared render/pick geometry.
@@ -169,7 +172,7 @@ layout, except about one in eight, which are random; "random" ones all are.
 | Edges as canvas strokes (from 20,000) | 42 s | 237 s |
 
 These measurements motivate moving rendering in step 3 and layout in a later follow-up, with incremental presentation for
-very large graphs later. A canvas stroke is 8 to 47 us in these measurements; remeasure using Shapes before
+very large graphs later. A canvas stroke is 8 to 47 us in these measurements; remeasure using Graphics before
 choosing a representation or acceleration strategy.
 
 **ForceAtlas2** is a separate class, added when a graph needs it. Its repulsion is over
@@ -180,7 +183,7 @@ not from Gephi's source, whose licence (GPL/CDDL) is not ours.
 
 ## Drawing: a million nodes, later
 
-These are possible optimisations to measure, not part of the initial Shapes or topology implementation.
+These are possible optimisations to measure, not part of the initial Graphics or topology implementation.
 
 - Presentation work is incremental and bounded, with progressively updated output on the rendering side.
   The raster renderer may cache pictures, and the terminal alone decides how to present cells.
