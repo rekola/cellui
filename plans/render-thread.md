@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1 and 2 are built, and no thread is yet.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–3 are in place. Start with step 4.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -402,9 +402,6 @@ mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 1 | **Instruments** (built): input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on. The time an event lies in the system's queue is not in them until a thread of its own reads it, or the display's time of it is used | `LatencyStats.h`, `Application.cpp` |
-| 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once (built; the limits on how often a step is made come with the two loops of step 4) | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
-| 3 | **The application asks the backend nothing**: values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
 | 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
 | 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |

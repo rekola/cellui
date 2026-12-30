@@ -2,8 +2,7 @@
 
 // Draws a composed frame (the cells `Backend::present()` is given) into an
 // FP16 target in linear Rec.2020, where 1.0 is SDR white and a colour above 1
-// stays above 1. It is the passes of `plans/cellui-vulkan-backend.md`, one at
-// a time; what a pass does not know of is not drawn yet.
+// stays above 1.
 
 #include "AtlasSheet.h"
 #include "Device.h"

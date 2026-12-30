@@ -1,8 +1,5 @@
 # Events without a widget tree
 
-Split out of `concurrent-planes-notes.md`. A separate project from concurrent
-drawing; nothing in that work depends on it.
-
 ## The idea
 
 The question: does anything need the widget tree, if the plane tree is the

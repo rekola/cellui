@@ -8,7 +8,7 @@ paths:
 
 # Vulkan window backend (`cellui/vulkan/`)
 
-`plans/cellui-vulkan-backend.md` is the design and `plans/vulkan-hdr-output.md` what HDR output needs.
+See `plans/vulkan-hdr-output.md` for the remaining display checks.
 
 - `--ui vulkan` where built (`CELLUI_ENABLE_VULKAN`); `auto` tries it first. A start makes one `Instance` and looks for a device before
   the window exists: listing devices opens every GPU, which can take seconds. `vulkan::openBackend()` is the way in, and
