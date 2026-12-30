@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1 to 4 are built, and no thread is yet.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–4 are in place, and no thread is yet. Start with step 5.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -402,10 +402,6 @@ mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 1 | **Instruments** (built): input latency and render latency, apart, and the stages between. For comparison, and not to decide whether to go on. The time an event lies in the system's queue is not in them until a thread of its own reads it, or the display's time of it is used | `LatencyStats.h`, `Application.cpp` |
-| 2 | **The frame step and its one commit; `commit()` applies under the scene's lock**; slots no longer count on being applied at once (built; the limits on how often a step is made come with the two loops of step 4) | `scene/`, `SurfacePlane.*`, `SurfaceScene.*`, `ImageSlot.*`, `CellSlot.*`, `Application.cpp` |
-| 3 | **The application asks the backend nothing** (built): values from events, commands as messages, `TextMeasure` | `Backend.h`, `Application.*`, the backends |
-| 4 | **Cut `presentFrame()` in two**, still on one thread, exchanging only the scene and events. Two loops, animations on the application's clock, hit areas by generation, the two costs (built; what a backend with one thread keeps: [below](#one-thread-as-after-step-4)) | `Application.*`, `PresentationHost.*`, `EventLoop.h`, `InputDispatcher.*` |
 | 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
@@ -422,6 +418,8 @@ two halves are added there and are one figure, as they are one thread's.
 What holds on every backend: the halves share the scene and what comes back, and nothing else; a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
 
 Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
+
+Left to step 5: selecting text in a dialog (`DialogSelection`). It reads the text of the composed frame and tints it, on input that the application takes. The application lends it to `FrameRenderer` with each step, which holds only as long as both are one thread.
 
 Not in it: a hidden window does not pause the animations yet. No backend with frames apart has a window to hide, so it comes with step 6.
 

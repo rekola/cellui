@@ -1,5 +1,6 @@
 #include <cellui/Application.h>
 
+#include "DialogSelection.h"
 #include "FrameRenderer.h"
 #include "StepPacer.h"
 
@@ -830,7 +831,16 @@ void Application::redrawScreen() {
   backend_->send(RedrawScreen{});
 }
 void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
-void Application::setNativeSelection(bool on) { backend_->send(SetNativeSelection{on}); }
+void Application::setNativeSelection(bool on) {
+  if (!display().toolkit_selection) {
+    backend_->send(SetNativeSelection{on});
+    return;
+  }
+  if (bool(selection_) == on) return;
+  selection_ = on ? std::make_shared<DialogSelection>() : nullptr;
+  selection_changed_ = true;
+  requestFrame();
+}
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) {
   if (apart_) apart_->costs.pinQuality(pin);
@@ -1046,6 +1056,10 @@ void Application::handle(const BackendEvent & event) {
       display_changed.emit();
       break;
     case BackendEvent::Type::INPUT: {
+      if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
+        selection_changed_ = true;
+        break;
+      }
       // Through the reader, which folds a bare Escape and the key after it into one Meta key.
       key_reader_.push(event.input);
       Input in(0, -1, -1, false, false, false, false);
@@ -1253,7 +1267,7 @@ bool Application::frameStep(int64_t frame_time_us, bool asked) {
     // A program that skips frames with nothing new still shows a tooltip that opened or closed, and a slot that was
     // opened or changed gets its commit, without which its writer would wait.
     const bool tooltip_changed = tooltips_->takeChanged();
-    if (frame_hook_ && !frame_hook_() && !tooltip_changed && !motion_change_pending_ && !root_plane_.slotsChanged()) return false;
+    if (frame_hook_ && !frame_hook_() && !tooltip_changed && !selection_changed_ && !motion_change_pending_ && !root_plane_.slotsChanged()) return false;
   }
   steps_++;
   motion_change_pending_ = false;
@@ -1279,6 +1293,9 @@ bool Application::frameStep(int64_t frame_time_us, bool asked) {
     if (palette_.animating()) requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
+  renderer_->setSelection(selection_, styles_->highlight_bg_color);
+  // What is selected is not in the scene.
+  if (std::exchange(selection_changed_, false)) renderer_->force();
   if (root_plane_.flushScene([this](bool changed) { return frameNotes(changed); }) && LatencyStats::enabled()) renderer_->committed(LatencyStats::Clock::now());
   LatencyStats::addSince(Latency::FRAME_STEP, begun);
   return true;
@@ -1299,7 +1316,7 @@ void Application::ownStep() {
   const bool taken = frameStep(std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count(), true);
   const auto ended = now();
   pacer.ended(ended);
-  if (root_plane_.sceneOwner().sequence() != before) {
+  if (root_plane_.sceneOwner().sequence() != before || renderer_->forced()) {
     if (urgent) backend_->requestFrame();
     else backend_->requestAutonomousFrame();
   }

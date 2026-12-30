@@ -163,6 +163,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     const bool has_area = elevated && p.view->info->effects.elevation_area;
     if (has_area) {
       frame_.elevations.push_back(ElevatedArea{ outline_r0, outline_c0, outline_r1 - outline_r0, outline_c1 - outline_c0, p.elevation, p.view->info->effects.label, frame_.layers.size(), p.view->info->effects.casts_shadow, 0.0, 0.0, p.view->info->effects.corner_radius_px, corner_bg, p.view->info->effects.scrim, p.view->info->effects.see_through });
+      frame_.elevations.back().node_id = p.view->info->id;
     }
     if (bordered || inset) {
       // The border and the inset shadow go with the view's area, or are an area of their own that casts nothing.

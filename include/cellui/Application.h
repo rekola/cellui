@@ -438,6 +438,8 @@ class Application {
   BackendKind kind_;
   std::string rule_;
   bool light_;
+  std::shared_ptr<class DialogSelection> selection_;  // while dialogs are selected from; the renderer tints it
+  bool selection_changed_ = false;
   std::shared_ptr<UiContext> ui_context_;
   bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;

@@ -1,5 +1,7 @@
 #include "FrameRenderer.h"
 
+#include "DialogSelection.h"
+
 #include <cellui/LatencyStats.h>
 
 #include <utility>
@@ -39,10 +41,15 @@ void FrameRenderer::show(int64_t frame_time_us, TimePoint begun, const FeatureSt
     info.planes = notes->planes;
     info.focus = notes->focus;
   }
+  std::optional<CellBuffer> tinted;  // the composed cells are kept, for a frame that reuses them
+  if (selection_ && selection_->update(cells_, info)) {
+    tinted = cells_;
+    selection_->highlight(*tinted, selection_tint_);
+  }
   // The clock stops before the backend draws or waits. A turn of the gate that shows nothing is never measured.
   if (stages.valid()) backend_.recordFramePreparation(RenderingCostSample{
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count(), std::nullopt, stages.costs()});
-  backend_.presentTaking(cells_, cursor, frame.images(), std::move(info));
+  backend_.presentTaking(tinted ? *tinted : cells_, cursor, frame.images(), std::move(info));
   if (const auto at = std::exchange(committed_, std::nullopt)) LatencyStats::addSince(Latency::RENDER, *at);
   FrameReport report;
   report.generation = generation_;

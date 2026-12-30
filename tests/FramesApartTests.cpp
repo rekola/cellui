@@ -11,6 +11,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace cellui;
@@ -255,4 +256,37 @@ TEST(each_cost_changes_what_it_is_made_of) {
   CHECK(g.app->renderingBudget().quality.backdrop_mode == BackdropMode::STATIC);
   CHECK(g.app->renderingBudget().quality.chart_update_interval.count() == 0);
   CHECK(!g.app->renderingBudget().quality.reduced_motion);
+}
+
+TEST(a_frame_shows_what_was_selected_though_the_scene_is_the_same) {
+  for (const bool apart : {false, true}) {
+    DisplayInfo display;
+    display.toolkit_selection = true;
+    auto owned = std::make_unique<test::TestBackend>(10, 40, display);
+    auto * backend = owned.get();
+    backend->setFramesApart(apart);
+    auto app = Application::adopt(std::move(owned));
+    auto card = app->root().createChild();
+    card->setElevation(2);
+    card->resize(4, 12);
+    card->move(2, 5);
+    card->putstr(0, 1, "alpha beta");
+    app->setNativeSelection(true);
+    auto run = [&] {
+      for (int i = 0; i < 10; i++) {
+        app->settle();
+        std::this_thread::sleep_for(milliseconds(10));
+      }
+    };
+    run();
+    const auto plain = backend->frame().at(2, 8).bg;
+    backend->pushMouse(2, 6, Key::Button1);
+    backend->pushMotion(2, 10);
+    backend->pushMouse(2, 10, Key::Button1, 0, Input::Kind::RELEASE);
+    run();
+    CHECK(backend->frame().at(2, 8).bg != plain);
+    app->setNativeSelection(false);
+    run();
+    CHECK(backend->frame().at(2, 8).bg == plain);
+  }
 }

@@ -78,6 +78,7 @@ struct ElevatedArea {
   // does not move with the shift. The outline above is whole, also where it is scrolled out of view: the display
   // cuts the area's cells and edges to this, and what is in view (visibleOutline()) casts the shadow.
   std::optional<std::array<int, 4>> scroll_clip = std::nullopt;
+  uint64_t node_id = 0;  // Stable across frames, distinct for a replacement at the same bounds.
 };
 
 // The part of an area's outline that is in view, {row, col, rows, cols} in fractions of a cell: where it is drawn,
