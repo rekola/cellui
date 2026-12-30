@@ -153,6 +153,10 @@ reported package list showed the Cairo plugin only. In 30 seconds with no automa
 1,815 submissions, 1,798 ticks, 222 events, two slots, 91 discarded draws, 1.0179 ms main CPU
 per submission, maximum lock wait 0.0465 ms, close 17.30 ms. Full trial 2 and decoration checks remain open.
 
+**Real hardware, trial 3 observation.** With the GTK decoration plugin installed, the title bar
+now has the expected Ubuntu appearance but uses the light variant. Dark theme selection remains
+unverified. This concerns the decoration, not the worker's test picture.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
