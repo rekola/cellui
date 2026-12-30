@@ -1,21 +1,18 @@
-#include "RunAtlas.h"
+#include "TextRunRasterizer.h"
 
 #include "FontFallback.h"
 #include "NativeContext.h"
-
-#include <cellui/Utf8.h>
 
 #include <canvas/Context.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
-namespace cellui::vulkan {
+namespace cellui {
 
-// What draws the runs: canvas, in the proportional family at a size that fits a row, or in the monospace one at the size
-// the cells use.
-struct RunAtlas::Drawer {
+// The two faces: the proportional family at a size that fits a row, and the monospace one at the size the
+// cells use.
+struct TextRunRasterizer::Faces {
   std::string proportional, monospace;
   int cell_w = 0, cell_h = 0;
   float mono_size = 0;
@@ -23,9 +20,9 @@ struct RunAtlas::Drawer {
   // A character the family lacks is drawn in the installed font that has it.
   mutable FontFallback proportional_fallback, monospace_fallback;
 
-  Drawer(std::string p, std::string m, int w, int h)
+  Faces(std::string p, std::string m, int w, int h)
       : proportional(std::move(p)), monospace(std::move(m)), cell_w(w), cell_h(h), proportional_fallback(proportional), monospace_fallback(monospace) {
-    probe = cellui::nativeContext(1, 1);
+    probe = nativeContext(1, 1);
     if (!probe) return;
     probe->font.family = monospace;
     probe->font.size = 100.0f;
@@ -83,18 +80,6 @@ struct RunAtlas::Drawer {
 
 namespace {
 
-std::string keyOf(const TextRun & run, int rows, int cols) {
-  std::string key = run.text;
-  key.push_back('\0');
-  key += std::to_string(run.weight) + ',' + (run.italic ? 'i' : '-') + (run.underline ? 'u' : '-') + (run.overflow == TextOverflow::ELLIPSIS ? 'e' : '-') +
-         std::to_string(static_cast<int>(run.align)) + ',' + std::to_string(static_cast<int>(run.font)) + ',' + std::to_string(rows) + 'x' +
-         std::to_string(cols);
-  for (const auto & [from, to] : run.emphasis) key += ',' + std::to_string(from) + '-' + std::to_string(to);
-  if (!run.emphasis_bold) key += ",n";
-  for (const auto & [from, to] : run.italic_ranges) key += ",i" + std::to_string(from) + '-' + std::to_string(to);
-  return key;
-}
-
 // The bytes of the surface's alpha, row 0 first, `w` x `h`.
 bool coverageOf(canvas::Context & ctx, int w, int h, std::vector<uint8_t> & out) {
   auto result = ctx.getDefaultSurface().createImage(1.0f);
@@ -108,95 +93,29 @@ bool coverageOf(canvas::Context & ctx, int w, int h, std::vector<uint8_t> & out)
 
 }  // namespace
 
-RunAtlas::RunAtlas() = default;
-RunAtlas::~RunAtlas() = default;
+TextRunRasterizer::TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, int cell_h) : faces_(std::move(faces)), cell_w_(cell_w), cell_h_(cell_h) { }
+TextRunRasterizer::~TextRunRasterizer() = default;
 
-std::unique_ptr<RunAtlas> RunAtlas::create(const Device & device, int cell_w, int cell_h, const std::string & proportional_family,
-                                           const std::string & monospace_family, const AtlasSize & size, std::string * error) {
-  std::unique_ptr<RunAtlas> atlas(new RunAtlas);
-  if (cell_w <= 0 || cell_h <= 0 || size.width < 2 * cell_w || size.initial_height < cell_h || size.max_height < size.initial_height) {
-    if (error) *error = "a run atlas too small for its cells";
-    return nullptr;
-  }
-  atlas->device_ = &device;
-  atlas->cell_w_ = cell_w;
-  atlas->cell_h_ = cell_h;
-  atlas->limits_ = size;
-  atlas->limits_.frame_height = std::max(size.max_height, std::min(size.frame_height, device.maxImageSize()));
-  atlas->drawer_ = std::make_unique<Drawer>(proportional_family, monospace_family, cell_w, cell_h);
-  if (!atlas->drawer_->probe) {
-    if (error) *error = "no canvas backend to draw text with";
-    return nullptr;
-  }
-  atlas->height_ = size.initial_height;
-  atlas->pixels_.assign(static_cast<size_t>(size.width) * static_cast<size_t>(atlas->height_) * 4, 0);
-  ImageDesc desc;
-  desc.width = static_cast<uint32_t>(size.width);
-  desc.height = static_cast<uint32_t>(atlas->height_);
-  desc.format = VK_FORMAT_R8G8B8A8_UNORM;
-  desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-  atlas->image_ = Image::create(device, desc, error);
-  if (!atlas->image_) return nullptr;
-  atlas->dirty_to_ = atlas->height_;
-  return atlas;
+std::unique_ptr<TextRunRasterizer> TextRunRasterizer::create(int cell_w, int cell_h, const std::string & proportional_family,
+                                                             const std::string & monospace_family) {
+  if (cell_w <= 0 || cell_h <= 0) return nullptr;
+  auto faces = std::make_unique<Faces>(proportional_family, monospace_family, cell_w, cell_h);
+  if (!faces->probe) return nullptr;
+  return std::unique_ptr<TextRunRasterizer>(new TextRunRasterizer(std::move(faces), cell_w, cell_h));
 }
 
-void RunAtlas::clear() {
-  slots_.clear();
-  std::fill(pixels_.begin(), pixels_.end(), uint8_t(0));
-  next_x_ = next_y_ = shelf_h_ = 0;
-  dirty_from_ = 0;
-  dirty_to_ = height_;
-  emptied_ = true;
+double TextRunRasterizer::width(const std::string & text, int weight, bool italic, TextFont font) {
+  return faces_->advance(*faces_->probe, text, font, weight, italic);
 }
 
-bool RunAtlas::grow(std::string * error) {
-  const int height = std::min(emptied_ ? limits_.frame_height : limits_.max_height, height_ * 2);
-  pixels_.resize(static_cast<size_t>(limits_.width) * static_cast<size_t>(height) * 4, 0);
-  ImageDesc desc;
-  desc.width = static_cast<uint32_t>(limits_.width);
-  desc.height = static_cast<uint32_t>(height);
-  desc.format = VK_FORMAT_R8G8B8A8_UNORM;
-  desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-  Image bigger = Image::create(*device_, desc, error);
-  if (!bigger) return false;
-  image_ = std::move(bigger);
-  height_ = height;
-  dirty_from_ = 0;
-  dirty_to_ = height_;
-  return true;
-}
-
-double RunAtlas::width(const std::string & text, int weight, bool italic, TextFont font) {
-  return drawer_->advance(*drawer_->probe, text, font, weight, italic) / static_cast<double>(cell_w_);
-}
-
-RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSlot & out, std::string * error) {
-  const std::string key = keyOf(run, rows, cols);
-  if (auto found = slots_.find(key); found != slots_.end()) {
-    out = found->second;
-    return Result::OK;
-  }
+bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text_coverage, std::vector<uint8_t> & emphasis_coverage) {
   const int w = cols * cell_w_, h = rows * cell_h_;
-  if (w <= 0 || h <= 0 || w > limits_.width || h > limits_.frame_height) return Result::FULL;
-  // A shelf as tall as the tallest box on it.
-  int x = next_x_, y = next_y_, shelf = std::max(shelf_h_, h);
-  if (x + w > limits_.width) {
-    x = 0;
-    y += shelf_h_;
-    shelf = h;
-  }
-  while (y + h > height_) {
-    if (height_ >= (emptied_ ? limits_.frame_height : limits_.max_height)) return Result::FULL;
-    if (!grow(error)) return Result::FAILED;
-  }
-
+  if (w <= 0 || h <= 0) return false;
   // The text is cut where the box ends, or at an ellipsis.
   std::string text = run.text;
-  const Drawer & d = *drawer_;
+  const Faces & d = *faces_;
   canvas::Context & probe = *d.probe;
   auto spanWidth = [&](const std::string & s) { return d.advance(probe, s, run.font, run.weight, run.italic); };
-  bool cut = false;
   if (run.overflow == TextOverflow::ELLIPSIS && spanWidth(text) > w) {
     const std::string ellipsis = "\xE2\x80\xA6";
     const double room = w - spanWidth(ellipsis);
@@ -207,7 +126,6 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
       if (spanWidth(text.substr(0, end)) <= room) break;
     }
     text = text.substr(0, end) + ellipsis;
-    cut = true;
   }
   // The pieces in order, each of one face and colour, drawn after the one before it: the text cut wherever an
   // emphasised or an italic part begins or ends.
@@ -236,7 +154,6 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
     pieces.push_back({text.substr(cuts[i], cuts[i + 1] - cuts[i]), emphasised, emphasised && run.emphasis_bold ? std::max(run.weight, 700) : run.weight,
                       run.italic || within(run.italic_ranges, cuts[i])});
   }
-  (void)cut;
   std::vector<double> advances;
   double total = 0.0;
   for (const Piece & p : pieces) {
@@ -247,12 +164,9 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
   double pen = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0;
   const double start = pen;
 
-  auto plain = cellui::nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
-  auto strong = cellui::nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
-  if (!plain || !strong) {
-    if (error) *error = "no canvas backend to draw text with";
-    return Result::FAILED;
-  }
+  auto plain = nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
+  auto strong = nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
+  if (!plain || !strong) return false;
   for (canvas::Context * ctx : {plain.get(), strong.get()}) {
     ctx->fillStyle = canvas::Color(1.0f, 1.0f, 1.0f, 1.0f);
     ctx->textBaseline = canvas::TextBaseline::MIDDLE;
@@ -266,39 +180,28 @@ RunAtlas::Result RunAtlas::slot(const TextRun & run, int rows, int cols, GlyphSl
     const double thickness = std::max(1.0, cell_h_ / 14.0);
     plain->fillRect(start, h / 2.0 + d.sizeOf(run.font) * 0.45, total, thickness);
   }
-  std::vector<uint8_t> a, b;
-  if (!coverageOf(*plain, w, h, a) || !coverageOf(*strong, w, h, b)) {
-    if (error) *error = "the text rasteriser returned a picture of the wrong size";
-    return Result::FAILED;
-  }
-  for (int row = 0; row < h; row++) {
-    for (int col = 0; col < w; col++) {
-      uint8_t * dst = &pixels_[(static_cast<size_t>(y + row) * static_cast<size_t>(limits_.width) + static_cast<size_t>(x + col)) * 4];
-      const size_t i = static_cast<size_t>(row) * static_cast<size_t>(w) + static_cast<size_t>(col);
-      dst[0] = a[i];
-      dst[1] = b[i];
-      dst[2] = 0;
-      dst[3] = 255;
-    }
-  }
-  out = {x, y, w, h};
-  slots_.emplace(key, out);
-  next_x_ = x + w;
-  next_y_ = y;
-  shelf_h_ = shelf;
-  dirty_from_ = dirty_to_ > dirty_from_ ? std::min(dirty_from_, y) : y;
-  dirty_to_ = std::max(dirty_to_, y + h);
-  return Result::OK;
+  return coverageOf(*plain, w, h, text_coverage) && coverageOf(*strong, w, h, emphasis_coverage);
 }
 
-bool RunAtlas::flush(UploadBatch & uploads, std::string * error) {
-  if (dirty_to_ <= dirty_from_) return true;
-  void * staged = uploads.stage(*device_, image_, dirty_from_, dirty_to_ - dirty_from_, error);
-  if (!staged) return false;
-  const size_t row_bytes = static_cast<size_t>(limits_.width) * 4;
-  std::memcpy(staged, pixels_.data() + static_cast<size_t>(dirty_from_) * row_bytes, static_cast<size_t>(dirty_to_ - dirty_from_) * row_bytes);
-  dirty_from_ = dirty_to_ = 0;
-  return true;
+namespace {
+
+class CanvasTextMeasure : public TextMeasure {
+ public:
+  explicit CanvasTextMeasure(std::unique_ptr<TextRunRasterizer> fonts) : fonts_(std::move(fonts)) { }
+  double width(const std::string & text, const TextFace & face) override {
+    return fonts_->width(text, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL) / static_cast<double>(fonts_->cellWidth());
+  }
+
+ private:
+  std::unique_ptr<TextRunRasterizer> fonts_;
+};
+
+}  // namespace
+
+std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family) {
+  auto fonts = TextRunRasterizer::create(cell_w, cell_h, proportional_family, monospace_family);
+  if (!fonts) return std::make_unique<TextMeasure>();
+  return std::make_unique<CanvasTextMeasure>(std::move(fonts));
 }
 
-}  // namespace cellui::vulkan
+}  // namespace cellui

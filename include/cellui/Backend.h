@@ -8,12 +8,14 @@
 #include <cellui/LinkStatus.h>
 #include <cellui/PlaneInfo.h>
 #include <cellui/RenderingBudget.h>
+#include <cellui/TextMeasure.h>
 #include <cellui/TextStyle.h>
 #include <cellui/Utf8.h>
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -114,9 +116,9 @@ class Backend {
   // through the event handler follows once the display has changed.
   virtual bool setFullscreen(bool) { return false; }
   virtual bool fullscreen() const { return false; }
-  // How wide `text` is when the display lays it out in `face` (Plane::putText() in a proportional face), in cells
-  // and not whole ones: what a wrapping dialog needs to fill its lines. The default is the cells' own width.
-  virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }
+  // What measures text as the display lays it out, for its cells as they are now: a DISPLAY event says to make another.
+  // It is the caller's, and used without the backend.
+  virtual std::unique_ptr<TextMeasure> makeTextMeasure() const { return std::make_unique<TextMeasure>(); }
   // How much of the pointer the application wants reported, for a link that cannot afford all of
   // it: `hover` is motion with no button held (a terminal then asks for drag motion only), `shapes`
   // is the pointer's shape following what it is over. A window ignores both.

@@ -161,13 +161,14 @@ TEST(vulkan_backend_follows_the_hosts_size_and_draws_the_new_one) {
   CHECK(f.host->shown().width() == 40 && f.host->shown().height() == 48);
 }
 
-TEST(vulkan_backend_text_width_is_the_renderers_and_in_cells) {
+TEST(vulkan_backend_measures_text_as_its_runs_are_set_in_cells) {
   Fixture f;
   if (!f) return;
-  const double wide = f.backend->textWidth("MMMM", cellui::kPlainFace);
-  const double narrow = f.backend->textWidth("iiii", cellui::kPlainFace);
+  const auto measure = f.backend->makeTextMeasure();
+  const double wide = measure->width("MMMM", cellui::kPlainFace);
+  const double narrow = measure->width("iiii", cellui::kPlainFace);
   CHECK(narrow > 0.0 && wide > narrow);
-  CHECK(f.backend->textWidth("MMMM", cellui::kBoldFace) >= wide);
+  CHECK(measure->width("MMMM", cellui::kBoldFace) >= wide);
 }
 
 TEST(vulkan_backend_shows_the_gallery_page_and_draws_it_the_same_every_time) {

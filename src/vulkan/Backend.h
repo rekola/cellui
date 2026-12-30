@@ -41,7 +41,7 @@ class Backend : public cellui::Backend {
     link_.pinCadence(pin);
     gate_.setCadence(link_.status().cadence);
   }
-  double textWidth(const std::string & text, const TextFace & face) const override;
+  std::unique_ptr<TextMeasure> makeTextMeasure() const override;
   void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }

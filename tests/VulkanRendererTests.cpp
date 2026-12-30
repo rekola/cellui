@@ -1912,23 +1912,6 @@ TEST(vulkan_render_an_italic_part_of_a_run_is_drawn_slanted_in_the_runs_colour) 
   CHECK(green > 0.5f && red < 0.01f);
 }
 
-TEST(vulkan_render_the_text_width_is_in_cells_and_proportional) {
-  Fixture f;
-  if (!f) return;
-  FrameParams params;
-  params.cell_w = 8;
-  params.cell_h = 16;
-  std::string error;
-  const double wide = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
-  const double narrow = f.renderer->textWidth("iiii", params, 400, false, cellui::TextFont::PROPORTIONAL, &error);
-  const double bold = f.renderer->textWidth("MMMM", params, 700, false, cellui::TextFont::PROPORTIONAL, &error);
-  CHECK(narrow > 0.0 && wide > narrow);
-  CHECK(bold >= wide);
-  // A monospace run is as wide as its characters are numerous.
-  const double mono = f.renderer->textWidth("MMMM", params, 400, false, cellui::TextFont::MONOSPACE, &error);
-  CHECK_NEAR(mono, 4.0, 0.3);
-}
-
 #if !defined(__APPLE__) && !defined(_WIN32)
 #include "FontFallback.h"
 
