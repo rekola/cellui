@@ -5,6 +5,11 @@
 [![Windows x86-64](https://github.com/rekola/cellui/actions/workflows/ci-windows-x86_64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-windows-x86_64.yml)
 [![macOS ARM64](https://github.com/rekola/cellui/actions/workflows/ci-macos-arm64.yml/badge.svg)](https://github.com/rekola/cellui/actions/workflows/ci-macos-arm64.yml)
 
+<p>
+  <img src="https://raw.githubusercontent.com/rekola/cellui/refs/heads/main/assets/screenshot_stocks.png" width="45%" />
+  <img src="https://raw.githubusercontent.com/rekola/cellui/refs/heads/main/assets/screenshot_synth.png" width="45%" />
+</p>
+
 **One user interface, from dumb terminals and line printers to modern Vulkan GUIs.**
 
 cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurrent scene tree. Its shared interface model spans text terminals and graphical backends, including GTK, Win32, macOS (partial) and Vulkan.
