@@ -4,7 +4,11 @@
 #include "Backend.h"
 #include "SdlHost.h"
 
+#include <cellui/Application.h>
+#include <cellui/FormModal.h>
+#include <cellui/InputDispatcher.h>
 #include <cellui/SurfacePlane.h>
+#include <tuple>
 #include <cellui/Gallery.h>
 
 #include <SDL3/SDL.h>
@@ -54,6 +58,124 @@ void pushKey(SDL_Keycode key, SDL_Scancode scancode, bool down, bool repeat = fa
 }
 
 }  // namespace
+
+TEST(sdl_window_keypad_without_num_lock_and_caps_lock_have_press_and_release) {
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  for (auto [key, scan, expected] : std::vector<std::tuple<SDL_Keycode, SDL_Scancode, int>>{
+         {SDLK_KP_0, SDL_SCANCODE_KP_0, '0'}, {SDLK_KP_1, SDL_SCANCODE_KP_1, '1'},
+         {SDLK_KP_9, SDL_SCANCODE_KP_9, '9'}, {SDLK_KP_PERIOD, SDL_SCANCODE_KP_PERIOD, '.'},
+         {SDLK_KP_ENTER, SDL_SCANCODE_KP_ENTER, cellui::Key::Enter},
+         {SDLK_CAPSLOCK, SDL_SCANCODE_CAPSLOCK, cellui::Key::CapsLock}}) {
+    pushKey(key, scan, true);
+    pushKey(key, scan, false);
+    std::vector<cellui::Input> keys;
+    for (const auto & e : w.events())
+      if (e.type == cellui::BackendEvent::Type::INPUT && e.input.getId() == expected) keys.push_back(e.input);
+    CHECK(keys.size() == 2 && keys.front().getKind() == cellui::Input::Kind::PRESS &&
+          keys.back().getKind() == cellui::Input::Kind::RELEASE);
+  }
+}
+
+TEST(sdl_window_dialog_selection_uses_the_system_clipboard) {
+  TestWindow w;
+  if (!w) return;
+  auto app = cellui::Application::adopt(std::move(w.backend));
+  auto card = app->root().createChild();
+  card->setElevation(2);
+  card->resize(4, 12);
+  card->move(2, 5);
+  card->putstr(0, 1, "alpha beta");
+  card->putstr(1, 1, "gamma delta");
+  app->root().putstr(0, 0, "outside");
+  app->backend().setNativeSelection(true);
+  app->present();
+  const auto & display = app->display();
+  auto drag = [&](int row, int col, int y, int x) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.down = true;
+    e.button.x = float(col * display.cell_px_width + display.cell_px_width / 2);
+    e.button.y = float(row * display.cell_px_height + display.cell_px_height / 2);
+    SDL_PushEvent(&e);
+    SDL_Event move{};
+    move.type = SDL_EVENT_MOUSE_MOTION;
+    move.motion.x = float(x * display.cell_px_width + display.cell_px_width / 2);
+    move.motion.y = float(y * display.cell_px_height + display.cell_px_height / 2);
+    SDL_PushEvent(&move);
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.down = false;
+    e.button.x = move.motion.x;
+    e.button.y = move.motion.y;
+    SDL_PushEvent(&e);
+    pushKey(SDLK_C, SDL_SCANCODE_C, true, false, SDL_KMOD_LCTRL);
+    pushKey(SDLK_C, SDL_SCANCODE_C, false, false, SDL_KMOD_LCTRL);
+    app->eventLoop().iterate(false);
+    char * text = SDL_GetClipboardText();
+    std::string copied = text ? text : "";
+    SDL_free(text);
+    return copied;
+  };
+  // A headless Wayland compositor can have no input seat or data device.
+  if (!SDL_SetClipboardText("unchanged")) {
+    vulkanFixtureUnavailable("no clipboard", SDL_GetError());
+    return;
+  }
+  CHECK(drag(0, 0, 0, 6) == "unchanged");
+  CHECK(drag(2, 9, 3, 7) == "ha beta\n ga");
+  CHECK(drag(2, 6, 3, 25) == "alpha beta\n gamma delta");
+  app->backend().setNativeSelection(false);
+  CHECK(drag(2, 6, 2, 8) == "alpha beta\n gamma delta");
+}
+
+TEST(sdl_window_form_modal_draws_and_accepts_input) {
+  TestWindow w;
+  if (!w) return;
+  cellui::StyleProvider styles;
+  CellBuffer screen(w.backend->rows(), w.backend->cols());
+  cellui::SurfacePlane root(screen, styles);
+  cellui::Widget widgets;
+  cellui::InputDispatcher dispatcher(widgets);
+  auto & loop = w.backend->eventLoop();
+  cellui::FormModal form(widgets, root, loop, "Order",
+      {{"Quantity", cellui::FieldKind::NUMBER, "", "", false},
+       {"Date", cellui::FieldKind::DATE, "2026-12-01", "YYYY-MM-DD", false}});
+  w.backend->setEventHandler([&](const cellui::BackendEvent & e) {
+    if (e.type == cellui::BackendEvent::Type::INPUT) dispatcher.offer(e.input);
+  });
+  int step = 0;
+  auto frame = loop.onFrame([&] {
+    root.refresh();
+    auto text = screen.toPlainText();
+    switch (step++) {
+      case 0:
+        CHECK(text.find("Order") != std::string::npos && text.find("Quantity") != std::string::npos &&
+              text.find("2026-12-01") != std::string::npos && text.find("OK") != std::string::npos);
+        w.backend->present(screen, {true, 1, 2}, root.images());
+        break;
+      case 1:
+        pushKey(SDLK_4, SDL_SCANCODE_4, true);
+        pushKey(SDLK_4, SDL_SCANCODE_4, false);
+        pushKey(SDLK_2, SDL_SCANCODE_2, true);
+        pushKey(SDLK_2, SDL_SCANCODE_2, false);
+        break;
+      case 2:
+        CHECK(text.find("42") != std::string::npos);
+        pushKey(SDLK_RETURN, SDL_SCANCODE_RETURN, true);
+        pushKey(SDLK_RETURN, SDL_SCANCODE_RETURN, false);
+        break;
+      default: if (step > 10) loop.quit();
+    }
+    loop.wake();
+  });
+  CHECK(form.showModal() == 0);
+  frame.disconnect();
+  w.backend->setEventHandler({});
+  CHECK(form.number(0) == 42.0);
+  CHECK(w.backend->frameCount() > 0);
+}
 
 TEST(sdl_window_an_idle_loop_sleeps_and_an_applications_descriptor_wakes_it) {
   TestWindow w;
