@@ -141,10 +141,10 @@ TEST(sdl_window_dialog_selection_uses_the_system_clipboard) {
   upper->setElevation(4);
   upper->resize(2, 6);
   upper->move(2, 7);
-  upper->putstr(0, 0, "upper");
-  upper->putstr(1, 0, "next");
+  upper->putstr(0, 0, "upper!");
+  upper->putstr(1, 0, "second");
   app->present();
-  CHECK(drag(2, 7, 3, 22) == "upper\nnext");
+  CHECK(drag(2, 7, 3, 22) == "upper!\nsecond");
   upper.reset();
   card->putText(2, 0, 12, "Ångström");
   card->putstr(3, 0, "é界ß");
