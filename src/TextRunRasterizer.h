@@ -16,12 +16,15 @@ namespace cellui {
 
 class TextRunRasterizer {
  public:
-  // Null without a canvas backend to draw with.
-  static std::unique_ptr<TextRunRasterizer> create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family);
+  // Null without a canvas backend to draw with. `scale` is the display's, pixels to a logical one.
+  static std::unique_ptr<TextRunRasterizer> create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
+                                                   double scale = 1.0);
   ~TextRunRasterizer();
 
   int cellWidth() const { return cell_w_; }
   int cellHeight() const { return cell_h_; }
+  // What proportional text keeps between itself and the edge it is set against, in pixels.
+  int margin() const;
 
   // How wide `text` is set, in pixels.
   double width(const std::string & text, int weight, bool italic, TextFont font);
@@ -40,6 +43,7 @@ class TextRunRasterizer {
 
 // Measures as a TextRunRasterizer of these cells and families draws, with one of its own; the cells' own width without a
 // canvas backend.
-std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family);
+std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
+                                               double scale = 1.0);
 
 }  // namespace cellui
