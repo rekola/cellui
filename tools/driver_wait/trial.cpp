@@ -82,7 +82,7 @@ struct Samples {
   }
 };
 
-enum class Mode { IDLE, STANDIN, VISIBLE, HIDDEN, MINIMISED, COVERED, BUSY, RESIZE, COVER };
+enum class Mode { IDLE, STANDIN, VISIBLE, HIDDEN, MINIMISED, COVERED, BUSY, BUSY_DONE, RESIZE, COVER };
 struct ModeInfo {
   Mode mode;
   const char * name;
@@ -96,6 +96,7 @@ constexpr ModeInfo kModes[] = {
     {Mode::MINIMISED, "minimised", "the same with the window minimised"},
     {Mode::COVERED, "covered", "the same behind a full screen window"},
     {Mode::BUSY, "busy", "frames that take the GPU about 100 ms, so the wait is for the fence"},
+    {Mode::BUSY_DONE, "busy-done", "the same, but each is presented once the GPU has finished it"},
     {Mode::RESIZE, "resize", "a worker that takes 100 ms a frame while the size changes, then stays"},
 };
 
@@ -132,7 +133,7 @@ class Driver {
     }
     if (got != VK_SUBOPTIMAL_KHR) check(got, "vkAcquireNextImageKHR");
     if (mode == Mode::RESIZE) std::this_thread::sleep_for(milliseconds(100));
-    record(slot, index, mode == Mode::BUSY ? fills_ : 0);
+    record(slot, index, mode == Mode::BUSY || mode == Mode::BUSY_DONE ? fills_ : 0);
     vkResetFences(device_, 1, &slot.done);
     const VkPipelineStageFlags at = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -142,6 +143,7 @@ class Driver {
     submit.pCommandBuffers = &slot.commands;
     submit.pSignalSemaphores = &drawn_[index];
     check(timed(SUBMIT, [&] { return vkQueueSubmit(queue_, 1, &submit, slot.done); }), "vkQueueSubmit");
+    if (mode == Mode::BUSY_DONE) timed(FENCE, [&] { return vkWaitForFences(device_, 1, &slot.done, VK_TRUE, UINT64_MAX); });
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     present.waitSemaphoreCount = present.swapchainCount = 1;
     present.pWaitSemaphores = &drawn_[index];
@@ -547,7 +549,7 @@ int run(Mode mode, const char * name, int seconds) {
     driver.wanted = static_cast<uint64_t>(w) << 32 | static_cast<uint32_t>(h);
   };
   tellSize();
-  if (mode == Mode::BUSY) driver.calibrate();
+  if (mode == Mode::BUSY || mode == Mode::BUSY_DONE) driver.calibrate();
 
   std::atomic<bool> stop{false}, ended{false};
   const bool animates = mode != Mode::IDLE && mode != Mode::STANDIN && mode != Mode::COVER;

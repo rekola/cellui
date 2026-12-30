@@ -36,6 +36,10 @@ comparison.
 ## Reading it
 
 - **HELD UP**: the 99th percentile of either time is above 20 ms. Compare each run with `idle`.
+- HELD UP in the server's events only, with *read* and *pump* short: the main thread was free and the answer came late, so it is the
+  compositor that was held up. `busy` beside `busy-done` tells whether it waited for a picture the GPU had not finished.
+- The first line names the driver. **NVK is Mesa's driver for NVIDIA GPUs, not NVIDIA's own**, and shares its window code with
+  Mesa's other drivers.
 - *Longest in the driver* says whether the driver waited at all. A run in which it did not has shown nothing: in `hidden`,
   `minimised` and `covered` that means that the compositor went on asking for frames.
 - *Worker did not end* and *STUCK*: a program that closes like this leaves its render thread behind.

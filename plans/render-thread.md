@@ -492,7 +492,7 @@ The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), wit
 | Worker in the driver for 0.1 s a frame, Wayland, X11 | 3.5, 0.2 ms | 0.8, 0.4 ms |
 | The surface on SDL's connection, on one of its own, X11 | 16, 0.2 ms | 11, 0.7 ms |
 
-**On hardware, Mesa does not do it, as far as it has run**: Intel Iris Xe, Mesa 25.2.8, SDL 3.5.3, GNOME on Wayland, FIFO, 8 s each. Open are frames that wait for the fence, a covered window, resizing, mailbox and X11 on that GPU, and **all of NVIDIA's driver**.
+**On hardware, Mesa does not do it, as far as it has run**: Intel Iris Xe, Mesa 25.2.8, SDL 3.5.3, GNOME on Wayland, FIFO, 8 s each. And NVK, Mesa's driver for NVIDIA GPUs, on an RTX A500 with the same versions, all runs, in a mutter nested in the session. The two share their window code. **NVIDIA's own driver has not been tried.**
 
 | Intel Iris Xe | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
 |---|---|---|
@@ -500,6 +500,17 @@ The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), wit
 | Stand-in | 78 ms | 99 ms |
 | A frame each refresh | 0.2 ms | 1.5 ms |
 | Worker in `vkQueuePresentKHR()` for 7.9 s, window hidden | 0.2 ms | 1.3 ms |
+
+| NVK, nested | Application's own descriptor, 99th percentile | Server's events, 99th percentile | Longest in the driver |
+|---|---|---|---|
+| Wayland: driver idle, stand-in | 0.3, 78 ms | 0.7, 100 ms | |
+| Wayland, FIFO: hidden, minimised, covered | 0.2 ms | 14, 13, 0.7 ms | 7.9, 7.7, 8.0 s, and it did not end while hidden or minimised |
+| Wayland, mailbox: the same three | 0.2 ms | 6, 13, 0.6 ms | 0.2 ms |
+| Wayland, frames of 100 ms: FIFO, mailbox | 0.2 ms | 1.2, **97 ms** | 194, 98 ms |
+| X11: minimised, covered, frames of 100 ms | 0.2 ms | 0.5 ms | 1.0, 1.0, 0.1 s |
+
+**The 97 ms are not the application's**: its thread was free, with no read of the connection above 0.3 ms, and the compositor's answer came late, by about the time the GPU took. A likely reason is that mailbox hands over a picture that is not finished, and mutter waits for it. With FIFO the driver's own wait covers most of that time. To be settled by `busy-done`, which waits for
+the GPU first, and by a run that is not nested. If so, the worker should present only what the GPU has finished, at the least when its frames are slow.
 
 **The worker itself is the problem on a hidden Wayland window.** With FIFO, Mesa waits in `vkQueuePresentKHR()` for the compositor's callback for the frame before, without an end, where the compositor lacks `wp_fifo_v1`. A window that is hidden or minimised gets none. The application is free, but its worker cannot be ended: each program closed like that would take the two seconds of a stuck
 worker and leave its thread behind. Showing the window again did not free it on Weston either.
