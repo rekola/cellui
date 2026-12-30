@@ -16,7 +16,7 @@ There are two graphical content APIs:
 Cell grids remain scene content in their own right. Keep canvas initially as the worker-side geometry and text rasteriser; keep its colour mapping and today’s
 picture storage through the painter migrations. The replacement is a small CPU path rasteriser and a native text
 provider on each platform, not a second general-purpose canvas. Neither implementation is part of the Graphics API or
-scene format. Canvas removal from cellui and synth is approved; the painter migrations and renderer replacement have
+scene format. Canvas removal from cellui, synth and stocks is approved; the painter migrations and renderer replacement have
 separate rollout gates.
 
 ## Why
@@ -373,7 +373,10 @@ large-changing-picture case for the approved CPU renderer's default-switch trial
    Move embedded text with the geometry using the same adapter. Preserve the specialised direct trace renderer
    behind the scene API, and measure the large changing trace case. Heatmaps stay pixels, as they are written
    directly; move their text overlays to the common text provider. Include synth's picture-producing clients in the
-   migration, keeping producer sampling and slot lifetime/quality rules intact (see canvas-replacement C6 for the cross-repo rollout; complete these migrations before C5).
+   migration, keeping producer sampling and slot lifetime/quality rules intact. Include stocks' chart and meter
+   clients; its icon loader's direct canvas image decode is replaced independently in C1b, retaining decoded
+   icons as Pixels. See canvas-replacement C6 for the cross-repo rollout; complete Graphics client migrations
+   before C5.
 3. **Graph with explicit geometry and a view transform** ([graph.md](graph.md)). Keep its existing layout and label
    geometry on the application thread for now. Publish graphics in graph coordinates and independent hit regions
    if needed, with a common view transform;
@@ -398,7 +401,7 @@ existing compositor effects. There is no native GPU Graphics implementation or s
 After the client migration, the approved [canvas replacement](canvas-replacement.md) switches the
 renderer behind Graphics, with half-float HDR pictures, platform text libraries and cellui-owned colour
 mapping. Its steps C1–C7 include the cross-repo build order, alignment with render-thread and GTK
-removal, numeric tolerances and default-switch trials. Remove canvas from cellui and synth at the last
+removal, numeric tolerances and default-switch trials. Remove canvas from cellui, synth and stocks at the last
 step, once all replacements pass. No widget/API changes at the switch and no permanent canvas-backed
 geometry or text. The topology/layout follow-up stays independent.
 
