@@ -1,6 +1,67 @@
 # Graph follow-ups
 
-Keep Graph responsible for navigation and semantics. Keep drawing and tiling behind the backend boundary, sharing rendering code where possible.
+Separate the graph widget from how the graph is presented, before more graph features are added. None of this is built yet.
+
+## The boundary
+
+`Graph` draws its own tiles today: tile identities, margins round the view and rounding to 1024ths of a cell are all in
+the widget. A backend that shows a graph in three dimensions can use none of it.
+
+| Part | Holds |
+|---|---|
+| `Graph`, the widget | The model, the layout, the cursor, hover and press, commands, signals, semantics |
+| `GraphPresenter`, from the display | The view or camera, projection, where labels go, picking, drawing, everything about tiles and pictures |
+| The scene | What the presenter produces |
+
+- The display supplies the presenter, as it supplies `Charts` now. The widget never asks which backend it is on.
+- There is one raster presenter, shared by every display that shows pictures or cells. No backend copies it.
+- The widget gives the presenter the graph as values: topology, positions, colours, the labels asked for, and which node
+  is the cursor, hovered or pressed. It gives view changes as intents: pan, zoom at a point, fit, reveal a node.
+- The presenter answers what is at a point and where a node is on the screen. `nodeAt()`, `cellOf()` and the directional
+  cursor commands go through it, as "the node to the left" depends on the view.
+- No interface for three dimensions, and no other layer, until something needs it.
+
+## Scene content
+
+A presenter that emitted only flat shapes could not show a graph in three dimensions, so the boundary is the presenter
+and not a shape interface.
+
+1. **The raster presenter keeps publishing pictures and cells**, as the widget does now. Nothing in the scene changes.
+2. **Drawing content in the scene**, later: an immutable list of shapes that the render worker rasterises, or draws on the
+   GPU. The presenter emits it where the display takes it, and tiles remain only where pictures do. Scrolling moves the
+   node and changes no content. This is not the graph's alone and needs a plan of its own.
+
+## Picking goes by what is shown
+
+Hit testing reads the positions as they are now, while the picture on the screen is from the last frame drawn. With the
+render worker ([render-thread.md](render-thread.md)) the difference can be several frames. An event carries the generation
+of the frame it was made on, so the presenter keeps what picking needs for each generation that may still be on the screen,
+with the same geometry that was drawn.
+
+## To fix on the way
+
+- A release chooses its node before `released` and `node_hovered` are emitted. A handler that replaces the model leaves
+  `setCursor()` and `clicked` with an index of the old graph.
+- A new model clears the pressed node but not `pressing_` or `panning_`. Find out whether a press can end with no release,
+  and end it then too.
+- The labels of the cursor's and the hovered node show even where there was no room, but only the cursor's can be hit.
+- `setCursor()` redraws when the cursor has not moved.
+
+## What must stay
+
+Every feature there is, smooth scrolling, accessibility, node places finer than a cell, and terminals. Nothing need be
+compatible with the present interface.
+
+Accessibility does not depend on the scene: it comes from the widget's `semantics()` and `semanticParts()`, which go on
+exposing the graph and the node under the cursor.
+
+## Done when
+
+- `Graph.h` and synth name no tile, picture identity, raster margin or rasterisation rounding.
+- The widget's tests are about behaviour and semantics, on a presenter that draws nothing they look at. Tile tests belong
+  to the raster presenter.
+- Each fault above has a test that fails without its fix.
+- The graph's performance measurements are repeated and compared with those from before.
 
 ## Why these: measured at a million nodes
 
