@@ -156,6 +156,12 @@ per submission, maximum lock wait 0.0465 ms, close 17.30 ms. Full trial 2 and de
 **Real hardware, trial 3 observation.** With the GTK decoration plugin installed, the title bar
 now has the expected Ubuntu appearance but uses the light variant. Other title bars were dark. With GTK_THEME=Yaru-dark set for the trial alone, the title bar also turned dark. Automatic theme selection remains unresolved. This concerns the decoration, not the worker's test picture.
 
+**Real hardware, trial 2 with 100 ms worker delay**, GTK_THEME=Yaru-dark, 30 seconds.
+85 submissions, 1,796 ticks, 43 events, no automated actions, two slots and 203 discarded draws.
+Main CPU 69.4191 ms per submission (5.90 CPU seconds in 30 seconds), maximum measured lock
+wait 0.0096 ms, close 17.27 ms. Responsiveness and final fit not yet confirmed. Compare
+against a stationary run with the same delay and decorations to investigate CPU cost.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
