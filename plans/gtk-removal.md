@@ -13,7 +13,7 @@ Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8,
 | What has to be added to the SDL window first? | A caret in text fields (without it neither input methods **nor dead keys** work), text being composed, capitals typed with Shift, selecting text in dialogs, releasing Caps Lock |
 | What gets better at once? | Input methods, which the GTK window never had. And the Vulkan window opens on GNOME: where a program is linked with GTK 4 too, **it hangs there today** |
 | What is lost? | The lighting planned for Vulkan on machines without Vulkan 1.3. Ubuntu 24.04 keeps its window, but has to be given SDL3, which it does not package |
-| When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion as early as they allow. The render worker for Vulkan does not wait for it |
+| When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion once the 2D window runs on its render worker and has passed the acceptance tests (step 9). The render worker for Vulkan does not wait for it |
 
 ## 1. The fallback
 
@@ -223,9 +223,9 @@ Each step leaves cellui and the programs that use it building and passing.
 | B2 | **The 2D renderer**: glyphs apart from Vulkan's images; SDL apart from Vulkan in the build and in the sources; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | B1 |
 | C | **The rest of the table**: selection in dialogs, Caps Lock. The GTK tests worth keeping move to the SDL window | |
 | D | **Programs stop asking for GTK**: each sets `CELLUI_ENABLE_GTK=OFF`, drops its own GTK code and packages, and says what its window needs | A, B2, C |
-| E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job has SDL3 since B2 | D, and trials passed on real hardware |
+| E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job has SDL3 since B2 | D, and **step 9 of the proposal done**: the 2D backend on its render worker, with that step's acceptance tests passed on real hardware. That the trials of B1 passed is not enough |
 
-**Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B2 begins with the split that step 3's `TextMeasure` needs, so the two share it. Until step 6 it draws and shows on the application's thread like the others, with the same code: what shows a frame belongs to whichever thread draws. Its worker is the one of step 6, with memory in place of a swapchain, and comes after it. B is larger than a fallback on software Vulkan would be, so E will hardly come before step 4, which cuts `presentFrame()` in two. Nothing waits for it: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
+**Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B2 begins with the split that step 3's `TextMeasure` needs, so the two share it. Until step 6 it draws and shows on the application's thread like the others, with the same code: what shows a frame belongs to whichever thread draws. Its worker is the one of step 6, with memory in place of a swapchain, and comes after it. **E waits for that**, step 9 of the proposal with its acceptance tests: until the 2D window is known to hold up nobody, as the small programs alone do not show, the GTK window stays as what opens without Vulkan. Nothing waits for E: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
 
 ## What becomes simpler in the render thread's design
 

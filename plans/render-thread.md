@@ -1,6 +1,6 @@
 # A render thread
 
-**Design proposal. The direction and steps 1 to 5 are approved, steps 1 and 2 are built, and no thread is yet. Steps 6 and later wait for approval.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1 and 2 are built, and no thread is yet.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -21,7 +21,7 @@ no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, 
 ## What holds without exception
 
 1. **Rendering causes no wait in the application, on any interactive backend.** Where a platform makes that hard, another way of showing is looked for, and no exception is taken.
-2. **Memory and queues are bounded, however long rendering stalls.**
+2. **Memory and queues are bounded, however long rendering stalls**, and rendering never makes the application's incoming events pile up.
 3. **Input reaches what the person aimed at**, also where the scene on the screen moves without the application.
 
 How many threads there are inside is cellui's own affair and may change. That a program is simple to write is not.
@@ -34,7 +34,8 @@ How many threads there are inside is cellui's own affair and may change. That a 
 4. **Asynchronous rendering is automatic.** An ordinary sequential `main()` gets it on every backend, with no callback and nothing about threads in the API.
 5. **cellui adds no needless latency of its own**: not by freezing and publishing to the scene, rendering, pacing, or waiting in a backend. How responsive its own handlers and drawing are is the
    application's affair, and what it needs depends on what it does.
-6. **Everything between the threads has a bound** that does not depend on how long the other side is stalled ([A stalled renderer](#a-stalled-renderer)).
+6. **Everything that belongs to rendering has a bound** that does not depend on how long the other side is stalled: commits, requests, reports, buffers, records ([A stalled renderer](#a-stalled-renderer)). **The queue of incoming events is the exception, and has none**: keys, clicks and text are never dropped, and nobody can promise both that and a bound while the
+   application takes no events. It can grow only while the *application* is busy, never because of rendering, as the application waits for none.
 
 Exceptions, as they present no frames: the line prompt and headless. The test driver and `TestBackend` compose on the calling thread, so that tests stay
 deterministic; the threaded arrangement has tests of its own.
@@ -229,14 +230,14 @@ A GPU driver, a compositor or a terminal can stop taking frames for seconds. The
   handler are called then too.
 - **A frame says what it took.** After composing, the worker marks the contents that were in its copy, by their publish number. What was published meanwhile stays unconsumed.
 - **Slot writers** stop by themselves: `wanted()` is false while the last picture was not taken.
-- **Events to the application** are not affected.
+- **Events to the application** are not affected: it goes on taking them, so a stalled renderer makes none pile up.
 - **Buffers and swapchains** have a fixed number, those the platform has not given back included. A new size replaces the one asked for before it. With none free the worker makes no frame and sleeps; the first one afterwards has the newest size and scene.
 - **What is kept for hit-testing** has a fixed number of entries ([What comes back](#what-comes-back)).
 - **Requests** to the worker (a pin, a redraw) keep only the last of each kind.
 - The application hears that nothing was shown for a second, as link status, and can say so on another output or in its log. It recovers without help: the next frame has the newest state.
 
 **A stalled application** is the other case. Input is kept in order. Presses, releases and text are never dropped or reordered. Between two of them, pointer motion keeps only the last
-position, wheel steps are added up, and a held key's repeats are counted in one event. The window shows its last scene again when it is exposed. What is left to grow is what a person types and clicks meanwhile.
+position, wheel steps are added up, and a held key's repeats are counted in one event. The window shows its last scene again when it is exposed. What a person types and clicks meanwhile is kept, without a limit (rule 6).
 
 *Considered and dropped:* a queue of commits that the worker applies, folded into one state when it grows too long. The folded state is a second scene with a second set of the rules in `Core::apply()`, which must agree with the first for ever, and slots would become ready only when
 the worker gets to them. The lock costs the application one copy of the nodes at worst.
@@ -375,10 +376,10 @@ thread for a surface and goes on when it comes, while the application handles ot
 
 | The program | What happens |
 |---|---|
-| Sets no handler | An ordinary exit, with its own exit handlers, while a thread is still in the driver. **It may crash or hang while the process ends**, after `main()` has returned |
+| Sets no handler | An ordinary exit, which runs its exit handlers as far as it gets, while a thread is still in the driver. **It may crash or hang while the process ends**, after `main()` has returned |
 | Sets one | Its choice: log, save, and return as above, or end the process at once with a status of its own (`std::_Exit()`), knowing that its exit handlers do not run |
 
-cellui never ends the process by itself, and never keeps the program's exit handlers from running. An earlier version of this plan did so with `on_exit()`. That overrode the application in silence, and only with glibc.
+cellui never ends the process by itself, and never deliberately keeps the program's exit handlers from running. An earlier version of this plan did, with `on_exit()`. That overrode the application in silence, and only with glibc. A stuck driver may still keep them from running.
 
 **Not promised**: that the process ends with the status `main()` returned while a driver is stuck. Ordinary shutdown keeps it, on every platform. In the emergency it depends on the C library and the driver. Windows ends other threads before it cleans up, Linux does not. Each platform is tried with a worker that never returns, and the documentation says what was found.
 A program for which the status matters more than its exit handlers sets the handler.
@@ -415,7 +416,7 @@ mixed state in between is not a goal.
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
 **Vulkan's worker is not made the default before step 7 is in**, its scroll and its clicks measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.
 
-**The removal of GTK** has steps of its own, in [gtk-removal.md](gtk-removal.md). None of the steps here waits for it. Until it is gone the GTK backend runs on one thread.
+**The removal of GTK** has steps of its own, in [gtk-removal.md](gtk-removal.md). None of the steps here waits for it, but its last step, the deletion, waits for step 9 with its acceptance tests. Until it is gone the GTK backend runs on one thread.
 
 ## Acceptance
 
@@ -490,8 +491,8 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 
 **Order and lifetime**
 - A click while a new layout waits to be shown goes to what was on the screen, also when the hit areas and the click come from different threads.
-- **A click on a list that the worker scrolls while the application is busy.** On the test backend, step by step and without chance: the application is held in a handler; frame *n* is shown with row 7 under the pointer; the click comes with that time; the worker eases on by three rows and shows *n* + 1 to *n* + 10; the application is let go and collects the click. Row 7 is activated, or none,
-  and never row 10. Also with the row removed meanwhile, with a click between two frames that name different rows, with one older than the record, and with an event without a time: none is activated. The same with SDL under Xvfb, with the server's time.
+- **A click on a list that the worker scrolls while the application is busy.** On the test backend, step by step and without chance: the application is held in a handler; frame *n* is shown with row 7 under the pointer; the click comes with that time; the worker eases on by three rows and shows *n* + 1 to *n* + 10; the application is let go and collects the click. The time and the item are known, so **row 7 is activated**: neither row 10 nor none passes.
+  Nothing is activated only where there is real doubt or no item any more, each a case of its own: the row removed meanwhile, a click within the error of its time of two frames that name different rows, one older than the record, an event without a time. If the two frames name the same row, it is activated. The same with SDL under Xvfb, with the server's time.
 - A slot attached and published to at once shows its picture without a second request.
 - Font metrics of the application's thread equal those the renderer draws with.
 - A key that waited for a busy application has the time it was pressed, on X11 and Wayland.
@@ -500,7 +501,7 @@ In CI, without a display and under the thread sanitizer, unless it says otherwis
 - Resizing at every point of a frame; a surface lost while the application is busy.
 - Every program in `examples/` runs unchanged on every backend, with frames made off its thread.
 - Ending in each state: idle, drawing, stalled, hidden, a dialog open, an exception. A terminal has its modes back in all of them. The status is the one `main()` returned.
-- A worker that never comes back: the handler runs once, `main()` goes on, the program's exit handlers run, and a handler that ends the process does so with its status. What an ordinary exit then does is recorded for each platform and not asserted.
+- A worker that never comes back: the handler runs once, `main()` goes on and returns, and a handler that ends the process does so with its status. What an ordinary exit then does, the program's exit handlers included, is recorded for each platform and not asserted.
 
 ## Relation to the views proposal
 
@@ -533,7 +534,7 @@ None of this shows that a hardware driver cannot hold up the application on Wayl
 ## Decided in review
 
 - Every interactive backend renders asynchronously, the terminal too, without a measurement as a condition.
-- SDL and Vulkan: rendering and GPU waits hold up neither the application nor SDL's input. Two threads and three are equally acceptable for latency. *Proposed: two, as they leave `main()` as it is.*
+- SDL and Vulkan: rendering and GPU waits hold up neither the application nor SDL's input. Two threads and three are equally acceptable for latency. **Two is the preferred design**, as it leaves `main()` as it is. If the trials on real hardware show that it cannot meet the requirements, that is reported back before anything else is built.
 - Latency-critical applications are responsible for their own responsiveness, and cellui for adding none.
 - A sequential `main()` stays the ordinary way, with nothing about threads in the API. A function given to cellui to start the application may exist as an option, and is not planned.
 - Widgets do not wait for a frame to be taken before they draw.
@@ -542,7 +543,7 @@ None of this shows that a hardware driver cannot hold up the application on Wayl
 - Hit-testing uses generations. Which one an event belongs to is decided by its time where the worker moves things by itself, if the test for it fails without. In doubt nothing is activated.
 - Showing frames on the application's thread is no fallback for any backend.
 - Time is given up before looks, on every backend with a window.
-- The process is never ended by cellui, and the program's exit handlers always run.
+- cellui never ends the process and never deliberately keeps the program's exit handlers from running. With a stuck driver nobody can promise that they run, or that the process ends normally.
 
 ## Open
 
