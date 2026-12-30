@@ -283,6 +283,40 @@ the entire draw on resize can repeat this indefinitely. Test a current-size redr
 of valid retained content separately from the input investigation, subject to the
 constraints above. No real-hardware pass claimed. B2 remains blocked.
 
+**Scope shared with Vulkan.** Step 6 in [the render plan](render-thread.md)
+and [driver_wait](../tools/driver_wait/README.md) already cover Vulkan acquire,
+present, server replies, descriptor delays and scripted resize with a 100 ms worker.
+Keep those checks there. The B1 probe measures individual SDL calls during manual
+resize and tests stale rejection on wl_shm. Use the same SDL evidence for both
+investigations, bearing in mind that SdlHost also pumps explicitly. No change to
+SdlHost, RenderWorker or the driver trial. Existing Vulkan fallback choices do
+not apply to B1. Only the worker may present.
+
+**Trial 2 call and redraw probes — headless only.** Two runs of
+`resize.py --probe --headless` on private Weston 14, pixman, SDL 3.2.10. Three
+seconds per case with synthetic generation changes in the first two. Each cell
+shows first commit in ms and total commits. No client decorations were available
+so the first pair checks recording only. The 2 s grip setup smoke run completed
+38 commits. The initial 100 ms redraw smoke run completed 17.
+
+| Delay ms and arm | Run 1 | Run 2 |
+|---|---:|---:|
+| 0 control | 247 / 34 | 183 / 89 |
+| 0 libdecor disabled | 165 / 44 | 113 / 82 |
+| 16 control | 2077 / 19 | 2048 / 16 |
+| 16 redraw | 229 / 31 | 266 / 27 |
+| 100 control | 2109 / 7 | 2126 / 6 |
+| 100 redraw | 831 / 12 | 313 / 9 |
+
+All twelve traces ended each drain with an empty SDL call, used at most three
+buffers and committed only the current generation. The redraw arm reused the
+completed counter value after rejection, repainting all pixels at the latest size.
+It assumes all artificial delay represents reusable work. No old buffer is copied
+or stretched. First commits advanced, but a 1315 ms gap remained in the second
+100 ms redraw run. This gives no guarantee of progress or lower input latency.
+Real dragging, decoration costs and pixel-size changes remain to be tested on
+GNOME with [the paired probe](../tools/present/README.md). B2 remains blocked.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only

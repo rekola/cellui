@@ -113,3 +113,30 @@ It counts deadlines at or above each run's p99 by the application operation acti
 at expiry. Unclassified deadlines can occur outside measured spans. The longest
 commit-free interval is clipped to the same window. These supplemental statistics
 leave the full-run report and acceptance checks unchanged.
+
+### Isolating slow SDL calls and testing redraw after a stale frame
+
+On GNOME Wayland, build as above and run
+`GTK_THEME=Yaru-dark python3 tools/present/resize.py --probe ./b1/present-trial`.
+Use the same motion each time. Start about 20 pixels **inside** the lower right
+corner, drag back and forth for ten seconds and release for two. The inner 64×64
+logical pixels form a resize grip in every hardware probe, including the window
+without a title bar. Report if the bare window still has decorations or the
+control lacks them. Return the printed archive. It contains timings, event types,
+the comparison and your observations, without key codes or pointer coordinates.
+
+- The first pair allows then disables libdecor with no added delay. Record every
+  SDL_PollEvent including the terminal false return. A call row gives monotonic
+  end ns, duration ns, generation and returned SDL event type (0 for empty).
+  A type identifies what came out, not what SDL spent the time doing. Call times
+  are inside pump time. The report counts drains lasting at least 2 ms and how
+  often one call consumed at least 90% of a slow drain in seconds 1–10. These are
+  diagnostic filters only.
+- Each remaining pair keeps decorations enabled. Compare normal stale rejection
+  with a redraw at 16 and 100 ms. The latter models the delay as reusable work.
+  After rejection it retains only the completed scene counter and paints the
+  whole current-size buffer again, including borders and dimensions. Repeated
+  invalidation can still starve paint. It does not shorten a sleep in progress.
+  This is a feasibility experiment for separable work, not an acceptance run.
+- Add `--headless` for the private Weston smoke test. Both arms use synthetic
+  invalidation. The kiosk cannot validate dragging, decoration cost or growth.

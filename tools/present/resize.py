@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -113,11 +114,66 @@ def analyze(path):
     return p99
 
 
+def calls(path, log):
+    """Distinguish a long SDL call from a long sequence of cheap calls."""
+    origin = None
+    durations = []
+    slow = single = redraws = empties = 0
+    types = defaultdict(int)
+    deadlines = []
+    timeline = []
+    for line in path.read_text().splitlines():
+        if line.startswith("frames="):
+            fields = dict(field.split("=") for field in line.split())
+            if int(fields["slots"]) > 3:
+                raise ValueError(f"Too many buffers in {path}")
+        if line.startswith("call,"):
+            _, end, duration, gen, event = line.split(",")
+            durations.append((int(duration), int(event)))
+            empties += event == "0"
+        elif line.startswith("trace,"):
+            _, thread, kind, end, duration, gen = line.split(",")
+            end, duration = int(end), int(duration)
+            if kind == "fd":
+                if origin is None:
+                    origin = end-duration-10_000_000
+                if 1e9 <= end-duration-origin < 10e9:
+                    deadlines.append(duration)
+            if kind in ("generation", "commit"):
+                timeline.append((end, kind, gen))
+            if kind == "redraw":
+                redraws += 1
+            if kind == "pump":
+                if not durations or durations[-1][1] != 0:
+                    raise ValueError(f"Missing final empty SDL call in {path}")
+                if origin is not None and 1e9 <= end-origin < 10e9 and duration >= 2e6:
+                    slow += 1
+                    longest, event = max(durations)
+                    single += longest >= duration * .9
+                    types[event] += 1
+                durations.clear()
+    latest = None
+    for end, kind, gen in sorted(timeline):
+        if kind == "generation":
+            latest = gen
+        elif gen != latest:
+            raise ValueError(f"Stale commit at {end} in {path}")
+    if not empties or durations or not deadlines:
+        raise ValueError(f"Incomplete call trace in {path}")
+    deadlines.sort()
+    p99 = deadlines[(99*len(deadlines)-1)//100]/1e6
+    log(f"After 1 s, fd p99 {p99:.3f} ms, drains >=2 ms {slow}, "
+        f"one call >=90% of drain {single}, longest call returned (0 empty) {dict(types)}")
+    log(f"Total empty calls {empties}, redraw commits {redraws}")
+    return p99, redraws
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?")
     parser.add_argument("--analyze", type=Path, help="directory with eight hardware logs")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--probe", action="store_true", help="compare decorations and retained redraw")
     args = parser.parse_args()
     if args.analyze:
         for delay in (0, 16, 33, 100):
@@ -135,14 +191,22 @@ def main():
             print(line, flush=True)
             print(line, file=report, flush=True)
 
-        for delay in (0, 16, 33, 100):
-            for moving in (False, True):
+        for delay in ((0, 16, 100) if args.probe else (0, 16, 33, 100)):
+            for second in (False, True):
+                moving = second or args.probe
                 mode = ("invalidate" if args.headless else "resize") if moving else "still"
+                if args.probe:
+                    mode = ("bare" if delay == 0 else "redraw") if second else "control"
                 label = f"{delay}-{mode}"
                 env = dict(os.environ, SDL_VIDEO_DRIVER="wayland", DIAG_MS=str(delay),
                            SECONDS_LIMIT=str(seconds))
-                for key in ("DIAG_INVALIDATE", "SMOKE", "BASELINE", "UNLOCKED", "QUARTER", "SLOW"):
+                for key in ("DIAG_INVALIDATE", "DIAG_CALLS", "DIAG_REDRAW", "SMOKE", "BASELINE", "UNLOCKED", "QUARTER", "SLOW"):
                     env.pop(key, None)
+                if args.probe:
+                    env["DIAG_CALLS"] = "1"
+                    env["SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR"] = "0" if mode == "bare" else "1"
+                    if mode == "redraw":
+                        env["DIAG_REDRAW"] = "1"
                 cmd = [args.binary, "2"]
                 if args.headless:
                     cmd[:0] = [sys.executable, str(Path(__file__).with_name("weston.py"))]
@@ -150,7 +214,11 @@ def main():
                         env["DIAG_INVALIDATE"] = "1"
                 else:
                     action = "Resize rapidly until the bell at 10 s" if moving else "Keep size fixed"
-                    input(f"{label} — {action}. Move pointer and tap Shift when possible. Enter to start ")
+                    if args.probe:
+                        action = "Drag INSIDE the bottom right corner back and forth for 10 s"
+                    else:
+                        action += ". Move pointer and tap Shift when possible"
+                    input(f"{label} — {action}. Enter to start ")
                 path = folder/(label+".log")
                 with path.open("w") as out, subprocess.Popen(cmd, stdout=out, env=env) as proc:
                     try:
@@ -169,18 +237,33 @@ def main():
                 if args.headless and (not stats.keys() >= {"app.read", "worker.read"} or
                                       final is None or (moving and delay == 100 and not streak)):
                     raise ValueError(f"Missing headless coverage in {path}")
-                if not moving:
-                    baseline = stats
-                    continue
-                if gens < 3:
+                if args.probe:
+                    p99, redraws = calls(path, log)
+                    if mode == "redraw" and not redraws:
+                        log("WARNING no successful redraw")
+                        if args.headless:
+                            raise ValueError("Redraw path untested")
+                if moving and gens < 3:
                     log("WARNING insufficient generation changes")
-                if not args.headless:
+                if moving and not args.headless:
                     log("Visible recovery and intact borders — " + input("After release, did counters resume promptly and all four borders fit the final size? "))
-                log("Change from stationary (ms)                    p99        max")
+                if not second:
+                    baseline = stats
+                    if args.probe:
+                        control = p99
+                    continue
+                if args.probe:
+                    log(f"Post-startup fd p99 change from control {p99-control:+.3f} ms")
+                log("Change from first run (ms)                    p99        max")
                 for name in sorted(stats.keys() & baseline.keys()):
                     diff = [a-b for a, b in zip(stats[name], baseline[name])]
                     log(f"{name:23}                   {diff[1]:+10.4f} {diff[2]:+10.4f}")
     print(folder/"comparison.txt")
+    if args.probe:
+        archive = folder.with_suffix(".tar.gz")
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.add(folder, arcname=folder.name)
+        print(archive)
 
 
 if __name__ == "__main__":

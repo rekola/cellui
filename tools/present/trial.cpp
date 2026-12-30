@@ -36,7 +36,7 @@ void check(bool ok, const char *what) {
 
 // Single writer per trace. No output or allocation in the measured sections.
 struct Trace {
-  struct Sample { const char *kind; int64_t end, duration; int generation; };
+  struct Sample { const char *kind; int64_t end, duration; int generation; Uint32 event; };
   std::vector<Sample> samples;
   int generation = 0;
   bool enabled;
@@ -49,11 +49,11 @@ struct Trace {
     return ts.tv_sec * 1000000000LL + ts.tv_nsec;
   }
   int64_t begin() const { return enabled ? now() : 0; }
-  void mark(const char *kind, int64_t start = 0) {
+  void mark(const char *kind, int64_t start = 0, Uint32 event = 0) {
     if (!enabled) return;
     auto end = now();
     check(samples.size() < samples.capacity(), "trace full");
-    samples.push_back({kind, end, start ? end-start : 0, generation});
+    samples.push_back({kind, end, start ? end-start : 0, generation, event});
   }
   void readDisplay(wl_display *display) {
     auto start = begin();
@@ -62,8 +62,13 @@ struct Trace {
     check(result == 0, "read");
   }
   void dump(const char *thread) const {
-    for (auto &s : samples)
+    for (auto &s : samples) {
+      if (s.event || !strcmp(s.kind, "sdl")) {
+        std::cout << std::format("call,{},{},{},{}\n", s.end, s.duration, s.generation, s.event);
+        continue;
+      }
       std::cout << std::format("trace,{},{},{},{},{}\n", thread, s.kind, s.end, s.duration, s.generation);
+    }
   }
 };
 
@@ -100,6 +105,8 @@ struct Trial {
   int number, target;
   bool unlocked = getenv("UNLOCKED"), slow = getenv("SLOW"), quarter = getenv("QUARTER");
   bool diagnostic = number == 2 && getenv("DIAG_MS");
+  bool redraw = diagnostic && getenv("DIAG_REDRAW");
+  bool detail = diagnostic && getenv("DIAG_CALLS");
   Trace app{diagnostic}, worker{diagnostic};
   int delayMs = diagnostic ? atoi(getenv("DIAG_MS")) : slow ? 100 : 0;
   wl_display *display = nullptr;
@@ -276,6 +283,10 @@ struct Worker {
 
   void run() {
     Scene last;
+    // The serial is the trial's only size-independent scene content. Retain
+    // that completed result, never a pointer into a released or busy buffer.
+    bool retry = false;
+    int completed = 0;
     while (!t.stop) {
       if (!x) check(wl_display_dispatch_queue_pending(t.display, queue) >= 0, "dispatch");
       Scene s;
@@ -293,6 +304,7 @@ struct Worker {
         wait();
         continue;
       }
+      if (retry) s.serial = completed;
       t.hold(0);
       bool fresh = !slot->data;
       if (fresh) {
@@ -309,7 +321,9 @@ struct Worker {
       bool part = t.quarter && !forced;
       int w = part ? s.w/2 : s.w, h = part ? s.h/2 : s.h;
       paint(slot->data, s, t.frames+1, fresh ? s.w : w, fresh ? s.h : h, attr.depth == 30);
-      if (t.delayMs) std::this_thread::sleep_for(std::chrono::milliseconds(t.delayMs));
+      // In the experimental arm only, model the delay as reusable work.
+      // Every retry still pays for allocation and a full current-size paint.
+      if (t.delayMs && !retry) std::this_thread::sleep_for(std::chrono::milliseconds(t.delayMs));
       t.hold(2);
       if (!t.unlocked) t.hold(3);
       auto start = Clock::now();
@@ -319,6 +333,8 @@ struct Worker {
       if (t.stop || t.scene.hidden || s.generation != t.scene.generation ||
           (t.number == 8 && s.serial != t.scene.serial)) {
         if (!t.stop && s.generation != t.scene.generation) t.worker.mark("stale");
+        retry = t.redraw && !t.stop && !t.scene.hidden && s.generation != t.scene.generation;
+        completed = s.serial;
         ++t.dropped;
         continue;
       }
@@ -344,6 +360,8 @@ struct Worker {
         wl_callback_add_listener(callback, &done, this);
         wl_surface_commit(surface);
         t.worker.mark("commit");
+        if (retry) t.worker.mark("redraw");
+        retry = false;
         if (guard.owns_lock()) guard.unlock();
       }
       t.record(start, s);
@@ -363,6 +381,15 @@ bool run(int n, int w, int h, int target, int seconds) {
   Trial t(n, target);
   auto window = SDL_CreateWindow("Worker trial", w,h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   check(window && SDL_SyncWindow(window), "open");
+  if (t.detail && !getenv("DIAG_INVALIDATE")) {
+    // Use the same client-side grip with and without libdecor on GNOME.
+    check(SDL_SetWindowHitTest(window, [](SDL_Window *win, const SDL_Point *p, void *) {
+      int width, height;
+      if (SDL_GetWindowSize(win, &width, &height) &&
+          p->x >= width-64 && p->y >= height-64) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+      return SDL_HITTEST_NORMAL;
+    }, nullptr), "resize grip");
+  }
   auto props = SDL_GetWindowProperties(window);
   t.display = static_cast<wl_display *>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER,nullptr));
   t.surface = static_cast<wl_surface *>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER,nullptr));
@@ -411,7 +438,11 @@ bool run(int n, int w, int h, int target, int seconds) {
     SDL_Event e;
     double before = n == 6 ? cpu() : 0;
     auto pumping = t.app.begin();
-    while (SDL_PollEvent(&e)) {
+    for (;;) {
+      auto started = t.detail ? Trace::now() : 0;
+      bool received = SDL_PollEvent(&e);
+      if (t.detail) t.app.mark("sdl", started, received ? e.type : 0);
+      if (!received) break;
       switch (e.type) {
         case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: quit = true; break;
         case SDL_EVENT_WINDOW_EXPOSED: ++s.expose; changed = true; break;
