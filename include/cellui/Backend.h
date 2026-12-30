@@ -100,8 +100,9 @@ class Backend {
   virtual void setQualityPin(std::optional<QualityLevel>) { }
   virtual void setCadencePin(std::optional<CadenceDivisor>) { }
   // Whether the user selects text with the mouse instead of the application
-  // getting the clicks. Default no-op.
-  virtual void setNativeSelection(bool) { }
+  // getting the clicks. Application selects in the scene unless the display
+  // has its own selection (for example a terminal).
+  virtual void setNativeSelection(bool on) { if (selection_handler_) selection_handler_(on); }
   // Puts `text` (UTF-8) on the system clipboard, for a program that selects and copies by itself. A terminal asks its
   // own terminal to (OSC 52, which one may refuse); default no-op.
   virtual void setClipboardText(const std::string &) { }
@@ -140,6 +141,8 @@ class Backend {
   virtual void cancelWait() { }
 
  private:
+  friend class Application;
+  std::function<void(bool)> selection_handler_;
   class InputSource;
   Connection input_source_;
 };

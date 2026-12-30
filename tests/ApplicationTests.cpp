@@ -1377,3 +1377,35 @@ TEST(application_popup_menu_wheel_scrolls_only_what_overflows_and_the_highlight_
     CHECK(turn >= 4);
   }
 }
+
+TEST(application_dialog_selection_stays_on_the_card_and_copies_in_reading_order) {
+  Fixture f;
+  auto card = f.app->root().createChild();
+  card->setElevation(2);
+  card->resize(4, 12);
+  card->move(2, 5);
+  card->putstr(0, 1, "alpha beta");
+  card->putstr(1, 1, "gamma delta");
+  f.app->root().putstr(0, 0, "outside");
+  f.backend->setNativeSelection(true);
+  f.app->present();
+  auto before = f.backend->frame().at(2, 9).bg;
+  auto drag = [&](int y, int x, int row, int col) {
+    f.backend->pushMouse(y, x, Key::Button1);
+    f.backend->pushMotion(row, col);
+    f.backend->pushMouse(row, col, Key::Button1, 0, Input::Kind::RELEASE);
+    f.backend->pushKey('c', kModCtrl);
+    f.turn();
+    f.app->present();
+  };
+  drag(0, 0, 0, 6);
+  CHECK(f.backend->clipboardText().empty());
+  drag(3, 7, 2, 9);
+  CHECK(f.backend->clipboardText() == "ha beta\n ga");
+  CHECK(f.backend->frame().at(2, 9).bg != before);
+  drag(2, 6, 3, 35);
+  CHECK(f.backend->clipboardText() == "alpha beta\n gamma delta");
+  f.backend->setNativeSelection(false);
+  f.app->present();
+  CHECK(f.backend->frame().at(2, 9).bg == before);
+}
