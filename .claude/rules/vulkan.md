@@ -34,4 +34,4 @@ paths:
   every 8 ms.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
-- A window whose frames stop reaching the screen says so through `Backend::setFailureHandler()`.
+- A window whose frames stop reaching the screen reports a `FAILURE` event (`Backend::report()`).

@@ -826,7 +826,7 @@ bool TerminalSession::checkWait(std::span<const Wait> waits) {
   return input || (due && InputParser::Clock::now() >= *due);
 }
 
-std::vector<BackendEvent> TerminalSession::poll() {
+std::vector<BackendEvent> TerminalSession::readEvents() {
   std::vector<BackendEvent> out;
   for (const TermEvent & e : pollTerm()) {
     if (e.type == TermEvent::Type::MOUSE) {
