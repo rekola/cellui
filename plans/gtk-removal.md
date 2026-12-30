@@ -91,21 +91,110 @@ in a capture of the screen. The programs that need no person are kept under `too
 
 #### B1 results, 2026-12-30
 
-**No real hardware results yet. B2 remains blocked.** [Commands and checks](../tools/present/README.md).
-All measurements below are diagnostic, on Weston 14.0.2 headless (kiosk, Pixman),
+**Trial 1 has a partial hardware result below. B2 remains blocked.** [Commands and checks](../tools/present/README.md).
+The non-hardware measurements are diagnostic, on Weston 14.0.2 headless (kiosk, Pixman),
 SDL 3.4.2 without libdecor, in a shared Linux sandbox. No physical input or screen.
 Normal Weston and Xvfb could not open listening sockets. Weston used an inherited socket pair.
 
 | Trial | Non-hardware observation | Real hardware |
 |---|---|---|
-| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Pending |
-| 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Pending |
+| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Partial, mixed visibility. See the hardware log below. |
+| 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Partial. Manual resize works after libdecor follow-up. |
 | 3 | No decorations in kiosk. | Pending |
 | 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
 | 5 | Xvfb startup blocked before first window. | Pending |
 | 6 | 30-frame smoke samples at kiosk size 2048 × 1200, worker median/p99 ms 0.038/0.097 whole with tracing and 0.006/0.032 quarter without. Quarter SDL pump total 0.114 ms/frame including non-callback work. Software SDL texture submission only, 1000 each, whole and quarter median/p99 ms at 900 × 576 2.048/4.405 and 2.029/9.372, at 1917 × 1008 2.768/5.135 and 2.273/3.460. No swap in control. | Pending |
 | 7 | 60.90 s between submissions 23 and 24 in 65 s run. No evidence yet about scheduler wakes, cover, workspace or hidden close. | Pending |
 | 8 | Initial driver skipped intermediate commits and restored a second size. Corrected driver sent all 1000, three slots peak, 95 stale draws discarded, one submission after the 10 s reply hold (scene 1180, 2048 × 1200). RSS, screen latency and stopped servers outstanding. | Pending |
+
+#### Trial 1 on real hardware, 2026-12-30
+
+Wayland, SDL 3.5.3 (3005003), Intel Iris Xe (RPL-P), Mesa 25.2.8-0ubuntu0.24.04.5.
+The separate Vulkan diagnostic reported 1.4.318 on Intel, with NVIDIA RTX A500 and llvmpipe unused.
+The trial uses shared memory. Ubuntu 24.04 with SDL built from source, Ubuntu GNOME Wayland session (ubuntu:GNOME).
+The same display previously reported 60.001 Hz under X.org and now reports 59.963 Hz in a Wayland application.
+The trial window was not fully visible throughout the minute. The operator saw all four borders and the changing
+counters while watching. The trial draws no other animation.
+
+- All 100 windows completed. The first submitted 2,779 frames in 60 seconds (46.3/s) for 3,599 ticks.
+  The remaining 99 submitted one each. The longest close took 12.78 ms.
+- First window: one buffer slot, zero discarded draws, 0.0375 ms maximum measured lock wait,
+  0.2510 ms main-thread CPU per submission including the event pump. This does not isolate SDL callback cost.
+- 65 events (59 motions, three key presses and three releases). No scripted baseline, clicks or p99 comparison.
+  Visible first frame, ordering and SDL callback continuity still need verification.
+
+**Real hardware, 10-second follow-up** (`SMOKE=1 SECONDS_LIMIT=10`, SDL 3.5.3 Wayland).
+The requested visible-window check submitted 597 frames for 600 ticks (59.7/s), one motion event,
+one slot, zero discarded draws, main CPU 0.2271 ms/submission, maximum lock wait 0.0009 ms,
+close 12.93 ms. This is close to the reported output rate. It does not isolate callback CPU or
+verify screen presentation. The full minute with ordered input and the baseline comparison remain open.
+
+**Open.** The mixed-visibility average cannot establish the visible frame rate. The worker normally
+waits for the compositor's frame callback, which may be withheld when covered. The short run shows no sustained deficit of the earlier magnitude. The two reported refresh rates differ by only about two frames per minute.
+
+#### Trial 2 on real hardware, Wayland, SDL 3.5.3
+
+With `SMOKE=1 SECONDS_LIMIT=30`, 186 window actions requested (31 six-action cycles),
+1,065 submissions, 1,799 ticks, 241 events, two buffer slots, 22 discarded draws.
+Main CPU 0.2601 ms/submission, maximum lock wait 0.0402 ms, close 5.77 ms.
+The automatic changes prevented dragging. Manual resizing, visual correctness and the full
+200 cycles remain unverified. For a minute of manual dragging run `SECONDS_LIMIT=60 ./b1/present-trial 2`
+with SMOKE unset. The standard action sequence begins after 66 seconds.
+
+**Real hardware, manual follow-up, initial trial 2 blocker, since resolved.** With automatic changes out of the way,
+the operator could neither move nor resize the window. No resize cursor appeared at an edge,
+and dragging did nothing. The trial requests SDL_WINDOW_RESIZABLE and already redraws on expose.
+The one-pixel test border is part of the picture. No title bar. The operator confirmed ubuntu:GNOME with libdecor-0-0 and libdecor-0-plugin-1-cairo 0.2.2-1build2 installed. The package list lacks libdecor-0-dev. Check the actual SDL build for libdecor support before
+attributing the failure to worker presentation or proceeding to further trials.
+
+**Real hardware, trial 2 retest.** Following the SDL libdecor build advice, moving and resizing
+worked on Ubuntu GNOME Wayland. The operator reported a nonstandard title bar. The previously
+reported package list showed the Cairo plugin only. In 30 seconds with no automatic actions:
+1,815 submissions, 1,798 ticks, 222 events, two slots, 91 discarded draws, 1.0179 ms main CPU
+per submission, maximum lock wait 0.0465 ms, close 17.30 ms. Full trial 2 and decoration checks remain open.
+
+**Real hardware, trial 3 observation.** With the GTK decoration plugin installed, the title bar
+now has the expected Ubuntu appearance but uses the light variant. Other title bars were dark. With GTK_THEME=Yaru-dark set for the trial alone, the title bar also turned dark. Automatic theme selection remains unresolved. This concerns the decoration, not the worker's test picture.
+
+**Real hardware, trial 2 with 100 ms worker delay**, GTK_THEME=Yaru-dark, 30 seconds.
+85 submissions, 1,796 ticks, 43 events, no automated actions, two slots and 203 discarded draws.
+Main CPU 69.4191 ms per submission (5.90 CPU seconds in 30 seconds), maximum measured lock
+wait 0.0096 ms, close 17.27 ms. The operator reported slow resizing with simultaneous content freezes. Content caught up correctly
+after the drag. Freeze duration was not measured, so the one-second threshold is unresolved.
+
+**Real hardware, 10 s slow follow-up.** 35 submissions, 598 ticks, 84 events, zero scripted actions,
+two slots, 61 discarded draws, main CPU 55.0536 ms/submission (19.3% of one core), maximum measured
+lock wait 0.0217 ms, close 19.68 ms. The operator confirmed rapid manual resizing in both runs. Neither is a stationary control.
+Trial 2 already checks the size generation and forces redraws on expose. Only a pixel size change,
+hide/show or shutdown can invalidate a draw here. Rapid resizing is consistent with the discarded draws. See the stationary comparison below. Trial 2 remains blocked.
+
+**Real hardware, stationary slow control.** Same 100 ms delay and Yaru-dark override, 10 s:
+95 submissions, 598 ticks, one event, no scripted actions, two slots, one discarded draw,
+1.6660 ms main CPU/submission, 0.0011 ms maximum measured lock wait, 86.78 ms close.
+Main CPU was 1.58% of one core versus 19.27% and 19.67% during the two rapid resizes.
+The stationary result is consistent with the deliberate delay. The resize-specific stalls
+remain unresolved. The maximum measured lock wait alone cannot distinguish stale draws from blocked input.
+
+#### Trial 2 follow-up: distinguish input stalls from presentation starvation
+
+Keep the two-thread trial. Compare stationary and continuously resized windows at normal speed and
+with 16, 33 and 100 ms of added worker delay. Use a monotonic wall clock for all latency measurements.
+
+- Measure input delivery from an independently timestamped descriptor alongside keyboard and pointer input.
+- Time each explicit `wl_display_read_events()` call on the application thread and worker separately.
+  Both share one connection. A read can wait for another reader even when surface lock acquisition is fast.
+  Keep poll sleep, surface lock acquisition and SDL event pumping separate. If tracing reads inside SDL,
+  identify them as part of pump time and avoid counting them twice. Report p50, p99 and maximum by thread.
+- Correlate these times with size generations, consecutive stale draws, intervals between successful commits
+  and time from the final size change to the first matching commit. Check visible recovery separately.
+
+Only if commits are starved by repeated invalidation, investigate whether the worker can reuse the last
+completed image to advance the resize before expensive composition finishes. It would need a free buffer of
+the **current pixel size**, valid content across the entire buffer, and a fresh generation check under the
+surface lock immediately before attachment. Never attach an old-sized buffer or stretch stale content.
+Preserve the three-buffer limit including compositor-held buffers, retain only the latest requested size
+and scene, and keep the newest scene due. The worker alone presents. If these conditions cannot be met,
+report that limitation. This investigation changes no acceptance criteria and does not authorize B2.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
