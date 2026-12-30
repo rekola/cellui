@@ -140,3 +140,11 @@ the comparison and your observations, without key codes or pointer coordinates.
   This is a feasibility experiment for separable work, not an acceptance run.
 - Add `--headless` for the private Weston smoke test. Both arms use synthetic
   invalidation. The kiosk cannot validate dragging, decoration cost or growth.
+
+If an undecorated window cannot be dragged, run
+`GTK_THEME=Yaru-dark python3 tools/present/resize.py --scripted ./b1/present-trial`.
+Leave all four windows alone. Each requests a changing size for ten seconds
+and then holds still for two. Return the printed archive. The 0 ms pair varies
+libdecor and the 16 ms pair varies redraw. The report times SDL_SetWindowSize
+separately as app.request. Programmatic requests can exercise a different SDL
+path from a compositor drag. Compare only within these pairs.

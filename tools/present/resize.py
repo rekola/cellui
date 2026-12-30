@@ -174,7 +174,12 @@ def main():
     parser.add_argument("--analyze", type=Path, help="directory with eight hardware logs")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--probe", action="store_true", help="compare decorations and retained redraw")
+    parser.add_argument("--scripted", action="store_true", help="repeat the 0 and 16 ms pairs automatically")
     args = parser.parse_args()
+    if args.scripted:
+        args.probe = True
+        if args.headless:
+            parser.error("kiosk invalidation cannot validate scripted window sizes")
     if args.analyze:
         for delay in (0, 16, 33, 100):
             still = analyze(args.analyze/f"{delay}-still.log")
@@ -191,7 +196,11 @@ def main():
             print(line, flush=True)
             print(line, file=report, flush=True)
 
-        for delay in ((0, 16, 100) if args.probe else (0, 16, 33, 100)):
+        if args.scripted:
+            log("Scripted window sizes, no interactive drag")
+        delays = (0, 16, 100) if args.probe else (0, 16, 33, 100)
+        for delay in ((0, 16) if args.scripted else delays):
+            valid = True
             for second in (False, True):
                 moving = second or args.probe
                 mode = ("invalidate" if args.headless else "resize") if moving else "still"
@@ -202,6 +211,10 @@ def main():
                            SECONDS_LIMIT=str(seconds))
                 for key in ("DIAG_INVALIDATE", "DIAG_CALLS", "DIAG_REDRAW", "SMOKE", "BASELINE", "UNLOCKED", "QUARTER", "SLOW"):
                     env.pop(key, None)
+                env.pop("DIAG_SCRIPTED", None)
+                if args.scripted:
+                    print(f"Automatic resize {label}", flush=True)
+                    env["DIAG_SCRIPTED"] = "1"
                 if args.probe:
                     env["DIAG_CALLS"] = "1"
                     env["SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR"] = "0" if mode == "bare" else "1"
@@ -212,7 +225,7 @@ def main():
                     cmd[:0] = [sys.executable, str(Path(__file__).with_name("weston.py"))]
                     if moving:
                         env["DIAG_INVALIDATE"] = "1"
-                else:
+                elif not args.scripted:
                     action = "Resize rapidly until the bell at 10 s" if moving else "Keep size fixed"
                     if args.probe:
                         action = "Drag INSIDE the bottom right corner back and forth for 10 s"
@@ -222,7 +235,7 @@ def main():
                 path = folder/(label+".log")
                 with path.open("w") as out, subprocess.Popen(cmd, stdout=out, env=env) as proc:
                     try:
-                        if moving and not args.headless:
+                        if moving and not args.headless and not args.scripted:
                             try:
                                 proc.wait(timeout=10)
                             except subprocess.TimeoutExpired:
@@ -240,17 +253,24 @@ def main():
                 if args.probe:
                     p99, redraws = calls(path, log)
                     if mode == "redraw" and not redraws:
+                        valid = False
                         log("WARNING no successful redraw")
                         if args.headless:
                             raise ValueError("Redraw path untested")
+                if args.scripted and "app.request" not in stats:
+                    raise ValueError("Rebuild present-trial for scripted resizing")
                 if moving and gens < 3:
+                    valid = False
                     log("WARNING insufficient generation changes")
-                if moving and not args.headless:
+                if moving and not args.headless and not args.scripted:
                     log("Visible recovery and intact borders — " + input("After release, did counters resume promptly and all four borders fit the final size? "))
                 if not second:
                     baseline = stats
                     if args.probe:
                         control = p99
+                    continue
+                if not valid:
+                    log("INVALID pair, comparison omitted")
                     continue
                 if args.probe:
                     log(f"Post-startup fd p99 change from control {p99-control:+.3f} ms")

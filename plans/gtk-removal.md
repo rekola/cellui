@@ -317,6 +317,37 @@ or stretched. First commits advanced, but a 1315 ms gap remained in the second
 Real dragging, decoration costs and pixel-size changes remain to be tested on
 GNOME with [the paired probe](../tools/present/README.md). B2 remains blocked.
 
+**Real hardware, GNOME Wayland, SDL 3.5.3, individual calls.** The 12 s
+manual probes below include all six attempts. Timer p99 and drain counts cover
+seconds 1–10. Gaps and generation counts cover the full run. Each trace had
+1,200 timer deliveries, at most two buffers and no stale generation committed.
+
+| Delay ms and arm | Generations | Timer p99 ms | Drains ≥2 ms | Max commit gap ms | Redraw commits |
+|---|---:|---:|---:|---:|---:|
+| 0 control | 528 | 7.027 | 495 | 41.49 | 0 |
+| 0 bare, no resize | 1 | 0.195 | 0 | 52.74 | 0 |
+| 16 control, no resize | 1 | 0.214 | 0 | 63.24 | 0 |
+| 16 redraw | 587 | 7.353 | 472 | 64.10 | 297 |
+| 100 control | 480 | 7.088 | 466 | 6645.98 | 0 |
+| 100 redraw | 498 | 7.393 | 481 | 127.26 | 74 |
+
+One SDL_PollEvent took at least 90% of each of the 1,914 slow drains. It
+returned SDL_EVENT_WINDOW_RESIZED 1,911 times and SDL_EVENT_WINDOW_EXPOSED
+three times. The returned event does not identify SDL's internal cost. Servicing
+descriptors between calls cannot interrupt the long call. The bare window and
+16 ms control never resized. Neither pair supports a comparison. The operator
+missed the release cue at 16 ms redraw. At 100 ms both recovered visibly and
+the longest stale streak fell from 63 to 2. Reusing the completed counter
+substantially improved visual progress while timer delays remained. This does
+not establish reusable work for arbitrary scenes or pass B1.
+
+**Follow-up, headless only.** A 3 s scripted smoke test on kiosk Weston recorded
+179 size requests and 58 commits at 16 ms with redraw enabled. The kiosk fixed
+the size. Replaying the two invalid pairs through the report suppressed both
+comparisons. Repeat just those pairs with the scripted option, separating
+request time from SDL poll time. A scripted resize cannot replace the manual
+acceptance test. B2 remains blocked.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only

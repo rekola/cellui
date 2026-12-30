@@ -381,7 +381,8 @@ bool run(int n, int w, int h, int target, int seconds) {
   Trial t(n, target);
   auto window = SDL_CreateWindow("Worker trial", w,h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   check(window && SDL_SyncWindow(window), "open");
-  if (t.detail && !getenv("DIAG_INVALIDATE")) {
+  bool scripted = t.detail && getenv("DIAG_SCRIPTED");
+  if (t.detail && !scripted && !getenv("DIAG_INVALIDATE")) {
     // Use the same client-side grip with and without libdecor on GNOME.
     check(SDL_SetWindowHitTest(window, [](SDL_Window *win, const SDL_Point *p, void *) {
       int width, height;
@@ -437,6 +438,13 @@ bool run(int n, int w, int h, int target, int seconds) {
     bool changed = false;
     SDL_Event e;
     double before = n == 6 ? cpu() : 0;
+    if (scripted && tick && elapsed < 10s) {
+      // A triangle wave gives both arms the same requests without a native grip.
+      int offset = std::abs(ticks % 120 - 60);
+      auto request = Trace::now();
+      check(SDL_SetWindowSize(window, 900 - 4*offset, 576 - 2*offset), "scripted size");
+      t.app.mark("request", request);
+    }
     auto pumping = t.app.begin();
     for (;;) {
       auto started = t.detail ? Trace::now() : 0;
