@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 #include <thread>
@@ -460,6 +461,9 @@ TEST(sdl_window_shortcuts_are_the_unshifted_key_and_type_nothing) {
   }
 }
 
+// The pixels round the cells: 2 at scale 1.
+static int margin(const TestWindow & w) { return static_cast<int>(std::lround(2 * w.backend->display().display_scale)); }
+
 TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   TestWindow w;
   if (!w) return;
@@ -467,8 +471,8 @@ TEST(sdl_window_reports_the_pointer_in_cells_and_the_wheel_as_buttons) {
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(cw * 5 + cw / 2);
-  move.motion.y = static_cast<float>(ch * 3 + ch / 2);
+  move.motion.x = static_cast<float>(margin(w) + cw * 5 + cw / 2);
+  move.motion.y = static_cast<float>(margin(w) + ch * 3 + ch / 2);
   SDL_PushEvent(&move);
   SDL_Event press{};
   press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -496,8 +500,8 @@ TEST(sdl_window_reports_pointer_departure_and_reentry_at_the_same_position) {
   w.events();
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(w.backend->display().cell_px_width * 3);
-  move.motion.y = static_cast<float>(w.backend->display().cell_px_height * 2);
+  move.motion.x = static_cast<float>(margin(w) + w.backend->display().cell_px_width * 3);
+  move.motion.y = static_cast<float>(margin(w) + w.backend->display().cell_px_height * 2);
   SDL_PushEvent(&move);
   w.events();
 
@@ -520,8 +524,8 @@ TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is
   const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
   SDL_Event move{};
   move.type = SDL_EVENT_MOUSE_MOTION;
-  move.motion.x = static_cast<float>(cw * 2);
-  move.motion.y = static_cast<float>(ch * 2);
+  move.motion.x = static_cast<float>(margin(w) + cw * 2);
+  move.motion.y = static_cast<float>(margin(w) + ch * 2);
   SDL_PushEvent(&move);
   w.events();
   cellui::FrameInfo info;
@@ -529,7 +533,7 @@ TEST(sdl_window_shows_the_pointer_shape_the_frame_asked_for_where_the_pointer_is
   w.backend->present(CellBuffer(w.backend->rows(), w.backend->cols()), {}, {}, &info);
   CHECK(host.shownCursor() == cellui::MouseCursor::TEXT);
   // The pointer leaves the area: the arrow.
-  move.motion.x = static_cast<float>(cw * 20);
+  move.motion.x = static_cast<float>(margin(w) + cw * 20);
   SDL_PushEvent(&move);
   w.events();
   CHECK(host.shownCursor() == cellui::MouseCursor::DEFAULT);

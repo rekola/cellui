@@ -32,6 +32,8 @@ namespace {
 // One cell in points at scale 1: the renderer fits its glyphs to whatever cell it is given.
 constexpr int kCellW = 9, kCellH = 18;
 constexpr int kStartCols = 100, kStartRows = 32;
+// A small margin round the cells, in points at scale 1 and in the cells' own background.
+constexpr int kMargin = 2;
 
 unsigned modsFrom(SDL_Keymod state) {
   unsigned mods = 0;
@@ -334,6 +336,7 @@ struct SdlHost::Impl {
   bool output_changed = false;  // poll() has news that is no event of SDL's
   HostMetrics m;
   double density = 1.0;  // pixels to a point
+  int margin = kMargin;  // round the cells, in pixels
   std::deque<BackendEvent> queue;
   std::set<SDL_Scancode> held;
   double scroll_x = 0, scroll_y = 0;
@@ -441,6 +444,7 @@ void SdlHost::Impl::measure() {
   density = static_cast<double>(std::max(SDL_GetWindowPixelDensity(window), 0.1f));
   m.cell_w = std::max(static_cast<int>(std::lround(kCellW * m.scale)), 4);
   m.cell_h = std::max(static_cast<int>(std::lround(kCellH * m.scale)), 8);
+  margin = static_cast<int>(std::lround(kMargin * m.scale));
   // Dark whatever the system's theme is: the light look is not finished here. HostMetrics' own colours are the dark ones.
   int w = 0, h = 0;
   SDL_GetWindowSizeInPixels(window, &w, &h);
@@ -448,13 +452,13 @@ void SdlHost::Impl::measure() {
 }
 
 void SdlHost::Impl::setSize(int pixel_w, int pixel_h) {
-  m.cols = std::max(pixel_w / m.cell_w, 1);
-  m.rows = std::max(pixel_h / m.cell_h, 1);
+  m.cols = std::max((pixel_w - 2 * margin) / m.cell_w, 1);
+  m.rows = std::max((pixel_h - 2 * margin) / m.cell_h, 1);
 }
 
 void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const {
-  // Window points to pixels to cells.
-  const float px = x * static_cast<float>(density), py = y * static_cast<float>(density);
+  // Window points to pixels to cells; the margin goes to the cells at the edge.
+  const float px = x * static_cast<float>(density) - static_cast<float>(margin), py = y * static_cast<float>(density) - static_cast<float>(margin);
   const float max_x = std::max(0.0f, static_cast<float>(m.cols) - 0.001f), max_y = std::max(0.0f, static_cast<float>(m.rows) - 0.001f);
   fx = std::clamp(px / static_cast<float>(m.cell_w), 0.0f, max_x);
   fy = std::clamp(py / static_cast<float>(m.cell_h), 0.0f, max_y);
@@ -937,7 +941,7 @@ std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string 
     extensions.push_back(xcb_surface);
   s.provider.instance = Instance::create(s.provider.instance_extensions, error);
   if (!s.provider.instance || !s.provider.instance->hasDevice(allow_cpu, error)) return nullptr;
-  s.window = SDL_CreateWindow(title.c_str(), static_cast<int>(kStartCols * kCellW), static_cast<int>(kStartRows * kCellH),
+  s.window = SDL_CreateWindow(title.c_str(), kStartCols * kCellW + 2 * kMargin, kStartRows * kCellH + 2 * kMargin,
                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   s.sdl->window = s.window;
   if (!s.window) {
@@ -1158,7 +1162,7 @@ void SdlHost::setTextCursor(bool visible, int row, int col) {
   if (!visible) return;
   // An input method's windows go by the cursor, in the window's points.
   const float d = static_cast<float>(s.density);
-  const SDL_Rect area{static_cast<int>(static_cast<float>(col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(row * s.m.cell_h) / d),
+  const SDL_Rect area{static_cast<int>(static_cast<float>(s.margin + col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.margin + row * s.m.cell_h) / d),
                       static_cast<int>(static_cast<float>(s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.m.cell_h) / d)};
   SDL_SetTextInputArea(s.window, &area, 0);
 }
@@ -1285,7 +1289,10 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     }
     if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     const VkImage target = s.swap_images[index];
-    const uint32_t w = std::min(s.extent.width, scene.width()), h = std::min(s.extent.height, scene.height());
+    // The scene lies inside the margin, cut where the window has no room for it.
+    const uint32_t margin = static_cast<uint32_t>(s.margin);
+    const uint32_t x = std::min(margin, s.extent.width), y = std::min(margin, s.extent.height);
+    const uint32_t w = std::min(s.extent.width - x, scene.width()), h = std::min(s.extent.height - y, scene.height());
     const Color bg = s.m.default_bg;
     VkCommandBuffer commands = slot.commands;
     vkResetCommandBuffer(commands, 0);
@@ -1312,7 +1319,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdPipelineBarrier2(commands, &dep);
     };
     const VkImageLayout scene_layout = scene.layout();  // put back if the commands never run
-    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg);
+    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg, s.margin);
     else renderer.recordSdr(commands, s.next_slot, scene, slot.encoded);
     slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
@@ -1326,7 +1333,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdCopyImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     } else {
-      // What the scene does not reach (a window not a whole number of cells) is the background.
+      // What the scene does not reach (the margin, a window not a whole number of cells) is the background.
       const auto srgb = bg.toSrgb8();
       VkClearColorValue clear;
       clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;
@@ -1341,8 +1348,10 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
       blit.dstSubresource = blit.srcSubresource;
       blit.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
-      blit.dstOffsets[1] = blit.srcOffsets[1];
-      vkCmdBlitImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+      blit.dstOffsets[0] = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
+      blit.dstOffsets[1] = {static_cast<int32_t>(x + w), static_cast<int32_t>(y + h), 1};
+      if (w && h)
+        vkCmdBlitImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
     }
     barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, 0);
     if (const VkResult ended = vkEndCommandBuffer(commands); ended != VK_SUCCESS) {
