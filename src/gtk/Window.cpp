@@ -2797,6 +2797,15 @@ void Window::setCadencePin(std::optional<CadenceDivisor> pin) {
   impl_->frame_gate.setCadence(impl_->link.status().cadence);
 }
 
+std::unique_ptr<TextMeasure> Window::makeTextMeasure() const {
+  struct Measure : TextMeasure {
+    explicit Measure(const Window & w) : window(w) { }
+    double width(const std::string & text, const TextFace & face) override { return window.textWidth(text, face); }
+    const Window & window;
+  };
+  return std::make_unique<Measure>(*this);
+}
+
 double Window::textWidth(const std::string & text, const TextFace & face) const {
   const Impl & i = *impl_;
   if (!i.proportional || i.cell_w <= 0) return utf8::displayWidth(text);

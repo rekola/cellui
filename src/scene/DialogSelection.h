@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cellui/Backend.h>
+#include <cellui/Plane.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,7 @@ namespace cellui {
 // visible layers, never a pointer into a frame that has been handed off.
 class DialogSelection {
  public:
-  bool input(const Input & in, Backend & backend) {
+  bool input(const Input & in, Backend & backend, const Plane & plane) {
     const int id = in.getId();
     if (id == Key::Button1 || id == Key::Motion) {
       if (id == Key::Button1 && in.getKind() != Input::Kind::RELEASE) {
@@ -27,7 +28,7 @@ class DialogSelection {
       return true;
     }
     if ((id == 'c' || id == 'C') && in.hasCtrl() && !in.hasAlt() && !in.hasMeta() && selected()) {
-      if (in.getKind() != Input::Kind::RELEASE) backend.setClipboardText(copy(backend));
+      if (in.getKind() != Input::Kind::RELEASE) backend.setClipboardText(copy(plane));
       return true;
     }
     return false;
@@ -103,11 +104,11 @@ class DialogSelection {
       fn(r, r == first.first ? first.second : area_->col, r == last.first ? last.second : area_->col + area_->cols - 1);
   }
 
-  static std::string piece(Backend & backend, const TextRun & run, int width, int a, int b) {
+  static std::string piece(const Plane & plane, const TextRun & run, int width, int a, int b) {
     if (a <= 0 && b >= width) return run.text;
     TextFace face{run.weight, run.italic ? TextSlant::ITALIC : TextSlant::UPRIGHT};
     auto measure = [&](const std::string & text) {
-      return run.font == TextFont::PROPORTIONAL ? backend.textWidth(text, face) : double(utf8::displayWidth(text));
+      return run.font == TextFont::PROPORTIONAL ? plane.textWidth(text, face) : double(utf8::displayWidth(text));
     };
     double slack = std::max(0., width - measure(run.text));
     double offset = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2 : 0;
@@ -124,7 +125,7 @@ class DialogSelection {
     return result;
   }
 
-  std::string copy(Backend & backend) const {
+  std::string copy(const Plane & plane) const {
     std::string result;
     bool first = true;
     rows([&](int r, int a, int b) {
@@ -139,7 +140,7 @@ class DialogSelection {
           while (right+1 < cells_.cols() && cells_.at(r, right+1).text_run == cell.text_run) ++right;
           const auto & run = runs_[id-1];
           int origin = run.box_cols ? run.box_col : left;
-          result += piece(backend, run, run.box_cols ? run.box_cols : right-left+1, c-origin, std::min(b, right)+1-origin);
+          result += piece(plane, run, run.box_cols ? run.box_cols : right-left+1, c-origin, std::min(b, right)+1-origin);
           c = right;
         } else if (!cell.continuation) result += cell.text;
       }

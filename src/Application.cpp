@@ -904,7 +904,9 @@ void Application::configurePlane() {
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
   root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
-  root_plane_.setTextMeasure([this](const std::string & text, const TextFace & face) { return backend_->textWidth(text, face); });
+  root_plane_.setTextMeasure([measure = std::shared_ptr<TextMeasure>(backend_->makeTextMeasure())](const std::string & text, const TextFace & face) {
+    return measure->width(text, face);
+  });
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBorders(display.cell_borders);
   uiContext()->setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
@@ -971,7 +973,7 @@ void Application::handle(const BackendEvent & event) {
       display_changed.emit();
       break;
     case BackendEvent::Type::INPUT: {
-      if (selection_ && selection_->input(event.input, *backend_)) {
+      if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
         selection_changed_ = true;
         break;
       }

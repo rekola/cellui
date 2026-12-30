@@ -18,8 +18,10 @@ paths:
   `CELLUI_VULKAN_DEVICE` (part of a name) picks another; it still loads every driver, which `VK_DRIVER_FILES` does not.
 - `Backend` draws a presented frame with the `Renderer` into an FP16 linear Rec.2020 scene and hands it to a `Host`, which has the
   window, the input and the place a frame ends up. The renderer knows nothing of any of it. Window output is SDR.
-- The two atlases (`GlyphAtlas`, `RunAtlas`) are emptied when full, and then grow for a frame that needs more: how much text a
-  frame has is no reason to fail it, since a run of failed frames ends the program. The run atlas is at least as wide as the frame.
+- The two atlases are drawn and packed in memory (`GlyphSheet`, `TextRunSheet`, `AtlasSheet` in `src/`, which know no Vulkan);
+  `AtlasImage` is their texture and takes the rows that changed. They are emptied when full, and then grow for a frame that
+  needs more: how much text a frame has is no reason to fail it, since a run of failed frames ends the program. The run atlas
+  is at least as wide as the frame.
 - One submission a frame waits for the GPU, the scene's. A new upload goes in its `UploadBatch`, a new output stage in the slot's
   commands, never in a `submitAndWait()` of its own. A pass over the whole screen is cut to where it changes anything: bloom to
   the rectangles in `LitRegions.h`, so what can be past white must be added there, or it does not glow.

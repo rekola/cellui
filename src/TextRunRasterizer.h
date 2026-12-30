@@ -1,0 +1,45 @@
+#pragma once
+
+// Sets and draws text in a font of the system's, through canvas: in the proportional family at a size that fits a row of
+// cells, or in the monospace one at the size the cells use. Measuring and drawing are the same code, so they agree. An
+// object is used by one thread at a time; two threads have one each.
+
+#include <cellui/PlaneInfo.h>
+#include <cellui/TextMeasure.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace cellui {
+
+class TextRunRasterizer {
+ public:
+  // Null without a canvas backend to draw with.
+  static std::unique_ptr<TextRunRasterizer> create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family);
+  ~TextRunRasterizer();
+
+  int cellWidth() const { return cell_w_; }
+  int cellHeight() const { return cell_h_; }
+
+  // How wide `text` is set, in pixels.
+  double width(const std::string & text, int weight, bool italic, TextFont font);
+
+  // The coverage of the run in a box of `rows` x `cols` cells, a byte a pixel: of its own text, and of its emphasised
+  // parts. False when nothing can be drawn.
+  bool draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text, std::vector<uint8_t> & emphasis);
+
+ private:
+  struct Faces;
+  explicit TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, int cell_h);
+
+  std::unique_ptr<Faces> faces_;
+  int cell_w_, cell_h_;
+};
+
+// Measures as a TextRunRasterizer of these cells and families draws, with one of its own; the cells' own width without a
+// canvas backend.
+std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family);
+
+}  // namespace cellui
