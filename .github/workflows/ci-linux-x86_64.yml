@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ccache cmake pkg-config libutf8proc-dev \
-            libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool \
+            libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool x11-xserver-utils \
             libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers \
             libsdl3-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxkbcommon-dev libwayland-dev
 
