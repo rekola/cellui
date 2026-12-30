@@ -250,6 +250,39 @@ so these runs cannot rank delays reliably. Visible recovery time was not establi
   three-buffer bound and newest scene due as above. No workaround or architecture
   change adopted. B2 stays blocked.
 
+**Hardware trace replay, same eight GNOME runs, SDL 3.5.3.** All eight full-run
+timer maxima occurred within the first 431 ms. The supplemental 1–10 s window
+excludes startup and the planned release period. Each row compares 900 deadlines
+per condition. The last three columns refer to the longest resize interval without
+a commit inside that window. Full-run results and acceptance requirements stand.
+
+| Delay ms | Timer p99 still / resize ms | Resize max ms | Gap ms | Stale draws | Timer deliveries |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0.152 / 6.696 | 7.474 | 39.02 | 1 | 4 |
+| 16 | 0.142 / 5.459 | 12.220 | 1938.48 | 106 | 194 |
+| 33 | 0.149 / 6.512 | 20.230 | 622.91 | 17 | 62 |
+| 100 | 0.137 / 6.136 | 10.117 | 1949.65 | 18 | 195 |
+
+In each resize run the ten most delayed timers all came due inside
+the SDL event drain. Each corresponding drain was followed by a generation change.
+The timer was served within 34 microseconds of drain exit in all 40 cases. None of
+the 40 stationary tail deadlines fell inside the drain. Of 1,399 resize drains over
+2 ms ending in the window, 1,391 were followed by a generation change.
+
+Investigate the SDL drain first for timer latency. Time each SDL_PollEvent call
+including the final empty call, retaining the event type. Compare the same session
+with and without client decorations as a diagnostic control. A single slow call
+cannot be fixed by servicing descriptors between events. If many short calls add up,
+test bounded draining with prompt descriptor service. The current trace cannot
+separate SDL internals, decoration work and waits inside those calls. Moving the
+worker to a subsurface would not by itself shorten the application's event drain.
+
+For visual progress, the 16 ms gap had 114 changes and 106 rejected draws. The
+100 ms gap had 100 changes and 18 rejected draws. A worker that always restarts
+the entire draw on resize can repeat this indefinitely. Test a current-size redraw
+of valid retained content separately from the input investigation, subject to the
+constraints above. No real-hardware pass claimed. B2 remains blocked.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
