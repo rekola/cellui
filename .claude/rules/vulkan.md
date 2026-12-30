@@ -42,4 +42,6 @@ paths:
   every 8 ms.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
+- `SdlHost` keeps a margin of 2 logical pixels round the cells, as the GTK window does, in the default background. The grid,
+  pointer positions, the input method's place and both output paths allow for it; the renderer's scene is the cells alone.
 - A window whose frames stop reaching the screen reports a `FAILURE` event (`Backend::report()`).
