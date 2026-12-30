@@ -12,7 +12,7 @@ Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8,
 | What opens when no GPU has Vulkan 1.3? | **The same SDL window, with a 2D renderer that draws on the processor**, on the render worker, which also shows the frames. After that the terminal |
 | What has to be added to the SDL window first? | A caret in text fields (without it neither input methods **nor dead keys** work), text being composed, capitals typed with Shift, selecting text in dialogs, releasing Caps Lock |
 | What gets better at once? | Input methods, which the GTK window never had. And the Vulkan window opens on GNOME: where a program is linked with GTK 4 too, **it hangs there today** |
-| What is lost? | A window on systems without SDL3 (Ubuntu 24.04), and the lighting planned for Vulkan on machines without Vulkan 1.3 |
+| What is lost? | The lighting planned for Vulkan on machines without Vulkan 1.3. Ubuntu 24.04 keeps its window, but has to be given SDL3, which it does not package |
 | When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion as early as they allow. The render worker for Vulkan does not wait for it |
 
 ## 1. The fallback
@@ -27,7 +27,7 @@ SDL's own 2D renderer (`SDL_Renderer`) may be called on the main thread only, by
 - **It draws into memory**, with cellui's own code.
 - **It shows the result itself.** The main thread has no part in a frame.
 
-**This is the intended design and is not verified.** It rests on reading the sources of SDL 3.4.2 and on [the trials](#the-trials) below, which have not been made. They come before anything else of step B is built.
+**This is the intended design and is not verified.** It rests on reading the sources of SDL 3.4.2 and on [the trials](#the-trials) below, which have not been made. They are made on real hardware before anything else of step B is built, and the presentation is not settled until they are.
 
 | | How the worker shows a frame |
 |---|---|
@@ -37,11 +37,20 @@ SDL's own 2D renderer (`SDL_Renderer`) may be called on the main thread only, by
 **What remains for SDL**, all on the main thread: creating and destroying the window, its title and decorations, showing and hiding it, input, the clipboard, the pointer's shape, input methods, size, scale and full screen. On Wayland that includes acknowledging the compositor's configuration and setting the size the surface is shown at.
 The window is made without the OpenGL and Vulkan flags, and nothing asks SDL for a renderer or for the window's memory. SDL then attaches no picture of its own, only none at all when it hides the window.
 
-**On Wayland the worker** wraps SDL's surface for its own queue (`wl_proxy_create_wrapper()`), so that callbacks and releases of buffers come to it, and binds `wl_shm` through a registry on that queue. It has two or three buffers. It draws only into one that the compositor has released, and brings it up to date with the damage of all
+**On Wayland the worker** wraps SDL's surface for its own queue (`wl_proxy_create_wrapper()`), so that callbacks and releases of buffers come to it, and binds `wl_shm` through a registry on that queue. It draws only into a buffer that the compositor has released, and brings it up to date with the damage of all
 frames since that buffer was last shown. It waits on the connection and on a descriptor of its own, never on the connection alone, so that a commit, a new size or the end of the program wakes it.
 
+**Never more than three buffers, of whatever sizes**, the ones the compositor still holds included:
+
+- A new size replaces the one asked for before it. There is one such value and no queue.
+- A released buffer of an old size is destroyed at once, and its place is free for one of the newest size. One that is not released keeps its place, as the protocol does not allow it to be destroyed under the compositor.
+- **With no place free no frame is made.** The picture stays *due*, and the worker sleeps until a release, a commit or a message. A commit then changes the scene and nothing else.
+- When the compositor goes on, the first frame has the newest size and the newest scene. The sizes and scenes between are never drawn.
+
+So the memory is bounded by three times the largest window, however long a stall lasts. The same holds on X11, where an image is busy until the server has answered for it, also without shared memory: no new image is sent before the last one was taken, so nothing piles up in the connection either.
+
 **Two threads change one surface**, and `wl_surface.commit` applies what both have set. So there is a *surface lock*. The main thread holds it while it pumps SDL or calls into SDL's window. The worker holds it for the four requests that make a frame visible: attach, damage, frame callback, commit. These only write to memory, so the main thread
-never waits for drawing, for the compositor or for the display. Two rules keep it from locking up:
+never waits for drawing, for the compositor or for the display. What can lengthen the wait is the system taking the processor from the worker just then, so trial 6 measures the longest one. Two rules keep it from locking up:
 
 - The worker never wants the lock between announcing a read of the connection (`wl_display_prepare_read_queue()`) and ending it, as SDL's pump, which holds the lock, waits for every reader that has announced one.
 - The main thread never waits for the compositor with the lock held (`SDL_SyncWindow()`), as the answer may need a frame of the worker's.
@@ -60,14 +69,14 @@ never waits for drawing, for the compositor or for the display. Two rules keep i
 | *For comparison*, software Vulkan, all cores: without effects, with a frosted dialog | 9, 11 ms | 30, 37 ms |
 | *For comparison*, the GTK window without a GPU: the same two | 7 to 10, 14 to 18 ms | 25 to 29, 44 to 65 ms |
 
-A sketch with a small atlas of glyphs, no pictures, and none of cellui's own bookkeeping, so the real one will be slower. The software Vulkan and GTK figures are from the real backends. The two rows of showing by SDL are what the design above avoids, and what it would fall back to.
+A sketch with a small atlas of glyphs, no pictures, and none of cellui's own bookkeeping, so the real one will be slower. The software Vulkan and GTK figures are from the real backends. The two rows of showing by SDL are what the design above avoids. They are for comparison and are not a fallback.
 
 **The texture was measured without a GPU only.** Most machines expected to use the 2D renderer do have a GPU, with OpenGL but without Vulkan 1.3. What a texture costs there **was not measured**, so 8 to 10 ms says nothing about them. Showing by the worker was not measured at all.
 
 #### The trials
 
 **The first part of step B (B1), done by whoever builds it, before anything else of B.** Each is a small program with a plain SDL window and one worker that fills it with a test picture: the number of the frame, a one-pixel border at all four edges, and the size it was drawn for. The border shows a frame of the wrong size, stretched or cut,
-in a capture of the screen. The programs that need no person are kept under `tools/`, to be run again when SDL or a compositor changes. On Wayland they run on GNOME, KDE, a wlroots compositor and Weston, with `WAYLAND_DEBUG=1` kept for each failure. Results go into this document.
+in a capture of the screen. The programs that need no person are kept under `tools/`, to be run again when SDL or a compositor changes. On Wayland they run on GNOME, KDE, a wlroots compositor and Weston, with `WAYLAND_DEBUG=1` kept for each failure. Results go into this document. **Only a run on real hardware counts as passed**: a real screen, with a GPU for the rows that ask for one. Xvfb, Weston without a screen and software drivers find faults early and settle nothing.
 
 | # | The program | It must show | Failure |
 |---|---|---|---|
@@ -76,8 +85,9 @@ in a capture of the screen. The programs that need no person are kept under `too
 | **3** | **Wayland, decorations.** 1 and 2 with libdecor's on GNOME, and on a compositor that decorates windows itself (KDE). In a program without GTK 4, which hangs there for another reason | Title bar and borders follow the size during a drag and appear with the first frame. Their buttons work. A new title is seen without a new frame of the application's | As in 2; decorations of another size than the content that stay; decorations that appear only when something else changes |
 | **4** | **Wayland, the order of a resize**, below. The worker is held at each point of its frame while the size changes, and the main thread between SDL's pump and the message with the new size. Once with `wp_viewporter`, once with it hidden from SDL, and once each with the lock and without | With the lock no buffer is attached whose size is not the one SDL set last. Without it the trial shows what goes wrong, or the lock is not needed | A buffer of an old size attached with the lock held; a protocol error; a drag that stops because each side waits for the other |
 | **5** | **X11.** The worker puts images to SDL's window from its own connection: with shared memory, without it (extension switched off, and a remote display over ssh), and with depths 24 and 30. Keys, resizing, covering and uncovering as in 1 and 2. With a compositing window manager, with a plain one, and with none | The picture is whole after each change. Every key arrives. Without shared memory it is right too, only slower, and only for the worker | A key lost or late; an X error; an area that stays unpainted; the main thread held up while the worker writes to a slow connection |
-| **6** | **Timing**, X11 and Wayland, each with a GPU and without: 900 × 576 and 1917 × 1008, the whole window and a quarter of it, 1000 frames each. The worker's time from a finished picture to the commit, or to the server's answer on X11; the main thread's processor time for each frame. SDL's texture on the same machine beside it. **At least one GPU with OpenGL and without Vulkan 1.3** | **The main thread does nothing of ours for a frame.** What SDL's own frame callback costs there is reported apart. The worker's time at the median and the 99th percentile | Any work of ours on the main thread; SDL's own above 0.1 ms a frame; the worker slower than SDL's texture on the same machine, or above a quarter of the refresh interval |
+| **6** | **Timing**, X11 and Wayland, each with a GPU and without: 900 × 576 and 1917 × 1008, the whole window and a quarter of it, 1000 frames each. The worker's time from a finished picture to the commit, or to the server's answer on X11; the main thread's processor time for each frame. The longest wait of the main thread for the surface lock, with every core busy. SDL's texture on the same machine beside it, for comparison. **At least one GPU with OpenGL and without Vulkan 1.3** | **The main thread does nothing of ours for a frame.** What SDL's own frame callback costs there is reported apart. The worker's time at the median and the 99th percentile | Any work of ours on the main thread; SDL's own above 0.1 ms a frame; a wait for the lock above 0.5 ms; the worker's time above a quarter of the refresh interval |
 | **7** | **Idle and hidden.** Nothing changes for a minute; the window is minimised, fully covered, and on another workspace, for a minute each, with the program going on making frames. Then it is shown, resized while hidden, and closed while hidden | Idle: no buffer attached, no callback asked for by the worker, both threads asleep. Hidden: the worker goes on taking commits and messages, and makes no frame while a callback is outstanding. Shown again: the newest state within two refreshes. Closing ends at once | A frame or a wake while idle; a worker that waits where nothing can wake it; an old picture after showing; closing that takes the two seconds of a stuck worker |
+| **8** | **A stalled compositor while the size changes.** A test compositor that releases no buffer and sends no frame callback for 10 s, and a real one stopped with `SIGSTOP`, while the window gets 1000 new sizes and the program commits at every one. Then it goes on. The X11 half: a stopped X server, with shared memory and without | Three buffers at most, counted and by the size of the process. The application's handlers run as without the stall. Afterwards one frame with the newest size and scene, within two refreshes | A fourth buffer; memory or a queue that grows with the number of sizes or commits; an old size shown after the stall; no recovery |
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
@@ -85,9 +95,9 @@ in a capture of the screen. The programs that need no person are kept under `too
    a commit of the worker's brings about. It then reports the window as exposed, to get one.
 2. *Main thread, still with the lock.* It reads the new size in pixels and stores it, with the scale and a number that goes up by one, where the worker sees it. After releasing the lock it wakes the worker, and the application learns the size as an event. It does so after SDL's pump and not from an event watch, as SDL reports the size before it
    acknowledges.
-3. *Worker.* A new size or an exposed window makes a picture *due*, also when nothing changed in the scene and while a frame callback is outstanding. Otherwise SDL and the worker wait for each other. It takes the size, makes buffers for it, and draws the last scene in it, until the application's commit for that size comes.
+3. *Worker.* A new size or an exposed window makes a picture *due*, also when nothing changed in the scene and while a frame callback is outstanding. Otherwise SDL and the worker wait for each other. It takes the newest size, makes a buffer for it if one of the three places is free (else it waits for a release, as above), and draws the last scene in it, until the application's commit for that size comes.
 4. *Worker, with the lock held.* It compares the number of its buffer's size with the stored one. If they are equal it attaches, damages, asks for the callback and commits: this shows the buffer and applies SDL's size and acknowledgement together. If not, it attaches nothing and starts again at 3.
-5. Buffers of the old size are destroyed when the compositor has released them.
+5. Buffers of the old size are destroyed when the compositor has released them, and take up places until then.
 
 So SDL alone answers the compositor, the main thread alone tells the size, and the worker alone commits, with one exception: SDL commits by itself when it asks for full screen, and when it shows or hides the window. The lock keeps that out of the middle of a frame. **Before hiding** the main thread tells the worker, under the lock, to attach nothing until
 the window has been configured again, since a buffer on a surface without a configuration is a protocol error. The first buffer has to wait for the first configuration too, so the worker starts when SDL has shown the window.
@@ -96,38 +106,51 @@ A Vulkan driver commits in the same way inside `vkQueuePresentKHR()`, on a worke
 
 **If a trial fails.** First what can be worked around, with the design as it is:
 
-| Trial | Can be worked around | How |
-|---|---|---|
-| 2, 4: a frame of the wrong size, no `wp_viewporter` | Yes | The check in 4 already withholds buffers. If that is not enough without a viewport, the 2D renderer asks for `wp_viewporter`, and a compositor without it gets the texture |
-| 3: decorations late | Yes | Every report of an exposed window makes a frame, which commits them too |
-| 5: no shared memory, or a slow connection | Yes | Smaller damage and a longer cadence. The worker alone waits |
-| 6: the worker is slow | Yes | Less damage, one buffer fewer to bring up to date, a longer cadence. The texture only if it is clearly quicker on machines with a GPU |
-| 7 | Yes | Our own waiting is at fault: another descriptor, or a limit to the wait |
+| Trial | How |
+|---|---|
+| 2, 4: a frame of the wrong size, no `wp_viewporter` | The check in 4 already withholds buffers. If that is not enough without a viewport, the 2D renderer asks for `wp_viewporter`, which the common compositors have |
+| 3: decorations late | Every report of an exposed window makes a frame, which commits them too |
+| 5: no shared memory, or a slow connection | Smaller damage and a longer cadence. The worker alone waits |
+| 6: the worker is slow | Less damage, one buffer fewer to bring up to date, a longer cadence |
+| 7 | Our own waiting is at fault: another descriptor, or a limit to the wait |
+| 8 | Fewer buffers, or a smaller limit |
 
-**Then SDL's texture on the main thread comes back after all**, for the window system concerned and not for both:
+**Else another way for the worker to show its frames.** Showing them on the application's thread is **not** a fallback, not even with a lower frame rate. That lowers the load on average and not the longest wait: a call that takes 8 ms holds up a MIDI event by 8 ms, however seldom it is made. The candidates, in the order to try them, each with the same trials:
 
-- *Wayland*, if one of these cannot be removed with the lock and the check of the size: in **1** no frames, lost input or protocol errors; in **2, 3 or 4** protocol errors or deadlocks; in **6** work on the main thread that cannot be avoided. A failure with libdecor alone counts for all of Wayland, so that there are not two ways of showing there.
-- *X11*, if **5** loses keys or raises errors with a connection of the worker's own. There it is SDL's window memory (`SDL_GetWindowSurface()`, with `SDL_HINT_FRAMEBUFFER_ACCELERATION` off) and not a texture.
+| | On the worker | What it avoids | What is against it |
+|---|---|---|---|
+| Wayland 1 | **A subsurface of its own**, a desynchronised child of SDL's surface that covers it. SDL's surface gets one transparent or plain buffer | Two threads changing one surface, and the lock | A resize is no longer one step: parent and child can differ for a frame. Pointer input has to pass through it. SDL's surface needs a buffer of each new size, from whoever has the lock |
+| Wayland 2 | **OpenGL**: an EGL context on SDL's surface, made and used by the worker, with the picture as a texture | Our own handling of buffers. The driver attaches and commits, as Vulkan's does | Needs a working OpenGL driver. The same shared surface, so it helps only where our buffers are at fault and not the lock |
+| X11 | **OpenGL** in the same way, or **the Present extension** with shared-memory pixmaps, on the worker's connection | `PutImage` | As above |
+| Both | **The window's thread apart from the application's**: SDL on `main()`'s thread, the application on another, by the optional start function of the proposal | Any effect of SDL's calls on the application | Changes `main()`, so it is the last resort |
 
-**The exception to rule 1 of the proposal is then put back, with a bound**: the worker still draws into memory, and the main thread only copies the rectangles that changed, without waiting for vertical sync, and nothing while the window is hidden. That may take 2 ms at the 99th percentile for a large window. Where it takes longer, as a texture without a GPU did, the
-cadence is lengthened until it takes less than a quarter of the main thread's time. The proposal's acceptance table gets a row with both numbers again.
+If none of them passes for a window system, the work on it stops there, and the results go back for a decision, with GTK still in place. No exception to a rule is taken by default.
 
 ### What it draws
 
-**No effect is ruled out.** What decides is what each costs, measured, and the quality levels lower what is too dear on a machine, as they do now. Much is in cellui already, on the processor, for the terminal:
+**No effect is ruled out.** What decides is what each costs, measured. What is too dear on a machine is met as everywhere: **time first**, by a longer cadence and by blurring a backdrop anew less often, while each frame that is shown looks as it should.
 
-| | Today |
+**It is as thin as it can be. Reuse is a requirement and not a hope.** What cellui draws on the processor already is used and not written a second time:
+
+| | Where it comes from |
 |---|---|
-| Cells, text in its proportional face, wide and zoomed glyphs | `CellRasterizer`, which fills Vulkan's atlases too |
-| Pictures, scrolled and shifted planes, borders, bands | To be written: copying and blending rectangles |
+| Cells, wide and zoomed glyphs | `CellRasterizer`, and the sheets of glyphs that fill Vulkan's atlases too |
+| Text in its proportional face | The same shaping, measuring and packing as Vulkan's |
+| Pictures | `cellui::Image` and its scaling, as for the terminal's pictures |
+| Scrolled and shifted planes, borders, bands | To be written: copying and blending rectangles |
 | Blurred and tinted backdrops | `BackdropEmulation.cpp`: the blur and tint of the terminal's pictures, to be taken out of `term/` |
 | Bloom, and tone mapping of pictures brighter than white | `HdrBloom` (`flattenHdr()`) |
 | Shadows, rounded corners, blend modes | To be written; a shadow is a table of distances, as in the sketch |
 | Light from the scene: ambient occlusion, subsurface scattering | Vulkan's. A plane that asks for it is drawn without |
 
+A piece that cannot be reused as it is gets changed where it is, so that both users have it. A second version beside it needs a reason in the review.
+
+**Two parts that do not know each other.** The *renderer* turns a composed frame into pixels in memory, and knows of no window. The two classes that *show* get a buffer of pixels, its size and the rectangles that changed, and know nothing of cells, planes or scenes. The renderer is tested without a window, and showing with a test picture: the programs of the trials
+are its first tests.
+
 Widgets need no change: what a display can do is in `DisplayInfo`, and they draw one thing and do with less where something is missing, as in a terminal.
 
-**To build**: an estimate of 1000 to 1500 lines and their tests. First the split it needs, which `TextMeasure` wants as well: shaping and packing glyphs apart from Vulkan's images (`GlyphAtlas` and `RunAtlas` have both in one class). Then the host: `SdlHost` makes window and input without a Vulkan surface, and two small classes show a picture on Wayland and on X11, which are not in the estimate. Then the renderer, with cells, text
+**To build**: an estimate of 1000 to 1500 lines and their tests; if it grows well past that, something is being written twice. First the split it needs, which `TextMeasure` wants as well: shaping and packing glyphs apart from Vulkan's images (`GlyphAtlas` and `RunAtlas` have both in one class). Then the host: `SdlHost` makes window and input without a Vulkan surface, and two small classes show a picture on Wayland and on X11, which are not in the estimate. Then the renderer, with cells, text
 and pictures before effects. **To maintain**: a second renderer for the look that is not lit. New lighting is not brought to it. The gallery's pages are drawn by both in the tests, without lighting, and compared within a tolerance.
 
 ### The choice at start-up
@@ -136,7 +159,8 @@ and pictures before effects. **To maintain**: a second renderer for the look tha
 2. The same window with the 2D renderer. It is chosen before the window is made, as an SDL window is made for Vulkan or not.
 3. No display, or none that SDL can use: `auto` takes the terminal, or the line prompt.
 
-A weak GPU with Vulkan 1.3 stays with Vulkan, where the quality levels lower the lighting. `--ui` keeps its names. `window` is the window of the platform, by whichever of the first two works. `vulkan` insists on a GPU and fails without one, so it stays the way to find out why there is none. `auto` on Linux is then window, terminal, line.
+**A weak GPU with Vulkan 1.3 stays with Vulkan, lighting included.** The policy does not change: time is given up before looks, and a window keeps its full look at every quality level, so that a picture of the screen shows what the toolkit can do on any machine. A slow GPU makes fewer frames, and what is dear is worked out anew less often. That the 2D
+renderer has no lighting is a different thing, a capability it lacks, like colours in a terminal that has none. `--ui` keeps its names. `window` is the window of the platform, by whichever of the first two works. `vulkan` insists on a GPU and fails without one, so it stays the way to find out why there is none. `auto` on Linux is then window, terminal, line.
 
 **What the person is told.** One line on stderr, and the same in the description that a program can show (`Backend::description()`):
 
@@ -178,11 +202,15 @@ Not tried, for want of the systems: KDE, Fcitx on Wayland, NVIDIA's driver, drag
 - **Build**: `CELLUI_ENABLE_GTK`, `CELLUI_HAS_GTK`, the search for `gtk4`; X11 is looked for by the SDL window. A program that still sets the option builds as before, as CMake ignores a variable nobody reads.
 - **Dependencies**: `libgtk-4-dev`, and with it GLib, Pango and GSK. cellui then draws text on Linux with one system, canvas on Cairo and fontconfig.
 - **Tests**: `GtkWindowTests.cpp` (42), `HdrSplitTests.cpp`, a part of `FrameGateTests.cpp`, `tools/tsan_gtk.supp`. Five of the 42 are of GLib's loop. Most of the others have a counterpart for Vulkan; each is looked up before it goes, and those of the selection, Caps Lock and a form in a window move over.
-- **CI**: `libgtk-4-dev` in both Linux jobs. `xvfb` and `xdotool` stay for the SDL window. **The arm64 job runs Ubuntu 24.04, which has no SDL3**, and tests its window with GTK alone: it needs a newer image, or has the terminal only.
+- **CI**: `libgtk-4-dev` in both Linux jobs. `xvfb` and `xdotool` stay for the SDL window. **The arm64 job** tests its window with GTK alone today, on Ubuntu 24.04. It goes on testing a window: it builds a pinned release of SDL3 into a directory of its own, kept in its cache, and so tests the way described below as well.
 - **Documentation**: `.claude/rules/gtk.md` and passages in five other rule files, `README.md`, `CLAUDE.md`, `docs/backends.md`, `docs/adaptation.md`, and remarks in several plans.
 - **Stays**: `tools/pacing/vte_host.py`, a terminal for tests, which uses GTK 3 by itself.
 
-**A window on Ubuntu 24.04** is given up: SDL3 is packaged from 25.04 on and cellui does not build it. The terminal is what is left there.
+**A window on Ubuntu 24.04 stays supported.** SDL3 is packaged from 25.04 on, but that a distribution lacks a package is no limit of the platform. The person installs a release of SDL3 anywhere, and cellui finds it there (`-DSDL3_DIR=` or `CMAKE_PREFIX_PATH`). `docs/` says how, with the version that is tested and SDL's own list of packages it needs. cellui
+still does not build SDL3 itself. This works now: all trials in this document and the window's tests were run on Ubuntu 24.04 with SDL 3.4.2 built so.
+
+**The 2D window builds without Vulkan.** `CMakeLists.txt` looks for SDL3 only inside the part for Vulkan, and `SdlHost` lies in `src/vulkan/` and is compiled into `cellui_vulkan`. Both come out: SDL is looked for by itself, the host moves to a directory of its own (`src/sdl/`), and Vulkan is an addition to it. Without Vulkan's headers and `glslang` there is then a window with the 2D
+renderer, and without SDL3 no window. One CI job builds and tests just that.
 
 ## 4. The order
 
@@ -192,10 +220,10 @@ Each step leaves cellui and the programs that use it building and passing.
 |---|---|---|
 | A | **Text in the SDL window**: capitals; the caret; text being composed. Capitals and the caret first, as they are wrong today | |
 | B1 | **The trials of showing a frame from a worker**, before anything else of B. Small programs that need nothing of cellui, so they can be made at any time | |
-| B2 | **The 2D renderer**: glyphs apart from Vulkan's images; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | B1 |
+| B2 | **The 2D renderer**: glyphs apart from Vulkan's images; SDL apart from Vulkan in the build and in the sources; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | B1 |
 | C | **The rest of the table**: selection in dialogs, Caps Lock. The GTK tests worth keeping move to the SDL window | |
 | D | **Programs stop asking for GTK**: each sets `CELLUI_ENABLE_GTK=OFF`, drops its own GTK code and packages, and says what its window needs | A, B2, C |
-| E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job gets an image with SDL3 | D |
+| E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job has SDL3 since B2 | D, and trials passed on real hardware |
 
 **Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B2 begins with the split that step 3's `TextMeasure` needs, so the two share it. Until step 6 it draws and shows on the application's thread like the others, with the same code: what shows a frame belongs to whichever thread draws. Its worker is the one of step 6, with memory in place of a swapchain, and comes after it. B is larger than a fallback on software Vulkan would be, so E will hardly come before step 4, which cuts `presentFrame()` in two. Nothing waits for it: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
 
