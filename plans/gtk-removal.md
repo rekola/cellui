@@ -98,7 +98,7 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 
 | Trial | Non-hardware observation | Real hardware |
 |---|---|---|
-| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Partial, below target. See the hardware log below. |
+| 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Partial, mixed visibility. See the hardware log below. |
 | 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Pending |
 | 3 | No decorations in kiosk. | Pending |
 | 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
@@ -111,7 +111,10 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 
 Wayland, SDL 3.5.3 (3005003), Intel Iris Xe (RPL-P), Mesa 25.2.8-0ubuntu0.24.04.5.
 The separate Vulkan diagnostic reported 1.4.318 on Intel, with NVIDIA RTX A500 and llvmpipe unused.
-The trial uses shared memory. The compositor, output refresh rate and visibility during the run are unknown.
+The trial uses shared memory. Ubuntu 24.04 with SDL built from source, default Ubuntu Wayland session (likely GNOME, unconfirmed).
+The same display previously reported 60.001 Hz under X.org and now reports 59.963 Hz in a Wayland application.
+The trial window was not fully visible throughout the minute. The operator saw all four borders and the changing
+counters while watching. The trial draws no other animation.
 
 - All 100 windows completed. The first submitted 2,779 frames in 60 seconds (46.3/s) for 3,599 ticks.
   The remaining 99 submitted one each. The longest close took 12.78 ms.
@@ -120,8 +123,9 @@ The trial uses shared memory. The compositor, output refresh rate and visibility
 - 65 events (59 motions, three key presses and three releases). No scripted baseline, clicks or p99 comparison.
   Visible first frame, ordering and SDL callback continuity still need verification.
 
-**Open.** Submissions fell short of 60/s. Ticks are scheduling opportunities and submissions are not proof
-of scanout. Check output rate and visibility, then trace callback timing before attributing the gap to a cause.
+**Open.** The mixed-visibility average cannot establish the visible frame rate. The worker normally
+waits for the compositor's frame callback, which may be withheld when covered. Repeat fully visible
+before diagnosing pacing. The two reported refresh rates differ by only about two frames per minute.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
