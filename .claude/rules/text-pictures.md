@@ -67,6 +67,8 @@ paths:
   producer makes a renderer of its own.
 - The pixel versions are drawn with canvas (`src/PixelCharts.cpp`, `*Image.cpp`), the cell versions by hand
   (`term/CellCharts.h`), never through canvas. A window never substitutes the cell version.
+- `trace_image` rasterises a plain trace (line and fill) itself, as a table draws dozens between two frames; one with marks, a
+  cursor or dashed stretches goes through canvas.
 - `drawTrace()` is the one line chart: tables, cards, `LineChart` and `ChartModal` go through it. `trace_image::sampleTrace()`
   is the one place that maps a value to a column, so pixels and braille agree on a time axis (`TraceLook`'s `at`, `domain`,
   `broken`).
