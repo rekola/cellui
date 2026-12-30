@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–4 are in place, and no thread is yet. Start with step 5.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place: the render worker is there, and only a test backend uses it. Go on with step 6.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -402,7 +402,6 @@ mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 5 | **The threads, on a test backend that can stall**: started and ended by `Application`, shutting down | `scene/`, `Application.*`, tests |
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal** | `term/` |
@@ -415,13 +414,24 @@ The two loops and the application's own clock are switched on by `Backend::frame
 thread a clock of its own would gain nothing, since the application waits for the renderer all the same, and it would cost an even scroll, for the reason given under [Animations](#animations): a late step has to be a late frame. For the same reason the costs of the
 two halves are added there and are one figure, as they are one thread's.
 
-What holds on every backend: the halves share the scene and what comes back, and besides only the dialog selection (below); a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
+What holds on every backend: the halves share the scene and what comes back, and nothing else; a step that changes nothing makes no frame; and a pointer event is tested against the frame that was on the screen when it was collected.
 
 Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
 
-Left to step 5: selecting text in a dialog (`DialogSelection`). It reads the text of the composed frame and tints it, on input that the application takes. The application lends it to `FrameRenderer` with each step, which holds only as long as both are one thread.
-
 Not in it: a hidden window does not pause the animations yet. No backend with frames apart has a window to hide, so it comes with step 6.
+
+### The worker, as built in step 5
+
+`RenderWorker` is a thread with an event loop of its own, on which the backend's gate is, and a `FrameRenderer`. `Application` starts it where `Backend::framesOnWorker()` says so and ends it first of all in its destructor. What a backend's step has to do is say so, and keep what `beginFrames()`, the present calls, `endFrames()`, the pins and `linkStatus()` use for that thread alone.
+
+- To the worker goes the last of each kind: that a frame is due, that it is to be shown anyhow, one request of each type. From it come the link's status, the frame reports, the hit areas and failures.
+- **A writer's publish wakes the worker itself**, and the application as well, for programs that draw on such a request. So a picture is shown while the application is busy.
+- The worker has a hold of its own on the scene (`scene::FrameSource`), so one that is stuck cannot use what is gone.
+- **Selecting text in a dialog** crosses the cut as values: the range goes with the commit, the composed text comes back with the frame, and each side checks by itself that the text under the range is still the one it was chosen in.
+- A frame that has been on its way for a second is told as `LinkStatus::stalled`. The application looks a second after it asked for a frame, and not at every frame.
+- Asynchronous signals are blocked in the worker, so their handlers run on the threads there were before.
+
+Left to the backends' own steps: size, scale and HDR state sent to the worker by value, pointer shape and text area sent back (6), and that `backend()`'s own accessors for what the worker has are not for a program any more.
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
 **Vulkan's worker is not made the default before step 7 is in**, its scroll and its clicks measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.
@@ -537,6 +547,7 @@ Small programs, not kept in the repository. All on software rendering, so they s
 | Step 2, commits under the lock: the scene's fuzz tests against the sequential oracle | Several threads: 120 seeds, and 30 under the thread sanitizer. Strict order: 60 and 15. No difference and no warning. The scene destroyed under its users: under the sanitizer too |
 | Step 2: the whole test suite under the thread sanitizer, without the pacing harness, which measures times | 13 of 13, no warning |
 | An input method: IBus and Fcitx 5 on X11, IBus on GNOME 46 on Wayland (`text-input-v3`) | They compose in the SDL window where the focused field has a caret. Details in [gtk-removal.md](gtk-removal.md) |
+| Step 5: a program on the stalling test backend whose worker never comes back, Linux with glibc | `main()` goes on after 2 s; its exit handlers and static destructors run and its status (5) is kept. With a handler that calls `std::_Exit(7)` the status is 7. The thread waits on a condition variable there, not in a driver |
 | Copy of a scene's nodes (`Owner::state()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
 
 None of this shows that a hardware driver cannot hold up the application on Wayland ([Acceptance](#acceptance)). Not tried: hardware drivers, NVIDIA's among them, KDE, and showing the 2D renderer's frames from a worker.

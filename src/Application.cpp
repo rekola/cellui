@@ -2,6 +2,7 @@
 
 #include "DialogSelection.h"
 #include "FrameRenderer.h"
+#include "RenderWorker.h"
 #include "StepPacer.h"
 
 #include <cellui/LatencyStats.h>
@@ -312,7 +313,23 @@ struct Application::Apart {
   LinkMonitor costs{{}, graphicalCadence()};
   LinkStatus link;  // the backend's and the one of `costs`, together
   Connection turn;
+  bool forced = false;  // a frame is due though nothing was committed
+  // A frame that has been on its way for a second (LinkStatus::stalled), and the timer that looks for one.
+  std::optional<RenderWorker::TimePoint> stalled;
+  uint64_t stall_changes = 0;
+  Connection stall_timer;
+  bool watching = false;
 };
+
+namespace {
+constexpr std::chrono::seconds kStalledAfter{1};
+
+// Backends that a stuck thread is still using, for as long as the process lives.
+void keepForever(std::unique_ptr<Backend> backend) {
+  static auto & kept = *new std::vector<std::unique_ptr<Backend>>;
+  kept.push_back(std::move(backend));
+}
+}  // namespace
 
 struct Application::Deadlines final : EventSource {
   Application & app;
@@ -363,8 +380,11 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       ui_context_(std::make_shared<UiContext>(std::move(options.app_context))),
       root_plane_(known_.display.rows, known_.display.cols, *styles_, ui_context_),
       feedback_(std::make_shared<FrameFeedback>()),
-      renderer_(std::make_unique<FrameRenderer>(root_plane_.sceneOwner(), *backend_, feedback_)),
-      apart_(known_.frames_apart ? std::make_unique<Apart>() : nullptr),
+      renderer_(known_.frames_on_worker ? nullptr : std::make_unique<FrameRenderer>(root_plane_.sceneOwner(), *backend_, feedback_)),
+      worker_(known_.frames_on_worker ? std::make_unique<RenderWorker>(*backend_, root_plane_.sceneOwner(), feedback_,
+                                                                       [&loop = backend_->eventLoop()] { loop.wake(); })
+                                      : nullptr),
+      apart_(known_.frames_apart || known_.frames_on_worker ? std::make_unique<Apart>() : nullptr),
       charts_(std::make_unique<DisplayCharts>()),
       dispatcher_(std::make_unique<InputDispatcher>(own_root_widget_)),
       keymap_override_(options.keymap),
@@ -373,8 +393,9 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
       frame_requests_(backend_->eventLoop(), [this] {
         requestAutonomousFrame();
         // A writer's publish is a commit of its own, which no step of ours has to follow.
-        if (apart_) backend_->requestAutonomousFrame();
-      }) {
+        // The worker hears of it by itself.
+        if (apart_ && !worker_) backend_->requestAutonomousFrame();
+      }, worker_ ? worker_->requester() : FrameRequester()) {
   if (apart_) {
     apart_->turn = backend_->eventLoop().onFrame([this] { ownStep(); });
     updateApartLink();
@@ -827,8 +848,8 @@ void Application::paletteResult(CommandPalette::Result result) {
 }
 
 void Application::redrawScreen() {
-  renderer_->force();
-  backend_->send(RedrawScreen{});
+  forceFrame();
+  tellBackend(RedrawScreen{});
 }
 void Application::setClipboardText(const std::string & text) { backend_->send(SetClipboardText{text}); }
 void Application::setNativeSelection(bool on) {
@@ -837,18 +858,18 @@ void Application::setNativeSelection(bool on) {
     return;
   }
   if (bool(selection_) == on) return;
-  selection_ = on ? std::make_shared<DialogSelection>() : nullptr;
+  selection_ = on ? std::make_unique<DialogSelection>() : nullptr;
   selection_changed_ = true;
   requestFrame();
 }
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) {
   if (apart_) apart_->costs.pinQuality(pin);
-  backend_->send(SetQualityPin{pin});
+  tellBackend(SetQualityPin{pin});
 }
 void Application::setCadencePin(std::optional<CadenceDivisor> pin) {
   if (apart_) apart_->costs.pinCadence(pin);
-  backend_->send(SetCadencePin{pin});
+  tellBackend(SetCadencePin{pin});
 }
 
 bool Application::setFullscreen(bool on) {
@@ -893,7 +914,8 @@ void Application::updateApartLink() {
   LinkStatus link = known_.link;
   link.quality_level = std::max(link.quality_level, own.quality_level);
   link.quality_available |= own.quality_available;
-  link.revision += own.revision;
+  link.revision += own.revision + apart_->stall_changes;
+  link.stalled = apart_->stalled.has_value();
   const auto theirs = cadence.autonomousInterval(), ours = own.cadence.autonomousInterval();
   if (theirs && ours && cadence.refresh_hz && *ours > *theirs) link.cadence = own.cadence;
   apart_->link = std::move(link);
@@ -901,6 +923,7 @@ void Application::updateApartLink() {
 }
 
 Application::~Application() {
+  const bool stuck = worker_ && !worker_->stop();
   if (const char * path = std::getenv("CELLUI_LATENCY_STATS"); path && *path) {
     if (FILE * out = std::fopen(path, "a")) {
       std::fputs(LatencyStats::report().c_str(), out);
@@ -911,8 +934,16 @@ Application::~Application() {
   uiContext()->setCommandBindingProvider({});
   uiContext()->setCommandTextProvider({});
   // A worker still holding a poster finds it closed; the inbox goes after it can no longer be reached.
-  std::lock_guard<std::mutex> lock(poster_state_->mutex);
-  poster_state_->sink = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(poster_state_->mutex);
+    poster_state_->sink = nullptr;
+  }
+  if (!stuck) return;
+  std::fprintf(stderr, "%s: the display has not taken a frame for %d s; leaving its thread behind\n",
+               app_name_.empty() ? "cellui" : app_name_.c_str(), static_cast<int>(RenderWorker::kStopWithin.count()));
+  backend_->setEventHandler({});
+  if (stuck_renderer_) stuck_renderer_();
+  keepForever(std::move(backend_));
 }
 
 const Charts & Application::charts() const { return *charts_; }
@@ -1042,13 +1073,13 @@ void Application::handle(const BackendEvent & event) {
       closed.emit();
       break;
     case BackendEvent::Type::RESIZE:
-      renderer_->force();
+      forceFrame();
       resizeTo(event.rows, event.cols);
       break;
     case BackendEvent::Type::DISPLAY:
       if (!event.display) break;
       known_.display = *event.display;
-      renderer_->force();
+      forceFrame();
       invalidateRenderingCostHistory();
       configurePlane();
       resizeTo(known_.display.rows, known_.display.cols);
@@ -1056,6 +1087,7 @@ void Application::handle(const BackendEvent & event) {
       display_changed.emit();
       break;
     case BackendEvent::Type::INPUT: {
+      if (selection_) selection_->shown(feedback_->text());
       if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
         selection_changed_ = true;
         break;
@@ -1094,7 +1126,7 @@ void Application::handle(const BackendEvent & event) {
       if (!event.link) break;
       const bool worth_showing = event.link->revision != known_.link.revision;
       // The backend may draw the same scene another way at another level.
-      if (event.link->quality_level != known_.link.quality_level) renderer_->force();
+      if (event.link->quality_level != known_.link.quality_level) forceFrame();
       known_.link = *event.link;
       if (apart_) updateApartLink();
       syncQualityMotion();
@@ -1237,7 +1269,7 @@ struct RenderingFrame {
 void Application::invalidateRenderingCostHistory() {
   FeatureStageCapture::discardActive();
   if (apart_) apart_->costs.invalidateRenderingCostHistory();
-  backend_->send(ForgetRenderingCosts{});
+  tellBackend(ForgetRenderingCosts{});
 }
 
 void Application::aimAt(std::optional<uint64_t> generation) {
@@ -1250,7 +1282,9 @@ void Application::present() {
   FeatureStageCapture stages;
   frameStep(now, false);
   if (apart_) {
-    backend_->requestFrame();
+    forceFrame();
+    apart_->forced = false;
+    requestRender(true);
     return;
   }
   const FrameRenderer::Step step{begun, stages};
@@ -1293,16 +1327,72 @@ bool Application::frameStep(int64_t frame_time_us, bool asked) {
     if (palette_.animating()) requestAutonomousFrame();
   }
   if (before_refresh_) before_refresh_();
-  renderer_->setSelection(selection_, styles_->highlight_bg_color);
-  // What is selected is not in the scene.
-  if (std::exchange(selection_changed_, false)) renderer_->force();
-  if (root_plane_.flushScene([this](bool changed) { return frameNotes(changed); }) && LatencyStats::enabled()) renderer_->committed(LatencyStats::Clock::now());
+  selection_changed_ = false;
+  if (root_plane_.flushScene([this](bool changed) { return frameNotes(changed); }) && LatencyStats::enabled()) {
+    if (worker_) worker_->committed(LatencyStats::Clock::now());
+    else renderer_->committed(LatencyStats::Clock::now());
+  }
   LatencyStats::addSince(Latency::FRAME_STEP, begun);
   return true;
 }
 
+void Application::tellBackend(const BackendRequest & request) {
+  if (worker_ && aboutFrames(request)) worker_->send(request);
+  else backend_->send(request);
+}
+
+void Application::forceFrame() {
+  if (apart_) apart_->forced = true;
+  if (worker_) worker_->force();
+  else renderer_->force();
+}
+
+void Application::requestRender(bool urgent) {
+  if (worker_) {
+    worker_->request(urgent);
+    watchFrame();
+  } else if (urgent) {
+    backend_->requestFrame();
+  } else {
+    backend_->requestAutonomousFrame();
+  }
+}
+
+void Application::watchFrame() {
+  if (std::exchange(apart_->watching, true)) return;
+  apart_->stall_timer = eventLoop().addTimer(now() + kStalledAfter, [this] { checkFrame(); });
+}
+
+void Application::checkFrame() {
+  apart_->watching = false;
+  const auto since = worker_->frameSince();
+  if (!since || apart_->stalled) return;
+  const auto left = *since + kStalledAfter - std::chrono::steady_clock::now();
+  if (left > left.zero()) {
+    apart_->watching = true;
+    apart_->stall_timer = eventLoop().addTimer(now() + left, [this] { checkFrame(); });
+    return;
+  }
+  if (!worker_->tellWhenDone()) return;
+  apart_->stalled = since;
+  apart_->stall_changes++;
+  updateApartLink();
+  link_changed.emit(linkStatus());
+}
+
+void Application::takeWorkerNews() {
+  if (!worker_) return;
+  if (auto link = worker_->link()) handle(BackendEvent::makeLink(std::move(*link)));
+  if (!apart_->stalled || worker_->frameSince() == apart_->stalled) return;
+  apart_->stalled.reset();
+  apart_->stall_changes++;
+  updateApartLink();
+  link_changed.emit(linkStatus());
+}
+
 // A step of the application's own, when its pace allows one.
 void Application::ownStep() {
+  takeWorkerNews();
   StepPacer & pacer = apart_->pacer;
   pacer.reported(feedback_->report());
   aimAt();
@@ -1316,10 +1406,7 @@ void Application::ownStep() {
   const bool taken = frameStep(std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count(), true);
   const auto ended = now();
   pacer.ended(ended);
-  if (root_plane_.sceneOwner().sequence() != before || renderer_->forced()) {
-    if (urgent) backend_->requestFrame();
-    else backend_->requestAutonomousFrame();
-  }
+  if (root_plane_.sceneOwner().sequence() != before || std::exchange(apart_->forced, false)) requestRender(urgent);
   if (!taken || !stages.valid()) return;
   const uint64_t revision = apart_->costs.status().revision;
   apart_->costs.observeRenderingCost(ended, {std::chrono::duration<double, std::milli>(ended - begun).count(), std::nullopt, stages.costs()});
@@ -1340,6 +1427,10 @@ std::shared_ptr<const FrameNotes> Application::frameNotes(bool changed) {
   else if (!ui_context_->readerActive()) {
     if (const Widget * focused = dispatcher_->focused()) notes->text_at = focused->textCursor();
   }
+  if (selection_) {
+    selection_->shown(feedback_->text());
+    notes->selection = selection_->state(styles_->highlight_bg_color);
+  }
   if (known_.wants_frame_info && focus_name_) notes->focus = focus_name_();
   // The planes are the same as long as nothing was written.
   if (notes_sent_ && notes_sent_->sameInput(*notes) && (!changed || !known_.wants_frame_info)) return nullptr;
@@ -1348,7 +1439,7 @@ std::shared_ptr<const FrameNotes> Application::frameNotes(bool changed) {
 }
 
 void Application::wireLoop() {
-  backend_->setFrameHandler([this](int64_t frame_time_us) {
+  if (!worker_) backend_->setFrameHandler([this](int64_t frame_time_us) {
     if (apart_) {
       renderer_->render(frame_time_us);
       return;

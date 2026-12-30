@@ -9,7 +9,7 @@
 namespace cellui {
 
 namespace scene {
-class Owner;
+class FrameSource;
 }
 
 // What composes a surface's scene into frames. The surfaces know it only by this; the one that does it
@@ -18,7 +18,7 @@ class Presenter {
  public:
   virtual ~Presenter() = default;
   // Composes the scene into `target`, or hands out the last frame again when nothing was applied since.
-  virtual void present(scene::Owner & scene, CellBuffer & target) = 0;
+  virtual void present(scene::FrameSource & scene, CellBuffer & target) = 0;
   // The frame composed last, besides its cells.
   FrameState & frame() { return frame_; }
   // The next present() composes whatever was applied (for a caller that has written over the cells it was given).

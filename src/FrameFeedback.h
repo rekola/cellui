@@ -12,6 +12,8 @@
 
 namespace cellui {
 
+class ComposedText;
+
 // The frame shown last. Frames are numbered from 1, the generation.
 struct FrameReport {
   uint64_t generation = 0;
@@ -19,7 +21,7 @@ struct FrameReport {
   std::chrono::steady_clock::duration refresh{};  // the display's period, zero where it has none
 };
 
-// What comes back from the side that makes frames: the last report, and where the widgets were in each frame, for as long as
+// What comes back from the side that makes frames: the last report, the last text to select from, and where the widgets were in each frame, for as long as
 // an event may ask. A fixed number of entries, and one only where the areas changed. Any thread.
 class FrameFeedback {
  public:
@@ -40,6 +42,15 @@ class FrameFeedback {
   FrameReport report() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return report_;
+  }
+  // Before the frame is shown, and null while nothing is selected.
+  void setText(std::shared_ptr<const ComposedText> text) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    text_.swap(text);
+  }
+  std::shared_ptr<const ComposedText> text() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return text_;
   }
   // Null for a generation before the first, or one so old that its areas are forgotten: nothing is hit then.
   Areas areasOf(uint64_t generation) const {
@@ -62,6 +73,7 @@ class FrameFeedback {
   mutable std::mutex mutex_;
   std::deque<Entry> entries_;
   FrameReport report_;
+  std::shared_ptr<const ComposedText> text_;
 };
 
 }  // namespace cellui
