@@ -1,5 +1,7 @@
 #include "Backend.h"
 
+#include "TextRunRasterizer.h"
+
 #include <cmath>
 #include <algorithm>
 #include <utility>
@@ -260,10 +262,8 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   }
 }
 
-double Backend::textWidth(const std::string & text, const TextFace & face) const {
-  std::string error;
-  const double width = renderer_->textWidth(text, params_, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL, &error);
-  return width >= 0.0 ? width : utf8::displayWidth(text);
+std::unique_ptr<TextMeasure> Backend::makeTextMeasure() const {
+  return canvasTextMeasure(params_.cell_w, params_.cell_h, params_.proportional_family, params_.family);
 }
 
 }  // namespace cellui::vulkan

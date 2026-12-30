@@ -372,7 +372,7 @@ if(CELLUI_ENABLE_VULKAN)
       COMMENT "SPIR-V ${shader}")
     list(APPEND CELLUI_SHADER_HEADERS ${header})
   endforeach()
-  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/GlyphAtlas.cpp src/vulkan/RunAtlas.cpp src/vulkan/BloomReuse.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
+  add_library(cellui_vulkan STATIC src/vulkan/Context.cpp src/vulkan/Device.cpp src/vulkan/AtlasImage.cpp src/vulkan/BloomReuse.cpp src/vulkan/Renderer.cpp src/vulkan/Backend.cpp src/vulkan/OffscreenHost.cpp src/vulkan/Open.cpp src/vulkan/VmaImpl.cpp ${volk_SOURCE_DIR}/volk.c ${CELLUI_SHADER_HEADERS})
   target_include_directories(cellui_vulkan PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CELLUI_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_include_directories(cellui_vulkan SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
   # Every Vulkan function comes from volk; VMA asks it for them at run time.
@@ -435,7 +435,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/LatencyStats.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/AtlasSheet.cpp src/GlyphSheet.cpp src/TextRunRasterizer.cpp src/TextRunSheet.cpp src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/LatencyStats.cpp src/NativeContext.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
@@ -647,7 +647,7 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
-  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
+  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp
   tests/CanvasThreadsTests.cpp
   tests/LatencyStatsTests.cpp
