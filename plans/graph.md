@@ -3,7 +3,7 @@
 Separate the graph widget from how the graph is presented, after the Shapes API is available. The changes here
 start in step 3 of [drawing-content.md](drawing-content.md#order), followed separately by layout-backed drawings.
 They are not prerequisites for the first shapes or for the render-thread migration, and do not depend on GPU drawing
-or the replacement of canvas.
+or complete removal of the canvas dependency.
 
 ## The boundary
 
@@ -25,7 +25,7 @@ resolves projection, clipping and placement consistently with picking; reuse ras
 Do not first invent a separate graph-to-bitmap presenter interface. Shared CPU rendering code handles tiles,
 raster margins, picture identities and rounded raster coordinates, if needed, and both Vulkan and the 2D fallback
 show the pictures as they do today. Graph never chooses a raster or cache strategy. Preserve appearance and
-interactions; native GPU drawing or replacing canvas is a separate, optional effort.
+interactions; native GPU drawing or complete removal of the canvas dependency is a separate, optional effort.
 
 ### Later: layout-backed drawings
 
