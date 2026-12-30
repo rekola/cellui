@@ -14,19 +14,44 @@ Keep WAYLAND_DEBUG=1 stderr for any failure. Repeat timings without tracing. Use
 session for the unlocked control and stalls. Stop at a failure and consult the table in
 [the plan](../../plans/gtk-removal.md). No automated result constitutes acceptance.
 
-- 1 (Wayland) or 5 (X11). Use a dedicated test seat with python-evdev and access to
-  /dev/uinput. Focus the window and centre the pointer within five seconds. Leave
-  input alone until the 40-second sequence ends. The baseline maps one static picture.
-  Compare p99 (increase at most 2 ms), check 1,000 ordered events. Review capture for
-  first frame, increasing numbers and 100 opens. Check SDL's own frame callbacks in the trace.
+### Next hardware run — trial 1
+
+Use the Intel Iris Xe GNOME Wayland session first. Keep the system's normal
+decorations. No plugin comparison is required. Repeat Wayland coverage on
+KDE, a wlroots compositor and Weston. Use a dedicated test seat with Python
+evdev and access to /dev/uinput. Virtual keyboard, click and motion events go
+to the seat. The focus check can detect a change only after SDL reports it.
+Keep other applications closed, and do not run the desktop trial as root.
 
 ```sh
-n=1  # 5 for X
-BASELINE=1 python3 tools/present/input.py baseline.log "$p" "$n"
-python3 tools/present/input.py active.log "$p" "$n"
+python3 tools/present/input.py --pair ./b1/present-trial
 ```
 
-- 2, 3 and 5. Drag edges and corners for the first minute (for 5, after the input
+Start high-speed capture before the first prompt. For each of the two one-minute
+runs, focus the window and centre the pointer within five seconds, then leave
+the window fully visible and the input devices alone. The driver sends 1,000
+events over about 40 seconds. The baseline maps one static picture. The active
+run also opens 99 more windows. Keep the final ten-second window visible for
+a separate callback trace. The script compares event order and p99 (increase
+at most 2 ms), counts completed opens and reports main-surface callback replies.
+The worker requests one per frame. Extra replies indicate another stream.
+Review continuity in the trace and check first appearance, frame order and
+all four edges in the capture. Send comparison.txt from the printed directory
+and observations, with refresh, scale, compositor, GPU and driver. Keep the
+raw logs locally for diagnosis. The script cannot verify visible presentation.
+
+### Remaining hardware checks
+
+- 5 (X11). Use the same input setup. Keep the two p99 reports for comparison
+  and follow the resize procedure below in the same runs.
+
+```sh
+export SDL_VIDEO_DRIVER=x11
+BASELINE=1 python3 tools/present/input.py baseline.log "$p" 5
+python3 tools/present/input.py active.log "$p" 5
+```
+
+- 2, 3 and 5. Use SDL_VIDEO_DRIVER=wayland for 2 and 3. Drag edges and corners for the first minute (for 5, after the input
   sequence), then watch 200 cycles of maximize, fullscreen and hide, each with its inverse.
   Check actions=1200. Change output scale through 1, 1.25, 1.5, 2 and cross outputs.
   No missing edge or stretch for over one refresh, no one-second freeze. For 3 check
@@ -36,6 +61,7 @@ python3 tools/present/input.py active.log "$p" "$n"
   started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Check depth and shm in stdout.
 
 ```sh
+export SDL_VIDEO_DRIVER=wayland
 "$p" 2
 SLOW=1 "$p" 2
 cmake -S tools/present -B b1-ts -DCMAKE_CXX_FLAGS="-g -O1 -fsanitize=thread" && cmake --build b1-ts

@@ -91,7 +91,7 @@ in a capture of the screen. The programs that need no person are kept under `too
 
 #### B1 results, 2026-12-30
 
-**Trial 1 has a partial hardware result below. B2 remains blocked.** [Commands and checks](../tools/present/README.md).
+**Trials 1–3 have partial hardware observations. No hardware pass yet. B2 remains blocked.** [Commands and checks](../tools/present/README.md).
 The non-hardware measurements are diagnostic, on Weston 14.0.2 headless (kiosk, Pixman),
 SDL 3.4.2 without libdecor, in a shared Linux sandbox. No physical input or screen.
 Normal Weston and Xvfb could not open listening sockets. Weston used an inherited socket pair.
@@ -100,12 +100,65 @@ Normal Weston and Xvfb could not open listening sockets. Weston used an inherite
 |---|---|---|
 | 1 | 2,006 submissions for 3,569 ticks in one minute, then 99 more windows submitted once and closed. SDL callbacks seen in a 133-frame trace. Separate 48 s runs with a Weston virtual seat delivered all 1000 events in order in each case. Input p99 18.59 ms static and 14.80 ms active, maximum 57.08 and 106.46 ms. Active lock max 3.675 ms under concurrent compilation. The four extended timing runs were interrupted by a workspace restart before any sample set completed. Rate below target and max lock wait 1.040 ms in the minute run, investigate on screen. | Partial, mixed visibility. See the hardware log below. |
 | 2 | Short runs with 19 actions each gave 96 frames, then 23 with the 100 ms delay. TSan short run (13 actions, 17 frames) reported no race. No drag or scale coverage. | Partial. Manual resize works after libdecor follow-up. |
-| 3 | No decorations in kiosk. | Pending |
+| 3 | No decorations in kiosk. | Partial GNOME title bar observation. Buttons, title, alignment and server decorations pending. |
 | 4 | Four short lock/viewport combinations completed. Original artificial hold inside lock measured 50.73 ms, moved before lock. Kiosk overrides requested sizes, so order still needs a drag and trace review. | Pending |
 | 5 | Xvfb startup blocked before first window. | Pending |
 | 6 | 30-frame smoke samples at kiosk size 2048 × 1200, worker median/p99 ms 0.038/0.097 whole with tracing and 0.006/0.032 quarter without. Quarter SDL pump total 0.114 ms/frame including non-callback work. Software SDL texture submission only, 1000 each, whole and quarter median/p99 ms at 900 × 576 2.048/4.405 and 2.029/9.372, at 1917 × 1008 2.768/5.135 and 2.273/3.460. No swap in control. | Pending |
 | 7 | 60.90 s between submissions 23 and 24 in 65 s run. No evidence yet about scheduler wakes, cover, workspace or hidden close. | Pending |
 | 8 | Initial driver skipped intermediate commits and restored a second size. Corrected driver sent all 1000, three slots peak, 95 stale draws discarded, one submission after the 10 s reply hold (scene 1180, 2048 × 1200). RSS, screen latency and stopped servers outstanding. | Pending |
+
+#### B1 follow-up — headless only, no acceptance credit
+
+Weston 14 kiosk, Pixman, SDL 3.2.10, shared Linux host. Runs overlapped, so the
+timings are diagnostic. The compositor fixed the window to its output and
+provided no decorations. Real input, visible recovery, output changes, scheduler
+sleep and driver behavior still need hardware. Keep normal system decorations.
+
+- **1.** With tracing, 2,194 submissions in 3,600 ticks followed by 99 single-frame
+  windows. A separate 10 s trace counted 728 completed frame callbacks on the
+  main surface for 364 worker submissions. The untraced 3 s smoke had 110 frames.
+  No /dev/uinput here. Mock injection checked 1,000 ordered events, missing and
+  lost focus, duplicates, omissions, order and p99. Use the paired hardware
+  command in [the trial guide](../tools/present/README.md) next.
+- **2.** Full 320 s runs, each requesting 200 cycles. The TSan smoke also
+  completed 13 actions and 40 frames. Counts below describe requests, not
+  observed compositor state changes.
+  - Normal — 1200 actions, 10500 frames, 46 discarded draws, max lock wait 2.2813 ms, close 2.64 ms.
+  - 100 ms delay — 1200 actions, 2253 frames, 200 discarded draws, max lock wait 0.1047 ms, close 65.89 ms.
+  - ThreadSanitizer — 1200 actions, 3596 frames, 142 discarded draws, max lock wait 0.9179 ms, close 3.84 ms.
+  - No TSan report. No physical dragging or fractional scale changes.
+  - Recheck the normal and TSan lock spikes on hardware. They exceed the
+    0.5 ms limit specified for the separate trial 6 load test.
+- **3.** A 67 s traced run sent the title request during a 5.038 s gap between
+  submissions, then executed seven actions and 99 additional opens. No visible
+  title or button check was possible.
+- **4.** Four 60 s traces. With viewporter, locked / unlocked submitted
+  824 / 826 frames. Without it, 823 / 822. Registry traces confirmed the
+  difference. All submitted sizes stayed at 2048 × 1200, so no ordering verdict.
+- **5.** Xvfb could not open a listening socket. No X11 result.
+- **6.** Each row below is two 1,000-frame samples. Each kiosk output forced
+  both requested windows to the indicated pixel size. Static pump samples
+  are 10 s per window, per tick. The pump includes other SDL work and does
+  not isolate callback CPU. No controlled all-core load or GPU measurements.
+
+| Pixels and damage | Worker median ms | Worker p99 ms | Main CPU ms | Pump CPU ms | Max lock ms |
+|---|---:|---:|---:|---:|---:|
+| 900x576 whole | 0.0048 / 0.0049 | 0.0299 / 0.0474 | 0.1621 / 0.1530 | 0.06118 / 0.05573 | 0.3518 / 0.0315 |
+| 900x576 quarter | 0.0039 / 0.0039 | 0.0738 / 0.0251 | 0.1699 / 0.1208 | 0.06189 / 0.04056 | 0.0708 / 0.0026 |
+| 1917x1008 whole | 0.0079 / 0.0068 | 0.0532 / 0.0504 | 0.1730 / 0.1640 | 0.06688 / 0.06347 | 0.1044 / 0.0885 |
+| 1917x1008 quarter | 0.0046 / 0.0047 | 0.0199 / 0.0777 | 0.1484 / 0.1691 | 0.05000 / 0.06563 | 0.2274 / 0.0215 |
+
+Static pump CPU ms per tick at 900x576 was 0.01543 / 0.01898, at 1917x1008 was 0.02430 / 0.02516. Software texture control on SDL dummy, 1,000 submissions
+each without present, median / p99 ms at 900 × 576 whole 0.277 / 0.801,
+quarter 0.222 / 0.384, at 1917 × 1008 whole 1.149 / 2.752, quarter 0.650 / 1.567.
+
+- **7.** Full 253 s run. A 61.056 s submission gap during idle and 2.040 s
+  during hide/show. Closed hidden in 0.87 ms. Kiosk continued presenting
+  through the minimise request. No cover or workspace switch was possible.
+- **8.** Ten-second reply hold. All 1,000 changes, three slots peak, 57 stale
+  draws. Sampled resident memory plateaued at 25,992 KiB during the hold.
+  The sole submission after replies resumed was scene 1180 at 2048 × 1200.
+  This does not measure scanout or replace the stopped-server tests.
 
 #### Trial 1 on real hardware, 2026-12-30
 
@@ -366,8 +419,13 @@ fell inside SDL_SetWindowSize. The other fell inside the event drain. With libde
 disabled all ten fell in poll. During manual drag the delay appeared in the SDL
 drain instead. This implicates client decoration work on this setup. It does not
 identify a particular plugin function or establish bare-window drag performance.
-Keep normal decorations. Compare decoration plugins with the same scripted sizes
-before changing SDL or application scheduling. Share that investigation with Vulkan.
+**Decision. Keep the system's normal decoration policy.** Treat the measured
+delay as a platform limitation on this setup. A GTK versus Cairo plugin
+comparison is optional upstream work, outside the B1 gate. Do not force a
+plugin, suppress decorations or change threading to avoid this cost. Continue
+measuring event latency with normal decorations, including the GNOME and KDE
+checks in trial 3. Keep the same acceptance limits. Share the observations
+with the Vulkan effort.
 
 The 16 ms control rejected 531 consecutive draws. All 89 commits came after the
 resize phase, so the 69.75 ms maximum between commits hides initial starvation.

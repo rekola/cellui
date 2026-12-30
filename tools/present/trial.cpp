@@ -432,6 +432,8 @@ bool run(int n, int w, int h, int target, int seconds) {
   auto xd = static_cast<Display *>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER,nullptr));
   if (xd) XSync(xd, False);
   bool baseline = getenv("BASELINE");
+  bool guardInput = (n == 1 || n == 5) && getenv("INPUT_GUARD");
+  bool focused = false;
   bool titled = false, quit = false, quickActions = getenv("SMOKE");
   auto start = Clock::now(), next = start, action = start+1s;
   int changes = 0, events = 0, ticks = 0;
@@ -507,6 +509,13 @@ bool run(int n, int w, int h, int target, int seconds) {
       }
     }
     t.app.mark("pump", pumping);
+    if (guardInput) {
+      bool ready = SDL_GetKeyboardFocus() == window && SDL_GetMouseFocus() == window;
+      if (ready != focused) {
+        printf("focus %d\n", int(ready));
+        focused = ready;
+      }
+    }
     if (n == 6) pump += cpu()-before;
     if (n == 4 && t.stage.exchange(0)) {
       SDL_SetWindowSize(window, 600 + changes++%200, 400);
