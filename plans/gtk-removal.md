@@ -154,8 +154,7 @@ reported package list showed the Cairo plugin only. In 30 seconds with no automa
 per submission, maximum lock wait 0.0465 ms, close 17.30 ms. Full trial 2 and decoration checks remain open.
 
 **Real hardware, trial 3 observation.** With the GTK decoration plugin installed, the title bar
-now has the expected Ubuntu appearance but uses the light variant. Dark theme selection remains
-unverified. This concerns the decoration, not the worker's test picture.
+now has the expected Ubuntu appearance but uses the light variant. Other title bars were dark. With GTK_THEME=Yaru-dark set for the trial alone, the title bar also turned dark. Automatic theme selection remains unresolved. This concerns the decoration, not the worker's test picture.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
