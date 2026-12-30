@@ -1,6 +1,6 @@
 ---
 paths:
-  - "include/cellui/{Application,Backend,BackendChoice,BackendEvent,DisplayInfo,EventLoop,PollEventLoop,PlatformEventLoop,CommandRegistry,Command,Shortcut,CommandPalette,LinkStatus,CadenceBudget,RenderingBudget,FrameGate,UiContext}.h"
+  - "include/cellui/{Application,Backend,BackendChoice,BackendEvent,BackendRequest,BackendState,DisplayInfo,EventLoop,PollEventLoop,PlatformEventLoop,CommandRegistry,Command,Shortcut,CommandPalette,LinkStatus,CadenceBudget,RenderingBudget,FrameGate,UiContext}.h"
   - "src/{Application,BackendChoice,EventLoop,PollEventLoop,CommandPalette,LinkStatus}.cpp"
   - "tests/{Application,BackendChoice,EventLoop,CommandPalette,LinkStatus,FrameGate,RenderingCost}Tests.cpp"
   - "examples/**"
@@ -44,11 +44,22 @@ paths:
 - All the application needs of a display: `DisplayInfo` (what it can do), `BackendEvent`s, a frame to show, clipboard,
   `setNativeSelection()` (the user selects text and the application gets no clicks), `setFullscreen()` (windows only).
 - `TerminalSession`, the `Window`s, the Vulkan `Backend`, `NoScreenBackend` and `test::TestBackend` implement it.
-- One that fails while it runs says so through `setFailureHandler()`, each message once; `Application` prints it and ends with
-  status 1 when it is `fatal`.
+- **While it runs the application asks the backend nothing.** `takeState()` gives it a `BackendState` at the start, and events
+  carry what changed: `RESIZE`, `DISPLAY` (a whole `DisplayState`: size, `TextMeasure`, charts), `LINK`, `FULLSCREEN`.
+  `Application` keeps the last and answers `display()`, `linkStatus()`, `renderingBudget()` and `fullscreen()` from it, so what
+  was asked for a moment ago shows only once the loop has turned. New state of a backend goes this way too, never by a call.
+- What it wants done is a `BackendRequest`, a value without an answer (`send()`): the clipboard, full screen, the pins, pointer
+  detail, native selection, a full redraw. `Application` has a function for each. Whether a display can go full screen is
+  `DisplayInfo::fullscreen`.
+- A backend implements `readEvents()`; `poll()` fills in a `DISPLAY` event, joins sizes that follow each other, and adds `LINK`
+  and `FULLSCREEN` where they differ from what was last told. An event of the backend's own goes through `report()`.
+- `LinkStatus::revision` goes up with a change worth showing, and only then `Application::link_changed` is emitted. `LINK`,
+  `FULLSCREEN` and `FAILURE` ask for no frame.
+- One that fails while it runs reports a `FAILURE`, each message once; `Application` prints it and ends with status 1 when it
+  is `fatal`.
 - `Backend::eventLoop()` gives the `EventLoop`: `PollEventLoop` (the terminal, `TestBackend`, Vulkan), `GlibEventLoop`,
   `Win32EventLoop`.
-- A backend is a source of its loop like any other: it implements `prepareWait()`, `checkWait()`, `cancelWait()` and `poll()`,
+- A backend is a source of its loop like any other: it implements `prepareWait()`, `checkWait()`, `cancelWait()` and `readEvents()`,
   and its events go to `setEventHandler()` one at a time, so that those behind the one that opened a dialog reach the dialog.
   What it waits for and how is known to nothing else.
 
@@ -77,7 +88,7 @@ paths:
 
 `docs/adaptation.md` is the full account, `plans/relative-frame-cadence.md` the open follow-ups.
 
-- `Backend::linkStatus()`/`renderingBudget()` report two separate things: `CadenceBudget` (a whole divisor of the refresh;
+- `linkStatus()`/`renderingBudget()` report two separate things: `CadenceBudget` (a whole divisor of the refresh;
   none on terminals) and `QualityLevel` (`FULL`, `ECONOMY`, `REDUCED`, `LOW`, `MINIMAL`). No visual profile depends on the
   refresh or the divisor. `setCadencePin()` and `setQualityPin()` are independent.
 - `requestAutonomousFrame()` (animations, worker requests) obeys the cadence; `requestFrame()` bypasses it, but not physical

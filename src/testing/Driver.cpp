@@ -71,7 +71,7 @@ Driver::Driver(Options options, ApplicationOptions application) : impl_(std::mak
   app_ = Application::adopt(std::move(backend), std::move(application));
   app_->setClock(impl_->clock);
   // A script waits for the next frame of whichever loop is running, a modal's included.
-  impl_->frame_hook = app_->backend().eventLoop().onFrame([this] {
+  impl_->frame_hook = app_->eventLoop().onFrame([this] {
     if (impl_->scripts.empty()) return;
     auto fn = std::move(impl_->scripts.front());
     impl_->scripts.pop_front();

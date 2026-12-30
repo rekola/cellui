@@ -62,6 +62,10 @@ class LineEditor {
   void extendBy(int delta);
 
   void insert(const std::string & text);
+  // Text an input method is composing (see Composition), shown at the cursor, or over the selection, and no part of
+  // text(); empty ends it. `start` and `length` are in code points, a negative `start` the end.
+  void compose(const std::string & text, int start, int length);
+  bool composing() const { return !composed_.empty(); }
   // Returns whether the key was an editing key.
   bool key(const KeyDown & e, KeymapProfile profile = KeymapProfile::TERMINAL);
 
@@ -75,6 +79,9 @@ class LineEditor {
     size_t first_byte = 0;
     // The selected columns of `text`, [begin, end); equal when nothing is selected.
     int selection_begin = 0, selection_end = 0;
+    // The columns of `text` that are composed text, [begin, end); the cursor and the selection are then inside it.
+    int composed_begin = 0, composed_end = 0;
+    bool composedAt(int column) const { return column >= composed_begin && column < composed_end; }
   };
   View view(int width);
 
@@ -89,9 +96,11 @@ class LineEditor {
   void moveTo(size_t to, bool extend);
   size_t clusterAt(int column) const;
   bool desktopKey(const KeyDown & e);
-  int width(size_t from, size_t to) const;
+  static int width(const std::vector<std::string> & clusters, size_t from, size_t to);
 
   std::vector<std::string> clusters_;
+  std::vector<std::string> composed_;
+  size_t composed_from_ = 0, composed_to_ = 0;  // the cursor and the end of the selection, in composed_
   size_t cursor_ = 0;
   size_t scroll_ = 0;  // the first cluster shown
   std::optional<size_t> anchor_;  // where a selection started; the cursor is its other end

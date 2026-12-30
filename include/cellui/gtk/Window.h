@@ -58,7 +58,6 @@ class Window : public Backend {
   int cols() const override;
 
   EventLoop & eventLoop() override;
-  std::vector<BackendEvent> poll() override;
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
@@ -91,7 +90,8 @@ class Window : public Backend {
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
   // The width Pango gives the text in the proportional face, in cells.
-  double textWidth(const std::string & text, const TextFace & face) const override;
+  double textWidth(const std::string & text, const TextFace & face) const;
+  std::unique_ptr<TextMeasure> makeTextMeasure() const override;  // asks textWidth(), so the window has to outlive it
 
   const FrameStats & stats() const;
 
@@ -99,6 +99,7 @@ class Window : public Backend {
   struct Impl;
 
  protected:
+  std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> & waits) override;
   bool checkWait(std::span<const Wait> waits) override;
 

@@ -11,6 +11,7 @@ std::string & LineEditor::killed() {
 }
 
 void LineEditor::setText(const std::string & text) {
+  composed_.clear();
   clusters_ = utf8::clusters(text);
   cursor_ = clusters_.size();
   scroll_ = 0;
@@ -228,36 +229,70 @@ bool LineEditor::key(const KeyDown & e, KeymapProfile profile) {
   return true;
 }
 
-int LineEditor::width(size_t from, size_t to) const {
+int LineEditor::width(const std::vector<std::string> & clusters, size_t from, size_t to) {
   int w = 0;
-  for (size_t i = from; i < to && i < clusters_.size(); i++) w += std::max(0, utf8::displayWidth(clusters_[i]));
+  for (size_t i = from; i < to && i < clusters.size(); i++) w += std::max(0, utf8::displayWidth(clusters[i]));
   return w;
+}
+
+void LineEditor::compose(const std::string & text, int start, int length) {
+  composed_ = utf8::clusters(text);
+  // The cluster that begins `points` code points in.
+  const auto clusterOf = [this](int points) {
+    size_t at = 0;
+    for (int seen = 0; at < composed_.size(); at++) {
+      for (const char c : composed_[at]) seen += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+      if (seen > points) break;
+    }
+    return at;
+  };
+  composed_from_ = start < 0 ? composed_.size() : clusterOf(start);
+  composed_to_ = start < 0 ? composed_.size() : clusterOf(start + std::max(0, length));
 }
 
 LineEditor::View LineEditor::view(int field_width) {
   View v;
   if (field_width <= 0) return v;
+  auto [from, to] = selection();
+  size_t cursor = cursor_;
+  // What is shown: while composing, the composed clusters stand where the next commit will go.
+  std::vector<std::string> with_composed;
+  size_t at = 0;
+  if (composing()) {
+    at = from != to ? from : cursor_;
+    with_composed = clusters_;
+    with_composed.erase(with_composed.begin() + static_cast<long>(at), with_composed.begin() + static_cast<long>(from != to ? to : at));
+    with_composed.insert(with_composed.begin() + static_cast<long>(at), composed_.begin(), composed_.end());
+    cursor = at + composed_from_;
+    from = cursor;
+    to = at + composed_to_;
+  }
+  const std::vector<std::string> & shown = composing() ? with_composed : clusters_;
   // Keep one column of margin for the cursor at the right edge.
   int usable = std::max(1, field_width - 1);
-  if (cursor_ < scroll_) scroll_ = cursor_;
-  while (scroll_ < cursor_ && width(scroll_, cursor_) > usable) scroll_++;
-  if (scroll_ > clusters_.size()) scroll_ = clusters_.size();
-  v.cursor_column = width(scroll_, cursor_);
-  {
-    const auto [from, to] = selection();
-    const size_t a = std::clamp(from, scroll_, clusters_.size()), b = std::clamp(to, scroll_, clusters_.size());
-    v.selection_begin = width(scroll_, a);
-    v.selection_end = std::min(width(scroll_, b), field_width);
+  if (cursor < scroll_) scroll_ = cursor;
+  while (scroll_ < cursor && width(shown, scroll_, cursor) > usable) scroll_++;
+  // And as much of the composed text after it as there is room for.
+  if (composing())
+    while (scroll_ < cursor && width(shown, scroll_, at + composed_.size()) > usable) scroll_++;
+  if (scroll_ > shown.size()) scroll_ = shown.size();
+  v.cursor_column = width(shown, scroll_, cursor);
+  const auto column = [&](size_t i) { return std::min(width(shown, scroll_, std::clamp(i, scroll_, shown.size())), field_width); };
+  v.selection_begin = column(from);
+  v.selection_end = column(to);
+  if (composing()) {
+    v.composed_begin = column(at);
+    v.composed_end = column(at + composed_.size());
   }
-  for (size_t i = 0; i < scroll_; i++) v.first_byte += clusters_[i].size();
+  for (size_t i = 0; i < scroll_; i++) v.first_byte += shown[i].size();
   int used = 0;
-  for (size_t i = scroll_; i < clusters_.size(); i++) {
-    int w = std::max(0, utf8::displayWidth(clusters_[i]));
+  for (size_t i = scroll_; i < shown.size(); i++) {
+    int w = std::max(0, utf8::displayWidth(shown[i]));
     if (used + w > field_width) {
       if (used < field_width) v.text += std::string(static_cast<size_t>(field_width - used), ' ');
       break;
     }
-    v.text += clusters_[i];
+    v.text += shown[i];
     used += w;
   }
   return v;

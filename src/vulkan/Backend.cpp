@@ -1,5 +1,7 @@
 #include "Backend.h"
 
+#include "TextRunRasterizer.h"
+
 #include <cmath>
 #include <algorithm>
 #include <utility>
@@ -83,9 +85,10 @@ void Backend::refresh() {
   display_.precise_mouse = true;
   display_.hover = true;
   display_.drag_drop = true;
+  display_.fullscreen = host_->canFullscreen();
 }
 
-std::vector<BackendEvent> Backend::poll() {
+std::vector<BackendEvent> Backend::readEvents() {
   std::vector<BackendEvent> events = host_->poll();
   Host::OutputReady output = Host::OutputReady::READY;
   if (!dead_) {
@@ -171,11 +174,10 @@ void Backend::fail(bool fatal) {
     error_ += " (" + std::to_string(failures_) + " frames in a row)";
   }
   if (fatal) dead_ = true;
-  if (!failure_handler_) return;
   if (fatal ? reported_fatal_ : error_ == reported_) return;
   reported_ = error_;
   reported_fatal_ |= fatal;
-  failure_handler_(error_, fatal);
+  report(BackendEvent::makeFailure(error_, fatal));
 }
 
 // Retained-scene repaints and retries cannot bypass the refresh bound.
@@ -225,7 +227,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
     error_ = "the Vulkan backend has stopped showing frames";
     return;
   }
-  host_->setTextCursor(cursor.visible, cursor.y, cursor.x);
+  host_->setTextCursor(cursor.visible || cursor.takes_text, cursor.y, cursor.x);
   if (info) host_->setMouseCursors(info->mouse_cursors);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
     if (scene_) device_->waitIdle(nullptr);  // the last frame shown may still be read from it
@@ -260,10 +262,8 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
   }
 }
 
-double Backend::textWidth(const std::string & text, const TextFace & face) const {
-  std::string error;
-  const double width = renderer_->textWidth(text, params_, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL, &error);
-  return width >= 0.0 ? width : utf8::displayWidth(text);
+std::unique_ptr<TextMeasure> Backend::makeTextMeasure() const {
+  return canvasTextMeasure(params_.cell_w, params_.cell_h, params_.proportional_family, params_.family);
 }
 
 }  // namespace cellui::vulkan

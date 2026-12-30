@@ -1,0 +1,146 @@
+// Text set, drawn and packed in memory: no display, no graphics device.
+#include "GlyphSheet.h"
+#include "TestFramework.h"
+#include "TextRunRasterizer.h"
+#include "TextRunSheet.h"
+
+#include <cmath>
+#include <thread>
+
+using namespace cellui;
+
+namespace {
+
+std::unique_ptr<TextRunRasterizer> fonts(int cell_w = 8, int cell_h = 16) { return TextRunRasterizer::create(cell_w, cell_h, "sans-serif", "monospace"); }
+
+TextRun runOf(const std::string & text, TextAlign align = TextAlign::LEFT) {
+  TextRun run;
+  run.text = text;
+  run.align = align;
+  return run;
+}
+
+// The first and last column with ink, -1 without any.
+std::pair<int, int> inkColumns(const std::vector<uint8_t> & coverage, int w) {
+  int first = -1, last = -1;
+  for (size_t i = 0; i < coverage.size(); i++) {
+    const int col = static_cast<int>(i % static_cast<size_t>(w));
+    if (coverage[i] < 64) continue;
+    if (first < 0 || col < first) first = col;
+    last = std::max(last, col);
+  }
+  return {first, last};
+}
+
+}  // namespace
+
+TEST(atlas_sheet_packs_boxes_on_shelves_without_overlap) {
+  AtlasSheet sheet({16, 8, 8, 8}, 1);
+  const auto a = sheet.place(6, 2), b = sheet.place(6, 4), c = sheet.place(6, 3);
+  CHECK(a && b && c);
+  CHECK(a->x == 0 && a->y == 0 && b->x == 6 && b->y == 0);
+  CHECK(c->x == 0 && c->y == 4);  // below the tallest of the shelf before
+  CHECK(!sheet.place(17, 1));     // wider than the sheet
+  CHECK(!sheet.place(16, 2));     // below what is there is one row too few
+}
+
+TEST(atlas_sheet_grows_to_its_limit_and_past_it_only_when_a_frame_emptied_it) {
+  AtlasSheet sheet({8, 4, 8, 32}, 1);
+  sheet.beginFrame();
+  CHECK(sheet.place(8, 4) && sheet.height() == 4);
+  *sheet.row(3, 2) = 7;
+  CHECK(sheet.place(8, 4) && sheet.height() == 8);
+  CHECK(*sheet.row(3, 2) == 7);  // what was drawn stays
+  CHECK(!sheet.place(8, 4));
+  sheet.clear();
+  CHECK(*sheet.row(3, 2) == 0);
+  for (int i = 0; i < 8; i++) CHECK(sheet.place(8, 4).has_value());
+  CHECK(sheet.height() == 32 && !sheet.place(8, 4));
+  sheet.beginFrame();
+  CHECK(!sheet.place(8, 4));
+}
+
+TEST(atlas_sheet_says_which_rows_changed) {
+  AtlasSheet sheet({8, 8, 16, 16}, 4);
+  CHECK(sheet.changedRows() == std::make_pair(0, 8));  // new: all of it
+  sheet.clean();
+  CHECK(sheet.changedRows().first == sheet.changedRows().second);
+  CHECK(sheet.place(8, 2) && sheet.place(8, 3));
+  CHECK(sheet.changedRows() == std::make_pair(0, 5));
+  sheet.clean();
+  CHECK(sheet.place(4, 2).has_value());
+  CHECK(sheet.changedRows() == std::make_pair(5, 7));
+}
+
+TEST(glyph_sheet_draws_a_glyph_once) {
+  std::string error;
+  auto glyphs = GlyphSheet::create(8, 16, "monospace", {}, &error);
+  if (!glyphs) return;
+  CellBuffer::Cell cell;
+  cell.text = "M";
+  AtlasSlot first, again;
+  CHECK(glyphs->slot(cell, first, &error) == AtlasResult::OK);
+  glyphs->sheet().clean();
+  CHECK(glyphs->slot(cell, again, &error) == AtlasResult::OK);
+  CHECK(first.x == again.x && first.y == again.y && glyphs->glyphs() == 1);
+  CHECK(glyphs->sheet().changedRows().first == glyphs->sheet().changedRows().second);
+}
+
+TEST(text_measure_is_in_cells_and_proportional) {
+  auto set = fonts();
+  if (!set) return;
+  const auto measure = canvasTextMeasure(8, 16, "sans-serif", "monospace");
+  const double wide = measure->width("MMMM", kPlainFace), narrow = measure->width("iiii", kPlainFace);
+  CHECK(narrow > 0.0 && wide > narrow);
+  CHECK(measure->width("MMMM", kBoldFace) >= wide);
+  CHECK(measure->width("", kPlainFace) == 0.0);
+  CHECK_NEAR(wide, set->width("MMMM", 400, false, TextFont::PROPORTIONAL) / 8, 1e-9);
+  // A monospace run is as wide as its characters are numerous.
+  CHECK_NEAR(set->width("MMMM", 400, false, TextFont::MONOSPACE) / 8, 4.0, 0.3);
+}
+
+TEST(text_run_is_drawn_as_wide_as_it_is_measured) {
+  auto set = fonts();
+  if (!set) return;
+  // Drawn in one set of fonts and measured in another, as two threads do.
+  const auto measure = canvasTextMeasure(8, 16, "sans-serif", "monospace");
+  for (const std::string text : {"MMMMMMMM", "Hill, Mill and Hall", "H\xC3\xA4m\xC3\xA4l\xC3\xA4inen H"}) {
+    std::vector<uint8_t> plain, strong;
+    CHECK(set->draw(runOf(text), 1, 40, plain, strong));
+    const auto left = inkColumns(plain, 320);
+    CHECK(set->draw(runOf(text, TextAlign::RIGHT), 1, 40, plain, strong));
+    const auto right = inkColumns(plain, 320);
+    CHECK(left.first >= 0 && inkColumns(strong, 320).first < 0);
+    // Set against the right edge, the text moves by the room its measured width leaves.
+    CHECK_NEAR(right.first - left.first, 320 - measure->width(text, kPlainFace) * 8, 1.5);
+  }
+}
+
+TEST(text_run_sheet_keeps_a_run_for_each_box) {
+  std::string error;
+  auto runs = TextRunSheet::create(8, 16, "sans-serif", "monospace", {}, &error);
+  if (!runs) return;
+  AtlasSlot a, b, again;
+  CHECK(runs->slot(runOf("text"), 1, 10, a, &error) == AtlasResult::OK);
+  CHECK(runs->slot(runOf("text"), 1, 12, b, &error) == AtlasResult::OK);
+  CHECK(runs->slot(runOf("text"), 1, 10, again, &error) == AtlasResult::OK);
+  CHECK(runs->runs() == 2 && a.w == 80 && b.w == 96 && again.x == a.x && again.y == a.y);
+  CHECK(runs->slot(runOf("text"), 1, 200, b, &error) == AtlasResult::FULL);  // wider than the sheet
+}
+
+TEST(text_is_measured_on_one_thread_while_another_draws_it) {
+  auto set = fonts();
+  if (!set) return;
+  const auto measure = canvasTextMeasure(8, 16, "sans-serif", "monospace");
+  auto textOf = [](int i) { return "Row " + std::to_string(i) + " \xE2\x99\xAF \xE2\x86\x92"; };  // with characters a font may lack
+  std::vector<double> alone;
+  for (int i = 0; i < 40; i++) alone.push_back(measure->width(textOf(i), kPlainFace));
+  std::thread drawing([&] {
+    std::vector<uint8_t> plain, strong;
+    for (int i = 0; i < 40; i++) set->draw(runOf(textOf(i)), 1, 30, plain, strong);
+  });
+  bool same = true;
+  for (int i = 0; i < 40; i++) same = same && measure->width(textOf(i), kPlainFace) == alone[static_cast<size_t>(i)];
+  drawing.join();
+  CHECK(same);
+}

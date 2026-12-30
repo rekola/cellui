@@ -15,6 +15,7 @@ void ModalDialog::connect() {
   // Every event is the dialog's: the handlers sit on the root, ahead of the
   // widget an event is aimed at. With one dialog over another only the upper one (the active one) takes them.
   connections_.push_back(root_.on<Paste>([this](const Paste & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; paste(e); return Handled::yes; }, Phase::capture));
+  connections_.push_back(root_.on<Composition>([this](const Composition & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; compose(e); return Handled::yes; }, Phase::capture));
   connections_.push_back(root_.on<KeyDown>([this](const KeyDown & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; keyDown(e); return Handled::yes; }, Phase::capture));
   connections_.push_back(root_.on<KeyUp>([this](const KeyUp & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; keyUp(e); return Handled::yes; }, Phase::capture));
   connections_.push_back(root_.on<MouseDown>([this](const MouseDown & e, EventContext &) { if (root_.activeModal() != this) return Handled::no; mouseDown(e); return Handled::yes; }, Phase::capture));

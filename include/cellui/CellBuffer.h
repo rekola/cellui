@@ -15,6 +15,9 @@ namespace cellui {
 struct CursorRequest {
   bool visible = false;
   int y = 0, x = 0;
+  // Text is taken at (y, x), for an input method and dead keys, whether or not a cursor is shown there: a field
+  // draws a cursor of its own and leaves `visible` off.
+  bool takes_text = false;
 };
 
 // A grid of character cells, each one grapheme cluster with its colours and

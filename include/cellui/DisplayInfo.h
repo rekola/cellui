@@ -89,6 +89,8 @@ struct DisplayInfo {
   // which every display with a mouse has (a terminal moves the ghost by whole
   // cells, a window to the pixel).
   bool drag_drop = false;
+  // Whether the application can make its window fill the screen (Application::setFullscreen()).
+  bool fullscreen = false;
 };
 
 }  // namespace cellui

@@ -262,6 +262,7 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
   plane_->putText(1, 1, inner, title_, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kBoldFace, TextAlign::LEFT});
 
   int next_row = 3;
+  text_cursor_.reset();
   for (int i = 0; i < n; i++) {
     const int y = next_row, x = 1 + label_width + 2;
     next_row += rowsOf(fields_[static_cast<size_t>(i)]);
@@ -306,10 +307,13 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
       plane_->putstr(y, x, utf8::truncateToWidth(fields_[static_cast<size_t>(i)].hint, field_width));
     } else {
       if (here) {
+        text_cursor_ = {y, x + view.cursor_column};
         // The cell the cursor is on, in the cursor's colours, with the character that is there.
         const std::string under = TextField::cellUnder(view);
         paint(styles.highlight_fg_color, styles.highlight_bg_color);
+        plane_->setUnderline(view.composedAt(view.cursor_column));
         plane_->putstr(y, x + view.cursor_column, under);
+        plane_->setUnderline(false);
       }
     }
   }
@@ -340,6 +344,11 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
   left_ = (cols - width) / 2;
   plane_->move(top_, left_);
   plane_->moveToTop();
+}
+
+std::optional<std::pair<int, int>> FormModal::textCursor() const {
+  if (!text_cursor_) return std::nullopt;
+  return std::pair(top_ + text_cursor_->first, left_ + text_cursor_->second);
 }
 
 int FormModal::targetAt(int screen_row, int screen_col) const {
@@ -411,6 +420,17 @@ void FormModal::paste(const Paste & e) {
   if (focus_ >= fields_.size() || listed(focus_)) return;
   editors_[focus_].paste(e.text);
   changed();
+}
+
+void FormModal::compose(const Composition & e) {
+  if (e.text.empty()) {
+    for (TextField & field : editors_) field.editor().compose("", 0, 0);
+  } else if (focus_ < fields_.size() && !listed(focus_) && fields_[focus_].kind != FieldKind::CHECKBOX) {
+    editors_[focus_].editor().compose(e.text, e.start, e.length);
+  } else {
+    return;
+  }
+  relayout();
 }
 
 void FormModal::mouseDown(const MouseDown & e) {
