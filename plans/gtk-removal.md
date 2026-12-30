@@ -173,8 +173,28 @@ hide/show or shutdown can invalidate a draw here. Rapid resizing is consistent w
 1.6660 ms main CPU/submission, 0.0011 ms maximum measured lock wait, 86.78 ms close.
 Main CPU was 1.58% of one core versus 19.27% and 19.67% during the two rapid resizes.
 The stationary result is consistent with the deliberate delay. The resize-specific stalls
-remain unresolved. Measure gaps between commits and SDL pump durations during a drag to
-distinguish stale draws from blocked input. The maximum measured lock wait alone cannot do so.
+remain unresolved. The maximum measured lock wait alone cannot distinguish stale draws from blocked input.
+
+#### Trial 2 follow-up: distinguish input stalls from presentation starvation
+
+Keep the two-thread trial. Compare stationary and continuously resized windows at normal speed and
+with 16, 33 and 100 ms of added worker delay. Use a monotonic wall clock for all latency measurements.
+
+- Measure input delivery from an independently timestamped descriptor alongside keyboard and pointer input.
+- Time each explicit `wl_display_read_events()` call on the application thread and worker separately.
+  Both share one connection. A read can wait for another reader even when surface lock acquisition is fast.
+  Keep poll sleep, surface lock acquisition and SDL event pumping separate. If tracing reads inside SDL,
+  identify them as part of pump time and avoid counting them twice. Report p50, p99 and maximum by thread.
+- Correlate these times with size generations, consecutive stale draws, intervals between successful commits
+  and time from the final size change to the first matching commit. Check visible recovery separately.
+
+Only if commits are starved by repeated invalidation, investigate whether the worker can reuse the last
+completed image to advance the resize before expensive composition finishes. It would need a free buffer of
+the **current pixel size**, valid content across the entire buffer, and a fresh generation check under the
+surface lock immediately before attachment. Never attach an old-sized buffer or stretch stale content.
+Preserve the three-buffer limit including compositor-held buffers, retain only the latest requested size
+and scene, and keep the newest scene due. The worker alone presents. If these conditions cannot be met,
+report that limitation. This investigation changes no acceptance criteria and does not authorize B2.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
