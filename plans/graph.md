@@ -1,32 +1,36 @@
 # Graph follow-ups
 
 Separate the graph widget from how the graph is presented, after the Shapes API is available. The changes here
-are in steps 5 and 7 of [drawing-content.md](drawing-content.md#order); they are not prerequisites for the first
-shapes or for the render-thread migration.
+start in step 3 of [drawing-content.md](drawing-content.md#order), followed separately by layout-backed drawings.
+They are not prerequisites for the first shapes or for the render-thread migration, and do not depend on GPU drawing
+or the replacement of canvas.
 
 ## The boundary
 
 `Graph` draws its own tiles today: tile identities, margins round the view and rounding to 1024ths of a cell are all in
 the widget. A backend that shows a graph in three dimensions can use none of it.
 
-| Part | Step 5: explicit shapes | Step 7: layout-backed shapes |
+| Part | Step 3: explicit shapes | Later: layout-backed shapes |
 |---|---|---|
 | `Graph`, the widget | Model, cursor, hover and press, commands, signals, semantics; layout, view and label geometry | Model, cursor, hover and press, commands, signals, semantics; appearance and layout/view intents |
-| Scene | Immutable shapes with positions and styles | Immutable topology and shapes with styles and anchored or explicit positions |
+| Scene | Immutable shapes with positions, styles and a separate view transform | Immutable topology and shapes with styles and anchored or explicit positions |
 | Presentation | Rendering, clipping, picture caches and tiling | Also layout, view or camera, projection, label placement and picking geometry |
 
-### Step 5: rendering only
+### Step 3: rendering only
 
-Use the Shapes API; the widget still supplies the geometry calculated using its existing layout and view.
-Do not first invent a separate graph-to-bitmap presenter interface. Shared rendering code handles the tiles,
-raster margins, picture identities and rounded raster coordinates, if needed. Vulkan need not make a picture.
-The application and Graph never choose that strategy. Move to shapes with the same appearance and interactions;
-canvas can then be removed in step 6 before the next change to the graph.
+Use the Shapes API; the widget still supplies the geometry calculated using its existing layout, including labels.
+Publish explicit graph-space geometry and a separate view transform for pan and zoom. Logical-pixel marker sizes,
+stroke widths and text sizes retain their meaning when zoom changes. Pan need not rebuild the geometry. The renderer
+resolves projection, clipping and placement consistently with picking; reuse raster content only where correct.
+Do not first invent a separate graph-to-bitmap presenter interface. Shared CPU rendering code handles tiles,
+raster margins, picture identities and rounded raster coordinates, if needed, and both Vulkan and the 2D fallback
+show the pictures as they do today. Graph never chooses a raster or cache strategy. Preserve appearance and
+interactions; native GPU drawing or replacing canvas is a separate, optional effort.
 
-### Step 7: layout-backed drawings
+### Later: layout-backed drawings
 
 The display's presenter resolves anchored shapes using the topology, as described in
-[drawing-content.md](drawing-content.md#layout-backed-drawings-step-7-not-needed-by-ordinary-shapes).
+[drawing-content.md](drawing-content.md#later-layout-backed-drawings-not-needed-by-ordinary-shapes).
 Graph describes what to draw and what to do, not how to project or rasterise it.
 
 - Share the current `SpringLayout`, 2D placement, projection and label geometry wherever suitable; share raster
@@ -52,7 +56,7 @@ Graph describes what to draw and what to do, not how to project or rasterise it.
 ## Future topology
 
 Keep these ideas in mind when choosing the topology representation, anchors, style and pick identities. They
-are not required at step 5 or for the initial step 7 implementation; do not make a choice that rules them out.
+are not required at step 3 or for the initial layout-backed implementation; do not make a choice that rules them out.
 
 ### A small model that says much
 
@@ -99,8 +103,8 @@ that meets an unsupported feature must report it or reject the file rather than 
 ## Picking goes by what is shown
 
 Use the same [input and picking contract](render-thread.md#what-comes-back) as buttons and other elements.
-A node marker and its label name the same owner and element. At step 5 the widget has explicit geometry; at
-step 7 the presenter generates it. In either case hit testing uses the geometry that was actually presented,
+A node marker and its label name the same owner and element. At step 3 the widget supplies explicit geometry and a view transform;
+later the presenter generates the geometry. In either case hit testing uses the geometry that was actually presented,
 including label overlap, order and clipping, not the latest layout or an unseen target scroll position.
 
 A pointer (or later a spatial ray) resolves to an identity. The application dispatcher delivers the event
@@ -137,9 +141,9 @@ exposing the graph and the node under the cursor.
 
 ## Done when
 
-- At step 5, `Graph` and synth name no tile, picture identity, raster margin or rasterisation rounding. Graph
+- At step 3, `Graph` and synth name no tile, picture identity, raster margin or rasterisation rounding. Graph
   publishes shapes. CPU raster and terminal picture tests belong to the shared renderer/backend.
-- At step 7, Graph publishes immutable topology and drawing descriptions, and no longer runs layout, projection,
+- In the later layout-backed phase, Graph publishes immutable topology and drawing descriptions, and no longer runs layout, projection,
   label placement or raster drawing. Widget tests exercise behaviour and semantics independently of drawing;
   presenter tests exercise layout, view, labels and the shared render/pick geometry.
 - Each fault above has a regression test that fails without its fix. Include model replacement from signals while
@@ -164,7 +168,7 @@ layout, except about one in eight, which are random; "random" ones all are.
 | Edges added into a density buffer | 2.7 s | 13.7 s |
 | Edges as canvas strokes (from 20,000) | 42 s | 237 s |
 
-These measurements motivate moving rendering in step 5 and layout in step 7, with incremental presentation for
+These measurements motivate moving rendering in step 3 and layout in a later follow-up, with incremental presentation for
 very large graphs later. A canvas stroke is 8 to 47 us in these measurements; remeasure using Shapes before
 choosing a representation or acceleration strategy.
 
