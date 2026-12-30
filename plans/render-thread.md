@@ -20,7 +20,7 @@ no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, 
 
 ## The rules
 
-1. **The application thread never waits for output**: not for composing, a fence, a swapchain image, a compositor, or a terminal that does not read. What it shares with the worker is one lock, held while the nodes are copied and never while anything is composed or waited for.
+1. **The application thread never waits for output**: not for composing, a fence, a swapchain image, a compositor, or a terminal that does not read. What it shares with the worker is one lock, held while the nodes are copied and never while anything is composed or waited for. (On Wayland the 2D window has a second, of the same kind.)
 2. **Collecting input never waits for rendering or the GPU.**
 3. **Nothing the application does requires that a frame was shown.** What comes back from the renderer is information.
 4. **Asynchronous rendering is automatic.** An ordinary sequential `main()` gets it on every backend, with no callback and nothing about threads in the API.
@@ -69,7 +69,7 @@ The application is on `main()`'s thread on **every** backend. What differs is wh
 | Backend | Platform's rule | The application's thread | Started by cellui |
 |---|---|---|---|
 | **Vulkan on SDL** | Creating, sizing and destroying windows, and waiting for events, "only on the main thread" [2]; `SDL_PushEvent()` from any | Application, window, input | Render worker |
-| **2D on SDL**, where there is no Vulkan ([gtk-removal.md](gtk-removal.md)) | The same, and SDL's 2D calls too | Application, window, input; copies finished rectangles to the window | Render worker, which draws into memory |
+| **2D on SDL**, where there is no Vulkan ([gtk-removal.md](gtk-removal.md)) | The same | Application, window, input | Render worker, which draws into memory and shows it on the window *(to be tried)* |
 | **Terminal** | None | Application | Render worker, which has all writes; a reader, which has all reads |
 | **Win32** | A window's messages go to the thread that created it, which must pump them [1]. That need not be the main thread | Application | Window thread, which has the input; render worker |
 
@@ -102,8 +102,9 @@ is closed after the surface and before the window. On Wayland a surface cannot b
 *What the worker may not call.* `SdlHost::makeSwapchain()` and `show()` now ask SDL for the window's size and flags, its HDR state, its display and the refresh rate, and the pointer shape and the input method's area are set from the composed frame. SDL allows
 these on the main thread only. The worker gets the first group as values with the size, and sends the second back.
 
-**2D on SDL.** The worker draws the frame in memory, so nothing of the drawing touches SDL. Only showing it has to be on the main thread: a copy of the rectangles that changed, 0.4 to 1.3 ms for a large window on X11 with shared memory. This is a small exception to rule 1, bounded by the size of the window, and vertical sync is off so that
-it does not wait. On Wayland SDL shows it through a texture, which without a GPU costs up to 10 ms; whether that has to be replaced is measured in this backend's step.
+**2D on SDL.** The worker draws the frame in memory and shows it itself, as a Vulkan driver does: on Wayland it attaches `wl_shm` buffers to SDL's surface, on an event queue of its own, and on X11 it puts shared-memory images to SDL's window, on a connection of its own. The main thread has no part in a frame. SDL keeps the window, its
+decorations, input, size and scale. On Wayland both threads send requests for one surface, so a second short lock keeps SDL's pump and the few requests that show a frame apart. It is never held while anything is drawn or waited for. **This is a design that depends on trials and is not verified**: they are the first thing done in step B of the removal, and
+what happens if one fails is written there too ([gtk-removal.md](gtk-removal.md#the-trials)).
 
 **Terminal.** Output is non-blocking already (`OutputQueue`), but encoding a frame, above all its pictures, runs on the UI thread, and so do pacing and everything that polls the descriptor until it can be written. The worker gets all
 writes, pointer shapes and modes included. Reading is on a thread of its own because it feeds two sides: keys go to the application, and replies go to the worker with **the time they were read**. If the application read them, a busy
@@ -132,7 +133,7 @@ So a change is never lost with the frame that was to show it. Ten commits betwee
 
 | Backend | Opportunity |
 |---|---|
-| Vulkan, 2D on SDL, Win32 | `FrameGate`: a schedule estimated from the refresh rate, with its hard minimum interval |
+| Vulkan, 2D on SDL, Win32 | `FrameGate`: a schedule estimated from the refresh rate, with its hard minimum interval. For 2D on Wayland also the compositor's frame callback: while one is outstanding, only a new size or an exposed window is drawn |
 | Terminal | `FramePacer`: the link can take a frame. There is no vsync |
 
 **Waiting for a FIFO swapchain image is not a vsync callback.** An image can be there at once when the queue is empty, and the wait says nothing of when a frame is
@@ -335,7 +336,7 @@ The thread that has the window reads the size and sends it by value to the worke
 ## Lifetime and shutting down
 
 **The native surface.** With SDL the application's thread makes window and surface before the worker starts. The worker owns device and swapchain. A lost surface is made again by request: the worker destroys its swapchain, asks that
-thread for a surface and goes on when it comes, while the application handles other events. The window outlives the surface, and the surface the swapchain.
+thread for a surface and goes on when it comes, while the application handles other events. The window outlives the surface, and the surface the swapchain. The 2D worker has its buffers, callbacks and event queue, or its X11 connection, in place of these, and lets go of them before the window is destroyed.
 
 **The order at the end:**
 
@@ -375,7 +376,7 @@ mixed state in between is not a goal.
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9) | `scene/`, `Viewport` and what else eases |
 | 8 | **Terminal** | `term/` |
-| 9 | **2D on SDL**, once it is built (step B of the removal) | the SDL host, the 2D renderer |
+| 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
 | 10 | **Win32** | `win32/` |
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
@@ -390,7 +391,6 @@ A backend's step is done when these hold. Each is measured with the instruments 
 | Held up | Required |
 |---|---|
 | The renderer, for 100 ms at a time | Key and mouse handlers run as soon as without it |
-| 2D on SDL: every pixel changes in every frame, in a large window | Showing a frame holds up the application by no more than 2 ms on X11. On Wayland: measured first |
 | A terminal's output: the other end does not read | The application's events and sources are served |
 | Vulkan: `vkAcquireNextImageKHR()` and the fence, with a hardware driver, on X11 and on Wayland | The application's events and sources are served |
 | Any of these, with a descriptor of the application's (a MIDI device's) written to meanwhile | Its handler runs as soon as without it |
@@ -477,7 +477,7 @@ Small programs, not kept in the repository. All on software rendering, so they s
 | An input method: IBus and Fcitx 5 on X11, IBus on GNOME 46 on Wayland (`text-input-v3`) | They compose in the SDL window where the focused field has a caret. Details in [gtk-removal.md](gtk-removal.md) |
 | Copy of a scene's nodes (`Owner::state()`) | 100 nodes 11 µs, 1000 nodes 0.12 ms, 10000 nodes 1.8 ms (medians) |
 
-None of this shows that a hardware driver cannot hold up the application on Wayland ([Acceptance](#acceptance)). Not tried: hardware drivers, NVIDIA's among them, and KDE.
+None of this shows that a hardware driver cannot hold up the application on Wayland ([Acceptance](#acceptance)). Not tried: hardware drivers, NVIDIA's among them, KDE, and showing the 2D renderer's frames from a worker.
 
 ## Decided in review
 
