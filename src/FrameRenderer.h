@@ -12,23 +12,17 @@
 
 namespace cellui {
 
-class DialogSelection;
-
 // The half of an application that makes frames: composes the scene that the other half commits to and hands the frame to
-// the backend. The two share the scene, the feedback and, while they are one thread, the dialog selection.
+// the backend. The two share the scene and the feedback, and nothing else, so this half may be another thread's
+// (RenderWorker).
 class FrameRenderer {
  public:
   using TimePoint = Backend::TimePoint;
-  FrameRenderer(scene::Owner & scene, Backend & backend, std::shared_ptr<FrameFeedback> feedback);
+  FrameRenderer(scene::FrameSource scene, Backend & backend, std::shared_ptr<FrameFeedback> feedback);
 
   // The next frame is shown even if the scene is still the one shown last.
   void force() { forced_ = true; }
   bool forced() const { return forced_; }
-  // What is selected in the composed text, and its colour; null while nothing can be.
-  void setSelection(std::shared_ptr<DialogSelection> selection, const Color & tint) {
-    selection_ = std::move(selection);
-    selection_tint_ = tint;
-  }
   // A frame step handed the scene over (for LatencyStats: until a frame shows it).
   void committed(TimePoint at) {
     if (!committed_) committed_ = at;
@@ -46,15 +40,14 @@ class FrameRenderer {
   void show(int64_t frame_time_us, TimePoint begun, const FeatureStageCapture & stages);
   CursorRequest cursor(const FrameNotes * notes);
 
-  scene::Owner & scene_;
+  scene::FrameSource scene_;
   Backend & backend_;
   std::shared_ptr<FrameFeedback> feedback_;
   std::unique_ptr<Presenter> presenter_;
   CellBuffer cells_{0, 0};
   uint64_t generation_ = 0;
   bool forced_ = true;
-  std::shared_ptr<DialogSelection> selection_;
-  Color selection_tint_;
+  std::optional<SelectionTint> tint_;  // while something is selected
   std::optional<TimePoint> committed_;
 };
 

@@ -24,4 +24,10 @@ struct ForgetRenderingCosts { };
 using BackendRequest = std::variant<SetClipboardText, SetFullscreen, SetNativeSelection, SetPointerDetail, SetQualityPin, SetCadencePin,
                                     ClearComposition, ReleaseCapsLock, RedrawScreen, ForgetRenderingCosts>;
 
+// Whether a request is about how frames are made, and so for the thread that makes them.
+inline bool aboutFrames(const BackendRequest & request) {
+  return std::holds_alternative<SetQualityPin>(request) || std::holds_alternative<SetCadencePin>(request) ||
+         std::holds_alternative<RedrawScreen>(request) || std::holds_alternative<ForgetRenderingCosts>(request);
+}
+
 }  // namespace cellui

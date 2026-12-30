@@ -1,15 +1,13 @@
 #include "FrameRenderer.h"
 
-#include "DialogSelection.h"
-
 #include <cellui/LatencyStats.h>
 
 #include <utility>
 
 namespace cellui {
 
-FrameRenderer::FrameRenderer(scene::Owner & scene, Backend & backend, std::shared_ptr<FrameFeedback> feedback)
-  : scene_(scene), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter()) {}
+FrameRenderer::FrameRenderer(scene::FrameSource scene, Backend & backend, std::shared_ptr<FrameFeedback> feedback)
+  : scene_(std::move(scene)), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter()) {}
 
 bool FrameRenderer::render(int64_t frame_time_us, const Step * step) {
   if (!forced_ && scene_.sequence() == presenter_->sequence() && backend_.lastFrameShown()) return false;
@@ -42,9 +40,15 @@ void FrameRenderer::show(int64_t frame_time_us, TimePoint begun, const FeatureSt
     info.focus = notes->focus;
   }
   std::optional<CellBuffer> tinted;  // the composed cells are kept, for a frame that reuses them
-  if (selection_ && selection_->update(cells_, info)) {
+  if (notes && notes->selection) {
+    if (!tint_) tint_.emplace();
+    const auto text = std::make_shared<const ComposedText>(cells_, info);
     tinted = cells_;
-    selection_->highlight(*tinted, selection_tint_);
+    if (!tint_->apply(*notes->selection, text, *tinted)) tinted.reset();
+    feedback_->setText(text);
+  } else if (tint_) {
+    tint_.reset();
+    feedback_->setText(nullptr);
   }
   // The clock stops before the backend draws or waits. A turn of the gate that shows nothing is never measured.
   if (stages.valid()) backend_.recordFramePreparation(RenderingCostSample{

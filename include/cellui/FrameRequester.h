@@ -16,6 +16,7 @@ struct FrameRequestState {
   std::atomic<uint64_t> wakes{ 0 };     // of them, the ones that woke the loop
   std::mutex mutex;                     // guards `wake` against detach(); held for one write(2) at most
   std::function<void()> wake;
+  std::shared_ptr<FrameRequestState> also;  // told of each request too, on another loop; set before the first
 };
 
 // What any thread asks for a frame with: copyable, and valid for as long as anyone holds it, also after the loop
@@ -35,6 +36,7 @@ class FrameRequester {
 
  private:
   friend class FrameRequests;
+  static void raise(FrameRequestState & state) noexcept;
   explicit FrameRequester(std::shared_ptr<FrameRequestState> state) : state_(std::move(state)) { }
   std::shared_ptr<FrameRequestState> state_;
 };

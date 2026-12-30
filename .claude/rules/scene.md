@@ -4,9 +4,9 @@ paths:
   - "include/cellui/{Slot,ImageSlot,CellSlot,SlotGeometry,FrameRequest,FrameRequester,SurfacePlane}.h"
   - "src/scene/**"
   - "src/Surface*"
-  - "src/{Slot,ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,FrameRenderer,ImageVersion}.cpp"
-  - "src/{FrameRenderer,FrameFeedback,FrameNotes,StepPacer,Presenter}.h"
-  - "tests/{Scene*,Surface*,ImageSlot,CellSlot,FrameRequest,CanvasThreads}Tests.cpp"
+  - "src/{Slot,ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,FrameRenderer,RenderWorker,ImageVersion}.cpp"
+  - "src/{FrameRenderer,RenderWorker,DialogSelection,FrameFeedback,FrameNotes,StepPacer,Presenter}.h"
+  - "tests/{Scene*,Surface*,ImageSlot,CellSlot,FrameRequest,CanvasThreads,FramesApart,RenderWorker}Tests.cpp"
 ---
 
 # The scene and drawing from other threads
@@ -51,13 +51,19 @@ paths:
 - `Application::frameStep()` is the application's: the frame hook, the animations, the program's drawing, and the commit, with
   `FrameNotes` (where text goes, the planes and the focus for a backend that wants them).
 - `FrameRenderer` makes frames: it copies the scene, composes it and gives it to the backend. The halves share the scene and
-  `FrameFeedback` (the last frame's number and time, the hit areas by frame), and while they are one thread the `DialogSelection`.
+  `FrameFeedback` (the last frame's number and time, the hit areas by frame, the text to
+  select from) and nothing else: a new thing that both need goes with the commit or comes back as a value.
 - **A step that changes nothing makes no frame**, however often it is asked for. `redrawScreen()`, `present()`, a new
   size, display or quality level force one, and a frame that did not reach the screen (`Backend::lastFrameShown()`) is made
   again.
 - Where `Backend::framesApart()` is false the step is a part of the frame: both are done when the gate opens, so a late step is
   a late frame and movement stays even. Where it is true the application's steps go by `StepPacer` and its own clock, and the
-  gate shows what was committed last. No backend for a screen says so yet; `TestBackend::setFramesApart()` does.
+  gate shows what was committed last (`TestBackend::setFramesApart()`).
+- Where `Backend::framesOnWorker()` is true too, `RenderWorker` is the thread that has the `FrameRenderer`, the gate and all of
+  the backend that is about showing frames; `Backend.h` says which calls those are. The application starts it and stops it
+  first of all at its end. What it is told is the last of each kind, never a queue, and nothing but `stop()` waits for it.
+  No backend for a screen says so yet; `tests/StallingBackend.h` does, and can hold a frame for as long as a test likes.
+- A writer's publish asks the worker by itself (`FrameRequester` reaches both loops), so it needs no turn of the application's.
 
 ## Asking for a frame
 

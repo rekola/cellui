@@ -51,6 +51,8 @@ class TestBackend : public Backend {
   // clock and the frames by the gate. To be said before the application is made.
   void setFramesApart(bool apart) { frames_apart_ = apart; }
   bool framesApart() const override { return frames_apart_; }
+  void beginFrames(EventLoop & loop) override;
+  void endFrames() override;
   // The gate goes by this clock instead of the system's; the application is given the same one.
   void setClock(std::shared_ptr<UiClock> clock) { clock_ = std::move(clock); }
   // No frame sooner than this after the last (a pacer's rate); a frame held back starts in the first turn after.
@@ -118,6 +120,7 @@ class TestBackend : public Backend {
   std::vector<BackendEvent> readEvents() override;
   std::optional<TimePoint> prepareWait(std::vector<Wait> &) override {
     if (!queue_.empty()) return TimePoint{};
+    if (framesOnWorker()) return std::nullopt;  // the gate is the worker's
     const auto due = gate_.deadline();
     return due && clock_ ? std::optional<TimePoint>(loop_.systemTime(*due)) : due;
   }
@@ -130,7 +133,7 @@ class TestBackend : public Backend {
   bool losing_ = false, lost_ = false;
   std::shared_ptr<UiClock> clock_;
   LinkMonitor link_{{}, graphicalCadence()};
-  Connection frames_hook_;
+  Connection frames_hook_, worker_hook_, worker_deadline_;
   DisplayInfo display_;
   int rows_, cols_;
   std::deque<BackendEvent> queue_;

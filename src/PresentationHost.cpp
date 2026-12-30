@@ -17,7 +17,7 @@ uint64_t nextPresentationSource() {
 // Composes on the UI thread: the compositor, the last frame, and what taking a frame means for the slots.
 class PresentationHost : public Presenter {
  public:
-  void present(scene::Owner & owner, CellBuffer & target) override {
+  void present(scene::FrameSource & owner, CellBuffer & target) override {
     // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
     // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
     const bool reuse = have_last_ && owner.sequence() == sequence_ && target.rows() == rows_ && target.cols() == cols_;
@@ -54,7 +54,7 @@ class PresentationHost : public Presenter {
  private:
   // The frame took what the slots held in `nodes` (by id); those whose picture lies under an active backdrop (`covered`,
   // sorted) and that ask for it are paused, the others resumed.
-  void takeSlots(scene::Owner & owner, const std::vector<scene::NodeInfo> & nodes, const scene::SceneFrame & frame) {
+  void takeSlots(scene::FrameSource & owner, const std::vector<scene::NodeInfo> & nodes, const scene::SceneFrame & frame) {
     if (frame.slots.empty()) return;
     for (const scene::NodeInfo & node : nodes) {
       const scene::Effects & effects = node.effects;

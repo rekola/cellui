@@ -35,6 +35,7 @@ std::string qualityLevelLabel(QualityLevel cls) {
 
 std::string linkStatusText(const LinkStatus & status) {
   std::string text = "Link: ";
+  if (status.stalled) return text + "no frame taken";
   if (!status.quality_available && !status.quality_pinned && status.cadence.kind == PresentationKind::NONE && status.description.empty())
     return text + "n/a";
   // Full quality that nobody pinned is the normal case and says nothing.

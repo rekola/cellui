@@ -712,7 +712,7 @@ Node Owner::root() const { return Node(core_->root); }
 
 OwnerTransaction Owner::begin(std::source_location where) { return OwnerTransaction(core_, g_strict, whereOf(where)); }
 
-void Owner::consume(const NodeInfo & shown) {
+void FrameSource::consume(const NodeInfo & shown) {
   std::lock_guard<std::mutex> lock(core_->mutex);
   auto it = core_->table.find(shown.id);
   if (it == core_->table.end()) return;
@@ -742,7 +742,7 @@ void Owner::setPaused(const Node & node, bool paused) {
   if (was && !paused && it != core_->table.end()) core_->refreshSnapshot(it->second, true);
 }
 
-void Owner::setPaused(const NodeInfo & node, bool paused) {
+void FrameSource::setPaused(const NodeInfo & node, bool paused) {
   std::lock_guard<std::mutex> lock(core_->mutex);
   const auto it = core_->table.find(node.id);
   if (it == core_->table.end()) return;
@@ -774,14 +774,14 @@ size_t Owner::nodeCount() const {
   return core_->table.size();
 }
 
-uint64_t Owner::sequence() const {
+uint64_t FrameSource::sequence() const {
   std::lock_guard<std::mutex> lock(core_->mutex);
   return core_->next_sequence;
 }
 
 std::vector<NodeInfo> Owner::describe() const { return state().nodes; }
 
-SceneState Owner::state() const {
+SceneState FrameSource::state() const {
   SceneState state;
   std::vector<NodeInfo> & out = state.nodes;
   std::unique_lock<std::mutex> lock(core_->mutex);

@@ -11,7 +11,7 @@
 
 namespace cellui {
 
-// Where the UI thread spends its CPU on pictures and frames, by stage, for a log that says what a slow
+// Where the application's thread, and the one that makes its frames where that is another, spend their CPU on pictures and frames, by stage, for a log that says what a slow
 // machine pays for each. Stages nest (an image encode holds its deflate and its palette), so a stage's
 // figure is its own total, never to be summed with the ones inside it.
 enum class Stage {
@@ -61,12 +61,20 @@ class StageStats {
  public:
   static bool enabled() { return on().load(std::memory_order_relaxed); }
   static void enable(bool on_now = true) { on().store(on_now, std::memory_order_relaxed); }
-  static void add(Stage s, int64_t ns) { total(s).fetch_add(ns, std::memory_order_relaxed); }
+  static void add(Stage s, int64_t ns) { total(s, renderFlag()).fetch_add(ns, std::memory_order_relaxed); }
   static std::array<int64_t, kStageCount> totals() {
-    std::array<int64_t, kStageCount> out{};
-    for (size_t i = 0; i < kStageCount; i++) out[i] = total(static_cast<Stage>(i)).load(std::memory_order_relaxed);
+    std::array<int64_t, kStageCount> out = renderTotals();
+    for (size_t i = 0; i < kStageCount; i++) out[i] += total(static_cast<Stage>(i), false).load(std::memory_order_relaxed);
     return out;
   }
+  // The part of them that a thread which only makes frames took.
+  static std::array<int64_t, kStageCount> renderTotals() {
+    std::array<int64_t, kStageCount> out{};
+    for (size_t i = 0; i < kStageCount; i++) out[i] = total(static_cast<Stage>(i), true).load(std::memory_order_relaxed);
+    return out;
+  }
+  // The calling thread makes frames and nothing else.
+  static void markRenderThread() { renderFlag() = true; }
   // The calling thread draws pictures for a slot of its own (a writer, ImageSlot.h), not for the UI's frame:
   // what the painters count as PICTURE_RENDER goes to WRITER_RENDER, so the UI thread's figures stay its own.
   static void markWriterThread(bool writer = true) { writerFlag() = writer; }
@@ -91,9 +99,13 @@ class StageStats {
     static std::atomic<bool> value{false};
     return value;
   }
-  static std::atomic<int64_t> & total(Stage s) {
-    static std::array<std::atomic<int64_t>, kStageCount> totals{};
-    return totals[static_cast<size_t>(s)];
+  static bool & renderFlag() {
+    static thread_local bool render = false;
+    return render;
+  }
+  static std::atomic<int64_t> & total(Stage s, bool render) {
+    static std::array<std::atomic<int64_t>, 2 * kStageCount> totals{};
+    return totals[static_cast<size_t>(s) + (render ? kStageCount : 0)];
   }
 };
 

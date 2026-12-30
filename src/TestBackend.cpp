@@ -15,7 +15,27 @@ std::unique_ptr<Charts> TestBackend::createCharts() const {
 TestBackend::TestBackend(int rows, int cols, DisplayInfo display)
   : display_(std::move(display)), rows_(rows), cols_(cols), frame_(rows, cols) {
   display_.fullscreen = true;
-  frames_hook_ = loop_.onFrame([this] { gate_.run(clock_ ? clock_->now() : FrameGate::Clock::now()); });
+  frames_hook_ = loop_.onFrame([this] {
+    if (!framesOnWorker()) gate_.run(clock_ ? clock_->now() : FrameGate::Clock::now());
+  });
+}
+
+void TestBackend::beginFrames(EventLoop & loop) {
+  // Ends the wait of the worker's loop when a frame may start.
+  struct Deadline final : EventSource {
+    FrameGate & gate;
+    explicit Deadline(FrameGate & g) : gate(g) { }
+    std::optional<TimePoint> prepare(std::vector<Wait> &) override { return gate.deadline(); }
+    bool check(std::span<const Wait>) override { return false; }
+    void dispatch() override { }
+  };
+  worker_deadline_ = loop.add(std::make_shared<Deadline>(gate_));
+  worker_hook_ = loop.onFrame([this] { gate_.run(FrameGate::Clock::now()); });
+}
+
+void TestBackend::endFrames() {
+  worker_hook_.disconnect();
+  worker_deadline_.disconnect();
 }
 
 TestBackend::~TestBackend() = default;
