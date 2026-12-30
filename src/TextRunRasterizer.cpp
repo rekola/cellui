@@ -2,6 +2,7 @@
 
 #include "FontFallback.h"
 #include "NativeContext.h"
+#include "TextMargin.h"
 
 #include <canvas/Context.h>
 
@@ -15,6 +16,7 @@ namespace cellui {
 struct TextRunRasterizer::Faces {
   std::string proportional, monospace;
   int cell_w = 0, cell_h = 0;
+  int margin = 0;  // of proportional text (textMargin())
   float mono_size = 0;
   std::unique_ptr<canvas::Context> probe;
   // A character the family lacks is drawn in the installed font that has it.
@@ -97,12 +99,15 @@ TextRunRasterizer::TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, i
 TextRunRasterizer::~TextRunRasterizer() = default;
 
 std::unique_ptr<TextRunRasterizer> TextRunRasterizer::create(int cell_w, int cell_h, const std::string & proportional_family,
-                                                             const std::string & monospace_family) {
+                                                             const std::string & monospace_family, double scale) {
   if (cell_w <= 0 || cell_h <= 0) return nullptr;
   auto faces = std::make_unique<Faces>(proportional_family, monospace_family, cell_w, cell_h);
   if (!faces->probe) return nullptr;
+  faces->margin = textMargin(scale);
   return std::unique_ptr<TextRunRasterizer>(new TextRunRasterizer(std::move(faces), cell_w, cell_h));
 }
+
+int TextRunRasterizer::margin() const { return faces_->margin; }
 
 double TextRunRasterizer::width(const std::string & text, int weight, bool italic, TextFont font) {
   return faces_->advance(*faces_->probe, text, font, weight, italic);
@@ -116,9 +121,11 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
   const Faces & d = *faces_;
   canvas::Context & probe = *d.probe;
   auto spanWidth = [&](const std::string & s) { return d.advance(probe, s, run.font, run.weight, run.italic); };
-  if (run.overflow == TextOverflow::ELLIPSIS && spanWidth(text) > w) {
+  const double natural = spanWidth(text);
+  const TextRoom fit = textRoom(w, natural, run.align, run.font == TextFont::PROPORTIONAL ? d.margin : 0);
+  if (run.overflow == TextOverflow::ELLIPSIS && natural > fit.width) {
     const std::string ellipsis = "\xE2\x80\xA6";
-    const double room = w - spanWidth(ellipsis);
+    const double room = fit.width - spanWidth(ellipsis);
     size_t end = text.size();
     while (end > 0) {
       do end--;
@@ -160,8 +167,8 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
     advances.push_back(d.advance(probe, p.text, run.font, p.weight, p.italic));
     total += advances.back();
   }
-  const double slack = std::max(0.0, w - total);
-  double pen = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0;
+  const double slack = std::max(0.0, fit.width - total);
+  double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
   const double start = pen;
 
   auto plain = nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
@@ -170,6 +177,11 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
   for (canvas::Context * ctx : {plain.get(), strong.get()}) {
     ctx->fillStyle = canvas::Color(1.0f, 1.0f, 1.0f, 1.0f);
     ctx->textBaseline = canvas::TextBaseline::MIDDLE;
+  }
+  for (canvas::Context * ctx : {plain.get(), strong.get()}) {
+    ctx->beginPath();
+    ctx->rect(fit.left, 0.0, fit.width, h);
+    ctx->clip();
   }
   for (size_t i = 0; i < pieces.size(); i++) {
     canvas::Context & ctx = pieces[i].emphasised ? *strong : *plain;
@@ -189,7 +201,9 @@ class CanvasTextMeasure : public TextMeasure {
  public:
   explicit CanvasTextMeasure(std::unique_ptr<TextRunRasterizer> fonts) : fonts_(std::move(fonts)) { }
   double width(const std::string & text, const TextFace & face) override {
-    return fonts_->width(text, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL) / static_cast<double>(fonts_->cellWidth());
+    // With the margin, so a box sized by this keeps all of it.
+    const double pixels = fonts_->width(text, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL);
+    return (pixels > 0 ? pixels + fonts_->margin() : 0.0) / fonts_->cellWidth();
   }
 
  private:
@@ -198,8 +212,9 @@ class CanvasTextMeasure : public TextMeasure {
 
 }  // namespace
 
-std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family) {
-  auto fonts = TextRunRasterizer::create(cell_w, cell_h, proportional_family, monospace_family);
+std::unique_ptr<TextMeasure> canvasTextMeasure(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
+                                               double scale) {
+  auto fonts = TextRunRasterizer::create(cell_w, cell_h, proportional_family, monospace_family, scale);
   if (!fonts) return std::make_unique<TextMeasure>();
   return std::make_unique<CanvasTextMeasure>(std::move(fonts));
 }

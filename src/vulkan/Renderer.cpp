@@ -236,14 +236,14 @@ struct Renderer::Impl {
 
   // The run atlas for these cells and families, made if it is new, with room for a box `box_w` pixels wide.
   bool runAtlasFor(const FrameParams & params, int box_w, std::string * error) {
-    const std::string families = params.family + '\n' + params.proportional_family;
+    const std::string families = params.family + '\n' + params.proportional_family + '\n' + std::to_string(params.display_scale);
     if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families &&
         run_atlas->sheet().width() >= std::min(box_w, device->maxImageSize()))
       return true;
     AtlasSize size = atlasSize();
     while (size.width < box_w) size.width *= 2;  // in steps, so a window being resized does not start over at each size
     size.width = std::min(size.width, std::max(options.atlas.width, device->maxImageSize()));
-    run_atlas = TextRunSheet::create(params.cell_w, params.cell_h, params.proportional_family, params.family, size, error);
+    run_atlas = TextRunSheet::create(params.cell_w, params.cell_h, params.proportional_family, params.family, size, error, params.display_scale);
     run_families = families;
     return run_atlas != nullptr;
   }
