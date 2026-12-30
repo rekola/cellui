@@ -69,6 +69,7 @@ The application is on `main()`'s thread on **every** backend. What differs is wh
 | Backend | Platform's rule | The application's thread | Started by cellui |
 |---|---|---|---|
 | **Vulkan on SDL** | Creating, sizing and destroying windows, and waiting for events, "only on the main thread" [2]; `SDL_PushEvent()` from any | Application, window, input | Render worker |
+| **2D on SDL**, where there is no Vulkan ([gtk-removal.md](gtk-removal.md)) | The same, and SDL's 2D calls too | Application, window, input; copies finished rectangles to the window | Render worker, which draws into memory |
 | **Terminal** | None | Application | Render worker, which has all writes; a reader, which has all reads |
 | **Win32** | A window's messages go to the thread that created it, which must pump them [1]. That need not be the main thread | Application | Window thread, which has the input; render worker |
 
@@ -101,6 +102,9 @@ is closed after the surface and before the window. On Wayland a surface cannot b
 *What the worker may not call.* `SdlHost::makeSwapchain()` and `show()` now ask SDL for the window's size and flags, its HDR state, its display and the refresh rate, and the pointer shape and the input method's area are set from the composed frame. SDL allows
 these on the main thread only. The worker gets the first group as values with the size, and sends the second back.
 
+**2D on SDL.** The worker draws the frame in memory, so nothing of the drawing touches SDL. Only showing it has to be on the main thread: a copy of the rectangles that changed, 0.4 to 1.3 ms for a large window on X11 with shared memory. This is a small exception to rule 1, bounded by the size of the window, and vertical sync is off so that
+it does not wait. On Wayland SDL shows it through a texture, which without a GPU costs up to 10 ms; whether that has to be replaced is measured in this backend's step.
+
 **Terminal.** Output is non-blocking already (`OutputQueue`), but encoding a frame, above all its pictures, runs on the UI thread, and so do pacing and everything that polls the descriptor until it can be written. The worker gets all
 writes, pointer shapes and modes included. Reading is on a thread of its own because it feeds two sides: keys go to the application, and replies go to the worker with **the time they were read**. If the application read them, a busy
 application would look like a slow link and lower the quality; if the worker did, a key would wait for a picture being encoded.
@@ -128,7 +132,7 @@ So a change is never lost with the frame that was to show it. Ten commits betwee
 
 | Backend | Opportunity |
 |---|---|
-| Vulkan, Win32 | `FrameGate`: a schedule estimated from the refresh rate, with its hard minimum interval |
+| Vulkan, 2D on SDL, Win32 | `FrameGate`: a schedule estimated from the refresh rate, with its hard minimum interval |
 | Terminal | `FramePacer`: the link can take a frame. There is no vsync |
 
 **Waiting for a FIFO swapchain image is not a vsync callback.** An image can be there at once when the queue is empty, and the wait says nothing of when a frame is
@@ -371,7 +375,8 @@ mixed state in between is not a goal.
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9) | `scene/`, `Viewport` and what else eases |
 | 8 | **Terminal** | `term/` |
-| 9 | **Win32** | `win32/` |
+| 9 | **2D on SDL**, once it is built (step B of the removal) | the SDL host, the 2D renderer |
+| 10 | **Win32** | `win32/` |
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
 **Vulkan's worker is not made the default before step 7 is in**. The terminal gains from 7 as well: its frames are irregular by nature.
@@ -385,6 +390,7 @@ A backend's step is done when these hold. Each is measured with the instruments 
 | Held up | Required |
 |---|---|
 | The renderer, for 100 ms at a time | Key and mouse handlers run as soon as without it |
+| 2D on SDL: every pixel changes in every frame, in a large window | Showing a frame holds up the application by no more than 2 ms on X11. On Wayland: measured first |
 | A terminal's output: the other end does not read | The application's events and sources are served |
 | Vulkan: `vkAcquireNextImageKHR()` and the fence, with a hardware driver, on X11 and on Wayland | The application's events and sources are served |
 | Any of these, with a descriptor of the application's (a MIDI device's) written to meanwhile | Its handler runs as soon as without it |

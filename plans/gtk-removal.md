@@ -9,43 +9,70 @@ Read at cellui `61aeaec` with SDL 3.4.2; tried on Ubuntu 24.04 with Mesa 25.2.8,
 
 | Question | Answer |
 |---|---|
-| What opens when no GPU has Vulkan 1.3? | **The same renderer on Mesa's software Vulkan.** After that the terminal. No second renderer |
+| What opens when no GPU has Vulkan 1.3? | **The same SDL window, with a 2D renderer that draws on the processor.** After that the terminal |
 | What has to be added to the SDL window first? | A caret in text fields (without it neither input methods **nor dead keys** work), text being composed, capitals typed with Shift, selecting text in dialogs, releasing Caps Lock |
 | What gets better at once? | Input methods, which the GTK window never had. And the Vulkan window opens on GNOME: where a program is linked with GTK 4 too, **it hangs there today** |
-| What is lost? | A window on systems without SDL3 (Ubuntu 24.04), and the GPU on machines whose driver has OpenGL and no Vulkan 1.3 |
+| What is lost? | A window on systems without SDL3 (Ubuntu 24.04), and the lighting planned for Vulkan on machines without Vulkan 1.3 |
 | When? | Fallback and additions while the proposal's steps 3 to 5 go on, the deletion as early as they allow. The render worker for Vulkan does not wait for it |
 
 ## 1. The fallback
 
-| | Software Vulkan (Mesa's llvmpipe) | A plain path through SDL's 2D renderer |
+**Decided: a 2D renderer.** The Vulkan renderer is to have lighting that a processor cannot draw at a useful rate, such as ambient occlusion and subsurface scattering. If it were the fallback too, on Mesa's software Vulkan, it would always have to keep a whole path without that lighting, and could ask for no
+feature a software driver lacks. With a renderer of its own for the fallback it is free of both. Software Vulkan stays what the tests run on (`CELLUI_VULKAN_ALLOW_CPU`).
+
+### Where it draws
+
+SDL's own 2D renderer (`SDL_Renderer`) may be called on the main thread only, by its documentation. Drawing with it would put input and drawing on one thread again, which is why GTK goes. So:
+
+- **The render worker draws into memory**, with cellui's own code. Nothing in it belongs to SDL or to a thread.
+- **The main thread shows it**: it copies the rectangles that changed to the window. It never composes, draws or waits for vertical sync.
+
+| 4 cores at 2.3 GHz, one of them used, medians | 900 × 576 | 1917 × 1008 |
 |---|---|---|
-| What it is | The renderer there is, on a device that is a processor | A second, smaller renderer: cells as textured triangles, pictures as textures |
-| To build | About a hundred lines: which device is taken, the quality it starts at, what is said, tests. It runs in CI already, where every Vulkan test uses it | An estimate of 900 to 1300 lines and tests of its own: a host without Vulkan, an atlas separate from Vulkan's images (`GlyphAtlas` and `RunAtlas` put both in one class), cells, text runs, wide and zoomed glyphs, borders, bands, scrolled planes, pictures. For comparison, the Win32 window, which draws in this plain way, is 1429 lines |
-| To maintain | Nothing beside the renderer | Each new thing that is drawn, twice, for ever, and a list of what differs |
-| What it cannot draw | Nothing | Frosted glass and blurred backdrops, soft shadows, rounded and lit edges, blend modes, bloom, HDR, the soft edges of a plane between two pixels |
-| Needs | `mesa-vulkan-drivers`, which on Ubuntu has the software driver and those of the GPUs in one package, and is recommended by the Vulkan loader's | Nothing but SDL |
-| Speed, 100 × 32 cells (900 × 576) | 8.6 ms a frame, 11 ms with a frosted dialog | 8.1 ms |
-| Speed, 213 × 56 cells (1917 × 1008) | 30 ms, 37 to 39 ms with a frosted dialog | 29 ms |
-| A GPU with OpenGL and no Vulkan 1.3 | Not used | Could be used through OpenGL, which was not measured: the display used for the trial has none |
+| Worker: every cell drawn anew | 0.5 ms | 1.9 ms |
+| Worker: a frosted dialog over a quarter of the window | + 1.5 ms | + 5.6 ms |
+| Worker: that dialog's soft shadow | + 0.1 ms | + 0.2 ms |
+| Main thread, X11 with shared memory: the whole window, a quarter | 0.8, 0.2 ms | 1.3, 0.4 ms |
+| Main thread, a texture, without a GPU (X11 and Wayland): the whole window, a quarter | 2 to 3, 1 to 2 ms | 8 to 10, 6 to 8 ms |
+| *For comparison*, software Vulkan, all cores: without effects, with a frosted dialog | 9, 11 ms | 30, 37 ms |
+| *For comparison*, the GTK window without a GPU: the same two | 7 to 10, 14 to 18 ms | 25 to 29, 44 to 65 ms |
 
-Four cores at 2.3 GHz, medians, a quarter of the rows and all pictures new in each frame; SDL's path is a sketch that draws all cells anew. For comparison the GTK window today, on the same machine and without a GPU: 25 to 29 ms for the large size, and 44 (OpenGL in software) to 65 ms (Cairo) with a frosted dialog.
+A sketch with a small atlas of glyphs, no pictures, and none of cellui's own bookkeeping, so the real one will be slower. The software Vulkan and GTK figures are from the real backends.
 
-**Proposed: software Vulkan, alone.** It costs next to nothing, draws everything, and is no slower than either the sketch or what a person without a GPU has today. The plain path would be faster only where OpenGL runs on a GPU without Vulkan 1.3, that is on old hardware and in some virtual machines. That is where
-this choice costs something: today they have a GPU's speed through GTK, afterwards about 30 frames a second in a large window and more in a small one, and a busier processor.
+**Showing it.** On X11 SDL gives plain window memory (`SDL_GetWindowSurface()`), and `SDL_HINT_FRAMEBUFFER_ACCELERATION` has to be off, or it goes through a texture and costs several times as much. On **Wayland SDL has no such memory**: it shows a texture, by OpenGL or Vulkan, with a GPU's driver or Mesa's software one. That is
+proposed first, as it needs no code of ours. If showing turns out to hold up the main thread, or no OpenGL is there, cellui can fill `wl_shm` buffers for SDL's surface itself.
 
-**The choice at start-up**, in one walk over the devices, as now (5 to 10 ms):
+### What it draws
 
-1. A GPU with Vulkan 1.3 that can show in the window. As now.
-2. A software device with Vulkan 1.3. The quality starts at the level without decorative effects, and the measured cost of frames raises or lowers it as on any device. `CELLUI_VULKAN_ALLOW_CPU` goes, or stays only for tests that insist on it.
-3. No window: `auto` takes the terminal, or the line prompt.
+**No effect is ruled out.** What decides is what each costs, measured, and the quality levels lower what is too dear on a machine, as they do now. Much is in cellui already, on the processor, for the terminal:
 
-`--ui` keeps its names. `window` is the window of the platform, by whichever of the first two works. `vulkan` insists on a GPU and fails without one, so it stays the way to find out why there is none. `auto` on Linux is then window, terminal, line.
+| | Today |
+|---|---|
+| Cells, text in its proportional face, wide and zoomed glyphs | `CellRasterizer`, which fills Vulkan's atlases too |
+| Pictures, scrolled and shifted planes, borders, bands | To be written: copying and blending rectangles |
+| Blurred and tinted backdrops | `BackdropEmulation.cpp`: the blur and tint of the terminal's pictures, to be taken out of `term/` |
+| Bloom, and tone mapping of pictures brighter than white | `HdrBloom` (`flattenHdr()`) |
+| Shadows, rounded corners, blend modes | To be written; a shadow is a table of distances, as in the sketch |
+| Light from the scene: ambient occlusion, subsurface scattering | Vulkan's. A plane that asks for it is drawn without |
+
+Widgets need no change: what a display can do is in `DisplayInfo`, and they draw one thing and do with less where something is missing, as in a terminal.
+
+**To build**: an estimate of 1000 to 1500 lines and their tests. First the split it needs, which `TextMeasure` wants as well: shaping and packing glyphs apart from Vulkan's images (`GlyphAtlas` and `RunAtlas` have both in one class). Then the host: `SdlHost` makes window and input without a Vulkan surface. Then the renderer, with cells, text
+and pictures before effects. **To maintain**: a second renderer for the look that is not lit. New lighting is not brought to it. The gallery's pages are drawn by both in the tests, without lighting, and compared within a tolerance.
+
+### The choice at start-up
+
+1. A GPU with Vulkan 1.3 that can show in the window. As now, with one look at the devices (5 to 10 ms).
+2. The same window with the 2D renderer. It is chosen before the window is made, as an SDL window is made for Vulkan or not.
+3. No display, or none that SDL can use: `auto` takes the terminal, or the line prompt.
+
+A weak GPU with Vulkan 1.3 stays with Vulkan, where the quality levels lower the lighting. `--ui` keeps its names. `window` is the window of the platform, by whichever of the first two works. `vulkan` insists on a GPU and fails without one, so it stays the way to find out why there is none. `auto` on Linux is then window, terminal, line.
 
 **What the person is told.** One line on stderr, and the same in the description that a program can show (`Backend::description()`):
 
-- *Software:* "The window is drawn by the processor: Intel HD Graphics 4400 has Vulkan 1.2, and 1.3 is needed." Or "no GPU with a Vulkan driver was found".
-- *No window:* what was missing and what helps: "No window: no Vulkan driver is installed (package `mesa-vulkan-drivers`)." The names of packages are for the distributions we know.
-- *`--ui vulkan`:* the reason alone. The hint that "`--ui window` does not need Vulkan" is wrong from then on and goes.
+- *2D:* "The window is drawn by the processor, without lighting: Intel HD Graphics 4400 has Vulkan 1.2, and 1.3 is needed." Or "no GPU with a Vulkan driver was found (package `mesa-vulkan-drivers`)". The names of packages are for the distributions we know.
+- *No window:* why SDL could not open one.
+- *`--ui vulkan`:* the reason, and that `--ui window` does not need Vulkan, which stays true.
 
 ## 2. What the GTK window does that the SDL window does not
 
@@ -94,19 +121,18 @@ Each step leaves cellui and the programs that use it building and passing.
 | # | Step | Needs |
 |---|---|---|
 | A | **Text in the SDL window**: capitals; the caret; text being composed. Capitals and the caret first, as they are wrong today | |
-| B | **Software Vulkan as the second choice**, `--ui window` and `auto` as above, the messages. While GTK is still built, `auto` takes a GPU, then software Vulkan; GTK opens only if neither does | |
+| B | **The 2D renderer**: glyphs apart from Vulkan's images; the window without a Vulkan surface; cells, text, pictures; then blur, bloom, shadows and corners, each measured. `--ui window` and `auto` as above, the messages. While GTK is still built, it stays the second choice until the 2D renderer draws cells, text and pictures, and then opens only if that does not | |
 | C | **The rest of the table**: selection in dialogs, Caps Lock. The GTK tests worth keeping move to the SDL window | |
 | D | **Programs stop asking for GTK**: each sets `CELLUI_ENABLE_GTK=OFF`, drops its own GTK code and packages, and says what its window needs | A, B, C |
 | E | **cellui deletes it**: code, option, tests, CI, documentation. The arm64 job gets an image with SDL3 | D |
 
-**Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B is better before 6, as both change how the Vulkan backend starts, but 6 does not wait for it. E is best **before step 4**, which cuts `presentFrame()` in two and would otherwise cut the GTK
-backend too. If D takes longer, nothing waits: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
+**Among the proposal's steps.** A to C touch the SDL window and the start of a program, and steps 3 to 5 the application's side, so they can go on side by side. B begins with the split that step 3's `TextMeasure` needs, so the two share it. Until step 6 it draws on the application's thread like the others; its worker is the one of step 6, with memory in place of a swapchain, and comes after it. B is larger than a fallback on software Vulkan would be, so E will hardly come before step 4, which cuts `presentFrame()` in two. Nothing waits for it: the GTK backend is a backend without a worker, runs on one thread, and gets no work beyond compiling. Step 6 needs none of A to E.
 
 ## What becomes simpler in the render thread's design
 
 - **Rule 2 has no exception.** Win32 was the other backend planned with input and drawing on one thread. Alone, it is not worth an exception: its window gets a thread for messages, and drawing goes to a worker as everywhere.
 - **`TextMeasure`** is a font, a cell size and the shaping half of what fills the atlas. No font map for each thread, no second text system on Linux that could measure differently, and no virtual function for each backend. The one piece of work is to split shaping from the atlas, so that text can be measured before
-  there is a device.
+  there is a device. The 2D renderer needs the same split.
 - **One event loop on Linux**, on descriptors. Integrating GLib's main context goes, and so does the rule for programs that use GLib themselves.
 - **One frame gate for windows**, `FrameGate`. A native clock with its ticks that run on for a while goes, so an idle worker simply sleeps.
 - **The step for the last windows** is Win32's alone.
