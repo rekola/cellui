@@ -22,6 +22,11 @@ The comment on each class is its reference. This is the map, and what they have 
   there, `placeIn()` on the plane it was made on.
 - Keys are named commands in the widget's own keymap, for both profiles; no bare letters. Escape and Tab are left to the
   keymap and the focus order.
+- A widget that takes text overrides `textCursor()` with the screen cell of its cursor, none while it takes no text
+  (`ModalDialog` and `CommandPalette` have their own). It draws the cursor itself; the display shows no second one.
+- It also handles `Composition` and says `composing()`. `LineEditor::compose()` does the rest: the composed text is shown
+  at the cursor, `text()` does not have it, and a field that draws its own cursor or selection underlines what it draws
+  over composed columns. `Dial` has `compose()` and `composing()` for its owner to pass on.
 - Easing is on `FrameStarted`: move on, draw, and `invalidate()` while still moving.
 - A user-operated control needs `setAccessibleName()`, and one that is part of a dialog `setDialog(this)`, or its actions
   are `Unavailable` while the dialog is up (`semantics-testing.md`).
@@ -58,6 +63,7 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
 - `Spinner` is the one spinner: WIDE in a form, COMPACT in a bar. `Checkbox`, `DropDown`, `Button` (its look a
   `ButtonFace`), `TagBar`, `Label` (colours fixed or theme roles) and `StatusLine` (the message and the Emacs-style prompt).
 - `Gauge.h` (pie, bar), `Lamp`, `LineChart`, `HeatmapChart`.
+- A `Lamp`'s picture holds light past white and no painted glow: the bloom is the display's.
 - Drawing graphics with block characters is only a terminal's fallback for having no pictures. The exception is a UI laid out
   in cells, such as a pattern editor, which draws its lines with line characters everywhere.
 - `Viewport.h` and `Scrollbar.h` are the scrolling every list shares (`planes.md`).

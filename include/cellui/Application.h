@@ -457,6 +457,19 @@ class Application {
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
   bool motion_change_pending_ = false;
+  // What has the input, and so where composed text is shown: what cursorRequest() asks for the cursor.
+  struct Composing {
+    bool palette = false, reader = false;
+    ModalDialog * dialog = nullptr;
+    Widget * widget = nullptr;
+    std::weak_ptr<void> life;
+  };
+  Composing textTarget() const;
+  void compose(const Composition & composed);
+  void checkComposition();
+  void dropComposition();
+  std::optional<Composing> composing_;  // while an input method has unfinished text in a field
+  CursorRequest cursorRequest() const;
   void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const class FeatureStageCapture & stages);
   int exit_status_ = 0;
   std::function<int()> before_turn_;

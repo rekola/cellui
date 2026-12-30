@@ -16,11 +16,12 @@ struct SetNativeSelection { bool on; };
 struct SetPointerDetail { bool hover, shapes; };
 struct SetQualityPin { std::optional<QualityLevel> pin; };
 struct SetCadencePin { std::optional<CadenceDivisor> pin; };
+struct ClearComposition { };
 struct ReleaseCapsLock { };
 struct RedrawScreen { };
 struct ForgetRenderingCosts { };
 
 using BackendRequest = std::variant<SetClipboardText, SetFullscreen, SetNativeSelection, SetPointerDetail, SetQualityPin, SetCadencePin,
-                                    ReleaseCapsLock, RedrawScreen, ForgetRenderingCosts>;
+                                    ClearComposition, ReleaseCapsLock, RedrawScreen, ForgetRenderingCosts>;
 
 }  // namespace cellui

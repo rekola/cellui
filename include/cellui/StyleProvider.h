@@ -147,6 +147,9 @@ class StyleProvider {
     return lit ? level_full_color * (1.0f + kLampGain) : background.blend(0.3f, window_fg_color);
   }
   static constexpr float kLampGain = 3.0f;
+  // The grey of a Lamp's border where it is drawn as a picture: further toward the text than the glass of
+  // one that is off, so the outline shows round a dark lamp and a lit one.
+  Color lampRimColor(const Color & background) const { return background.blend(0.6f, window_fg_color); }
   // The spectrum's colour at a level, 0 to 1: the ramp from line_low_color to line_high_color, whose top
   // is lit past white (a channel above 1, HDR) from kLineHdrStart on, so the loudest part of a curve
   // glows on a display that can show it, and is the ramp's own colour washed toward white on one that

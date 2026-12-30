@@ -227,7 +227,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
     error_ = "the Vulkan backend has stopped showing frames";
     return;
   }
-  host_->setTextCursor(cursor.visible, cursor.y, cursor.x);
+  host_->setTextCursor(cursor.visible || cursor.takes_text, cursor.y, cursor.x);
   if (info) host_->setMouseCursors(info->mouse_cursors);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
     if (scene_) device_->waitIdle(nullptr);  // the last frame shown may still be read from it

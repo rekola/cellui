@@ -38,7 +38,10 @@ void Reader::showReader(const std::string & prompt, int y, int x, int rows, int 
   editor_->setText(initial_text);
   context_->reader_hosts_.insert(&host_);
   host_.setReaderOpen(true);
-  if (auto * previous = context_->active_reader_; previous && previous != this) previous->reader_plane_->setCaret(std::nullopt);
+  if (auto * previous = context_->active_reader_; previous && previous != this) {
+    previous->composeReader("", 0, 0);
+    previous->reader_plane_->setCaret(std::nullopt);
+  }
   context_->active_reader_ = this;
   drawReader();
 }
@@ -96,6 +99,21 @@ void Reader::insertReaderText(const std::string & text) {
   editor_->paste(text);
   drawReader();
 }
+
+void Reader::composeReader(const std::string & text, int start, int length) {
+  if (!editor_) return;
+  editor_->editor().compose(text, start, length);
+  drawReader();
+}
+
+bool UiContext::composeInReader(const std::string & text, int start, int length) {
+  Reader * reader = active_reader_;
+  if (!reader) return false;
+  reader->composeReader(text, start, length);
+  return true;
+}
+
+bool UiContext::readerComposing() const { return active_reader_ && active_reader_->composing(); }
 
 bool UiContext::insertIntoReader(const std::string & text) {
   Reader * reader = active_reader_;

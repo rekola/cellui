@@ -61,6 +61,8 @@ class Host {
   // Where text is being typed (a cell, in the frame just drawn), or that none is: the host turns the keyboard's
   // text input on there (dead keys, input methods) and puts an input method's windows by it.
   virtual void setTextCursor(bool /*visible*/, int /*row*/, int /*col*/) { }
+  // As Backend::clearComposition().
+  virtual void clearComposition() { }
 
   // The areas planes asked a pointer shape for (see mouseCursorAt()), after each frame.
   virtual void setMouseCursors(const std::vector<CursorArea> &) { }

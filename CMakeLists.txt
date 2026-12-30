@@ -585,6 +585,7 @@ add_executable(cellui_tests
   tests/CellBufferTests.cpp
   tests/ChoiceDialogTests.cpp
   tests/ModalDialogTests.cpp
+  tests/TextCursorTests.cpp
   tests/FormModalTests.cpp
   tests/ChartModalTests.cpp
   tests/ChoiceListTests.cpp

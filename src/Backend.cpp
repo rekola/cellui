@@ -89,6 +89,7 @@ void Backend::send(const BackendRequest & request) {
     void operator()(const SetPointerDetail & r) { b.setPointerDetail(r.hover, r.shapes); }
     void operator()(const SetQualityPin & r) { b.setQualityPin(r.pin); }
     void operator()(const SetCadencePin & r) { b.setCadencePin(r.pin); }
+    void operator()(const ClearComposition &) { b.clearComposition(); }
     void operator()(const ReleaseCapsLock &) { b.releaseCapsLock(); }
     void operator()(const RedrawScreen &) { b.redraw(); }
     void operator()(const ForgetRenderingCosts &) { b.invalidateRenderingCostHistory(); }

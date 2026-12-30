@@ -28,6 +28,9 @@ class Reader {
   void hideReaderIndicator() { indicator_.reset(); }
   bool offerKey(const KeyDown & e);
   void insertReaderText(const std::string & text);
+  // What an input method is composing, at the cursor (see Composition).
+  void composeReader(const std::string & text, int start, int length);
+  bool composing() const { return editor_ && editor_->editor().composing(); }
 
  private:
   void drawReader();
