@@ -91,7 +91,8 @@ class Window : public Backend {
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
   // The width Pango gives the text in the proportional face, in cells.
-  double textWidth(const std::string & text, const TextFace & face) const override;
+  double textWidth(const std::string & text, const TextFace & face) const;
+  std::unique_ptr<TextMeasure> makeTextMeasure() const override;  // asks textWidth(), so the window has to outlive it
 
   const FrameStats & stats() const;
 

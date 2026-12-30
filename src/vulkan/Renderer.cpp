@@ -3,7 +3,9 @@
 #include "LitRegions.h"
 #include "BlurKernel.h"
 
-#include "RunAtlas.h"
+#include "GlyphSheet.h"
+#include "TextRunSheet.h"
+#include "AtlasImage.h"
 #include "Output.h"
 
 #include "bloom_composite.frag.h"
@@ -213,23 +215,32 @@ struct Renderer::Impl {
   SamplerSets sets;
   Sampler sampler;
   VkDescriptorSet glyph_set = VK_NULL_HANDLE;
-  std::unique_ptr<GlyphAtlas> atlas;
+  std::unique_ptr<GlyphSheet> atlas;
+  AtlasImage atlas_image;
   std::string atlas_family;
   Pipeline runs;
-  std::unique_ptr<RunAtlas> run_atlas;
+  std::unique_ptr<TextRunSheet> run_atlas;
+  AtlasImage run_image;
   std::string run_families;
   VkDescriptorSet run_set = VK_NULL_HANDLE;
+
+  // As the options say, but no frame makes an atlas taller than the device's textures.
+  AtlasSize atlasSize() const {
+    AtlasSize size = options.atlas;
+    size.frame_height = std::min(size.frame_height, device->maxImageSize());
+    return size;
+  }
 
   // The run atlas for these cells and families, made if it is new, with room for a box `box_w` pixels wide.
   bool runAtlasFor(const FrameParams & params, int box_w, std::string * error) {
     const std::string families = params.family + '\n' + params.proportional_family;
     if (run_atlas && run_atlas->cellWidth() == params.cell_w && run_atlas->cellHeight() == params.cell_h && run_families == families &&
-        run_atlas->width() >= std::min(box_w, device->maxImageSize()))
+        run_atlas->sheet().width() >= std::min(box_w, device->maxImageSize()))
       return true;
-    AtlasSize size = options.atlas;
+    AtlasSize size = atlasSize();
     while (size.width < box_w) size.width *= 2;  // in steps, so a window being resized does not start over at each size
     size.width = std::min(size.width, std::max(options.atlas.width, device->maxImageSize()));
-    run_atlas = RunAtlas::create(*device, params.cell_w, params.cell_h, params.proportional_family, params.family, size, error);
+    run_atlas = TextRunSheet::create(params.cell_w, params.cell_h, params.proportional_family, params.family, size, error);
     run_families = families;
     return run_atlas != nullptr;
   }
@@ -248,10 +259,10 @@ struct Renderer::Impl {
           while (end < marked.cols() && marked.at(row, end).text_run == mark) end++;
           if (mark > 0 && static_cast<size_t>(mark) <= text_runs.size()) {
             const TextRun & run = text_runs[static_cast<size_t>(mark - 1)];
-            GlyphSlot slot;
-            GlyphAtlas::Result r = run_atlas->slot(run, 1, end - col, slot, error);
-            if (r == GlyphAtlas::Result::FAILED) return false;
-            if (r == GlyphAtlas::Result::FULL) {
+            AtlasSlot slot;
+            AtlasResult r = run_atlas->slot(run, 1, end - col, slot, error);
+            if (r == AtlasResult::FAILED) return false;
+            if (r == AtlasResult::FULL) {
               full = true;
               break;
             }
@@ -336,7 +347,9 @@ struct Renderer::Impl {
       for (auto & entry : textures) free_sets.push_back(entry.second.set);
       textures.clear();
       atlas.reset();
+      atlas_image.reset();
       run_atlas.reset();
+      run_image.reset();
     }
     uploads.clear();
   }
@@ -450,7 +463,7 @@ struct Renderer::Impl {
   // `cleared` says the atlas was emptied, which leaves the slots of earlier frames' quads stale.
   bool glyphQuads(const CellBuffer & frame, const FrameParams & params, std::vector<GlyphQuad> & quads, bool & cleared, std::string * error) {
     if (!atlas || atlas->cellWidth() != params.cell_w || atlas->cellHeight() != params.cell_h || atlas_family != params.family) {
-      atlas = GlyphAtlas::create(*device, params.cell_w, params.cell_h, params.family, options.atlas, error);
+      atlas = GlyphSheet::create(params.cell_w, params.cell_h, params.family, atlasSize(), error);
       if (!atlas) return false;
       atlas_family = params.family;
     }
@@ -460,11 +473,11 @@ struct Renderer::Impl {
       for (int row = 0; row < frame.rows() && !full; row++) {
         for (int col = 0; col < frame.cols(); col++) {
           const CellBuffer::Cell & cell = frame.at(row, col);
-          if (!GlyphAtlas::drawn(cell)) continue;
-          GlyphSlot slot;
-          GlyphAtlas::Result r = atlas->slot(cell, slot, error);
-          if (r == GlyphAtlas::Result::FAILED) return false;
-          if (r == GlyphAtlas::Result::FULL) {
+          if (!GlyphSheet::drawn(cell)) continue;
+          AtlasSlot slot;
+          AtlasResult r = atlas->slot(cell, slot, error);
+          if (r == AtlasResult::FAILED) return false;
+          if (r == AtlasResult::FULL) {
             full = true;
             break;
           }
@@ -668,11 +681,6 @@ Image Renderer::makeTarget(int rows, int cols, const FrameParams & params, std::
   return Image::create(*impl_->device, desc, error);
 }
 
-double Renderer::textWidth(const std::string & text, const FrameParams & params, int weight, bool italic, TextFont font, std::string * error) {
-  if (!impl_->runAtlasFor(params, 0, error)) return -1.0;
-  return impl_->run_atlas->width(text, weight, italic, font);
-}
-
 Image Renderer::makeSdrTarget(const Image & scene, std::string * error) const {
   ImageDesc desc;
   desc.width = scene.width();
@@ -857,11 +865,11 @@ bool Renderer::render(const CellBuffer & frame, const FrameParams & params, cons
       return false;
     }
   }
-  if (!s.atlas->flush(s.uploads, error)) return false;
-  s.sets.write(s.glyph_set, 0, s.atlas->image(), s.sampler);
+  if (!s.atlas_image.sync(*s.device, s.atlas->sheet(), s.uploads, error)) return false;
+  s.sets.write(s.glyph_set, 0, s.atlas_image.image(), s.sampler);
   if (s.run_atlas) {
-    if (!s.run_atlas->flush(s.uploads, error)) return false;
-    s.sets.write(s.run_set, 0, s.run_atlas->image(), s.sampler);
+    if (!s.run_image.sync(*s.device, s.run_atlas->sheet(), s.uploads, error)) return false;
+    s.sets.write(s.run_set, 0, s.run_image.image(), s.sampler);
   }
 
   auto upload = [&](const void * data, size_t bytes, Buffer & out) {
