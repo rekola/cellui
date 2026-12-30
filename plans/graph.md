@@ -1,39 +1,66 @@
 # Graph follow-ups
 
-Separate the graph widget from how the graph is presented, before more graph features are added. None of this is built yet.
+Separate the graph widget from how the graph is presented, after the Shapes API is available. The changes here
+are in steps 5 and 7 of [drawing-content.md](drawing-content.md#order); they are not prerequisites for the first
+shapes or for the render-thread migration.
 
 ## The boundary
 
 `Graph` draws its own tiles today: tile identities, margins round the view and rounding to 1024ths of a cell are all in
 the widget. A backend that shows a graph in three dimensions can use none of it.
 
-| Part | Holds |
-|---|---|
-| `Graph`, the widget | The model, the cursor, hover and press, commands, signals, semantics |
-| The scene | Shapes anchored to nodes, and the links: no positions ([drawing-content.md](drawing-content.md), "Anchors") |
-| `GraphPresenter`, from the display | The layout, the view or camera, projection, where labels go, picking, drawing, tiles and pictures |
+| Part | Step 5: explicit shapes | Step 7: layout-backed shapes |
+|---|---|---|
+| `Graph`, the widget | Model, cursor, hover and press, commands, signals, semantics; layout, view and label geometry | Model, cursor, hover and press, commands, signals, semantics; appearance and layout/view intents |
+| Scene | Immutable shapes with positions and styles | Immutable topology and shapes with styles and anchored or explicit positions |
+| Presentation | Rendering, clipping, picture caches and tiling | Also layout, view or camera, projection, label placement and picking geometry |
 
-- The display supplies the presenter, as it supplies `Charts` now. The widget never asks which backend it is on.
-- There is one raster presenter, shared by every display that shows pictures or cells, with the present
-  `SpringLayout`. No backend copies it. Another backend lays the graph out as it likes, in three dimensions too.
-- The widget gives view changes as intents: pan, zoom at a point, fit, reveal a node.
+### Step 5: rendering only
+
+Use the Shapes API; the widget still supplies the geometry calculated using its existing layout and view.
+Do not first invent a separate graph-to-bitmap presenter interface. Shared rendering code handles the tiles,
+raster margins, picture identities and rounded raster coordinates, if needed. Vulkan need not make a picture.
+The application and Graph never choose that strategy. Move to shapes with the same appearance and interactions;
+canvas can then be removed in step 6 before the next change to the graph.
+
+### Step 7: layout-backed drawings
+
+The display's presenter resolves anchored shapes using the topology, as described in
+[drawing-content.md](drawing-content.md#layout-backed-drawings-step-7-not-needed-by-ordinary-shapes).
+Graph describes what to draw and what to do, not how to project or rasterise it.
+
+- Share the current `SpringLayout`, 2D placement, projection and label geometry wherever suitable; share raster
+  rendering across displays that need it. Another presenter may place the same graph in three dimensions.
+  No graph-specific rendering requirement is imposed on every backend.
+- The widget supplies view intents: pan, zoom at a point, fit, reveal a node. View changes alone need not replace
+  topology or restyle the drawing.
 - The widget knows the neighbours, so it moves along edges and by the model's order by itself.
-- What depends on the layout is asked of the presenter: what is at a point, where a node is, and "move left". Nothing
-  need be compatible, so the spatial commands may also go.
-- Until the nodes are placed, a spatial request does nothing: the application never waits for a frame.
-- The layout's controls (choosing it, stop, resume, `layout_settled`) become requests to the presenter and reports from
-  it. Places kept across a new model, by `nodeKey()`, are its too.
-- `GraphModel` is asked on the UI thread, so the render worker cannot call it. The content carries the labels: an
-  immutable set, or, for a large graph, those the presenter has asked for.
-- No interface for three dimensions, and no other layer, until something needs it.
+- For spatial commands (e.g. move left), use the last valid published placement/projection, through a shared
+  immutable snapshot or a query over it. Do not remove spatial navigation or change cursor commands into
+  asynchronous action callbacks. They must work without waiting for a frame. If no positions have ever been
+  published for the relevant nodes, use the existing no-position behaviour.
+- Preserve custom layouts and explicit positions. Layout controls (choosing it, stop, resume) become requests,
+  and `layout_settled` reports from the presenter dispatched on the application thread, scoped to the current
+  layout/model. Preserve places across a new model by `nodeKey()`.
+- `GraphModel` is asked on the application thread, so the render worker cannot call it. Content carries
+  immutable topology, labels and styles, shared between publishes. If large graphs need lazy labels, the
+  presenter requests them asynchronously from the application, not by calling the model.
+- The widget and shared styles choose colour, radius, border width and other appearance. The renderer draws
+  markers as appropriate for the display (in VR, likely sprites or billboards). Display-sized lengths are logical px.
+  No 3D-specific interface or extra abstraction until something needs it.
 
-## A small model that says much
+## Future topology
+
+Keep these ideas in mind when choosing the topology representation, anchors, style and pick identities. They
+are not required at step 5 or for the initial step 7 implementation; do not make a choice that rules them out.
+
+### A small model that says much
 
 The model is made of few, general things: nodes, edges with a direction and a weight, a group number on an edge, and
 styles. A feature that these express gets no type of its own: a post, a face and a loop are all edges. Add to the model
 only what they cannot say, and leave out a feature before the generality that would allow it.
 
-## Edge groups
+### Edge groups
 
 Something that joins several nodes, such as a post by one person that mentions others, is a set of ordinary edges with
 the same group number: from the poster to each person mentioned, and from the poster to itself, so that a post with no
@@ -42,19 +69,21 @@ mentions still has an edge. It is built an edge at a time, with no lists.
 - The topology gets an optional group for each edge. Layout and neighbours see ordinary edges.
 - A group can be given a style, a label and a pick id, and lit as a whole.
 - The edges have to point somewhere: `GraphEdge` has `from` and `to` but says it has no direction. It gets one, with an
-  arrowhead as a shared style.
+  arrowhead as a shared style. A chord move may sound better in one direction than the other, so the demo may
+  need this early.
 - An edge from a node to itself is skipped by the drawing today. It is drawn as a loop.
 - A face is an edge group too: its half-edges, so a side shared by two faces is two edges, one in each. A style for all
   edge groups paints them all.
-- Only a group whose edges close into a cycle has an area to fill, found by following each edge's `to` to the next one's
-  `from`. A post's group is a star: it is lit or stroked, not filled.
+- Only a group whose edges close into a valid face cycle has an area to fill, found by following each edge's `to` to the next one's
+  `from`. A post's group is a star: it is lit or stroked, not filled. Closing a cycle alone does not guarantee a valid
+  non-self-intersecting face in the chosen geometry.
 - Many posts between the same two people are many edges between them. Whether they pull the two closer in the layout,
   and how they are drawn apart, is decided when this is built.
 
-## Not supported
+### Not supported
 
-Common features of graph formats and libraries that there is no place for. A reader that meets one has to drop it or
-say that it cannot read the file: it cannot be faked without changing what the graph is.
+Common features of graph formats and libraries that are outside the proposed model or not yet supported. A reader
+that meets an unsupported feature must report it or reject the file rather than silently change what the graph is.
 
 | Not supported | Instead |
 |---|---|
@@ -65,49 +94,60 @@ say that it cannot read the file: it cannot be faked without changing what the g
 | Labels on edges | |
 | Shells, solids and meshes with places of their own | Faces are edge groups; a shell is at most faces that share sides |
 | Changing a large topology in place | A change is a new topology |
-| Dragging nodes, selecting several, editing | |
-
-## Scene content
-
-Shapes with positions could not show a graph in three dimensions, and the widget has none to give. It states what is at or
-beside which node, and the presenter places it.
-
-1. **The presenter is split from the widget**, taking the graph from it directly and publishing pictures and cells, as
-   the widget does now. Nothing in the scene changes.
-2. **Anchored shapes**, later: the widget publishes them and the presenter moves to the render side. Tiles remain only
-   where pictures do. Scrolling changes the view and no content.
+| Dragging nodes, selecting several, editing | Dragging will need pinned nodes in the layout |
 
 ## Picking goes by what is shown
 
-Hit testing reads the positions as they are now, while the picture on the screen is from the last frame drawn. With the
-render worker ([render-thread.md](render-thread.md)) the difference can be several frames. An event carries the generation
-of the frame it was made on, so the presenter keeps what picking needs for each generation that may still be on the screen,
-with the same geometry that was drawn.
+Use the same [input and picking contract](render-thread.md#what-comes-back) as buttons and other elements.
+A node marker and its label name the same owner and element. At step 5 the widget has explicit geometry; at
+step 7 the presenter generates it. In either case hit testing uses the geometry that was actually presented,
+including label overlap, order and clipping, not the latest layout or an unseen target scroll position.
+
+A pointer (or later a spatial ray) resolves to an identity. The application dispatcher delivers the event
+and invokes signals on the application thread. The widget alone changes cursor and hover, manages press
+and release, and executes commands. No renderer calls a widget, model or application callback.
+A keyboard or accessibility command need not wait for any visual snapshot.
+
+Stable keys, or IDs scoped to the topology/model revision, prevent an old displayed index from acting on a
+different node. Revalidate after every callback that can replace the model or destroy the widget. Cancel
+an active gesture on model replacement or capture loss; a stale or uncertain hit cannot activate another
+node, and cannot prevent releasing a held press. This is especially important for synth, which plays
+notes on press and stops them on release.
 
 ## To fix on the way
 
 - A release chooses its node before `released` and `node_hovered` are emitted. A handler that replaces the model leaves
-  `setCursor()` and `clicked` with an index of the old graph.
-- A new model clears the pressed node but not `pressing_` or `panning_`. Find out whether a press can end with no release,
-  and end it then too.
+  `setCursor()` and `clicked` with an index of the old graph. The same issue can occur with semantic commands.
+- A new model clears the pressed node but not `pressing_` or `panning_`. End the gesture on model replacement,
+  capture loss, or other cancellation, without delivering a second release or click after it has ended.
 - The labels of the cursor's and the hovered node show even where there was no room, but only the cursor's can be hit.
-- `setCursor()` redraws when the cursor has not moved.
+  Hit test the label actually on top.
+- `setCursor()` redraws when the cursor has not moved; skip redundant work if neither the appearance nor reveal
+  request changes. Change only affected labels/styles when cursor or hover moves; do not invalidate topology or
+  rerun the layout for a label-only change.
 
 ## What must stay
 
-Every feature there is, smooth scrolling, accessibility, node places finer than a cell, and terminals. Nothing need be
-compatible with the present interface.
+Every feature there is, smooth scrolling, accessibility, custom layout, spatial and topology navigation,
+node places finer than a cell, and terminals. Nothing need be compatible with the present interface.
+Preserve appearance and spatial fidelity; reduce temporal quality before spatial fidelity.
 
 Accessibility does not depend on the scene: it comes from the widget's `semantics()` and `semanticParts()`, which go on
 exposing the graph and the node under the cursor.
 
 ## Done when
 
-- `Graph.h` and synth name no tile, picture identity, raster margin or rasterisation rounding.
-- The widget's tests are about behaviour and semantics, on a presenter that draws nothing they look at. Tile tests belong
-  to the raster presenter.
-- Each fault above has a test that fails without its fix.
-- The graph's performance measurements are repeated and compared with those from before.
+- At step 5, `Graph` and synth name no tile, picture identity, raster margin or rasterisation rounding. Graph
+  publishes shapes. CPU raster and terminal picture tests belong to the shared renderer/backend.
+- At step 7, Graph publishes immutable topology and drawing descriptions, and no longer runs layout, projection,
+  label placement or raster drawing. Widget tests exercise behaviour and semantics independently of drawing;
+  presenter tests exercise layout, view, labels and the shared render/pick geometry.
+- Each fault above has a regression test that fails without its fix. Include model replacement from signals while
+  the widget survives, destruction from signals, semantic Press, lost capture, and held-note release exactly once.
+- Clicks and navigation work while the presentation worker is stalled or layout is changing; a stale or ambiguous
+  pointer hit never activates the wrong element. Test overlapping labels, panning, easing, zoom and resize.
+- Repeat the graph performance measurements, including application-thread cost, renderer cost and bytes sent to
+  the terminal. Check the same scenes by eye and on real displays; performance improvements must not remove features.
 
 ## Why these: measured at a million nodes
 
@@ -124,9 +164,9 @@ layout, except about one in eight, which are random; "random" ones all are.
 | Edges added into a density buffer | 2.7 s | 13.7 s |
 | Edges as canvas strokes (from 20,000) | 42 s | 237 s |
 
-So the layout and the drawing leave the UI thread one day, and a picture is then
-shown before it is complete: points 2, 4 and 5. A canvas stroke is 8 to 47 us, so
-drawing directly is right for some hundreds of edges, which is the first version.
+These measurements motivate moving rendering in step 5 and layout in step 7, with incremental presentation for
+very large graphs later. A canvas stroke is 8 to 47 us in these measurements; remeasure using Shapes before
+choosing a representation or acceleration strategy.
 
 **ForceAtlas2** is a separate class, added when a graph needs it. Its repulsion is over
 the whole graph through a Barnes-Hut tree, O(n log n) a round, which is what
@@ -136,18 +176,20 @@ not from Gephi's source, whose licence (GPL/CDDL) is not ours.
 
 ## Drawing: a million nodes, later
 
+These are possible optimisations to measure, not part of the initial Shapes or topology implementation.
 
-- A thread draws and publishes through an `ImageSlot`, or a `CellSlot` where there
-  are no pictures.
-- Zoomed out, nodes and edges are added into a density buffer on a logarithmic
-  scale, a value a pixel or a braille dot. Close up it is lines and discs as now.
+- Presentation work is incremental and bounded, with progressively updated output on the rendering side.
+  The raster renderer may cache pictures, and the terminal alone decides how to present cells.
+- An optional overview view when zoomed far out could represent nodes and edges with a logarithmic density
+  buffer, a value a pixel or (on a terminal) a braille dot. Close up it is lines and markers as now.
+  This is a zoom-dependent representation, not a way to silently reduce spatial quality under load.
 - Edges are drawn in an order shuffled once, so any prefix is a fair sample: the
-  thread publishes after a time slice and goes on until the picture is whole.
-- A grid index of the nodes comes with each picture, for finding what is where.
+  renderer publishes after a time slice and goes on until the picture is whole.
+- A grid index of the nodes can accelerate picking, using the same snapshot as the presented drawing.
 
 ## Not in the first version
 
-See "Not supported" above. Layout on the GPU is later too.
+See [Future topology](#future-topology) above. Layout on the GPU is later too.
 
 ## Follow-ups, outside this plan
 
