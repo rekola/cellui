@@ -404,9 +404,34 @@ had a 1468 ms commit gap against 432 ms uninterrupted. Both interim attempts
 went stale. All four final runs caught up to the final size and scene within
 281 ms of the last request. The ordinary one-second smoke runs completed 30,
 23 and 24 frames. A run with zero pauses says nothing
-about the effect of interrupting work. No claim of bounded progress. The
-scripted GNOME comparison in tools/present/README.md is pending. This tests
-a scheduling hypothesis in the standalone trial only. B2 remains blocked.
+about the effect of interrupting work. No claim of bounded progress. This tests
+a scheduling hypothesis in the standalone trial only.
+
+**Real hardware, interruptible redraw, GNOME Wayland, SDL 3.5.3.** Scripted
+sizes on the same Intel machine. Both arms use 2 ms pieces of simulated work.
+The paused arm may interrupt once after halfway. Counts and longest gaps cover
+the changing scene interval, including startup. Timer p99 covers seconds 1–10.
+The last two columns measure submission after the last requested size and
+scene, first matching size alone and then matching both. All times in ms.
+
+| Delay and arm | Commits | Scene advances | Max commit gap | Max scene gap | Timer p99 | Size | Both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 16 uninterrupted | 296 | 296 | 103.07 | 103.07 | 6.840 | 4.09 | 34.97 |
+| 16 paused | 474 | 297 | 54.91 | 54.91 | 6.987 | 2.94 | 42.34 |
+| 100 uninterrupted | 76 | 76 | 135.71 | 135.71 | 6.649 | 108.84 | 108.84 |
+| 100 paused | 143 | 74 | 123.02 | 150.47 | 6.950 | 41.08 | 207.23 |
+
+Each run delivered 1,200 timer expirations, used at most two buffers, committed
+only current generations and eventually submitted the final scene. At 100 ms the paused worker submitted the previous scene at the new size
+at 41 ms, finished the in-flight scene at 99 ms and submitted the newest at
+207 ms. Display timing was not measured.
+
+Keep uninterrupted redraw as the simpler reference for further B1 comparisons.
+Pausing gave faster size feedback but little change in scene throughput, no
+observed timer improvement and slower final scene delivery in both pairs.
+One run per arm cannot establish a general latency bound. Neither arm proves
+that arbitrary scene content is reusable. Keep the pause option diagnostic.
+This does not pass trial 2 or unblock B2.
 
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
