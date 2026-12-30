@@ -40,6 +40,16 @@ See `plans/vulkan-hdr-output.md` for the remaining display checks.
 - What has no descriptor gets a deadline, only while it matters: SDL's own key repeat on Wayland, an input method on D-Bus, a
   change of the focus on X11. Any other SDL video driver, or an X11 surface that had to share SDL's connection, is looked at
   every 8 ms.
+- `CELLUI_VULKAN_WORKER=1` makes the frames on the render worker (`Backend::Frames`), off by default until scrolling is on the
+  worker too. NVIDIA's own driver is left out until it has been tried; `force` takes it as well. SDL and the window stay the
+  application's thread's, everything of the device is the worker's from `beginFrames()` to `endFrames()`, and `Host` is written
+  in those two parts. Between them go values, the last of each kind: `WindowState` one way, the output, the text cursor's place
+  and the pointer shapes the other. The frames' part never calls SDL.
+- On Wayland the worker presents with mailbox and keeps the pace by a frame callback of its own (`FrameCallback`): while one is
+  outstanding no frame is made but for a repaint, so a hidden window never has the worker inside the driver, where nothing
+  could end it. On X11 it is FIFO as without a worker.
+- A worker that does not end is left behind with its window hidden (`leaveBehind()`): a window that vanishes with its process
+  can crash mutter 46.2.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
 - `SdlHost` keeps a margin of 2 logical pixels round the cells, as the GTK window does, in the default background. The grid,

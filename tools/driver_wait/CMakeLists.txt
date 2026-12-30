@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.16)
+project(driver_wait_trials LANGUAGES CXX)
+
+find_package(SDL3 REQUIRED CONFIG)
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(DRIVER_WAIT REQUIRED IMPORTED_TARGET vulkan wayland-client x11 xcb)
+add_executable(driver-wait trial.cpp)
+target_link_libraries(driver-wait PRIVATE SDL3::SDL3 Threads::Threads PkgConfig::DRIVER_WAIT)
+target_compile_features(driver-wait PRIVATE cxx_std_20)

@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place: the render worker is there, and only a test backend uses it. Go on with step 6.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It does so only when asked (`CELLUI_VULKAN_WORKER=1`), until step 7 is in and it has run on real screens. Go on with step 7.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -402,7 +402,7 @@ mixed state in between is not a goal.
 
 | # | Step | Mostly in |
 |---|---|---|
-| 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)) | `vulkan/` |
+| 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)). **Built, off by default** | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal** | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
@@ -418,7 +418,7 @@ What holds on every backend: the halves share the scene and what comes back, and
 
 Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
 
-Not in it: a hidden window does not pause the animations yet. No backend with frames apart has a window to hide, so it comes with step 6.
+Not in it: a hidden window does not pause the animations yet. The Vulkan worker makes no frame for a hidden window on Wayland, but the application still draws. That goes with step 7, which decides what the application's clock is for.
 
 ### The worker, as built in step 5
 
@@ -431,7 +431,27 @@ Not in it: a hidden window does not pause the animations yet. No backend with fr
 - A frame that has been on its way for a second is told as `LinkStatus::stalled`. The application looks a second after it asked for a frame, and not at every frame.
 - Asynchronous signals are blocked in the worker, so their handlers run on the threads there were before.
 
-Left to the backends' own steps: size, scale and HDR state sent to the worker by value, pointer shape and text area sent back (6), and that `backend()`'s own accessors for what the worker has are not for a program any more.
+### Vulkan on the worker, as built in step 6
+
+- **SDL stays on the application's thread, all of it.** Size, scale, HDR state, refresh rate and whether the window is minimised go to the worker by value with the window's events, the newest only. The output's HDR state, the place of the text cursor and the pointer shapes come back the same way, and wake the application only when they changed.
+- **On Wayland the worker presents with mailbox and waits for a frame callback of its own**, on an event queue of its own, in its own loop. While one is outstanding it makes no frame, but for a window that was resized, shown or exposed. So a hidden window's worker sleeps where it can be told to end, and not inside the driver. X11 keeps FIFO.
+- The device and all that belongs to it goes on the worker as well, when it ends: a driver that hangs then hangs a thread that can be left behind. The window of one that is left behind is hidden first.
+- **With NVIDIA's own driver the frames stay on the application's thread**, whatever is asked, until `tools/driver_wait` has been run with it. `CELLUI_VULKAN_WORKER=force` overrides that, for trying it. A window whose Vulkan surface had to share SDL's X11 connection has no worker either.
+
+One program on one machine (llvmpipe, 60 Hz, 8 s each), a descriptor of its own written every 7 ms while it draws at 60 Hz, 99th percentile and maximum of how late its handler ran:
+
+| | One thread | Worker |
+|---|---|---|
+| X11 | 6.5, 10.2 ms | 0.4, 2.8 ms |
+| Wayland (mutter 46.2) | 7.1, 8.7 ms | 0.6, 2.9 ms |
+| X11, each frame held for 100 ms | seconds: it falls behind | 0.3, 1.2 ms |
+| Wayland, each frame held for 100 ms | seconds | 0.4, 3.1 ms |
+
+As many frames were shown either way: 58 a second, and 9 when held.
+
+Left to do before it can be the default: step 7; runs on real screens, Intel's first; NVIDIA's own driver; and the even scroll against today's figure, for which both ways are in one build and can be compared on any machine.
+
+`backend()`'s own accessors for what the worker has are not for a program any more.
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met: the model has 21 % where one thread has 14 %, and 59 % where it has 47 %. Step 6 would make scrolling worse for everyone with a Vulkan window until easing came. So 6 and 7 go one after the other, and
 **Vulkan's worker is not made the default before step 7 is in**, its scroll and its clicks measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.
@@ -482,6 +502,43 @@ and a reader of our own that behaves, so they do not show it. It is tried first,
 
 - with a stand-in, which announces a read, waits 100 ms and calls it off: this has to show up in the measurement;
 - with Mesa's and NVIDIA's drivers, a hidden window and one that is covered, where compositors withhold the frame callbacks a FIFO acquire waits for.
+
+The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), with a command for each driver. On software rendering (Mesa 25.2.8's llvmpipe, SDL 3.4.2, Weston 13 and Xvfb) it showed:
+
+| | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
+|---|---|---|
+| Stand-in, Wayland | 79 ms | 100 ms |
+| Worker in the driver for 5 s, hidden or minimised, Wayland | 0.5 ms | 0.9 ms |
+| Worker in the driver for 0.1 s a frame, Wayland, X11 | 3.5, 0.2 ms | 0.8, 0.4 ms |
+| The surface on SDL's connection, on one of its own, X11 | 16, 0.2 ms | 11, 0.7 ms |
+
+**On hardware, Mesa does not do it, as far as it has run**: Intel Iris Xe, Mesa 25.2.8, SDL 3.5.3, GNOME on Wayland, FIFO, 8 s each. And NVK, Mesa's driver for NVIDIA GPUs, on an RTX A500 with the same versions, all runs, in a mutter nested in the session. The two share their window code. **NVIDIA's own driver has not been tried.**
+
+| Intel Iris Xe | Application's own descriptor, 99th percentile | Server's events, 99th percentile |
+|---|---|---|
+| Driver idle | 0.2 ms | 0.7 ms |
+| Stand-in | 78 ms | 99 ms |
+| A frame each refresh | 0.2 ms | 1.5 ms |
+| Worker in `vkQueuePresentKHR()` for 7.9 s, window hidden | 0.2 ms | 1.3 ms |
+
+| NVK, nested | Application's own descriptor, 99th percentile | Server's events, 99th percentile | Longest in the driver |
+|---|---|---|---|
+| Wayland: driver idle, stand-in | 0.3, 78 ms | 0.7, 100 ms | |
+| Wayland, FIFO: hidden, minimised, covered | 0.2 ms | 14, 13, 0.7 ms | 7.9, 7.7, 8.0 s, and it did not end while hidden or minimised |
+| Wayland, mailbox: the same three | 0.2 ms | 6, 13, 0.6 ms | 0.2 ms |
+| Wayland, frames of 100 ms: FIFO, mailbox | 0.2 ms | 1.2, **97 ms** | 194, 98 ms |
+| X11: minimised, covered, frames of 100 ms | 0.2 ms | 0.5 ms | 1.0, 1.0, 0.1 s |
+
+**The 97 ms are not the application's**: its thread was free, with no read of the connection above 0.3 ms, and the compositor's answer came late, by about the time the GPU took. A likely reason is that mailbox hands over a picture that is not finished, and mutter waits for it. With FIFO the driver's own wait covers most of that time. To be settled by `busy-done`, which waits for
+the GPU first, and by a run that is not nested. If so, the worker should present only what the GPU has finished, at the least when its frames are slow. cellui already waits for the scene to be drawn before it presents; only the copy to the window is left to the GPU then. So it is less exposed than the trial, whose whole frame was unfinished.
+
+**The worker itself is the problem on a hidden Wayland window.** With FIFO, Mesa waits in `vkQueuePresentKHR()` for the compositor's callback for the frame before, without an end, where the compositor lacks `wp_fifo_v1`. A window that is hidden or minimised gets none. The application is free, but its worker cannot be ended: each program closed like that would take the two seconds of a stuck
+worker and leave its thread behind. Showing the window again did not free it on Weston either.
+
+**So on Wayland step 6 uses mailbox instead of FIFO**, which did not wait there in any of these runs, and the worker keeps the pace itself with a frame callback of its own, as the 2D window is to do. The callback has run on mutter and Weston with software rendering, not yet on hardware.
+
+**A window that is left behind has to be hidden first, on Wayland.** SDL exports every window (xdg-foreign), and mutter 46.2 uses freed memory when a client ends without withdrawing that (`meta_wayland_xdg_exported_destroy()`). It took down a GNOME session during the trial. Hiding the window withdraws it, so `SdlHost` does that when its worker is stuck, before the program goes on to its
+end. A cellui program that is killed or crashes on such a compositor does the same harm today, as any SDL program does.
 
 If a driver does it, there is no small remedy: a reader thread beside SDL would not help, since SDL's pump reads too, and a Wayland surface cannot be given a connection of its own. What is left is to give SDL and its window the main thread and the application
 another, for the programs and drivers concerned, by the optional start function above. That would change `main()` for them, so it has to be known before the rest of the step is built.

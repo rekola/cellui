@@ -170,6 +170,7 @@ inline std::vector<std::array<int, 4>> areaUncoveredPieces(const std::vector<Bac
 struct CursorArea {
   int row = 0, col = 0, rows = 0, cols = 0;
   MouseCursor cursor = MouseCursor::DEFAULT;
+  friend bool operator==(const CursorArea &, const CursorArea &) = default;
 };
 
 // A hit target in frame coordinates. Zero means unowned; resolving a tag

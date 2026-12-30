@@ -362,6 +362,8 @@ class Device {
   // Nanoseconds a timestamp tick is, and how many of its bits mean something;
   // 0 bits when the queue writes none.
   double timestampPeriodNs() const { return timestamp_period_ns_; }
+  // Zero for a driver older than Vulkan 1.2.
+  VkDriverId driverId() const { return driver_id_; }
   uint32_t timestampBits() const { return timestamp_bits_; }
 
   // Runs `record` in a command buffer of its own and waits for it to finish.
@@ -394,6 +396,7 @@ class Device {
   VkCommandPool pool_ = VK_NULL_HANDLE;
   uint32_t queue_family_ = 0;
   double timestamp_period_ns_ = 0;
+  VkDriverId driver_id_{};
   uint32_t timestamp_bits_ = 0;
   DeviceInfo info_;
   std::vector<std::string> other_devices_;

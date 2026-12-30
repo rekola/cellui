@@ -321,7 +321,7 @@ TEST(sdl_window_looks_for_an_input_methods_text_while_a_text_cursor_is_shown) {
 TEST(sdl_window_input_that_comes_while_a_frame_is_held_up_is_all_there_after_it) {
   TestWindow w;
   if (!w) return;
-  if (std::system("command -v xdotool > /dev/null 2>&1") != 0) return;
+  if (w.backend->host().windowSystem() != "x11" || std::system("command -v xdotool > /dev/null 2>&1") != 0) return;
   using namespace std::chrono_literals;
   cellui::EventLoop & loop = w.backend->eventLoop();
   CellBuffer frame(w.backend->rows(), w.backend->cols());

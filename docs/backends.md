@@ -29,6 +29,8 @@ These advantages are particularly relevant to dense, keyboard-oriented applicati
 
 Colours use linear Rec.2020 internally. Backends map colours to the display's capabilities, including HDR where supported. The Vulkan renderer supports GPU composition of text, images, blending, shadows, blur and bloom. Its SDL3 window host runs on Linux and presents SDR output. An offscreen host supports rendering tests without a window.
 
+With `CELLUI_VULKAN_WORKER=1` the Vulkan window draws and presents its frames on a thread of cellui's own, so a slow GPU or display holds up neither input nor the application. A program needs no change for it. It is experimental and off by default; it is not used with NVIDIA's own driver, with which it has not been tested, unless the value is `force`.
+
 ## Dumb terminals
 
 Set `TERM=dumb` and select the terminal backend to use the line-oriented command prompt. Applications expose their operations through named commands, allowing the same actions to be invoked without a full-screen interface. For example, synth supports `TERM=dumb synth song.xml --ui terminal`.

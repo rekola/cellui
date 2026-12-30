@@ -2,11 +2,18 @@
 
 namespace cellui::vulkan {
 
-OffscreenHost::OffscreenHost(const HostMetrics & metrics) : metrics_(metrics) { }
+OffscreenHost::OffscreenHost(const HostMetrics & metrics) : metrics_(metrics), frame_metrics_(metrics) { }
+
+HostMetrics OffscreenHost::frameMetrics() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return frame_metrics_;
+}
 
 std::vector<BackendEvent> OffscreenHost::poll() {
   std::vector<BackendEvent> out(queue_.begin(), queue_.end());
   queue_.clear();
+  std::lock_guard<std::mutex> lock(mutex_);
+  frame_metrics_ = metrics_;
   return out;
 }
 
@@ -27,6 +34,7 @@ Host::Shown OffscreenHost::show(Renderer & renderer, Image & scene, std::string 
   }
   if (!renderer.toSdr(scene, shown_, error)) return Shown::FAILED;
   shown_count_++;
+  if (on_show) on_show();
   return Shown::SHOWN;
 }
 

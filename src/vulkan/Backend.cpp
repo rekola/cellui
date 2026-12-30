@@ -8,7 +8,15 @@
 
 namespace cellui::vulkan {
 
-std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error) {
+namespace {
+
+// NVIDIA's own driver reads the display server's connection in ways of its own, and whether it holds up another thread that
+// reads it has not been tried.
+bool triedWithWorker(const Device & device) { return device.driverId() != VK_DRIVER_ID_NVIDIA_PROPRIETARY; }
+
+}  // namespace
+
+std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_cpu, std::string * error, Frames frames) {
   std::unique_ptr<Backend> backend(new Backend);
   backend->host_ = std::move(host);
   if (!backend->host_->surface()) backend->link_ = LinkMonitor{};
@@ -16,45 +24,95 @@ std::unique_ptr<Backend> Backend::create(std::unique_ptr<Host> host, bool allow_
   if (!backend->device_) return nullptr;
   backend->renderer_ = Renderer::create(*backend->device_, error);
   if (!backend->renderer_) return nullptr;
-  if (!backend->host_->attach(*backend->device_, *backend->renderer_, error)) return nullptr;
+  backend->on_worker_ = frames != Frames::WITH_APPLICATION && backend->host_->canUseWorker() &&
+                        (frames == Frames::ON_WORKER_ALWAYS || triedWithWorker(*backend->device_));
+  if (!backend->host_->attach(*backend->device_, *backend->renderer_, backend->on_worker_, error)) return nullptr;
   if (backend->host_->surface()) backend->renderer_->enableCostTiming();
-  Backend * self = backend.get();
-  backend->frames_hook_ = backend->host_->eventLoop().onFrame([self] {
-    if (auto feedback = self->host_->presentationTiming())
-      self->gate_.observePresentation(feedback->presented, feedback->physical_period);
-    const FrameGate::TimePoint now = FrameGate::Clock::now();
-    self->shown_in_gate_ = false;
-    self->gate_.run(now);
-    if (self->shown_in_gate_) self->measureFrame(now);
-    self->retryShow(now);
-  });
-  backend->refresh();
+  if (!backend->on_worker_) backend->frames_hook_ = backend->host_->eventLoop().onFrame([self = backend.get()] { self->frameTurn(); });
+  backend->refreshDisplay();
+  backend->display_.hdr = backend->host_->hdr();
+  backend->refreshFrames();
   backend->host_->takeOutputChanged();  // the initial profile is already reported
   backend->start_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - backend->device_->instanceInfo().started).count();
+  backend->description_ = backend->describe();
   return backend;
 }
 
-Backend::~Backend() {
+Backend::~Backend() { release(); }
+
+void Backend::release() {
+  if (!device_) return;
   // The GPU is done with everything before the pieces go.
-  if (device_) device_->waitIdle(nullptr);
+  device_->waitIdle(nullptr);
+  scene_ = Image();
+  host_->endFrames();
+  renderer_.reset();
+  device_.reset();
 }
 
-std::string Backend::description() const {
+void Backend::beginFrames(EventLoop & loop) {
+  // Ends the wait of the worker's loop when a frame may start.
+  struct Deadline final : EventSource {
+    const Backend & backend;
+    explicit Deadline(const Backend & b) : backend(b) { }
+    std::optional<TimePoint> prepare(std::vector<Wait> &) override { return backend.nextDeadline(); }
+    bool check(std::span<const Wait>) override { return false; }
+    void dispatch() override { }
+  };
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    frames_loop_ = &loop;
+  }
+  host_->beginFrames(loop);
+  frames_deadline_ = loop.add(std::make_shared<Deadline>(*this));
+  frames_hook_ = loop.onFrame([this] {
+    followWindow();
+    frameTurn();
+  });
+  followWindow();
+}
+
+void Backend::endFrames() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    frames_loop_ = nullptr;
+  }
+  frames_hook_.disconnect();
+  frames_deadline_.disconnect();
+  // Here and not in the destructor: a driver that hangs then hangs a thread that can be left behind.
+  release();
+}
+
+void Backend::frameTurn() {
+  if (host_->waitsForDisplay()) return;
+  if (auto feedback = host_->presentationTiming()) gate_.observePresentation(feedback->presented, feedback->physical_period);
+  const FrameGate::TimePoint now = FrameGate::Clock::now();
+  shown_in_gate_ = false;
+  gate_.run(now);
+  if (shown_in_gate_) measureFrame(now);
+  retryShow(now);
+  if (host_->takeOutputChanged()) {
+    refreshFrames();
+    tellOutput();
+  }
+}
+
+std::string Backend::describe() const {
   const DeviceInfo & info = device_->info();
   std::string text = "Vulkan " + std::to_string(VK_API_VERSION_MAJOR(info.api_version)) + "." + std::to_string(VK_API_VERSION_MINOR(info.api_version)) +
                      "." + std::to_string(VK_API_VERSION_PATCH(info.api_version)) + " on " + info.name;
   if (!info.driver.empty()) text += ", driver " + info.driver;
   if (const std::string system = host_->windowSystem(); !system.empty()) text += ", " + system;
+  if (on_worker_) text += ", frames on a thread of their own";
   const std::vector<std::string> & others = device_->otherDevices();
   for (size_t i = 0; i < others.size(); i++) text += (i ? ", " : "; not used: ") + others[i];
   const auto ms = [](double t) { return std::to_string(std::llround(t)) + " ms"; };
   return text + "; GPUs found in " + ms(device_->instanceInfo().devices_ms) + ", ready in " + ms(start_ms_);
 }
 
-// What the host says now: the size of a cell, the colours, the display's own features.
-void Backend::refresh() {
+void Backend::refreshFrames() {
   renderer_->clearBackdropCache();
-  const HostMetrics m = host_->metrics();
+  const HostMetrics m = host_->frameMetrics();
   if (host_->surface()) {
     const double hz = host_->refreshHz();
     link_.setDescription(refreshRateText(hz, false, frame_rate_.rate()));
@@ -66,13 +124,17 @@ void Backend::refresh() {
   params_.default_fg = m.default_fg;
   params_.default_bg = m.default_bg;
   params_.display_scale = m.scale;
+}
+
+// But for HDR, which is known once there is an output (tellOutput()).
+void Backend::refreshDisplay() {
+  const HostMetrics m = host_->metrics();
   display_.cell_px_width = m.cell_w;
   display_.cell_px_height = m.cell_h;
   display_.display_scale = m.scale;
   display_.default_fg = m.default_fg;
   display_.default_bg = m.default_bg;
   display_.pictures = true;
-  display_.hdr = host_->hdr();
   display_.hdr_pictures = true;
   display_.smooth_scroll = true;
   display_.cell_borders = true;
@@ -91,26 +153,51 @@ void Backend::refresh() {
 
 std::vector<BackendEvent> Backend::readEvents() {
   std::vector<BackendEvent> events = host_->poll();
-  Host::OutputReady output = Host::OutputReady::READY;
-  if (!dead_) {
-    std::string why;
-    output = host_->updateOutput(&why);
-    if (output == Host::OutputReady::FAILED || output == Host::OutputReady::LOST) {
-      error_ = std::move(why);
-      fail(output == Host::OutputReady::LOST);
-    }
-  }
-  auto addDisplay = [&] {
-    if (std::none_of(events.begin(), events.end(), [](const BackendEvent & e) { return e.type == BackendEvent::Type::DISPLAY; }))
-      events.push_back(BackendEvent::makeDisplay());
+  const auto has = [&events](BackendEvent::Type type) {
+    return std::any_of(events.begin(), events.end(), [type](const BackendEvent & e) { return e.type == type; });
   };
-  if (host_->takeOutputChanged()) addDisplay();
-  for (const BackendEvent & event : events) {
-    if (event.type == BackendEvent::Type::DISPLAY) gate_.resetPhase();
-    if (event.type == BackendEvent::Type::RESIZE || event.type == BackendEvent::Type::DISPLAY) {
-      invalidateRenderingCostHistory();
-      refresh();
-    }
+  const bool resized = has(BackendEvent::Type::RESIZE), display = has(BackendEvent::Type::DISPLAY);
+  if (resized || display) refreshDisplay();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for_frames_.resized |= resized;
+    for_frames_.display |= display;
+    if (frames_loop_ && (resized || display || host_->hasWindowNews())) frames_loop_->wake();
+  }
+  if (!on_worker_) followWindow();
+  FromFrames news;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    news = std::exchange(from_frames_, {});
+  }
+  if (news.output) {
+    display_.hdr = *news.output;
+    if (!display) events.push_back(BackendEvent::makeDisplay());
+  }
+  if (news.text) host_->setTextCursor(news.text->visible, news.text->row, news.text->col);
+  if (news.cursors) host_->setMouseCursors(*news.cursors);
+  return events;
+}
+
+void Backend::followWindow() {
+  ForFrames news;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    news = std::exchange(for_frames_, {});
+  }
+  if (dead_) return;
+  std::string why;
+  const Host::OutputReady output = host_->updateOutput(&why);
+  if (output == Host::OutputReady::FAILED || output == Host::OutputReady::LOST) {
+    error_ = std::move(why);
+    fail(output == Host::OutputReady::LOST);
+  }
+  bool changed = host_->takeOutputChanged();
+  if (news.display || changed) gate_.resetPhase();
+  if (news.resized || news.display || changed) {
+    invalidateRenderingCostHistory();
+    refreshFrames();
+    told_text_.reset();  // the same cell is at another place now
   }
   // A window that was resized, restored or exposed shows the last scene again at once; the application's next
   // frame, if the grid changed, replaces it.
@@ -118,13 +205,44 @@ std::vector<BackendEvent> Backend::readEvents() {
     retries_ = 0;
     gate_.resetPhase();
     submitScene();
+    // Acquiring the retained frame may itself have installed a different output.
+    if (host_->takeOutputChanged()) {
+      changed = true;
+      refreshFrames();
+    }
   }
-  // Acquiring the retained frame may itself have installed a different output.
-  if (host_->takeOutputChanged()) {
-    addDisplay();
-    refresh();
+  if (changed) tellOutput();
+}
+
+void Backend::tellOutput() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    from_frames_.output = host_->hdr();
   }
-  return events;
+  host_->eventLoop().wake();
+}
+
+void Backend::tellPlaces(const CursorRequest & cursor, const FrameInfo * info) {
+  const TextPlace text{cursor.visible || cursor.takes_text, cursor.y, cursor.x};
+  if (!on_worker_) {
+    host_->setTextCursor(text.visible, text.row, text.col);
+    if (info) host_->setMouseCursors(info->mouse_cursors);
+    return;
+  }
+  // The application is woken only for what is new to it, not by each frame.
+  const bool moved = told_text_ != text, shapes = info && told_cursors_ != info->mouse_cursors;
+  if (!moved && !shapes) return;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (moved) from_frames_.text = told_text_ = text;
+    if (shapes) from_frames_.cursors = told_cursors_ = info->mouse_cursors;
+  }
+  host_->eventLoop().wake();
+}
+
+bool Backend::framesHaveNews() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return from_frames_.output || from_frames_.text || from_frames_.cursors;
 }
 
 // There is no frame clock to tick when nothing is drawn, so the ticks the meter needs are made up: a frame that no other
@@ -152,14 +270,23 @@ void Backend::measureFrame(FrameGate::TimePoint start) {
 }
 
 std::optional<Backend::TimePoint> Backend::nextDeadline() const {
+  if (host_->waitsForDisplay()) return std::nullopt;
   std::optional<TimePoint> at = gate_.deadline();
   if (retry_at_ && (!at || *retry_at_ < *at)) at = *retry_at_;
   return at;
 }
 
 std::optional<Backend::TimePoint> Backend::prepareWait(std::vector<Wait> & waits) {
-  const auto host = host_->prepareWait(waits), frame = nextDeadline();
+  const auto host = host_->prepareWait(waits);
+  if (framesHaveNews()) return TimePoint{};
+  if (on_worker_) return host;
+  const auto frame = nextDeadline();
   return host && frame ? std::min(*host, *frame) : host ? host : frame;
+}
+
+bool Backend::checkWait(std::span<const Wait> waits) {
+  const bool window = host_->checkWait(waits);
+  return window || framesHaveNews();
 }
 
 void Backend::retryShow(FrameGate::TimePoint now) {
@@ -230,8 +357,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
     error_ = "the Vulkan backend has stopped showing frames";
     return;
   }
-  host_->setTextCursor(cursor.visible || cursor.takes_text, cursor.y, cursor.x);
-  if (info) host_->setMouseCursors(info->mouse_cursors);
+  tellPlaces(cursor, info);
   if (!scene_ || scene_.width() != static_cast<uint32_t>(frame.cols() * params_.cell_w) || scene_.height() != static_cast<uint32_t>(frame.rows() * params_.cell_h)) {
     if (scene_) device_->waitIdle(nullptr);  // the last frame shown may still be read from it
     scene_ = renderer_->makeTarget(frame.rows(), frame.cols(), params_, &error_);
@@ -266,7 +392,7 @@ void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, co
 }
 
 std::unique_ptr<TextMeasure> Backend::makeTextMeasure() const {
-  return canvasTextMeasure(params_.cell_w, params_.cell_h, params_.proportional_family, params_.family, params_.display_scale);
+  return canvasTextMeasure(display_.cell_px_width, display_.cell_px_height, params_.proportional_family, params_.family, display_.display_scale);
 }
 
 }  // namespace cellui::vulkan

@@ -400,7 +400,7 @@ if(CELLUI_ENABLE_VULKAN)
       target_include_directories(cellui_vulkan_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
       target_include_directories(cellui_vulkan_probe SYSTEM PRIVATE ${Vulkan_INCLUDE_DIRS} ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include)
     endif()
-    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanBlurKernelTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp)
+    add_executable(cellui_vulkan_tests tests/test_main.cpp tests/VulkanTests.cpp tests/VulkanDeviceTests.cpp tests/VulkanBlurKernelTests.cpp tests/VulkanRendererTests.cpp tests/VulkanBackendTests.cpp tests/VulkanOutputTests.cpp tests/VulkanWorkerTests.cpp)
     target_link_libraries(cellui_vulkan_tests PRIVATE cellui_vulkan)
     # The tests use the layer below Context.
     target_include_directories(cellui_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/vulkan ${CELLUI_SHADER_DIR})
@@ -408,7 +408,7 @@ if(CELLUI_ENABLE_VULKAN)
     target_compile_definitions(cellui_vulkan_tests PRIVATE VK_NO_PROTOTYPES)
     if(CELLUI_USE_SDL)
       # A window needs a display: where there is none the tests say so and pass.
-      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp tests/VulkanPresentTests.cpp)
+      target_sources(cellui_vulkan_tests PRIVATE tests/VulkanWindowTests.cpp tests/VulkanPresentTests.cpp tests/VulkanWindowWorkerTests.cpp)
       target_link_libraries(cellui_vulkan_tests PRIVATE SDL3::SDL3)
     endif()
     # The window tests need a display; xvfb gives one, and without either they say so and pass.

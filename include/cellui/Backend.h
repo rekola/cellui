@@ -100,6 +100,9 @@ class Backend {
   virtual void beginFrames(EventLoop & /*loop*/) { }
   // On the worker's thread, after its last frame: what was made to show them goes.
   virtual void endFrames() { }
+  // On the application's thread, when the worker did not end: it may be inside a driver still, so this object is kept for as
+  // long as the process runs. What the person sees of it is to go, by means that do not wait for that thread.
+  virtual void leaveBehind() { }
   // The number of the frame shown last, for the events collected from now on (BackendEvent::generation). Any thread.
   void setShownGeneration(uint64_t generation) { shown_generation_.store(generation); }
   // The next frame is drawn in full.

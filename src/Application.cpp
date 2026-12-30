@@ -104,7 +104,7 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
     }
     case BackendKind::VULKAN: {
 #ifdef CELLUI_HAS_VULKAN
-      auto backend = vulkan::openBackend(options.title, error);
+      auto backend = vulkan::openBackend(options.title, error, true);
       if (backend) {
         if (auto bg = backend->display().default_bg) light = bg->luminance() > 0.2f;
       }
@@ -942,6 +942,7 @@ Application::~Application() {
   std::fprintf(stderr, "%s: the display has not taken a frame for %d s; leaving its thread behind\n",
                app_name_.empty() ? "cellui" : app_name_.c_str(), static_cast<int>(RenderWorker::kStopWithin.count()));
   backend_->setEventHandler({});
+  backend_->leaveBehind();
   if (stuck_renderer_) stuck_renderer_();
   keepForever(std::move(backend_));
 }
