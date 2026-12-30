@@ -1,25 +1,28 @@
 # Drawing content in the scene
 
 Widgets describe what they draw, the scene carries it, and the render worker rasterises it on the CPU. The result is a
-picture, shown by each backend exactly as pictures are shown today. None of the Shapes API is built yet; a plain trace
-already has a specialised CPU rasteriser in `trace_image`.
+picture, shown through the existing picture path. None of the Shapes API is built yet; a plain trace already has a
+specialised CPU rasteriser in `trace_image`. The preferred implementation is a small, shared CPU shape rasteriser
+producing linear Rec.2020 RGBA16F pictures. Prove it against today's canvas and direct trace implementations first.
 
 There are two graphical content APIs:
 
 - **Pixels**, the present one (`drawImage()`, `drawHdrImage()`, `ImageSlot`), for what is pixel data by nature.
 - **Shapes**, the new one, for everything with geometry.
 
-Cell grids remain scene content in their own right. canvas stays as the general CPU rasteriser. It is an implementation
-detail, not part of the Shapes API or the scene format.
+Cell grids remain scene content in their own right. Keep canvas initially for text, colour mapping and as the geometry
+reference during migration. The aim is to replace its geometry drawing with the small CPU shape rasteriser, not to
+reimplement the canvas API. Neither implementation is part of the Shapes API or the scene format.
 
 ## Why
 
 - The application thread describes geometry and appearance. The render worker ([render-thread.md](render-thread.md))
   turns it into pixels; a drawing replaced before the worker takes it need not be rasterised. Moving an already
   rasterised bitmap to the worker alone does not remove its drawing cost from the application thread.
-- Vulkan and the 2D fallback consume the same CPU-generated pictures, including HDR where supported. The CPU
-  renderer is shared, not a second implementation for each display. Moving to a different display does not change
-  how a widget describes geometry.
+- Vulkan and the 2D fallback consume the same CPU-generated pictures. A common HDR-capable CPU renderer also
+  avoids GDI+'s lack of float drawing surfaces; the backend still determines what the display can show.
+- RGBA16F uses half the retained picture storage of RGBA32F, and matches Vulkan's existing HDR texture format.
+  It avoids the per-upload float-to-half conversion and makes the CPU implementation less platform-dependent.
 - An optional native GPU implementation can bypass rasterising and uploading a picture if a measured cost warrants
   it. It is not needed to introduce Shapes or migrate any painter.
 
@@ -80,7 +83,7 @@ Shapes describe geometry; topology describes relationships from which a layout p
 distinct within drawing content. All three migration steps need only explicit geometry. A separate graph follow-up
 can add layout-backed drawings to the Shapes API: an immutable topology and layout requirements alongside shapes
 whose points can refer to anchors. Ordinary shapes never require a layout engine. This follow-up does not depend on
-native GPU drawing or replacing canvas.
+native GPU drawing or complete removal of canvas.
 
 A point in an anchored shape is a coordinate, or an **anchor**: a node identity and an offset. An unplaced node's
 position is resolved by the presenter, not by the widget. Explicit positions and custom layouts can still be supplied
@@ -124,29 +127,72 @@ geometry. For example, in the later layout-backed drawing:
 
 ## CPU rasterisation and pictures
 
-Translate shapes into canvas drawing operations inside one cellui CPU renderer. Use the existing
-`nativeLinearContext()` and `readPicture()` path (including scale, peak, alpha and colour-space metadata).
-Keep the existing efficient `trace_image` plain-line/fill raster path behind the same Shapes implementation;
-do not replace a measured fast path with slower general canvas calls. Marked, dashed and other general shapes
-use canvas. The widget cannot choose either implementation.
+Build one CPU renderer directly for the Shapes data, initially for rectangles, gradients and traces. Reuse
+the existing coverage and sampling code from `trace_image`, waveform/heatmap drawing and `CanvasRasterizer`
+where their semantics match. Do not replace the measured plain-trace fast path with slower general drawing.
+Add only primitives a migrating painter needs: circle/marker, arc, rounded rectangle, line/polyline (including
+width, caps, joins, dashes and colour interpolation), filled paths and clipping. Test the actual needed
+fill rules and stroke joins, AA and subpixel placement against the current drawings. Do not build an immediate-mode
+context, HTML5 canvas clone, general path engine, or a duplicate font library.
+
+### Picture representation
+
+Use RGBA16F (IEEE binary16, four channels, eight bytes per pixel) for completed HDR shape pictures, retained
+in the worker's existing picture cache. Keep geometry, colours, coverage, blending, gradients and intermediate
+filtering in FP32 or better. Blend in linear light with premultiplied alpha internally, and quantise a finished
+pixel only once to the existing picture convention (straight alpha). In particular do not accumulate overlapping
+translucent primitives in half precision just to save scratch memory. Start with simple FP32 scratch storage;
+measure peak memory and use bounded scratch regions/scanlines if warranted. The retained picture is FP16, not
+a second retained FP32 copy.
+
+`Picture::hdr` and `Image::hdr` currently own FP32 channel arrays. Vulkan already stages them as RGBA16F.
+Extend the internal picture storage/read view to carry FP16 without adding a separate image transport.
+Existing Pixels callers, including `drawHdrImage()` and `ImageSlot`, can continue to supply their current format;
+they do not need to be migrated to introduce Shapes. Preserve ordinary RGBA8 pictures. Dispatch by format once
+at the renderer's read boundary, not by backend or widget. Vulkan can copy completed FP16 pixels into its
+existing staging buffer without converting from FP32 on every upload. CPU compositors and image terminals
+decode the half values where they already read pixels; do not expand and keep whole FP32 copies in caches.
+Reuse the existing half conversion code where suitable; no hardware FP16 arithmetic is required. Measure
+conversion cost on supported CPUs rather than assuming it is free.
+
+Preserve linear Rec.2020, SDR white = 1, alpha semantics, `hdr_scale` and conservative `hdr_peak`
+(`LitRegions.h` / bloom classification). A stored half must not overflow or flush away materially visible
+dark values: choose a representable scale when necessary, and account for quantisation when bounding peak.
+Alpha is never scaled. Test near black, bright highlights, gradients, transparent edges and repeated blends,
+plus extreme finite values; do not silently clamp HDR to SDR or change the current SDR tone/colour mapping.
+The same input and precision contract applies to all backends. If the trial shows an unacceptable precision
+or performance issue, keep FP32 where needed and report it, rather than reducing spatial fidelity.
+
+### Presentation
 
 The worker makes immutable pictures, attaches them to its local presentation/composition data and uses the existing
 picture path. It does not publish pictures back to the application or mutate its scene. Vulkan uploads those pictures
 and composites them just as it does now; the 2D fallback composites the same rasterised pictures, without Vulkan.
-Both use the same rasterised source at the same raster size/scale/format; the display's normal output colour mapping,
+Both use the same source at the same raster size/scale/format; the display's normal output colour mapping,
 HDR support and compositing still apply. The image terminal uses the same CPU renderer and its existing picture encoder.
 Displays without pictures keep their existing cell representation; only a terminal backend chooses braille or blocks.
 
-Preserve the current picture semantics: premultiplied/straight alpha at the existing boundaries, linear Rec.2020 HDR
-and the existing SDR conversion, light past white and bloom (`LitRegions.h`). Do not introduce a new image transport,
-a backend-specific Shapes API, or a new worker just for shapes.
+No new worker, image transport or backend-specific Shapes API. Geometry rendering on Windows need no longer
+pass through GDI+'s 8-bit surfaces. This does not imply that every display or window backend supports HDR output.
 
-## canvas on the worker
+### First implementation gate
+
+Trial the common renderer and FP16 picture path with the existing trace/area and meter rectangles before
+expanding the primitive set. Compare current direct trace rendering and current canvas geometry with the trial
+at the same size, appearance and display cadence (see [First measurement](#first-measurement-traces)).
+Check CPU, staging/upload and total frame cost, retained and peak memory, visual and numeric colour/coverage
+results and input latency. Try the CPU 2D path and Vulkan, as well as an image terminal, on supported platforms.
+Proceed with the new geometry implementation if the results justify it. If not, keep the canvas geometry
+adapter temporarily behind the identical Shapes API and report the bottleneck; no parallel permanent geometry
+API and no requirement to finish a general rasteriser before migrating a simple painter.
+Use canvas as a reference and transitional fallback, not two permanent implementations of every primitive.
+
+## Text and transitional canvas use on the worker
 
 The earlier [canvas thread-safety audit in cellui #161](https://github.com/rekola/cellui/pull/161) was for independent
 contexts made on several threads. Its two recommended changes were merged in
 [canvas #120](https://github.com/rekola/canvas/pull/120): `Color::BLACK/WHITE/RED` are const and
-`ContextGDIPlus::initialize()` itself uses `std::call_once`. Verify the dependency pin includes both before starting.
+`ContextGDIPlus::initialize()` itself uses `std::call_once`. The current cellui pin (`8d747ce`) includes both.
 
 | Platform | Requirements from the audit |
 |---|---|
@@ -158,21 +204,27 @@ contexts made on several threads. Its two recommended changes were merged in
 The audit ran Linux tests with Cairo 1.18/fontconfig 2.15, including concurrent text and line rendering
 (`tests/CanvasThreadsTests.cpp`); the Quartz and GDI+ conclusions were from source review, not runtime tests.
 Repeat independent-context tests with the render worker and application measuring concurrently, on all three platforms,
-including first use, text fallback, float/byte pictures, resize and teardown. Use TSan on Linux, noting the existing
+including first use, text fallback, byte glyph masks and any transitional float/byte canvas geometry, resize and teardown. Use TSan on Linux, noting the existing
 system-library suppressions and that TSan cannot see inside uninstrumented Cairo or fontconfig. No broadening of
 suppressions to hide races in cellui or canvas. A render stall must not make the application's measurement path wait
 for the worker; if library-internal serialization measurably couples them, resolve it before accepting the migration.
 
 ### Text measurement
 
-Keep the existing platform text rendering and the contract in [render-thread.md](render-thread.md). The application's
-`TextMeasure` owns its own font resources and measures locally without consulting the render worker. For a Shapes text
-run, use the same text metrics/shaping implementation, selected face/fallback, font size/style, scale and rounding on the
-two sides. Where canvas paints the run, use matching thread-local canvas measuring resources; where the existing glyph/run
-atlas or native shaping path paints it, use its corresponding measuring path, not Cairo toy metrics for a Pango or
-DirectWrite run. Keep both consumers of shared code on independent instances (or share only immutable font descriptors or
-shaped data). A display/font change invalidates both measurement and raster caches; metrics and raster results identify
-the same font/scale generation.
+Reuse the backend text infrastructure, not a new text system: `GlyphSheet`, `TextRunSheet`, `TextRunRasterizer`,
+`CanvasRasterizer` and the existing native text paths. The sheets already cache coverage; some still obtain it
+using canvas. Extract/reuse their font measuring, fallback and glyph/run rasterisation as needed for Shapes text
+at logical sizes and arbitrary positions, without forcing a run into cells. Composite the coverage into the
+FP16 picture using the same HDR colour/alpha rules as other primitives (preserve colour glyphs if present).
+Ordinary cell text keeps its current path and caches. The text service can change implementation later without
+changing the Shapes description.
+
+Keep the contract in [render-thread.md](render-thread.md). The application's `TextMeasure` owns its own font resources
+and measures locally without consulting the worker. Use the same metrics/shaping implementation, selected face/fallback,
+style, scale and rounding on the two sides. Where coverage comes from canvas use matching thread-local canvas measuring
+resources; where native text is used use its corresponding metrics, not Cairo toy metrics for a Pango or DirectWrite run.
+Keep independent instances (or share only immutable font descriptors or shaped data). A display/font change invalidates
+both measurement and raster caches; metrics and raster results identify the same font/scale generation.
 
 Moving existing measurement and raster resources to their proper owners is in scope. Replacing the font stack,
 glyph atlases, or all cell text rendering is not. Test advance, bearings, baseline, fallback, wide/combining characters,
@@ -217,8 +269,10 @@ not a real window or terminal measurement).
 The important worst case is a large trace whose entire content changes every frame (e.g. a scope). A cache cannot
 save that raster. Today the CPU samples/draws and produces a picture, then the backend consumes it; with Shapes
 the CPU still samples/prepares and draws, but rasterisation and picture conversion happen on the worker and the
-application publishes immutable geometry/style data instead of pixels. Expect the same full picture upload to Vulkan
-for each newly displayed version, not an extra upload; no additional full-picture round trip or copy through the scene.
+application publishes immutable geometry/style data instead of pixels. With the new renderer the retained output is FP16;
+Vulkan can stage it directly, while the CPU path reads it as needed. Expect the same full picture upload to Vulkan
+for each newly displayed HDR version as today, not half of today's upload; only the CPU picture storage and upload-time
+conversion change. No additional full-picture round trip or copy through the scene.
 
 For illustration, a 1920×480 **physical** pixel trace has 921,600 pixels. From the current Vulkan picture path
 (`Renderer::texture()` stages RGBA8 or converts float pictures to RGBA16F):
@@ -226,7 +280,8 @@ For illustration, a 1920×480 **physical** pixel trace has 921,600 pixels. From 
 | Picture format | CPU picture storage | Vulkan upload per new frame | At 60 new frames/s |
 |---|---:|---:|---:|
 | RGBA8 | 3.69 MB | 3.69 MB | 221 MB/s |
-| HDR, RGBA32F in CPU memory / RGBA16F texture | 14.75 MB | 7.37 MB | 442 MB/s |
+| Today's HDR, RGBA32F in CPU / RGBA16F texture | 14.75 MB | 7.37 MB | 442 MB/s |
+| Proposed HDR, RGBA16F in CPU / RGBA16F texture | 7.37 MB | 7.37 MB | 442 MB/s |
 
 These are payload estimates (decimal MB), not bandwidth or timing measurements; exclude scratch, copies, staging,
 conversion, cache misses and composition. Use the measured display rate and actual number of frames drawn, not a
@@ -238,8 +293,9 @@ At step 1, measure the same traces before and after, with the same pixels, value
 fill, quality and presentation cadence, at small and large sizes (including HiDPI and multiple simultaneous scopes):
 
 - Time spent sampling/building/publishing shapes on the application thread and the latency of input under load.
-- CPU raster/readback time on the worker, allocations and bytes; conversion (including float-to-half), staging,
-  GPU upload and frame/presentation cost on Vulkan, and corresponding picture cost on the 2D fallback and terminal.
+- CPU raster and picture packing/readback time on the worker, retained and peak/scratch bytes, allocations;
+  float-to-half packing (once at raster output), staging, GPU upload and frame/presentation cost on Vulkan,
+  and the corresponding half-decoding and composition cost on the 2D fallback and terminal.
 - Fully changing traces, unchanged traces, and superseded updates; sustained and worst/percentile frame costs and
   missed presentation intervals. Compare the direct CPU fast path and general canvas path separately.
 
@@ -250,9 +306,11 @@ Do not invent an unmeasured threshold or make a shader a prerequisite for step 1
 
 ## Order
 
-1. **Shapes with traces.** Introduce immutable explicit shape content, the shared canvas-backed CPU renderer and
-   the existing specialised trace rasteriser on the render worker; traces are the first user. Prove independent
-   context ownership, matching text metrics, raster caching, unchanged appearance and the measurements above.
+1. **Shapes with traces.** Introduce immutable explicit shape content and the shared CPU renderer on the render
+   worker. First trial the FP16 picture path and narrowly scoped geometry rasteriser (traces and meter rectangles)
+   against the existing direct trace and canvas reference; reuse the direct trace fast path. Prove the picture format
+   on both Vulkan and 2D, independent text/context ownership, matching metrics, raster caching, unchanged appearance
+   and the measurements above. Gate the following geometry migrations on the outcome, not on implementing all shapes.
 2. **Other painters**, one at a time: sparklines and meters, waveforms, gauges and lamps, panel controls and the dial.
    The picture versions of existing `Charts` calls publish shapes; heatmaps stay pixels, as they are written directly.
 3. **Graph with explicit geometry and a view transform** ([graph.md](graph.md)). Keep its existing layout and label
@@ -263,7 +321,7 @@ Do not invent an unmeasured threshold or make a shader a prerequisite for step 1
 
 Each step is independently testable. This is the complete CPU Shapes migration; later graph work on topology, anchors
 and layout is recorded above and in [graph.md](graph.md#later-layout-backed-drawings). It does not require either of
-the following optional, independent proposals.
+the following optional, independent projects.
 
 ### Optional: native GPU rendering
 
@@ -273,22 +331,27 @@ sizes, HDR/bloom, picking and appearance (tolerance-based comparisons, not pixel
 No widget, app, or public API changes and no backend selection at a call site. A mixed scene may use pictures and
 native primitives; preserve ordering and compositor semantics. Do not duplicate every shape in shaders in advance.
 
-### Separate proposal: replacing canvas
+### Separate proposal: complete removal of canvas
 
-Canvas removal and replacement of its text rendering are not steps of this plan. See
-[canvas-replacement.md](canvas-replacement.md); any future decision to remove canvas must be justified independently,
-not assumed to be a benefit of Shapes.
+The preferred geometry renderer replaces the need for canvas geometry, not necessarily the canvas dependency.
+Keep the existing text rasterisation/measurement and colour mapping until there is reason to change them. Complete
+removal of canvas is a separate proposal ([canvas-replacement.md](canvas-replacement.md)), not an acceptance
+condition of Shapes. Do not add a competing text stack just to remove an include.
 
 ## Done when
 
 - Graphical geometry painters publish immutable Shapes; pixels by nature stay Pixels and cell fallbacks stay cells.
-  No API or scene type depends on canvas; the CPU raster implementation still uses it.
+  No Shapes API or scene type depends on canvas. The common geometry-only renderer and FP16 pictures are the
+  preferred outcome; report the gate measurements and justify any retained canvas/FP32 geometry path. Text may
+  continue using canvas.
 - Vulkan and the 2D fallback use the same CPU raster implementation and existing picture paths. Unchanged active
-  shape lists reuse their pictures; changes are local and bounded. No extra full-picture transfer to the application.
+  shape lists reuse their pictures; changes are local and bounded. FP16 pictures have no retained FP32 duplicate,
+  require no per-upload conversion in Vulkan, and are decoded by CPU consumers without an additional full-size cache.
+  No extra full-picture transfer to the application.
 - The application thread does not rasterise migrated shapes. A stalled worker does not hold up application input or
   other event sources; commits do not build a rendering backlog.
 - Text measurement agrees with rendered text; thread ownership, colours, HDR and spatial fidelity are verified on
   supported platforms. Reduce temporal quality before spatial fidelity.
 - Report application and worker costs separately, cache and upload measurements and input latency on real windows
   and terminals. The graph additionally meets its behaviour and performance acceptance tests.
-- Neither native GPU drawing nor removal of canvas is required for acceptance.
+- Neither native GPU drawing nor complete removal of the canvas dependency is required for acceptance.
