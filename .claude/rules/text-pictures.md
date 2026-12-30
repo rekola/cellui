@@ -63,8 +63,10 @@ paths:
 - `graphics::Context` records canvas-style drawing calls as immutable owned values. `drawGraphicsAt()` publishes
   the recording, and only the compositor rasterises it; drawing does not create hit regions. Add operations
   and state only when a migrated painter needs them.
-- Lamps share immutable drawings across placements and on/off states, not raster pixels. The compositor caches the
-  rasters while the shared recording is alive (within its inactive-picture budget).
+- Lamps, pie/bar gauges and horizontal control/meter spans share immutable drawings across placements and discrete
+  states, not raster pixels. The compositor caches the rasters while the shared recording is alive (within its
+  inactive-picture budget); shared placements reuse the raster version on Kitty too. Gauges and spans record SDR
+  colour intent as before, while lamps and sparklines retain HDR light.
 
 ## Charts (`Charts.h`)
 

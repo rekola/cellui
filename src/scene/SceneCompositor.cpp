@@ -356,6 +356,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     if (!pic->info->effects.picture || !pic->info->shown) continue;
     const PicturePlacement & place = *pic->info->effects.picture;
     std::shared_ptr<const Image> image;
+    ImageKey shared = place.shared;
     if (const auto * own = std::get_if<std::shared_ptr<const Image>>(&pic->info->content)) {
       image = *own;
     } else if (const auto * graphics = std::get_if<std::shared_ptr<const Graphics>>(&pic->info->content);
@@ -372,9 +373,10 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
           std::max<int64_t>({c, 0, int64_t(clip_col) - col}) <
           std::min<int64_t>({right, std::min(view.cols(), view.info->size.cols), int64_t(clip_col) + clip_cols - col + 1}))
         image = graphicsImage(*graphics);
+      if (image && shared.valid()) shared.id = image->version;
     }
     if (!image) continue;
-    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, image, place.key, place.shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
+    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, image, place.key, shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
   }
   // The view's own rectangle, inside the clip.
   int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);

@@ -8,6 +8,7 @@
 #include <set>
 
 #include <cellui/SurfacePlane.h>
+#include <cellui/Gauge.h>
 #include <cellui/HdrBloom.h>
 #include <cellui/term/FrameEncoder.h>
 #include <cellui/term/ImageEncoder.h>
@@ -1666,4 +1667,23 @@ TEST(kitty_border_with_a_radius_draws_a_corner_cell_as_one_picture_with_its_tran
   CHECK(enc.encode(b, {}, false, { corner }).empty());
   std::string gone = enc.encode(b, {}, false, {});
   CHECK(removals(gone) == 1);
+}
+
+TEST(kitty_uploads_a_shared_gauge_raster_once_for_multiple_placements) {
+  StyleProvider styles;
+  CellBuffer b(4, 12);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(6, 2);
+  const GaugeLook look{Color(255, 255, 255), Color(0, 0, 0), Color(0, 0, 0)};
+  drawBarGauge(root, 0, 0, 4, 0.5f, look);
+  drawBarGauge(root, 1, 0, 4, 0.5f, look);
+  drawBarGauge(root, 2, 0, 4, 0.5f, look);
+  root.refresh();
+  ImageEncoder enc(profile(PixelProtocol::KITTY));
+  const auto first = enc.encode(b, root.images(), true);
+  CHECK(count(first, "a=t,") == 1 && count(first, "a=p,i=1,") == 3);
+  root.refresh();
+  CHECK(enc.encode(b, root.images(), false).empty());
+  auto stats = enc.takePictureStats();
+  CHECK(stats.count("bar") == 1 && stats["bar"].uploads == 1);
 }

@@ -1,11 +1,9 @@
 #include <cellui/Lamp.h>
 
-#include <cellui/Graphics.h>
+#include "GraphicsCache.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <map>
 #include <numbers>
 #include <tuple>
 
@@ -48,16 +46,12 @@ void paintLamp(graphics::Context & ctx, const LampLook & look, float width, floa
 // Lamps share immutable drawings, not bitmaps. Retain the small set of looks
 // even while a lamp changes state; the renderer alone owns the raster cache.
 std::shared_ptr<const Graphics> lampGraphics(const LampLook & look, int width, int height, float unit) {
-  // Use the actual linear HDR colour components, not their quantised sRGB hash.
-  auto components = [](const Color & color) { return std::array{color.r(), color.g(), color.b()}; };
-  auto key = std::tuple{look.lit, components(look.background), components(look.glass), components(look.rim), width, height, unit};
-  thread_local std::map<decltype(key), std::shared_ptr<const Graphics>> recordings;
-  const auto found = recordings.find(key);
-  if (found != recordings.end()) return found->second;
-  if (recordings.size() >= 64) recordings.clear();
-  graphics::Context ctx(static_cast<unsigned>(width), static_cast<unsigned>(height));
-  paintLamp(ctx, look, static_cast<float>(width), static_cast<float>(height), unit);
-  return recordings.emplace(key, std::move(ctx).finish()).first->second;
+  const auto key = std::tuple{look.lit, graphics::colorKey(look.background), graphics::colorKey(look.glass), graphics::colorKey(look.rim), width, height, unit};
+  return graphics::cachedRecording(key, [&] {
+    graphics::Context ctx(static_cast<unsigned>(width), static_cast<unsigned>(height));
+    paintLamp(ctx, look, static_cast<float>(width), static_cast<float>(height), unit);
+    return std::move(ctx).finish();
+  }, 64);
 }
 
 }  // namespace
@@ -74,7 +68,7 @@ void drawLamp(Plane & plane, int row, int col, bool lit, const Color & backgroun
     if (auto drawing = lampGraphics(look, cell_w, cell_h, unit)) {
       // The cell under the picture holds no dot of an earlier drawing.
       plane.putstr(row, col, " ");
-      plane.drawGraphicsAt(row, col, std::move(drawing), 0, clip_top, clip_bottom);
+      plane.drawGraphicsAt(row, col, std::move(drawing), 0, clip_top, clip_bottom, "lamp");
       return;
     }
   }

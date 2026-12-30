@@ -60,7 +60,7 @@ struct Border {
 // `clip_top` to `clip_bottom`. A picture is drawn with its parent's cells, so under the parent's other children.
 struct PicturePlacement {
   uint64_t key = 0;  // what a backend knows the picture by
-  ImageKey shared;   // set for a picture of Plane::drawSharedImageAt()
+  ImageKey shared;   // shared picture key, or recording kind (the renderer supplies its raster version)
   int clip_top = INT_MIN, clip_bottom = INT_MAX;  // the parent's rows it shows in
   int max_rows = INT_MAX, max_cols = INT_MAX;     // the cells it may cover
   // The picture is the latest of a slot, which the compositor asks for when it composes the parent (a writer thread
