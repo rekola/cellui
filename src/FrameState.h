@@ -21,7 +21,6 @@ struct FrameState {
   std::vector<CellBorder> takeBorders() { return std::move(borders_); }
   std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
 
-
   std::vector<ImagePlacement> placements_;
   std::vector<TextRun> text_runs_;
   std::vector<BackdropLayer> layers_;
@@ -30,6 +29,7 @@ struct FrameState {
   std::vector<CellBorder> borders_;
   std::vector<HitArea> hit_areas_;
   std::optional<scene::Caret> caret_;
+  std::shared_ptr<const FrameNotes> notes_;
 };
 
 }  // namespace cellui

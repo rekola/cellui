@@ -198,6 +198,7 @@ bool Backend::showScene() {
   bool retry = false;
   switch (host_->show(*renderer_, scene_, &error_, &retry)) {
     case Host::Shown::SHOWN:
+      last_shown_ok_ = true;
       error_.clear();
       failures_ = 0;
       retries_ = 0;
@@ -222,6 +223,7 @@ bool Backend::showScene() {
 void Backend::present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) {
   auto prep = std::exchange(next_preparation_, std::nullopt);
   error_.clear();
+  last_shown_ok_ = false;
   retries_ = 0;  // a new frame has its own tries
   retry_at_.reset();
   if (dead_) {

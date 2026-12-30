@@ -26,6 +26,7 @@ class Backend : public cellui::Backend {
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
+  bool lastFrameShown() const override { return last_shown_ok_; }
   void redraw() override { redraws_++; }
   void requestFrame() override { gate_.request(); }
   void requestAutonomousFrame() override { gate_.requestAutonomous(); }
@@ -96,6 +97,7 @@ class Backend : public cellui::Backend {
   std::optional<ShownFrame> last_shown_;
   int64_t rate_told_us_ = 0;
   bool shown_in_gate_ = false;
+  bool last_shown_ok_ = true;
   DisplayInfo display_;
   FrameParams params_;
   Image scene_;

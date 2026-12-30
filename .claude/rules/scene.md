@@ -4,7 +4,8 @@ paths:
   - "include/cellui/{Slot,ImageSlot,CellSlot,SlotGeometry,FrameRequest,FrameRequester,SurfacePlane}.h"
   - "src/scene/**"
   - "src/Surface*"
-  - "src/{Slot,ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,ImageVersion}.cpp"
+  - "src/{Slot,ImageSlot,CellSlot,FrameRequest,FrameRequester,PresentationHost,FrameRenderer,ImageVersion}.cpp"
+  - "src/{FrameRenderer,FrameFeedback,FrameNotes,StepPacer,Presenter}.h"
   - "tests/{Scene*,Surface*,ImageSlot,CellSlot,FrameRequest,CanvasThreads}Tests.cpp"
 ---
 
@@ -33,8 +34,9 @@ paths:
 2. `flushScene()`, the end of `Application`'s frame step and the first half of `refresh()`, freezes the cells, text runs and
    pictures of each plane written to since the last one (`touched()`, `src/SurfaceFreeze.cpp`) into it and commits it. So a
    frame never shows a plane at its new place with its old cells. A frame hook that refuses leaves it open.
-3. `scene::SceneCompositor`, held by `src/PresentationHost.cpp`, composes the frame from the nodes alone; the root hands out
-   the layers, areas, hit areas, pictures and text runs through `take*()` (`FrameState`).
+3. `scene::SceneCompositor`, held by `src/PresentationHost.cpp`, composes the frame from the nodes alone. A root made on a
+   `CellBuffer` (a test's) has one of its own and hands out the parts through `take*()` (`FrameState`); an application's root
+   only writes the scene.
 
 - A picture or an image slot is a node under its plane, drawn with its parent's cells and under its other children.
 - What a plane last froze is its own (`published_`), and nothing is keyed by an address but the plane's owner tag (hit areas).
@@ -43,6 +45,19 @@ paths:
 - The writing side does not link the compositor. `tests/SurfaceCommitTests.cpp`, built without it, holds the contract: each
   setter writes its operation once and nothing for the same value, and all of it reaches the scene at the next refresh, in one
   commit.
+
+## An application's two halves
+
+- `Application::frameStep()` is the application's: the frame hook, the animations, the program's drawing, and the commit, with
+  `FrameNotes` (where text goes, the planes and the focus for a backend that wants them).
+- `FrameRenderer` makes frames: it copies the scene, composes it and gives it to the backend. The halves share the scene and
+  `FrameFeedback` (the last frame's number and time, the hit areas by frame), and while they are one thread the `DialogSelection`.
+- **A step that changes nothing makes no frame**, however often it is asked for. `redrawScreen()`, `present()`, a new
+  size, display or quality level force one, and a frame that did not reach the screen (`Backend::lastFrameShown()`) is made
+  again.
+- Where `Backend::framesApart()` is false the step is a part of the frame: both are done when the gate opens, so a late step is
+  a late frame and movement stays even. Where it is true the application's steps go by `StepPacer` and its own clock, and the
+  gate shows what was committed last. No backend for a screen says so yet; `TestBackend::setFramesApart()` does.
 
 ## Asking for a frame
 

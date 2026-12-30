@@ -15,10 +15,13 @@ namespace {
 struct Fixture {
   test::TestBackend * backend;
   std::unique_ptr<Application> app;
+  int steps = 0;
   Fixture() {
     auto owned = std::make_unique<test::TestBackend>(6, 30);
     backend = owned.get();
     app = Application::adopt(std::move(owned));
+    // Each step draws something else: one that changes nothing makes no frame.
+    app->setBeforeRefresh([this] { app->root().putstr(0, 0, std::to_string(steps++)); });
   }
   // Runs the application's own loop for `ms`: a turn at least every 2 ms, as a program with a timer would.
   void runFor(int ms) {
@@ -138,6 +141,44 @@ TEST(autonomous_application_requests_wait_for_cadence_but_input_does_not) {
   CHECK(next && *next > steady_clock::now());
 }
 
+TEST(a_step_that_changes_nothing_makes_no_frame) {
+  Fixture f;
+  f.app->requestFrame();
+  f.app->settle();
+  f.app->setBeforeRefresh({});
+  const size_t before = f.backend->frameCount();
+  f.app->requestFrame();
+  f.app->settle();
+  CHECK(f.backend->frameCount() == before);
+  // Unless the screen may be damaged, or the program says so.
+  f.app->redrawScreen();
+  f.app->requestFrame();
+  f.app->settle();
+  CHECK(f.backend->frameCount() == before + 1);
+  f.app->present();
+  CHECK(f.backend->frameCount() == before + 2);
+}
+
+TEST(a_frame_that_was_not_shown_is_made_again) {
+  Fixture f;
+  f.app->settle();
+  f.backend->loseFrames(true);
+  f.app->requestFrame();
+  f.app->settle();
+  const size_t before = f.backend->frameCount();
+  const std::string drawn = "0123456789";
+  f.app->setBeforeRefresh({});
+  f.app->root().putstr(1, 0, drawn);
+  f.app->requestFrame();
+  f.app->settle();
+  CHECK(f.backend->frameCount() == before);
+  f.backend->loseFrames(false);
+  f.app->requestFrame();
+  f.app->settle();
+  CHECK(f.backend->frameCount() == before + 1);
+  CHECK(f.backend->text().find(drawn) != std::string::npos);
+}
+
 TEST(rendering_cost_is_sampled_only_for_frames_actually_prepared) {
   struct CostBackend : test::TestBackend {
     using test::TestBackend::TestBackend;
@@ -148,6 +189,8 @@ TEST(rendering_cost_is_sampled_only_for_frames_actually_prepared) {
   auto owned = std::make_unique<CostBackend>(6, 30);
   auto * backend = owned.get();
   auto app = Application::adopt(std::move(owned));
+  int steps = 0;
+  app->setBeforeRefresh([&] { app->root().putstr(0, 0, std::to_string(steps++)); });
   app->requestFrame();
   app->settle();
   CHECK(backend->preparations > 0);

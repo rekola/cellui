@@ -39,11 +39,20 @@ class TestBackend : public Backend {
                const std::vector<ImagePlacement> & images = {}, const FrameInfo * info = nullptr) override;
   bool wantsFrameInfo() const override { return true; }
   void redraw() override { redraws_++; }
+  // The frames presented from now on do not reach the screen (or do again).
+  void loseFrames(bool lose) { losing_ = lose; }
+  bool lastFrameShown() const override { return !lost_; }
   // Frames are handed out at the start of the next loop turn, with no
   // minimum interval.
   void requestFrame() override { gate_.request(); }
   void requestAutonomousFrame() override { gate_.requestAutonomous(); }
   void setFrameHandler(FrameHandler handler) override { gate_.setHandler(std::move(handler)); }
+  // Frames are made apart from the application's drawing (framesApart()), still on its thread: its steps are paced by its own
+  // clock and the frames by the gate. To be said before the application is made.
+  void setFramesApart(bool apart) { frames_apart_ = apart; }
+  bool framesApart() const override { return frames_apart_; }
+  // The gate goes by this clock instead of the system's; the application is given the same one.
+  void setClock(std::shared_ptr<UiClock> clock) { clock_ = std::move(clock); }
   // No frame sooner than this after the last (a pacer's rate); a frame held back starts in the first turn after.
   void setMinFrameInterval(std::chrono::microseconds interval) { gate_.setMinInterval(interval); }
   // Shows backdrops as a terminal would (blurred cells or pictures); off,
@@ -107,12 +116,19 @@ class TestBackend : public Backend {
 
  protected:
   std::vector<BackendEvent> readEvents() override;
-  std::optional<TimePoint> prepareWait(std::vector<Wait> &) override { return queue_.empty() ? gate_.deadline() : TimePoint{}; }
+  std::optional<TimePoint> prepareWait(std::vector<Wait> &) override {
+    if (!queue_.empty()) return TimePoint{};
+    const auto due = gate_.deadline();
+    return due && clock_ ? std::optional<TimePoint>(loop_.systemTime(*due)) : due;
+  }
   bool checkWait(std::span<const Wait>) override { return !queue_.empty(); }
 
  private:
   PlatformEventLoop loop_;
   FrameGate gate_;
+  bool frames_apart_ = false;
+  bool losing_ = false, lost_ = false;
+  std::shared_ptr<UiClock> clock_;
   LinkMonitor link_{{}, graphicalCadence()};
   Connection frames_hook_;
   DisplayInfo display_;

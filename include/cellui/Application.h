@@ -174,8 +174,8 @@ class Application {
   // The display as it last said it is. These four change with an event and not in between: what was asked for a moment ago
   // (setFullscreen(), setQualityPin()) shows here once the loop has turned.
   const DisplayInfo & display() const { return known_.display.info; }
-  const LinkStatus & linkStatus() const { return known_.link; }
-  RenderingBudget renderingBudget() const { return renderingBudgetFor(known_.link); }
+  const LinkStatus & linkStatus() const;
+  RenderingBudget renderingBudget() const;
   bool fullscreen() const { return known_.fullscreen; }
   // What is asked of the display, each a message that waits for nothing (the Backend functions of the same names say
   // more). setFullscreen() says whether the display can at all; the new size comes as `resized`.
@@ -206,8 +206,8 @@ class Application {
   bool asciiOutput() const { return ascii_output_; }
   bool hasScreen() const { return kind_ != BackendKind::LINE && kind_ != BackendKind::HEADLESS; }
   bool light() const { return light_; }
-  int rows() const { return buffer_.rows(); }
-  int cols() const { return buffer_.cols(); }
+  int rows() const { return root_plane_.getDim().first; }
+  int cols() const { return root_plane_.getDim().second; }
 
   // The display changed size: the root plane already has the new one.
   Signal<int, int> resized;
@@ -342,15 +342,15 @@ class Application {
   // When the display lets a frame start: draws what the program has to and
   // says whether there is anything new to show; false skips the frame, so a
   // program that redraws only what changed sends nothing when nothing did.
-  // Unset, every frame is shown.
+  // Either way a frame that would show what the last one did is not made.
   void setFrameHook(std::function<bool()> hook) { frame_hook_ = std::move(hook); }
 
   // Asks for a frame; call after changing anything outside an input handler
-  // (data that arrived).
+  // (data that arrived). It is shown if something on the screen changed.
   void requestFrame();
   // An animation, meter, scope or other optional update. Does not bypass
   // the backend's selected cadence; a pending explicit frame includes it.
-  void requestAutonomousFrame() { backend_->requestAutonomousFrame(); }
+  void requestAutonomousFrame();
   // An autonomous update from any thread (e.g. a thread drawing an image slot): coalesced, and the frame is asked
   // for on the UI thread, so the backend's pacing and the program's own frame rate decide when it is made. Copy
   // it to the thread; it does nothing once the application is gone.
@@ -438,12 +438,17 @@ class Application {
   BackendKind kind_;
   std::string rule_;
   bool light_;
-  CellBuffer buffer_;
-  std::unique_ptr<class DialogSelection> selection_;
+  std::shared_ptr<class DialogSelection> selection_;  // while dialogs are selected from; the renderer tints it
   bool selection_changed_ = false;
   std::shared_ptr<UiContext> ui_context_;
   bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;
+  // What comes back from the frames, and what makes them of the scene.
+  std::shared_ptr<class FrameFeedback> feedback_;
+  std::unique_ptr<class FrameRenderer> renderer_;
+  // The application's own pace and the measure of its own cost, where frames are made apart (Backend::framesApart()).
+  struct Apart;
+  std::unique_ptr<Apart> apart_;
   std::unique_ptr<DisplayCharts> charts_;
   Widget own_root_widget_;
   Widget * root_widget_ = &own_root_widget_;
@@ -471,8 +476,15 @@ class Application {
   void checkComposition();
   void dropComposition();
   std::optional<Composing> composing_;  // while an input method has unfinished text in a field
-  CursorRequest cursorRequest() const;
-  void presentFrame(int64_t frame_time_us, Backend::TimePoint preparation_start, const class FeatureStageCapture & stages);
+  std::shared_ptr<const FrameNotes> frameNotes(bool changed);
+  std::shared_ptr<const FrameNotes> notes_sent_;
+  // The frame step: the hook, the animations by the time since the last, the program's drawing, and the commit. `asked` is
+  // false for one the hook has no say in. False when it was refused.
+  bool frameStep(int64_t frame_time_us, bool asked);
+  void ownStep();
+  // Points the dispatcher at where the widgets were in a frame (the last shown, without a generation).
+  void aimAt(std::optional<uint64_t> generation = std::nullopt);
+  void updateApartLink();
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;
@@ -526,7 +538,7 @@ class Application {
   struct Deadlines;
   Connection deadlines_;
   bool begun_ = false;
-  size_t frames_presented_ = 0;
+  size_t steps_ = 0;
   std::optional<std::chrono::steady_clock::time_point> frame_asked_;  // kept for LatencyStats
   Connection task_handler_;
   // Last, so it goes first: its hooks are on the backend's loop.

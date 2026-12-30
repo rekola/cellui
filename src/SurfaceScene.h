@@ -25,7 +25,10 @@ class SurfaceScene : public SlotHost {
  public:
   explicit SurfaceScene(SurfacePlane & root);
   // The frame step's commit: the display if it changed, everything written since the last, and the written planes' cells.
-  void update();
+  // `notes` is asked, once that is collected, for what goes with it: it is told whether there is anything, and gives null for
+  // nothing new. Says whether something was committed.
+  using Notes = std::function<std::shared_ptr<const FrameNotes>(bool changed)>;
+  bool update(const Notes & notes = {});
   // The open transaction.
   scene::OwnerTransaction & changes();
   // A slot: a node under the plane's, for ImageSlot, and a plain one whose cells a writer publishes, for CellSlot. Not
@@ -40,11 +43,6 @@ class SurfaceScene : public SlotHost {
   void restyle();
   // Whether a slot was opened, closed or changed since the last commit: its writer waits for the next.
   bool slotsChanged() const { return slots_changed_; }
-  // The node of the slot whose pictures are placed under `key`, or null.
-  const scene::Node * slotNode(uint64_t key) const {
-    const auto found = slot_nodes_.find(key);
-    return found == slot_nodes_.end() ? nullptr : &found->second;
-  }
   scene::Owner & owner() { return owner_; }
   const scene::Owner & owner() const { return owner_; }
   void setLog(std::function<void(const scene::Commit &)> log) { owner_.setLog(std::move(log)); }

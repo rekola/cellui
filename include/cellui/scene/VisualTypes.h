@@ -177,6 +177,9 @@ struct CursorArea {
 struct HitArea {
   int row = 0, col = 0, rows = 0, cols = 0;
   uint64_t tag = 0;
+  friend bool operator==(const HitArea & a, const HitArea & b) {
+    return a.row == b.row && a.col == b.col && a.rows == b.rows && a.cols == b.cols && a.tag == b.tag;
+  }
 };
 
 // The pointer's shape over a cell.

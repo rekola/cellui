@@ -298,6 +298,14 @@ void OwnerTransaction::display(const Display & display) {
   add(std::move(op));
 }
 
+void OwnerTransaction::notes(std::shared_ptr<const FrameNotes> notes) {
+  if (!core_) return;
+  Op op;
+  op.kind = Op::Kind::NOTES;
+  op.notes = std::move(notes);
+  add(std::move(op));
+}
+
 uint64_t Transaction::commit(bool ask_frame) {
   if (!core_ || commit_.ops.empty()) return 0;
   Commit commit = std::move(commit_);
@@ -653,6 +661,9 @@ void Core::apply(Commit & commit, Leftovers & left) {
         }
         break;
       }
+      case Op::Kind::NOTES:
+        left.notes.push_back(std::exchange(notes, op.notes));
+        break;
     }
     if (ok) applied.fetch_add(1);
   }
@@ -727,10 +738,15 @@ void Owner::setPaused(const Node & node, bool paused) {
   if (!node.state_ || node.state_->owner != core_.get()) return;
   std::lock_guard<std::mutex> lock(core_->mutex);
   const bool was = node.state_->paused.exchange(paused);
-  if (was && !paused) {
-    auto it = core_->table.find(node.id());
-    if (it != core_->table.end()) core_->refreshSnapshot(it->second, true);
-  }
+  const auto it = core_->table.find(node.id());
+  if (was && !paused && it != core_->table.end()) core_->refreshSnapshot(it->second, true);
+}
+
+void Owner::setPaused(const NodeInfo & node, bool paused) {
+  std::lock_guard<std::mutex> lock(core_->mutex);
+  const auto it = core_->table.find(node.id);
+  if (it == core_->table.end()) return;
+  if (it->second.state->paused.exchange(paused) && !paused) core_->refreshSnapshot(it->second, true);
 }
 
 void Owner::setPauseUnderBackdrop(const Node & node, bool on) {
@@ -771,6 +787,7 @@ SceneState Owner::state() const {
   std::unique_lock<std::mutex> lock(core_->mutex);
   state.sequence = core_->next_sequence;
   state.display = core_->display;
+  state.notes = core_->notes;
   out.reserve(core_->table.size());
   for (const auto & [id, node] : core_->table) {
     NodeInfo info;
@@ -788,6 +805,7 @@ SceneState Owner::state() const {
     info.caret = node.caret;
     info.content = node.content;
     info.content_version = node.content_version;
+    info.pauses_under_backdrop = node.state->pause_under_backdrop.load();
     out.push_back(std::move(info));
   }
   lock.unlock();

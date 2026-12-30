@@ -48,7 +48,7 @@ DisplayState Backend::displayState() const {
 
 BackendState Backend::takeState() {
   told_ = Told{linkStatus(), fullscreen()};
-  return {displayState(), told_->link, told_->fullscreen, wantsFrameInfo()};
+  return {displayState(), told_->link, told_->fullscreen, wantsFrameInfo(), framesApart()};
 }
 
 bool Backend::hasNews() const {
@@ -77,6 +77,7 @@ std::vector<BackendEvent> Backend::poll() {
       events.push_back(BackendEvent::makeFullscreen(on));
     }
   }
+  for (BackendEvent & event : events) event.generation = shown_generation_.load();
   return events;
 }
 

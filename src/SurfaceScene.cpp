@@ -40,7 +40,7 @@ void SurfaceScene::setFrameRequester(FrameRequester frame) {
   owner_.setFrameRequester(std::move(frame));
 }
 
-void SurfaceScene::update() {
+bool SurfaceScene::update(const Notes & notes) {
   std::erase_if(slot_nodes_, [](const auto & slot) { return !slot.second.alive(); });
   if (root_.display_dirty_ || !(targetSize() == sent_size_)) sendDisplay();
   std::vector<SurfacePlane *> dirty = std::exchange(root_.dirty_planes_, {});
@@ -50,7 +50,11 @@ void SurfaceScene::update() {
   }
   step_++;
   slots_changed_ = false;
-  if (auto tx = std::exchange(open_, std::nullopt)) tx->commit(false);
+  if (notes) {
+    if (auto with = notes(open_ && !open_->empty())) changes().notes(std::move(with));
+  }
+  auto tx = std::exchange(open_, std::nullopt);
+  return tx && tx->commit(false) != 0;
 }
 
 scene::Size SurfaceScene::targetSize() const {

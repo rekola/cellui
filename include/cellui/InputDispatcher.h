@@ -114,11 +114,14 @@ class InputDispatcher {
   }
   bool dragging() const { return drag_.has_value(); }
 
-  void setHitAreas(std::vector<HitArea> areas) { areas_ = std::move(areas); }
+  void setHitAreas(std::vector<HitArea> areas) { areas_ = std::make_shared<const std::vector<HitArea>>(std::move(areas)); }
+  // Those of a frame, shared; null: nothing is hit.
+  void setHitAreas(std::shared_ptr<const std::vector<HitArea>> areas) { areas_ = std::move(areas); }
 
   // The topmost eligible widget of any registered tree at a cell.
   Widget * hitTest(int row, int col) const {
-    for (auto area = areas_.rbegin(); area != areas_.rend(); ++area) {
+    if (!areas_) return nullptr;
+    for (auto area = areas_->rbegin(); area != areas_->rend(); ++area) {
       if (row < area->row || row >= area->row + area->rows || col < area->col || col >= area->col + area->cols) continue;
       Widget * widget = Widget::resolveOwnerTag(area->tag);
       if (!inTree(widget) || !widget->shown() || !widget->enabled() || (modalRoot() && &widget->root() != modalRoot())) continue;
@@ -485,7 +488,7 @@ class InputDispatcher {
   std::optional<Drag> drag_;
   // After a cancel the button may still be held: its moves and release belong to nobody.
   bool after_drag_ = false;
-  std::vector<HitArea> areas_;
+  std::shared_ptr<const std::vector<HitArea>> areas_;
   Ref focus_;
   bool focus_needs_focusable_ = false;
   Ref grab_;

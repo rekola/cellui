@@ -73,7 +73,11 @@ TEST(latency_of_input_and_of_rendering_are_told_apart) {
   app.settle();
   Counting counting;
   bool slow = true;
-  app.setBeforeRefresh([&] { if (std::exchange(slow, false)) std::this_thread::sleep_for(milliseconds(30)); });
+  int steps = 0;
+  app.setBeforeRefresh([&] {
+    if (std::exchange(slow, false)) std::this_thread::sleep_for(milliseconds(30));
+    app.root().putstr(0, 0, std::to_string(steps++));
+  });
   Widget keys;
   keys.setFocusable(true);
   keys.attach(app.widgets());

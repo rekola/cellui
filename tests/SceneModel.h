@@ -253,6 +253,7 @@ class Model {
         display_ = op.display.size;
         table_.at(kRoot).size = op.display.size;
         break;
+      case Op::Kind::NOTES: break;
     }
     counters_.applied++;
   }

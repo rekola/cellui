@@ -193,6 +193,7 @@ add_library(cellui STATIC
   src/Terminfo.cpp
   src/Version.cpp
   src/PresentationHost.cpp
+  src/FrameRenderer.cpp
   
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
@@ -608,6 +609,7 @@ add_executable(cellui_tests
   tests/LinkStatusTests.cpp
   tests/RenderingCostTests.cpp
   tests/FrameGateTests.cpp
+  tests/FramesApartTests.cpp
   tests/ImageEncoderTests.cpp
   tests/PictureSettleTests.cpp
   tests/GalleryTests.cpp

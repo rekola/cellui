@@ -34,6 +34,7 @@ struct FrameState;
 class Presenter;
 class SurfaceScene;
 struct Published;
+struct FrameNotes;
 
 class SurfacePlane : public Plane {
  public:
@@ -43,7 +44,8 @@ class SurfacePlane : public Plane {
   // A real, publication-only surface tree; refresh flushes its scene without composing.
   SurfacePlane(int rows, int cols, const StyleProvider & styles, std::shared_ptr<UiContext> context = {});
   // Commits what was written since the last call to the scene, whole: a frame step's end. refresh() calls it.
-  void flushScene();
+  // It says whether there was anything. `notes`: see SurfaceScene::update().
+  bool flushScene(const std::function<std::shared_ptr<const FrameNotes>(bool changed)> & notes = {});
   // Whether a slot on the tree was opened, closed or changed since then, so that its writer waits for a frame step.
   bool slotsChanged() const;
   void setSceneLog(std::function<void(const scene::Commit &)> log);
@@ -286,6 +288,7 @@ class SurfacePlane : public Plane {
   // shown reach the node at the next refresh(), with the cells.
   const scene::Node & sceneNode() const { return node_; }
   const scene::Owner & sceneOwner() const;
+  scene::Owner & sceneOwner();
   // Frames composed from the scene, and refreshes that found nothing applied since the last and reused it.
   // The next refresh composes whatever was applied (for a caller that has written over the cells it was given).
   void composeNextRefresh();

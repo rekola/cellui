@@ -58,7 +58,9 @@ paths:
 
 - Keys go to the focused widget. One that is hidden (itself, a container or a plane) or no longer focusable loses the focus
   with a `FocusOut`, keys go to the root and Tab skips it. A widget with no plane is never hidden.
-- Pointer events go to the topmost widget in the frame's hit areas (`SurfacePlane::takeHitAreas()`), with a grab from press
+- An event carries the number of the frame that was on the screen when it was collected (`BackendEvent::generation`), and a
+  pointer event is tested against that frame's hit areas (`FrameFeedback`), not against a newer one's.
+- Pointer events go to the topmost widget in those areas, with a grab from press
   to release and `Enter`/`Leave` from successive hit tests. The root sees every pointer event first.
 - Modal layers, the menu and the status line are capture handlers on the root, ahead of the focused widget, so a key is
   offered to the dispatcher once. A fresh left press activates the widget under it unless one of those swallows it.
