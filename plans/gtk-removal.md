@@ -348,6 +348,34 @@ comparisons. Repeat just those pairs with the scripted option, separating
 request time from SDL poll time. A scripted resize cannot replace the manual
 acceptance test. B2 remains blocked.
 
+**Real hardware, scripted follow-up, GNOME Wayland, SDL 3.5.3.** All four
+windows changed size repeatedly. Each 12 s run delivered 1,200 timer expirations,
+used at most two buffers and committed only current generations. Timer p99 covers
+seconds 1–10. Request median covers all SDL_SetWindowSize calls. First commit is
+measured from the first generation, independently of gaps between later commits.
+
+| Delay ms and arm | Generations | Request median ms | Timer p99 ms | First commit ms | Commits in first 10 s | Total commits |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 libdecor allowed | 597 | 6.830 | 6.887 | 0.69 | 594 | 714 |
+| 0 libdecor disabled | 601 | 0.023 | 0.234 | 9.42 | 601 | 721 |
+| 16 control | 600 | 6.500 | 5.125 | 10008.84 | 0 | 89 |
+| 16 redraw | 600 | 6.353 | 5.896 | 21.71 | 375 | 437 |
+
+With libdecor allowed, 29 of the 30 most delayed timer deadlines (ten per run)
+fell inside SDL_SetWindowSize. The other fell inside the event drain. With libdecor
+disabled all ten fell in poll. During manual drag the delay appeared in the SDL
+drain instead. This implicates client decoration work on this setup. It does not
+identify a particular plugin function or establish bare-window drag performance.
+Keep normal decorations. Compare decoration plugins with the same scripted sizes
+before changing SDL or application scheduling. Share that investigation with Vulkan.
+
+The 16 ms control rejected 531 consecutive draws. All 89 commits came after the
+resize phase, so the 69.75 ms maximum between commits hides initial starvation.
+Redraw reduced the longest stale streak to two and restored visual progress while
+timer delays persisted. The counter is reusable, but arbitrary size-dependent
+content may not be. No production workaround selected. B1 remains unresolved
+and B2 stays blocked. No architecture or acceptance changes.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only
