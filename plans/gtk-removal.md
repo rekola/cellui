@@ -376,6 +376,38 @@ timer delays persisted. The counter is reusable, but arbitrary size-dependent
 content may not be. No production workaround selected. B1 remains unresolved
 and B2 stays blocked. No architecture or acceptance changes.
 
+**Trial 2, interruptible redraw — headless only.** Follow-up to #345. The
+worker can pause simulated size-independent work to repaint the last completed
+counter at the newest dimensions, then finish the pending scene. The full
+current-size paint and attachment checks remain mandatory. No fourth buffer
+or application-thread presentation. The trial stops producing new scenes at
+the end of the drag and checks the final scene **and** generation together.
+
+Private kiosk Weston 14, SDL 3.2.10, two seconds of synthetic generation changes
+and one to settle. The first 100 ms smoke run made 36 commits including recovery.
+Each entry below is commits / distinct scene advances during changes. The first
+prototype used different sleep placement. Subsequent pairs both do 2 ms pieces
+before paint, with the same total simulated work. Times are noisy on this host.
+
+| Experiment | 16 ms control | 16 ms paused | 100 ms control | 100 ms paused |
+|---|---:|---:|---:|---:|
+| Prototype | 19 / 19 | 19 / 17 | 6 / 6 | 16 / 3 |
+| Repeated pauses | 7 / 7 | 16 / 15 | 7 / 7 | 11 / 2 |
+| One pause, interim retries | 13 / 13 | 10 / 10 | 5 / 5 | 11 / 6 |
+| One pause, one interim attempt | 12 / 12 | 11 / 10 | 7 / 7 | 2 / 2 |
+
+Repeated pauses could hold back the scene for 1451 ms even as the window
+received commits. The final experiment allows one interim attempt after at least
+half the work, resuming even if the attempt goes stale. A completed scene
+still needs a valid generation to commit. At 100 ms the final paused run
+had a 1468 ms commit gap against 432 ms uninterrupted. Both interim attempts
+went stale. All four final runs caught up to the final size and scene within
+281 ms of the last request. The ordinary one-second smoke runs completed 30,
+23 and 24 frames. A run with zero pauses says nothing
+about the effect of interrupting work. No claim of bounded progress. The
+scripted GNOME comparison in tools/present/README.md is pending. This tests
+a scheduling hypothesis in the standalone trial only. B2 remains blocked.
+
 **4 in full: who does what in a resize.** From SDL 3.4.2's sources:
 
 1. *Main thread, in SDL's pump, with the lock held.* The compositor's `configure` arrives. SDL sets the size at which the surface is shown (`wp_viewport.set_destination`) and acknowledges. **Both take effect with the next commit of the surface, and that is the worker's.** During a drag SDL puts both off until its own frame callback, which again only

@@ -148,3 +148,28 @@ and then holds still for two. Return the printed archive. The 0 ms pair varies
 libdecor and the 16 ms pair varies redraw. The report times SDL_SetWindowSize
 separately as app.request. Programmatic requests can exercise a different SDL
 path from a compositor drag. Compare only within these pairs.
+
+### Trial 2 — can resize progress coexist with scene progress?
+
+From the repository root, after building the trials, run
+`GTK_THEME=Yaru-dark python3 tools/present/resize.py --progress ./b1/present-trial`.
+Use the same GNOME Wayland session. Keep the four windows visible in turn and
+leave them alone. Return the printed archive. Watch whether the frame count
+on the left keeps changing while the scene count on the right freezes.
+Both counters should settle after the ten seconds of resizing. The two seconds
+at the end check that the latest scene and size actually arrive together.
+
+At each of 16 and 100 ms, both runs model the same size-independent work in
+2 ms sleeps before painting. The first finishes the work uninterrupted. The
+second checks for a newer size between sleeps after at least half the work
+is done. Once a completed scene exists, the worker may pause once per new
+scene to repaint the completed one at the new size and then resume. A rejected interim repaint
+also resumes that work. A completed scene can still need repeated repaints.
+Neither arm skips the full current-size paint or the locked generation check.
+This assumes resumable work and tests no production layout or rendering code.
+
+The report counts commits and distinct scene advances separately. Longest gaps
+include the interval before the first commit and the tail to the last scene
+request. Catch-up ends at the first commit matching both final values.
+`--progress --headless` uses synthetic changes of generation for two seconds
+on kiosk Weston followed by one second to settle. It cannot establish a pass.
