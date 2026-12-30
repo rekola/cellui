@@ -4,8 +4,9 @@ Widgets describe what they draw, the scene carries it, and the render worker ras
 picture, shown through the existing picture path. Introduce the Graphics scene content and migrate clients with a
 shared worker-owned canvas adapter and today's picture formats first. A plain trace already has a specialised CPU
 rasteriser in `trace_image`; preserve it. Once clients publish Graphics instead of drawing canvas bitmaps, the
-renderer can be replaced without changing them. The later CPU renderer can produce linear Rec.2020 RGBA16F
-pictures; that is not a prerequisite for the scene API or any painter migration.
+renderer will be replaced without changing them. The [approved canvas replacement](canvas-replacement.md) provides one
+cellui CPU geometry renderer on all platforms and linear Rec.2020 RGBA16F HDR Graphics pictures. Neither the new renderer
+nor FP16 storage is a prerequisite for the scene API or any client migration.
 
 There are two graphical content APIs:
 
@@ -13,8 +14,10 @@ There are two graphical content APIs:
 - **Graphics**, a canvas-style recording API, for rendering geometry and embedded text.
 
 Cell grids remain scene content in their own right. Keep canvas initially as the worker-side geometry and text rasteriser; keep its colour mapping and today’s
-picture storage through the painter migrations. The later aim is a small CPU graphics rasteriser and dedicated text
-provider, not to reimplement the canvas API. Neither implementation is part of the Graphics API or scene format.
+picture storage through the painter migrations. The replacement is a small CPU path rasteriser and a native text
+provider on each platform, not a second general-purpose canvas. Neither implementation is part of the Graphics API or
+scene format. Canvas removal from cellui, synth and stocks is approved; the painter migrations and renderer replacement have
+separate rollout gates.
 
 ## Why
 
@@ -22,11 +25,11 @@ provider, not to reimplement the canvas API. Neither implementation is part of t
   turns it into pixels; a drawing replaced before the worker takes it need not be rasterised. Moving an already
   rasterised bitmap to the worker alone does not remove its drawing cost from the application thread.
 - Vulkan and the 2D fallback consume the same CPU-generated pictures. A common HDR-capable CPU renderer also
-  avoids GDI+'s lack of float drawing surfaces; the backend still determines what the display can show.
+  removes the differences between Cairo, Quartz and GDI+ geometry and avoids GDI+'s lack of float drawing surfaces.
+  Geometry has one thread-ownership contract and one implementation to test. The backend still determines what the display can show.
 - RGBA16F uses half the retained picture storage of RGBA32F, and matches Vulkan's existing HDR texture format.
   It avoids the per-upload float-to-half conversion and makes the CPU implementation less platform-dependent.
-- An optional native GPU implementation can bypass rasterising and uploading a picture if a measured cost warrants
-  it. It is not needed to introduce Graphics or migrate any painter.
+- All backends, including Vulkan, consume CPU-rasterised Graphics pictures. Native GPU drawing of Graphics is not planned.
 
 This extends the approved render-thread design. It does not change its threading model, order of backend migrations
 or acceptance criteria. The renderer consumes graphics on the render worker where the backend has one; a backend still
@@ -79,8 +82,8 @@ stroke, line styles, local transforms, clipping and save/restore. Look at their 
 add unused methods, flags, colour spaces or state machinery in anticipation. No pixel readback, native surfaces,
 synchronous queries of the renderer or arbitrary executable drawing commands. Pixels by nature stay on the
 existing Pixels API. Measure text on the application thread through the shared text metrics contract below.
-A new drawing operation should have a reasonable shader implementation or a stated reason why it needs to be
-CPU-only (including supporting geometry or glyph preparation). No shader is required merely to introduce a command.
+For each new drawing operation identify the painter that needs it and how it fits the small common CPU fill/stroke/text
+path. Do not design new operations for a hypothetical GPU implementation.
 
 ## Hit regions and picking (independent of Graphics)
 
@@ -111,8 +114,7 @@ Graphics describe geometry; topology describes relationships from which a layout
 distinct. All three migration steps need only explicit geometry. A separate graph follow-up can add an immutable
 topology, layout requirements and anchored drawing descriptions as a separate kind of content. The presenter
 generates graphics and independent hit regions after resolving layout, rather than adding topology or semantic
-identities to ordinary canvas-style drawing commands. This follow-up does not depend on native GPU drawing or
-complete removal of canvas.
+identities to ordinary canvas-style drawing commands. This follow-up is independent of the approved renderer replacement and does not require GPU drawing.
 
 A point in an anchored drawing description is a coordinate, or an **anchor**: a node identity and an offset.
 An unplaced node's position is resolved by the presenter, not by the widget. Explicit positions and custom layouts
@@ -165,15 +167,16 @@ rectangles and sparkline rectangles, gradients and labels. Keep the existing SDR
 mapping. Both Vulkan and 2D consume the pictures produced by this adapter. Use independent thread-owned native
 contexts, not a canvas in each widget. This is the first implementation, not a trial of FP16 storage.
 
-Once the geometry painters publish Graphics, separately build a small CPU geometry renderer behind the same API.
-Reuse the existing coverage and sampling code from `trace_image`, waveform/heatmap drawing and
-`CanvasRasterizer` where their semantics match. Do not replace the measured plain-trace fast path with slower
-general drawing.
-Add only the operations a migrating painter needs. Test the actual needed fill rules and stroke joins, AA and
-subpixel placement against the current drawings. A canvas-like recording interface is not a requirement to build
-a general immediate-mode rendering engine, an HTML5 canvas clone or a duplicate font library.
+Once the clients publish Graphics, switch them behind the same API to the approved common CPU renderer. It uses
+one antialiased path fill over flattened segments; the stroker produces filled outlines, and a shared text provider
+on each platform supplies glyph/run coverage. Keep the existing direct opaque-rectangle and plain-trace paths where
+applicable, and direct pixel heatmaps. Reuse rather than duplicate sampling and colour code.
+Compare each painter with canvas on each platform (appearance, time and memory gates in
+[canvas-replacement.md](canvas-replacement.md#canvas-is-the-reference-until-the-switch)). Windows
+gets the same HDR-capable geometry code as Linux and macOS. No changes to the widgets on switching renderer defaults.
+A canvas-like recording interface is not a requirement to build an HTML5 Canvas clone or a font library.
 
-### Later picture representation (FP16, after client migration)
+### Approved picture representation (FP16, after client migration)
 
 Use RGBA16F (IEEE binary16, four channels, eight bytes per pixel) for completed HDR graphics pictures, retained
 in the worker's existing picture cache. Keep geometry, colours, coverage, blending, gradients and intermediate
@@ -199,7 +202,8 @@ dark values: choose a representable scale when necessary, and account for quanti
 Alpha is never scaled. Test near black, bright highlights, gradients, transparent edges and repeated blends,
 plus extreme finite values; do not silently clamp HDR to SDR or change the current SDR tone/colour mapping.
 The same input and precision contract applies to all backends. If the trial shows an unacceptable precision
-or performance issue, keep FP32 where needed and report it, rather than reducing spatial fidelity.
+or performance issue, correct the replacement and repeat the trial before switching that painter; do not reduce spatial
+fidelity or silently keep FP32 copies of completed HDR Graphics pictures. FP32 remains the intermediate arithmetic format.
 
 ### Presentation
 
@@ -210,7 +214,7 @@ Both use the same source at the same raster size/scale/format; the display's nor
 HDR support and compositing still apply. The image terminal uses the same CPU renderer and its existing picture encoder.
 Displays without pictures keep their existing cell representation; only a terminal backend chooses braille or blocks.
 
-No new worker, image transport or backend-specific Graphics API. The later replacement of canvas geometry can avoid GDI+'s 8-bit surface limitation on Windows. This does not
+No new worker, image transport or backend-specific Graphics API. The approved CPU replacement removes GDI+'s 8-bit surface limitation on Windows. This does not
 imply that every display or window backend supports HDR output.
 
 ### First implementation gate
@@ -222,13 +226,17 @@ application and worker costs separately with today’s canvas calls at the same 
 format, new geometry engine, or text-provider replacement in this step. The tests and measurements gate further
 client migrations, not the implementation of every possible primitive.
 
-After the migration, compare the proposed FP16 renderer and picture path against canvas and the existing direct
-trace renderer at the same size, appearance and display cadence. Check CPU, staging/upload and total frame cost,
-retained and peak memory, visual and numeric colour/coverage results and input latency. Try 2D, Vulkan and image
-terminals on supported platforms. Proceed where justified; otherwise retain the current adapter and report the
-bottleneck. Do not maintain two permanent implementations of every primitive.
+After the migration, compare the FP16 renderer and picture path against canvas and the existing direct
+trace renderer at the same size, appearance and display cadence. The per-painter default gate, trials,
+quantitative visual/time/memory tolerances and final canvas deletion are specified in
+[canvas-replacement.md](canvas-replacement.md#steps-and-trials). Measurements decide when a painter switches;
+a failed gate leaves it on the transitional adapter until the replacement is corrected. Do not maintain two permanent
+implementations of every primitive.
 
 ## Text and transitional canvas use on the worker
+
+These canvas-specific rules apply only until the approved replacement is complete. They are deleted with canvas
+in step C7; the new geometry renderer has one thread-ownership contract across platforms.
 
 The earlier [canvas thread-safety audit in cellui #161](https://github.com/rekola/cellui/pull/161) was for independent
 contexts made on several threads. Its two recommended changes were merged in
@@ -250,33 +258,32 @@ system-library suppressions and that TSan cannot see inside uninstrumented Cairo
 suppressions to hide races in cellui or canvas. A render stall must not make the application's measurement path wait
 for the worker; if library-internal serialization measurably couples them, resolve it before accepting the migration.
 
-### Text measurement
+### Text measurement and the approved providers
 
-Reuse the backend text infrastructure, not a new text system: `GlyphSheet`, `TextRunSheet`, `TextRunRasterizer`,
-`CanvasRasterizer` and the existing native text paths. The sheets already cache coverage; some still obtain it
-using canvas. Extract/reuse their font measuring, fallback and glyph/run rasterisation as needed for Graphics text
-at logical sizes and arbitrary positions, without forcing a run into cells. Composite the coverage into the
-FP16 picture using the same HDR colour/alpha rules as other primitives (preserve colour glyphs if present).
-Ordinary cell text keeps its current path and caches during migration. The intended final text provider is a
-dedicated font/text library used directly, not the canvas wrapper: start by extracting GTK's Pango text code
-on Linux (PangoCairo can draw offscreen without GTK; PangoFT2 is another candidate), reuse DirectWrite on
-Windows and use Core Text on macOS. Vulkan's current glyph/run atlases still use canvas for rasterisation;
-keep the atlases and replace that lower-level provider, not the text pipeline. Use the same provider for
-cell text and Graphics text on a platform, including measurement, where practical. The text service can change
-implementation later without changing the Graphics description. The dedicated provider is the direction;
-the migration and complete removal of canvas are a separate step ([canvas-replacement.md](canvas-replacement.md)).
+Keep the existing `TextMeasure`, glyph and run sheets, and their placement/packing caches. The
+[canvas replacement](canvas-replacement.md#text-one-contract-one-provider-per-platform) defines a narrow
+device-independent shaping, metrics, fallback and coverage interface: DirectWrite on Windows, Core Text on
+macOS and a single Linux provider selected in its trials (PangoFT2 without GTK is the starting recommendation;
+FreeType/HarfBuzz/fontconfig/FriBidi is the alternative). GTK is going away; Vulkan's present masks come
+from canvas, not GTK's Pango renderer. The same chosen provider supplies cell text and Graphics text on
+each platform. Only geometry is intended to be identical across platforms; font metrics and
+appearance are platform-dependent. A text-stack unification is not part of this plan.
 
-Keep the contract in [render-thread.md](render-thread.md). The application's `TextMeasure` owns its own font resources
-and measures locally without consulting the worker. Use the same metrics/shaping implementation, selected face/fallback,
-style, scale and rounding on the two sides. Where coverage comes from canvas use matching thread-local canvas measuring
-resources; where native text is used use its corresponding metrics, not Cairo toy metrics for a Pango or DirectWrite run.
-Keep independent instances (or share only immutable font descriptors or shaped data). A display/font change invalidates
-both measurement and raster caches; metrics and raster results identify the same font/scale generation.
+The application's `TextMeasure` owns its font/shaping caches; the worker owns its own provider and
+coverage/sheets. Share only immutable descriptors or shaped records and font/scale generation, not
+native objects. Local measurement and drawing use the same font/fallback, shaping, style and scale
+on each platform; no synchronous worker request. The provider supplies fractional-position grayscale
+or colour glyph coverage for the renderer to composite in linear light with the requested HDR ink,
+into the same half-float picture. Intrinsic colour emoji are not tinted as monochrome masks. Terminal
+cell widths do not depend on a local font rasteriser.
 
-Moving existing measurement and raster resources to their proper owners is in scope. Replacing the low-level
-canvas text calls with a dedicated provider can be done separately; rewriting the font stack, glyph atlases,
-or all cell text rendering is not a goal. Test advance, bearings, baseline, fallback, wide/combining characters,
-emoji and proportional runs against the rendered result on each platform.
+During the client migration the canvas measuring/raster path retains matching thread-local resources
+until the relevant provider work is ready. C2/C3 of the replacement plan own the text-provider and
+sheet extraction, reusing the `TextMeasure` contract delivered by render-thread steps 4/5. GTK-removal
+B2's glyph work waits for those steps and consumes the same sheets/provider; its SDL host and
+presentation work can proceed independently. B2 does not wait for the full geometry/FP16 replacement.
+See the replacement plan for the ordering, trials (including mixed direction, colour emoji and
+cross-thread metrics), platform dependencies/licences and acceptance tolerances.
 
 ## Raster caching and bounded work
 
@@ -331,13 +338,14 @@ For illustration, a 1920×480 **physical** pixel trace has 921,600 pixels. From 
 |---|---:|---:|---:|
 | RGBA8 | 3.69 MB | 3.69 MB | 221 MB/s |
 | Today's HDR, RGBA32F in CPU / RGBA16F texture | 14.75 MB | 7.37 MB | 442 MB/s |
-| Proposed HDR, RGBA16F in CPU / RGBA16F texture | 7.37 MB | 7.37 MB | 442 MB/s |
+| Planned HDR, RGBA16F in CPU / RGBA16F texture | 7.37 MB | 7.37 MB | 442 MB/s |
 
 These are payload estimates (decimal MB), not bandwidth or timing measurements; exclude scratch, copies, staging,
 conversion, cache misses and composition. Use the measured display rate and actual number of frames drawn, not a
 fixed 60 Hz assumption. For a trace with approximately one point per physical pixel column, 1920 pairs of float
-coordinates are only about 15.4 kB before styles/attributes; this is an illustration of why a native GPU trace
-could be worthwhile, not a claim about a particular shader or its measured throughput.
+coordinates are only about 15.4 kB before styles/attributes; publication can avoid moving a large bitmap through
+the application, but the worker still has to rasterise and the backend upload the new picture. This is not a throughput
+measurement.
 
 When migrating traces, measure the same traces before and after, with the same pixels, values, brightness, marks, gaps, cursor,
 fill, quality and presentation cadence, at small and large sizes (including HiDPI and multiple simultaneous scopes):
@@ -350,9 +358,8 @@ fill, quality and presentation cadence, at small and large sizes (including HiDP
   missed presentation intervals. Compare the direct CPU fast path and general canvas path separately.
 
 Report the cost of the new path compared with today's, and whether it meets the frame budget at the measured
-refresh rate. Optimise avoidable CPU work or copies first. A large continuously changing trace is the first
-candidate for an optional native GPU path if the measurements show CPU rasterisation/upload is a material bottleneck.
-Do not invent an unmeasured threshold or make a shader a prerequisite for Graphics.
+refresh rate. Optimise avoidable CPU work or copies first and retain the specialised trace renderer. This is the
+large-changing-picture case for the approved CPU renderer's default-switch trial, not a candidate for native GPU drawing.
 
 ## Order
 
@@ -361,11 +368,15 @@ Do not invent an unmeasured threshold or make a shader a prerequisite for Graphi
    labels with the existing canvas-style calls; no hit-region additions. Preserve existing HDR/SDR picture formats,
    placement, clipping and cell fallbacks. Test thread ownership,
    cache reuse and unchanged appearance. No FP16 storage or new text provider in this PR.
-2. **Other painters**, one at a time: start with lamps (path arcs, fill and stroke), then meters, gauges, panel
-   controls and the dial, curves and traces.
+2. **Other painters**, one at a time: lamps (path arcs, fill and stroke), then meters, gauges and shared control spans,
+   remaining panel controls and the dial, curves and traces.
    Move embedded text with the geometry using the same adapter. Preserve the specialised direct trace renderer
    behind the scene API, and measure the large changing trace case. Heatmaps stay pixels, as they are written
-   directly.
+   directly; move their text overlays to the common text provider. Include synth's picture-producing clients in the
+   migration, keeping producer sampling and slot lifetime/quality rules intact. Include stocks' chart and meter
+   clients; its icon loader's direct canvas image decode is replaced independently in C1b, retaining decoded
+   icons as Pixels. See canvas-replacement C6 for the cross-repo rollout; complete Graphics client migrations
+   before C5.
 3. **Graph with explicit geometry and a view transform** ([graph.md](graph.md)). Keep its existing layout and label
    geometry on the application thread for now. Publish graphics in graph coordinates and independent hit regions
    if needed, with a common view transform;
@@ -373,27 +384,26 @@ Do not invent an unmeasured threshold or make a shader a prerequisite for Graphi
    geometry, smooth scrolling, logical marker/text sizes, behaviour, appearance and performance. The widget chooses
    no cache or raster strategy.
 
-Each step is independently testable. This is the complete CPU Graphics migration; later graph work on topology, anchors
-and layout is recorded above and in [graph.md](graph.md#later-layout-backed-drawings). It does not require either of
-the following separate renderer projects. FP16 storage and the dedicated text provider follow the client
-migrations so no widget needs another migration. Later layout-backed graph drawing remains independent.
+Each step is independently testable. These are the client migrations; later graph work on topology, anchors
+and layout is recorded above and in [graph.md](graph.md#later-layout-backed-drawings). The canvas-backed
+adapter suffices during steps 1–3. Text-provider work and renderer trials may proceed beside them according
+to the replacement plan, but no default geometry/FP16 swap precedes the client migration. No widget needs
+another migration when the renderer changes.
 
-### Optional: native GPU rendering
+### Native GPU rendering — not planned
 
-Implement a primitive natively behind the same Graphics API only when a measurement demonstrates a benefit.
-Keep the CPU implementation and picture path available, ensure the same geometry, visual order, clipping, logical
-sizes, HDR/bloom, picking and appearance (tolerance-based comparisons, not pixel-exact), and measure again.
-No widget, app, or public API changes and no backend selection at a call site. A mixed scene may use pictures and
-native primitives; preserve ordering and compositor semantics. Do not duplicate every drawing operation in shaders in advance.
+Graphics geometry is rasterised on the CPU by the same code for Vulkan, the 2D fallback and picture
+terminals. Vulkan still uploads and presents pictures, draws cells with its atlases and implements its
+existing compositor effects. There is no native GPU Graphics implementation or shader path in this plan.
 
-### Separate proposal: FP16 CPU renderer and complete removal of canvas
+### Approved next project: CPU renderer, FP16 pictures and removal of canvas
 
-Once clients publish Graphics, implement FP16 picture storage and the small CPU geometry renderer behind the same
-API, as justified by measurements. This replaces the need for canvas geometry, not necessarily the canvas dependency.
-Keep the existing text rasterisation/measurement and colour mapping until the direct text provider and colour
-mapping changes have been verified. The target is own geometry and a dedicated text library, not permanent
-canvas-backed text. Complete removal of canvas is a separate proposal ([canvas-replacement.md](canvas-replacement.md)),
-not an acceptance condition of Graphics. Do not add a competing text stack just to remove an include.
+After the client migration, the approved [canvas replacement](canvas-replacement.md) switches the
+renderer behind Graphics, with half-float HDR pictures, platform text libraries and cellui-owned colour
+mapping. Its steps C1–C7 include the cross-repo build order, alignment with render-thread and GTK
+removal, numeric tolerances and default-switch trials. Remove canvas from cellui, synth and stocks at the last
+step, once all replacements pass. No widget/API changes at the switch and no permanent canvas-backed
+geometry or text. The topology/layout follow-up stays independent.
 
 ## Done when
 
@@ -410,4 +420,5 @@ not an acceptance condition of Graphics. Do not add a competing text stack just 
   supported platforms. Reduce temporal quality before spatial fidelity.
 - Report application and worker costs separately, cache and upload measurements and input latency on real windows
   and terminals. The graph additionally meets its behaviour and performance acceptance tests.
-- Neither native GPU drawing nor complete removal of the canvas dependency is required for acceptance.
+- Native GPU drawing is not planned. Complete removal of canvas is approved but has its own acceptance gates;
+  it is not required for accepting the client migration (steps 1–3).
