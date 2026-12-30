@@ -380,7 +380,8 @@ struct SdlHost::Impl {
   void measure();
   void setSize(int pixel_w, int pixel_h);
   void translate(const SDL_Event & event);
-  void key(const SDL_KeyboardEvent & e);
+  // `text` is the character text input made of the press, 0 where the keymap has to say.
+  void key(const SDL_KeyboardEvent & e, int text = 0);
   // A key that types a character (not a shortcut, not the keypad), which text input then reports as text too.
   bool makesText(const SDL_KeyboardEvent & e) const;
   // A press of such a key with the text the input method made of it (null: none came, a dead key or a sequence
@@ -455,15 +456,15 @@ void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float &
   row = static_cast<int>(fy);
 }
 
-void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
+void SdlHost::Impl::key(const SDL_KeyboardEvent & e, int text) {
   const bool pressed = e.down;
   unsigned mods = modsFrom(e.mod);
   if (!pressed && !held.erase(e.scancode)) return;
   // Paste, as the window does.
   if (pressed && ((e.key == SDLK_INSERT && (mods & kModShift)) || (e.key == SDLK_V && (mods & kModCtrl) && !(mods & kModAlt)))) {
-    if (char * text = SDL_GetClipboardText()) {
-      if (*text) push(BackendEvent::makePaste(text));
-      SDL_free(text);
+    if (char * pasted = SDL_GetClipboardText()) {
+      if (*pasted) push(BackendEvent::makePaste(pasted));
+      SDL_free(pasted);
     }
     return;
   }
@@ -473,18 +474,20 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e) {
   Input::Kind kind;
   if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
   else kind = Input::Kind::RELEASE;
-  // What the key types with the modifiers that change it, when it is a character: Shift+2 is '"' on a Finnish
-  // layout, and a latched Caps Lock changes a letter's case but not which key it is.
-  const SDL_Keycode typed_code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
-  const int typed = (typed_code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(typed_code);
+  // The key is the one without its modifiers, which is what shortcuts name; what it types with them is its text:
+  // a capital, or '"' for Shift+2 on a Finnish layout.
   Input input = keyInput(key, mods, kind);
-  if ((e.mod & SDL_KMOD_CAPS) && key < 0x80 && std::isalpha(key) && !(mods & kModCtrl) && typed) {
-    input = Input(std::tolower(key), -1, -1, mods & kModAlt, mods & kModShift, false, mods & (kModMeta | kModSuper), kind, typed);
-  } else if ((mods & kModShift) && !(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < 0x7f && !std::isalpha(key)) {
-    // The key makes another character with Shift: the id is that, and the base id the one without.
-    if (typed >= 0x20 && typed < 0x7f && typed != key) {
-      input = keyInput(typed, mods, kind);
-      input.withBaseId(key);
+  if (!(mods & (kModCtrl | kModAlt | kModSuper)) && key >= 0x20 && key < Key::First) {
+    const SDL_Keycode code = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
+    const int typed = text ? text : (code & (SDLK_EXTENDED_MASK | SDLK_SCANCODE_MASK)) ? 0 : static_cast<int>(code);
+    if (typed >= 0x20 && typed != 0x7f && typed != key) {
+      if ((mods & kModShift) && key < 0x7f && !std::isalpha(key) && typed < 0x7f) {
+        // A symbol key makes another symbol with Shift: the id is that, and the base id the one without.
+        input = keyInput(typed, mods, kind);
+        input.withBaseId(key);
+      } else {
+        input = Input(key, -1, -1, false, mods & kModShift, false, mods & kModMeta, kind, typed);
+      }
     }
   }
   push(BackendEvent::makeInput(input));
@@ -528,9 +531,13 @@ void SdlHost::Impl::textKey(const SDL_KeyboardEvent & e, const char * text) {
   if (!text) return;
   const std::vector<int> made = codepoints(text);
   const SDL_Keycode typed = SDL_GetKeyFromScancode(e.scancode, e.mod, false);
-  // The text is what the key types: it is the key, and its release and repeats are the key's.
-  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key))) {
-    key(e);
+  // The text is what the key types, or the key's own letter in the other case (Shift or Caps Lock, on any layout):
+  // it is the key, and its release and repeats are the key's.
+  char own[5] = {};
+  SDL_UCS4ToUTF8(e.key, own);
+  if (made.size() == 1 && (made[0] == static_cast<int>(typed) || made[0] == static_cast<int>(e.key) || made[0] == keyFor(e.key) ||
+                           SDL_strcasecmp(own, text) == 0)) {
+    key(e, made[0]);
     return;
   }
   // The key made something else (the second key of a sequence, an input method's choice): the press is the text.
