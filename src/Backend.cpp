@@ -47,17 +47,34 @@ DisplayState Backend::displayState() const {
 }
 
 BackendState Backend::takeState() {
-  told_ = Told{linkStatus(), fullscreen()};
-  return {displayState(), told_->link, told_->fullscreen, wantsFrameInfo(), framesApart()};
+  const LinkStatus link = linkStatus();
+  told_ = Told{framesOnWorker() ? std::nullopt : std::optional(link), fullscreen()};
+  return {displayState(), link, told_->fullscreen, wantsFrameInfo(), framesApart(), framesOnWorker()};
 }
 
 bool Backend::hasNews() const {
-  return !reported_.empty() || (told_ && (told_->fullscreen != fullscreen() || told_->link != linkStatus()));
+  {
+    std::lock_guard<std::mutex> lock(reported_mutex_);
+    if (!reported_.empty()) return true;
+  }
+  return told_ && (told_->fullscreen != fullscreen() || (told_->link && *told_->link != linkStatus()));
+}
+
+void Backend::report(BackendEvent event) {
+  {
+    std::lock_guard<std::mutex> lock(reported_mutex_);
+    reported_.push_back(std::move(event));
+  }
+  eventLoop().wake();
 }
 
 std::vector<BackendEvent> Backend::poll() {
   std::vector<BackendEvent> read = readEvents();
-  std::vector<BackendEvent> events = std::exchange(reported_, {});
+  std::vector<BackendEvent> events;
+  {
+    std::lock_guard<std::mutex> lock(reported_mutex_);
+    events.swap(reported_);
+  }
   std::shared_ptr<const DisplayState> display;
   for (BackendEvent & event : read) {
     if (event.type == BackendEvent::Type::DISPLAY) {
@@ -68,9 +85,11 @@ std::vector<BackendEvent> Backend::poll() {
     else events.push_back(std::move(event));
   }
   if (told_) {
-    if (LinkStatus link = linkStatus(); link != told_->link) {
-      told_->link = link;
-      events.push_back(BackendEvent::makeLink(std::move(link)));
+    if (told_->link) {
+      if (LinkStatus link = linkStatus(); link != *told_->link) {
+        told_->link = link;
+        events.push_back(BackendEvent::makeLink(std::move(link)));
+      }
     }
     if (const bool on = fullscreen(); on != told_->fullscreen) {
       told_->fullscreen = on;

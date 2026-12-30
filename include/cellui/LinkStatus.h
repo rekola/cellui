@@ -61,13 +61,15 @@ struct LinkStatus {
   bool quality_available = false;
   CadenceBudget cadence;
   std::optional<RenderingCostStats> costs;
+  // The display has not taken the frame being shown for a second (told only where another thread shows them).
+  bool stalled = false;
   // Goes up with a change worth showing at once. One without it is a measurement, for whoever draws anyway.
   uint64_t revision = 0;
 
   // What the status says; the revision only counts how often it was said.
   bool operator==(const LinkStatus & o) const {
     return quality_level == o.quality_level && description == o.description && quality_pinned == o.quality_pinned &&
-           quality_available == o.quality_available && cadence == o.cadence && costs == o.costs;
+           quality_available == o.quality_available && cadence == o.cadence && costs == o.costs && stalled == o.stalled;
   }
 };
 

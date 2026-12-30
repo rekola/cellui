@@ -363,9 +363,27 @@ struct SceneOptions {
   FrameRequester frames;
 };
 
-// The application's end: the root, transactions with display(), and the compositor's side, whose calls any thread may
-// make while the owner lives. A move-only token, made with the scene and held by nobody else.
-class Owner {
+// The compositor's side of a scene: what a frame is composed from, and what taking one means for the writers. A copy is
+// another hold on the same scene, for any thread. Once the scene's owner has gone it has no nodes.
+class FrameSource {
+ public:
+  // A copy of the scene (the contents are shared), taken under its lock.
+  SceneState state() const;
+  // Of the last commit: another than a state's says that the scene has changed since.
+  uint64_t sequence() const;
+  // A frame showed the node as it was in its copy: the writer may draw again, unless more was published since.
+  void consume(const NodeInfo & shown);
+  // A paused node keeps its content on screen, is not asked for another, and refuses publishes. The node as it was in a copy.
+  void setPaused(const NodeInfo &, bool paused);
+
+ protected:
+  explicit FrameSource(std::shared_ptr<detail::Core> core) : core_(std::move(core)) { }
+  std::shared_ptr<detail::Core> core_;
+};
+
+// The application's end: the root and transactions with display(). A move-only token, made with the scene and held by nobody
+// else.
+class Owner : public FrameSource {
  public:
   Owner(Owner &&) noexcept;
   Owner & operator=(Owner &&) noexcept;
@@ -374,21 +392,13 @@ class Owner {
   Node root() const;
   OwnerTransaction begin(std::source_location where = std::source_location::current());
 
-  // The compositor's side: a copy of the scene (the contents are shared), taken under its lock.
-  SceneState state() const;
-  // Of the last commit: another than a state's says that the scene has changed since.
-  uint64_t sequence() const;
-  // A frame showed the node as it was in its copy: the writer may draw again, unless more was published since.
-  void consume(const NodeInfo & shown);
   // The node is about to be destroyed: its handles are dead and its writer is refused from now on, while what it shows
   // stays until the destroy is committed.
   void retire(const Node &);
   // What a publish or a commit asks a frame with; replaces the one given to makeScene() (any time, any thread).
   void setFrameRequester(FrameRequester frames);
-  // A paused node keeps its content on screen, is not asked for another, and refuses publishes.
+  using FrameSource::setPaused;
   void setPaused(const Node &, bool paused);
-  // The same for a node as it was in a frame's copy.
-  void setPaused(const NodeInfo &, bool paused);
   void setPauseUnderBackdrop(const Node &, bool on);
   bool pausesUnderBackdrop(const Node &) const;
 
@@ -405,8 +415,7 @@ class Owner {
 
  private:
   friend Owner makeScene(SceneOptions options);
-  explicit Owner(std::shared_ptr<detail::Core> core) : core_(std::move(core)) { }
-  std::shared_ptr<detail::Core> core_;
+  explicit Owner(std::shared_ptr<detail::Core> core) : FrameSource(std::move(core)) { }
 };
 
 Owner makeScene(SceneOptions options = {});

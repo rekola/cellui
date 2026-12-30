@@ -10,7 +10,8 @@ namespace cellui {
 // outlive it do nothing. UI thread only.
 class FrameRequests {
  public:
-  FrameRequests(EventLoop & loop, std::function<void()> wanted);
+  // `also`: another end, on a loop of another thread, that hears of each request made here.
+  FrameRequests(EventLoop & loop, std::function<void()> wanted, const FrameRequester & also = {});
   ~FrameRequests();
   FrameRequests(const FrameRequests &) = delete;
   FrameRequests & operator=(const FrameRequests &) = delete;

@@ -345,6 +345,12 @@ class Application {
   // Either way a frame that would show what the last one did is not made.
   void setFrameHook(std::function<bool()> hook) { frame_hook_ = std::move(hook); }
 
+  // Where frames are made by a thread of their own, one that is stuck in a driver cannot be ended. The destructor waits two
+  // seconds for it, says so on stderr, calls this and returns. What the thread uses is then left as it is, and it may still
+  // be in the driver when the process ends: a program for which that matters can save, log, or end the process at once
+  // (std::_Exit()). cellui does neither by itself.
+  void setStuckRendererHandler(std::function<void()> handler) { stuck_renderer_ = std::move(handler); }
+
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived). It is shown if something on the screen changed.
   void requestFrame();
@@ -438,14 +444,16 @@ class Application {
   BackendKind kind_;
   std::string rule_;
   bool light_;
-  std::shared_ptr<class DialogSelection> selection_;  // while dialogs are selected from; the renderer tints it
+  std::unique_ptr<class DialogSelection> selection_;  // while text is selected from dialogs
   bool selection_changed_ = false;
   std::shared_ptr<UiContext> ui_context_;
   bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;
   // What comes back from the frames, and what makes them of the scene.
   std::shared_ptr<class FrameFeedback> feedback_;
+  // One of the two: what makes frames on this thread, or the thread that does.
   std::unique_ptr<class FrameRenderer> renderer_;
+  std::unique_ptr<class RenderWorker> worker_;
   // The application's own pace and the measure of its own cost, where frames are made apart (Backend::framesApart()).
   struct Apart;
   std::unique_ptr<Apart> apart_;
@@ -485,6 +493,15 @@ class Application {
   // Points the dispatcher at where the widgets were in a frame (the last shown, without a generation).
   void aimAt(std::optional<uint64_t> generation = std::nullopt);
   void updateApartLink();
+  // To what makes the frames, wherever that is.
+  void tellBackend(const BackendRequest & request);
+  void forceFrame();
+  void requestRender(bool urgent);
+  // Notices a frame that the display does not take, and what the worker has to say.
+  void watchFrame();
+  void checkFrame();
+  void takeWorkerNews();
+  std::function<void()> stuck_renderer_;
   int exit_status_ = 0;
   std::function<int()> before_turn_;
   std::function<void(bool)> after_turn_;

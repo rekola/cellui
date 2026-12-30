@@ -29,6 +29,8 @@ struct BackendState {
   bool wants_frame_info = false;
   // Backend::framesApart().
   bool frames_apart = false;
+  // Backend::framesOnWorker().
+  bool frames_on_worker = false;
 };
 
 }  // namespace cellui

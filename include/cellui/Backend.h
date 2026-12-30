@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -91,6 +92,14 @@ class Backend {
   // frame handler shows what was committed last. Otherwise it draws when the handler is called, as a part of the frame.
   // Asked once.
   virtual bool framesApart() const { return false; }
+  // Whether frames are made by a thread of cellui's own (RenderWorker), and so apart from the application's drawing. That thread has
+  // everything about showing frames from beginFrames() on: the present calls, redraw(), the frame requests and their handler,
+  // the pins, the costs and linkStatus(). The rest stays the application's thread's. Asked once.
+  virtual bool framesOnWorker() const { return false; }
+  // On the worker's thread, before its first frame: frames are started from `loop` from now on, which the worker runs.
+  virtual void beginFrames(EventLoop & /*loop*/) { }
+  // On the worker's thread, after its last frame: what was made to show them goes.
+  virtual void endFrames() { }
   // The number of the frame shown last, for the events collected from now on (BackendEvent::generation). Any thread.
   void setShownGeneration(uint64_t generation) { shown_generation_.store(generation); }
   // The next frame is drawn in full.
@@ -155,8 +164,8 @@ class Backend {
  protected:
   // Every event the display has now, without blocking. A DISPLAY event is given its values by poll().
   virtual std::vector<BackendEvent> readEvents() = 0;
-  // An event of the backend's own (a failure), which poll() gives before the display's and which wakes the loop.
-  void report(BackendEvent event) { reported_.push_back(std::move(event)); }
+  // An event of the backend's own (a failure), which poll() gives before the display's and which wakes the loop. Any thread.
+  void report(BackendEvent event);
   // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do
   // the display's own input and output, and says whether poll() has something to give; it is called with no waits to ask that
   // again after the platform's handlers have run.
@@ -169,11 +178,12 @@ class Backend {
   DisplayState displayState() const;
   // Whether poll() has news that is not the display's.
   bool hasNews() const;
+  mutable std::mutex reported_mutex_;
   std::vector<BackendEvent> reported_;
   std::atomic<uint64_t> shown_generation_{0};
   // What the application was last told; unset while nobody took the state.
   struct Told {
-    LinkStatus link;
+    std::optional<LinkStatus> link;  // unset where the worker tells of it
     bool fullscreen;
   };
   std::optional<Told> told_;
