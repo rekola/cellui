@@ -43,6 +43,7 @@ class Backend : public cellui::Backend {
   }
   double textWidth(const std::string & text, const TextFace & face) const override;
   void setClipboardText(const std::string & text) override { host_->setClipboardText(text); }
+  void releaseCapsLock() override { host_->releaseCapsLock(); }
   bool setFullscreen(bool on) override { return host_->setFullscreen(on); }
   bool fullscreen() const override { return host_->fullscreen(); }
   void setFailureHandler(FailureHandler handler) override { failure_handler_ = std::move(handler); }
