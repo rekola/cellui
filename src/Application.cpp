@@ -981,6 +981,7 @@ void Application::handle(const BackendEvent & event) {
         }
       }
       break;
+    case BackendEvent::Type::COMPOSITION: compose(Composition{event.text, event.start, event.length}); break;
     case BackendEvent::Type::LINE:
       if (shell_ && !quitting_) runLine(event.text);
       break;
@@ -992,10 +993,73 @@ void Application::handle(const BackendEvent & event) {
       break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
+      if (!event.focused) dropComposition();
       focus_changed.emit(event.focused);
       break;
     default: break;
   }
+  checkComposition();
+}
+
+Application::Composing Application::textTarget() const {
+  Composing target;
+  target.palette = palette_.isOpen();
+  if (!target.palette) target.dialog = dispatcher_->activeModal();
+  if (!target.palette && !target.dialog) {
+    target.reader = ui_context_->readerActive();
+    if (!target.reader) {
+      if (Widget * focused = dispatcher_->focused()) {
+        target.widget = focused;
+        target.life = focused->life();
+      }
+    }
+  }
+  return target;
+}
+
+void Application::compose(const Composition & composed) {
+  checkComposition();
+  if (palette_.isOpen()) {
+    palette_.compose(composed.text, composed.start, composed.length);
+    layoutPalette();
+    requestFrame();
+  } else if (dispatcher_->activeModal() || !ui_context_->composeInReader(composed.text, composed.start, composed.length)) {
+    dispatcher_->composition(composed);
+  }
+  if (composed.text.empty()) composing_.reset();
+  else composing_ = textTarget();
+}
+
+// Whatever lost the input since the last look, the field with composed text drops it.
+void Application::checkComposition() {
+  if (!composing_) return;
+  const Composing now = textTarget();
+  const bool same = now.palette == composing_->palette && now.dialog == composing_->dialog && now.reader == composing_->reader &&
+                    now.widget == composing_->widget;
+  const bool held = now.palette ? palette_.composing()
+                    : now.dialog ? now.dialog->composing()
+                    : now.reader ? ui_context_->readerComposing()
+                                 : now.widget && now.widget->composing();
+  if (!same || !held) dropComposition();
+}
+
+void Application::dropComposition() {
+  if (!composing_) return;
+  const Composing old = *std::exchange(composing_, std::nullopt);
+  const Composition end;
+  if (old.palette) {
+    palette_.compose("", 0, 0);
+    if (palette_.isOpen()) layoutPalette();
+  } else if (old.dialog) {
+    // A closed dialog is gone, fields and all.
+    if (dispatcher_->modalOpen(old.dialog)) old.dialog->compose(end);
+  } else if (old.reader) {
+    ui_context_->composeInReader("", 0, 0);
+  } else if (old.widget && !old.life.expired()) {
+    old.widget->postDirect(end);
+  }
+  backend_->clearComposition();
+  requestFrame();
 }
 
 void Application::makeTooltipService() {
@@ -1080,6 +1144,7 @@ void Application::presentFrame(int64_t frame_time_us, Backend::TimePoint prepara
   tooltips_->setEnabled(!palette_.isOpen());
   tooltips_->tick(now);
   tooltips_->takeChanged();  // this frame shows it
+  checkComposition();
   dispatcher_->broadcast(FrameStarted{seconds});
   frame_started.emit(seconds);
   // The open palette's list eases where the display scrolls smoothly: it moves with each frame and asks for the next.

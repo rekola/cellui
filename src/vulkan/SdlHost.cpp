@@ -394,6 +394,7 @@ struct SdlHost::Impl {
   void textKey(const SDL_KeyboardEvent & e, const char * text);
   void commit(const char * text);
   bool text_input = false;
+  bool composing = false;  // the input method has unfinished text
   void button(const SDL_MouseButtonEvent & e);
   void motion(const SDL_MouseMotionEvent & e);
   void wheel(const SDL_MouseWheelEvent & e);
@@ -475,6 +476,12 @@ void SdlHost::Impl::key(const SDL_KeyboardEvent & e, int text) {
   }
   int key = keyFor(e.key);
   if (key == 0) return;
+  // The input method's own while it composes. Those SDL gets back from it (XIM, a Wayland compositor) never arrive,
+  // but where it is asked over D-Bus the key comes all the same.
+  if (pressed && composing && (key == Key::Enter || key == Key::Escape || key == Key::Backspace || key == Key::Delete || key == Key::Tab ||
+                               key == Key::Left || key == Key::Right || key == Key::Up || key == Key::Down || key == Key::Home ||
+                               key == Key::End || key == Key::PageUp || key == Key::PageDown))
+    return;
   if (isShiftKey(key)) mods = pressed ? mods | kModShift : mods & ~kModShift;
   Input::Kind kind;
   if (pressed) kind = held.insert(e.scancode).second ? Input::Kind::PRESS : Input::Kind::REPEAT;
@@ -904,6 +911,8 @@ SdlHost::~SdlHost() {
 std::unique_ptr<SdlHost> SdlHost::create(const std::string & title, std::string * error, bool allow_cpu) {
   // The program decides what a signal does: SDL's handler would only post an event nobody is woken for.
   SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+  // Composed text is drawn in the field; the input method keeps its list of choices.
+  SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
     if (error) *error = std::string("SDL cannot start its video: ") + SDL_GetError();
     return nullptr;
@@ -1122,6 +1131,16 @@ void SdlHost::setClipboardText(const std::string & text) {
   if (!text.empty()) SDL_SetClipboardText(text.c_str());
 }
 
+void SdlHost::clearComposition() {
+  Impl & s = *impl_;
+  s.composing = false;
+  if (!s.text_input) return;
+  SDL_ClearComposition(s.window);
+  // That does nothing on X11 and Wayland, where turning text input off and on resets the input method.
+  SDL_StopTextInput(s.window);
+  s.text_input = SDL_StartTextInput(s.window);
+}
+
 bool SdlHost::setFullscreen(bool on) { return SDL_SetWindowFullscreen(impl_->window, on); }
 
 bool SdlHost::fullscreen() const { return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0; }
@@ -1131,7 +1150,10 @@ void SdlHost::setTextCursor(bool visible, int row, int col) {
   if (visible != s.text_input) {
     // Refused by a Wayland compositor with no text input of its own: the keys are then taken as keys.
     s.text_input = visible && SDL_StartTextInput(s.window);
-    if (!visible) SDL_StopTextInput(s.window);
+    if (!visible) {
+      SDL_StopTextInput(s.window);
+      s.composing = false;
+    }
   }
   if (!visible) return;
   // An input method's windows go by the cursor, in the window's points.
@@ -1195,6 +1217,9 @@ std::vector<BackendEvent> SdlHost::poll() {
       const bool followed = i + 1 < raw.size() && raw[i + 1].type == SDL_EVENT_TEXT_INPUT;
       impl_->textKey(e.key, followed ? raw[i + 1].text.text : nullptr);
       if (followed) i++;
+    } else if (e.type == SDL_EVENT_TEXT_EDITING) {
+      impl_->composing = e.edit.text && *e.edit.text;
+      impl_->push(BackendEvent::makeComposition(impl_->composing ? e.edit.text : "", e.edit.start, e.edit.length));
     } else if (e.type == SDL_EVENT_TEXT_INPUT) {
       impl_->commit(e.text.text);
     } else {

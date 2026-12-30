@@ -178,3 +178,27 @@ TEST(canvas_rasterizer_draws_underlines_and_italics) {
   CHECK(plain.pixels != underlined.pixels);
   CHECK(plain.pixels != italic.pixels);
 }
+
+// A wide character from a fallback font is underlined as any other, across both its cells.
+TEST(canvas_rasterizer_underlines_a_character_of_another_font) {
+  auto rasterizer = canvasRasterizer();
+  CellBuffer cells(1, 2);
+  CellBuffer::Cell wide;
+  wide.text = "\xE4\xBD\xA0";  // drawn or not, the line is there
+  wide.fg = Color(255, 255, 255);
+  wide.underline = true;
+  cells.put(0, 0, wide);
+  CellBuffer::Cell half;
+  half.text = "";
+  half.continuation = true;
+  cells.put(0, 1, half);
+  Image img = rasterizer->render(cells, {}, 0, 0, 1, 2, 28, 14, 1, Color(255, 255, 255), Color(0, 0, 0));
+  // The row the line is on is lit from one edge to the other.
+  int best = 0;
+  for (int y = img.height / 2; y < img.height; y++) {
+    int lit = 0;
+    for (int x = 0; x < img.width; x++) lit += Image::red(pixelAt(img, x, y)) > 128;
+    best = std::max(best, lit);
+  }
+  CHECK(best == img.width);
+}

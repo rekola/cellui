@@ -130,13 +130,33 @@ void Dial::drawEntry(const Color & ink) {
   entry_plane_->setFgColor(ink);
   entry_plane_->setBgColor(background_);
   entry_plane_->setBgBlend(true);  // the dimmed ring shows through
+  // Composed text stands where the next commit will go: in place of the value the first key would replace.
+  std::string typed = replaceable_ && !composed_.empty() ? "" : edit_text_;
   // The tail of what is typed, when it is wider than the plane.
-  std::string shown = edit_text_;
+  std::string shown = typed + composed_;
   const TextFace face = kBoldFace;
   while (shown.size() > 1 && entry_plane_->textWidth(shown + "▏", face) > static_cast<double>(kCols)) shown.erase(0, 1);
-  entry_plane_->putText(0, 0, kCols, shown + "▏", TextStyle{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, TextAlign::LEFT});
+  // What of the composed text is still shown, and what of that lies before its cursor.
+  const std::vector<std::string> clusters = utf8::clusters(composed_);
+  std::string before;
+  for (int i = 0, seen = 0; i < static_cast<int>(clusters.size()) && seen < composed_cursor_; i++) {
+    before += clusters[static_cast<size_t>(i)];
+    for (const char c : clusters[static_cast<size_t>(i)]) seen += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+  }
+  const size_t head = shown.size() > composed_.size() ? shown.size() - composed_.size() : 0;
+  const std::string cursor_at = shown.substr(0, std::min(shown.size(), head + before.size()));
+  std::string line = shown;
+  line.insert(composed_.empty() ? line.size() : cursor_at.size(), "▏");
+  const TextStyle style{TextFont::PROPORTIONAL, TextOverflow::CLIP, face, TextAlign::LEFT};
+  entry_plane_->putText(0, 0, kCols, line, style);
+  if (!composed_.empty()) {
+    const int at = std::clamp(static_cast<int>(entry_plane_->textWidth(shown.substr(0, head), face)), 0, kCols - 1);
+    entry_plane_->setUnderline(true);
+    entry_plane_->putText(0, at, kCols - at, line.substr(head), style);
+    entry_plane_->setUnderline(false);
+  }
   // The bar is the cursor seen; this one says where text goes. A dial has no focus of its own to be asked through.
-  const int column = std::clamp(static_cast<int>(entry_plane_->textWidth(shown, face)), 0, kCols - 1);
+  const int column = std::clamp(static_cast<int>(entry_plane_->textWidth(cursor_at, face)), 0, kCols - 1);
   entry_plane_->setCaret(scene::Caret{0, column, scene::CaretShape::HIDDEN});
 }
 
@@ -166,6 +186,7 @@ void Dial::turn(float base, float delta) {
 void Dial::startEdit() {
   if (editing_) return;
   editing_ = replaceable_ = true;
+  composed_.clear();
   if (value_ < spec_.off + 1.0f) {
     edit_text_ = "off";
   } else {
@@ -230,6 +251,14 @@ bool Dial::paste(const std::string & text) {
   if (replaceable_) edit_text_.clear();
   replaceable_ = false;
   edit_text_ += typed;
+  version_++;
+  return true;
+}
+
+bool Dial::compose(const Composition & composed) {
+  if (!editing_) return false;
+  composed_ = composed.text;
+  composed_cursor_ = composed.start < 0 ? static_cast<int>(composed_.size()) : composed.start;
   version_++;
   return true;
 }

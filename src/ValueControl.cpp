@@ -101,6 +101,12 @@ void ValueControl::init() {
     return Handled::yes;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e); });
+  handle<Composition>([this](const Composition & e, EventContext &) {
+    if (!entry_) return Handled::no;
+    entry_->compose(e.text, e.start, e.length);
+    render();
+    return Handled::yes;
+  });
   handle<Paste>([this](const Paste & e, EventContext &) {
     if (!entry_) return Handled::no;
     entry_->insert(e.text);
@@ -263,8 +269,35 @@ void ValueControl::drawReading(const ControlLook & look, int row, int col, int c
   putstr(row, col, utf8::padToWidth(view.text, cols));
   setFgColor(look.focus_ink);
   setBgColor(look.focus);
-  if (view.selection_end > view.selection_begin) putstr(row, col, utf8::truncateToWidth(view.text, std::min(cols, view.selection_end)));
-  else putstr(row, col + std::min(view.cursor_column, cols - 1), " ");
+  // The part of the text between two columns.
+  const auto between = [&](int begin, int end) {
+    std::string out;
+    int at = 0;
+    for (const std::string & cluster : utf8::clusters(view.text)) {
+      if (at >= begin && at < std::min(end, cols)) out += cluster;
+      at += utf8::displayWidth(cluster);
+    }
+    return out;
+  };
+  if (view.composed_end > view.composed_begin) {
+    setFgColor(look.screen_ink);
+    setBgColor(look.screen);
+    setUnderline(true);
+    putstr(row, col + view.composed_begin, between(view.composed_begin, view.composed_end));
+    setUnderline(false);
+    setFgColor(look.focus_ink);
+    setBgColor(look.focus);
+  }
+  if (view.selection_end > view.selection_begin) {
+    setUnderline(view.composedAt(view.selection_begin));
+    putstr(row, col + view.selection_begin, between(view.selection_begin, view.selection_end));
+  } else {
+    const int at = std::min(view.cursor_column, cols - 1);
+    const std::string under = view.composedAt(at) ? between(at, at + 1) : " ";
+    setUnderline(view.composedAt(at));
+    putstr(row, col + at, under.empty() ? " " : under);
+  }
+  setUnderline(false);
   setBgColor(look.background);
 }
 

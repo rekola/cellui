@@ -246,6 +246,14 @@ void pushText(const char * text) {
   e.text.text = text;
   SDL_PushEvent(&e);
 }
+void pushEditing(const char * text, int start = 0, int length = 0) {
+  SDL_Event e{};
+  e.type = SDL_EVENT_TEXT_EDITING;
+  e.edit.text = text;
+  e.edit.start = start;
+  e.edit.length = length;
+  SDL_PushEvent(&e);
+}
 // Tells the window a text field has the cursor, as the next frame would.
 void editing(TestWindow & w) {
   CellBuffer frame(w.backend->rows(), w.backend->cols());
@@ -294,6 +302,39 @@ TEST(sdl_window_text_with_no_key_is_typed_as_keys) {
   CHECK(events.size() == 4);
   if (events.size() != 4) return;
   CHECK(events[0].input.getId() == 0xF6 && events[2].input.getId() == 'k');
+}
+
+TEST(sdl_window_reports_composed_text) {
+  TestWindow w;
+  if (!w) return;
+  CHECK(std::string(SDL_GetHint(SDL_HINT_IME_IMPLEMENTED_UI)) == "composition");
+  w.events();  // what opening it brought
+  pushEditing("xy", 1, 1);
+  pushEditing("");
+  const auto events = w.events();
+  CHECK(events.size() == 2);
+  if (events.size() != 2) return;
+  CHECK(events[0].type == cellui::BackendEvent::Type::COMPOSITION && events[0].text == "xy" && events[0].start == 1 && events[0].length == 1);
+  CHECK(events[1].type == cellui::BackendEvent::Type::COMPOSITION && events[1].text.empty());
+}
+
+TEST(sdl_window_leaves_an_input_methods_keys_to_it_while_it_composes) {
+  TestWindow w;
+  if (!w) return;
+  const auto tap = [](SDL_Keycode key, SDL_Scancode scancode) {
+    pushKey(key, scancode, true);
+    pushKey(key, scancode, false);
+  };
+  w.events();  // what opening it brought
+  pushEditing("xy");
+  tap(SDLK_RETURN, SDL_SCANCODE_RETURN);
+  tap(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+  tap(SDLK_LEFT, SDL_SCANCODE_LEFT);
+  tap(SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+  CHECK(w.events().size() == 1);
+  pushEditing("");
+  tap(SDLK_RETURN, SDL_SCANCODE_RETURN);
+  CHECK(w.events().size() == 3);
 }
 
 TEST(sdl_window_takes_text_where_a_frame_says_so_with_or_without_a_cursor_shown) {

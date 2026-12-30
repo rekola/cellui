@@ -123,6 +123,8 @@ class FormModal : public ModalDialog {
   std::optional<std::pair<int, int>> textCursor() const override;
   void keyDown(const KeyDown & e) override;
   void paste(const Paste & e) override;
+  void compose(const Composition & e) override;
+  bool composing() const override { return focus_ < editors_.size() && editors_[focus_].editor().composing(); }
   void mouseDown(const MouseDown & e) override;
   void mouseMove(const MouseMove & e) override;
   void mouseUp(const MouseUp & e) override;

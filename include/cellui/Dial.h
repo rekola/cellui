@@ -129,6 +129,10 @@ class Dial {
   // Pasted text while the editor is open: what is typed, as one line without its surrounding blanks.
   // False when it is not open.
   bool paste(const std::string & text);
+  // What an input method is composing for the open editor (see Composition), which its owner passes on as it does a
+  // paste, saying composing() for it. False while no editor is open.
+  bool compose(const Composition & composed);
+  bool composing() const { return editing_ && !composed_.empty(); }
   bool isDragging() const { return down_; }
   bool isEditing() const { return editing_; }
   // Starts typing a value: the current one is shown and the first key replaces it.
@@ -149,6 +153,8 @@ class Dial {
   void drawEntry(const Color & ink);
 
   Plane & plane_;
+  std::string composed_;
+  int composed_cursor_ = 0;  // in code points
   std::unique_ptr<Plane> entry_plane_;  // what is typed, over the dial's middle row
   DialSpec spec_;
   bool editing_ = false, replaceable_ = false;

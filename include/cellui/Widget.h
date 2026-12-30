@@ -384,6 +384,9 @@ class Widget {
   // application asks the focused widget each frame (CursorRequest::takes_text): a widget that edits text says it here
   // and has nothing to clear when it loses the focus, is hidden or goes.
   virtual std::optional<std::pair<int, int>> textCursor() const { return std::nullopt; }
+  // Whether it holds text an input method is composing. A widget that takes Composition says so here: once it does not,
+  // or the input has gone elsewhere, the application has the input method give the text up.
+  virtual bool composing() const { return false; }
   // Where it is on the screen, which is what a pointer position is in: turn one into the widget's own cells
   // with this, never with getPosition().
   std::pair<int, int> screenPosition() const {

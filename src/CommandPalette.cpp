@@ -219,7 +219,9 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   int query_width = utf8::displayWidth(query_drawn.text);
   // The cursor is a block on the character it is before, a space at the end.
   set(cursor_fg, cursor_bg);
+  plane_->setUnderline(query_drawn.composedAt(query_drawn.cursor_column));
   plane_->putstr(rows_ - 1, 1 + prompt_width + query_drawn.cursor_column, TextField::cellUnder(query_drawn));
+  plane_->setUnderline(false);
   text_cursor_ = {y_ + rows_ - 1, x_ + 1 + prompt_width + query_drawn.cursor_column};
   int hint_width = utf8::displayWidth(kHint);
   if (1 + prompt_width + query_width + 1 + hint_width + 2 <= width_) {

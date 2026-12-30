@@ -83,6 +83,8 @@ class TextInput : public Widget {
     return std::pair(row, col + kPadding + cursor_column_);
   }
 
+  bool composing() const override { return field_.editor().composing(); }
+
   Signal<> changed;
   Signal<> edited;
   Signal<> submitted;
@@ -118,13 +120,17 @@ class TextInput : public Widget {
         at += utf8::displayWidth(cluster);
       }
       getPlane().setLift(kCursorLift, false, false);
+      getPlane().setUnderline(view.composedAt(view.selection_begin));
       putstr(0, kPadding + view.selection_begin, shown);
+      getPlane().setUnderline(false);
       getPlane().setLift(0);
     } else if (here) {
       setFgColor(styles.highlight_fg_color);
       setBgColor(styles.highlight_bg_color);
       getPlane().setLift(kCursorLift, false, false);
+      getPlane().setUnderline(view.composedAt(view.cursor_column));
       putstr(0, kPadding + view.cursor_column, TextField::cellUnder(view));
+      getPlane().setUnderline(false);
       getPlane().setLift(0);
     }
     getPlane().setCornerRadius(kCornerRadius);
@@ -204,6 +210,11 @@ class TextInput : public Widget {
       dragging_ = false;
       rest_ = 0;
       return Handled::no;
+    });
+    handle<Composition>([this](const Composition & e, EventContext &) {
+      field_.editor().compose(e.text, e.start, e.length);
+      render();
+      return Handled::yes;
     });
     handle<Paste>([this](const Paste & e, EventContext &) {
       pasteText(e.text);

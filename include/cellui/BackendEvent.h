@@ -17,6 +17,7 @@ struct BackendEvent {
     FOCUS,   // the window gained or lost the focus: focused holds which
     LINE,    // a line of the command prompt (line platform): text holds it, without its newline
     POINTER_LEAVE, // the pointer left the display; no position is available
+    COMPOSITION, // an input method's unfinished text (see Composition): text, start, length
   };
 
   Type type = Type::INPUT;
@@ -24,6 +25,7 @@ struct BackendEvent {
   int rows = 0, cols = 0;
   std::string text;
   bool focused = true;
+  int start = 0, length = 0;
   // A paste asked for with the paste shortcut (Ctrl+V in a window): where nothing takes the text, the key is
   // offered as an ordinary one, so a program's own paste command runs.
   bool from_shortcut = false;
@@ -44,6 +46,14 @@ struct BackendEvent {
     BackendEvent e;
     e.type = Type::PASTE;
     e.text = std::move(text);
+    return e;
+  }
+  static BackendEvent makeComposition(std::string text, int start = 0, int length = 0) {
+    BackendEvent e;
+    e.type = Type::COMPOSITION;
+    e.text = std::move(text);
+    e.start = start;
+    e.length = length;
     return e;
   }
   static BackendEvent makeDisplay() {

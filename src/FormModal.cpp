@@ -311,7 +311,9 @@ void FormModal::layout(Plane & screen, int rows, int cols) {
         // The cell the cursor is on, in the cursor's colours, with the character that is there.
         const std::string under = TextField::cellUnder(view);
         paint(styles.highlight_fg_color, styles.highlight_bg_color);
+        plane_->setUnderline(view.composedAt(view.cursor_column));
         plane_->putstr(y, x + view.cursor_column, under);
+        plane_->setUnderline(false);
       }
     }
   }
@@ -418,6 +420,17 @@ void FormModal::paste(const Paste & e) {
   if (focus_ >= fields_.size() || listed(focus_)) return;
   editors_[focus_].paste(e.text);
   changed();
+}
+
+void FormModal::compose(const Composition & e) {
+  if (e.text.empty()) {
+    for (TextField & field : editors_) field.editor().compose("", 0, 0);
+  } else if (focus_ < fields_.size() && !listed(focus_) && fields_[focus_].kind != FieldKind::CHECKBOX) {
+    editors_[focus_].editor().compose(e.text, e.start, e.length);
+  } else {
+    return;
+  }
+  relayout();
 }
 
 void FormModal::mouseDown(const MouseDown & e) {

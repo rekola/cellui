@@ -37,6 +37,10 @@ paths:
 - A field draws its own block cursor, so its request is not `visible`: a terminal shows no cursor there, as before. A prompt
   (`Reader`) has no block and shows the display's caret. `Dial`'s entry, which has no focus of its own, puts a
   `CaretShape::HIDDEN` caret on its plane.
+- Text an input method is still composing comes as `BackendEvent::Type::COMPOSITION` and goes, as `Composition`, where
+  text is taken: the palette, a dialog (`compose()`), a `Reader`, else the focused widget. When that changes, the field
+  no longer says `composing()` or the window loses the focus, the application sends the old one an empty `Composition`
+  and calls `Backend::clearComposition()`. No field has to do that itself.
 
 ## Events
 

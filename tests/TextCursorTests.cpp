@@ -7,6 +7,7 @@
 #include <cellui/FormModal.h>
 #include <cellui/InfoModal.h>
 #include <cellui/Knob.h>
+#include <cellui/Reader.h>
 #include <cellui/TestBackend.h>
 #include <cellui/TextInput.h>
 #include <cellui/UiClock.h>
@@ -200,4 +201,212 @@ TEST(text_cursor_is_in_a_dials_entry_while_it_is_open) {
   dial.cancelEdit();
   dial.draw();
   CHECK(!f.at());
+}
+
+namespace {
+
+// The characters and the underlined characters of a row in the next frame.
+std::string rowText(Fixture & f, int row) {
+  f.at();
+  std::string out;
+  for (int col = 0; col < 60; col++) {
+    const auto & cell = f.backend->frame().at(row, col);
+    if (!cell.continuation) out += cell.text;
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+std::string underlined(Fixture & f, int row) {
+  f.at();
+  std::string out;
+  for (int col = 0; col < 60; col++) {
+    const auto & cell = f.backend->frame().at(row, col);
+    if (!cell.continuation && cell.underline) out += cell.text;
+  }
+  return out;
+}
+
+const char * const kHan = "\xED\x95\x9C";  // one wide Hangul syllable
+
+}  // namespace
+
+TEST(composed_text_is_shown_underlined_at_the_cursor_and_is_no_part_of_the_value) {
+  Fixture f;
+  TextInput in(f.app->screen());
+  in.resize(1, 20);
+  f.app->input().setFocus(&in);
+  in.setText("ab");
+  f.backend->pushKey(Key::Left);
+  int changes = 0;
+  auto changed = in.changed.connect([&] { changes++; });
+  auto edited = in.edited.connect([&] { changes++; });
+  f.backend->pushComposition("xy", 1, 0);
+  CHECK(rowText(f, 0) == " axyb");
+  CHECK(underlined(f, 0) == "xy");
+  CHECK((f.at() == Cell{0, 3}));  // the cursor inside the composed text
+  f.backend->pushComposition(kHan, 0, 1);
+  CHECK(rowText(f, 0) == std::string(" a") + kHan + "b");
+  CHECK(underlined(f, 0) == kHan);
+  CHECK((f.at() == Cell{0, 2}));
+  CHECK(in.text() == "ab");
+  CHECK(changes == 0);
+  f.backend->pushComposition("");
+  CHECK(rowText(f, 0) == " ab");
+  CHECK(underlined(f, 0).empty());
+  CHECK((f.at() == Cell{0, 2}));
+  CHECK(changes == 0);
+}
+
+TEST(composed_text_covers_a_selection_until_it_ends) {
+  Fixture f;
+  TextInput in(f.app->screen());
+  in.resize(1, 20);
+  f.app->input().setFocus(&in);
+  in.setText("old");
+  for (int i = 0; i < 2; i++) {  // a double click selects the word
+    f.backend->pushMouse(0, 2, Key::Button1, 0, Input::Kind::PRESS);
+    f.backend->pushMouse(0, 2, Key::Button1, 0, Input::Kind::RELEASE);
+  }
+  f.backend->pushComposition("n", 1, 0);
+  CHECK(rowText(f, 0) == " n");
+  CHECK(in.text() == "old");
+  f.backend->pushComposition("");
+  CHECK(rowText(f, 0) == " old");
+  // Still selected: what is typed replaces it.
+  f.backend->pushKey('z');
+  CHECK(rowText(f, 0) == " z");
+}
+
+TEST(composed_text_is_dropped_when_the_field_loses_the_input) {
+  Fixture f;
+  TextInput first(f.app->screen()), second(f.app->screen());
+  first.resize(1, 20);
+  second.resize(1, 20);
+  second.move(3, 0);
+  f.app->input().setFocus(&first);
+  f.backend->pushComposition("xy", 2, 0);
+  CHECK(rowText(f, 0) == " xy");
+  const int before = f.backend->compositionsCleared();
+  f.app->input().setFocus(&second);
+  CHECK(rowText(f, 0).empty());
+  CHECK(rowText(f, 3).empty());
+  CHECK(f.backend->compositionsCleared() == before + 1);
+
+  // Something opening over a field that keeps the focus.
+  f.backend->pushComposition("xy", 2, 0);
+  CHECK(rowText(f, 3) == " xy");
+  f.app->openCommandPalette();
+  CHECK(rowText(f, 3).empty());
+  CHECK(f.backend->compositionsCleared() == before + 2);
+  f.backend->pushKey(Key::Escape);
+
+  // The window losing the focus.
+  f.backend->pushComposition("xy", 2, 0);
+  CHECK(rowText(f, 3) == " xy");
+  f.backend->pushWindowFocus(false);
+  CHECK(rowText(f, 3).empty());
+  CHECK(f.backend->compositionsCleared() == before + 3);
+
+  // One that ended by itself leaves nothing to give up.
+  f.backend->pushWindowFocus(true);
+  f.backend->pushComposition("xy", 2, 0);
+  f.backend->pushComposition("");
+  f.app->input().setFocus(&first);
+  f.at();
+  CHECK(f.backend->compositionsCleared() == before + 3);
+}
+
+TEST(composed_text_is_shown_in_the_palettes_query) {
+  Fixture f;
+  f.app->openCommandPalette();
+  f.backend->pushComposition("xy", 2, 0);
+  CHECK(rowText(f, 13).find("xy") != std::string::npos);
+  CHECK(underlined(f, 13) == "xy");
+  const auto composing = f.at();
+  f.backend->pushComposition("");
+  const auto after = f.at();
+  CHECK(composing && after && composing->second == after->second + 2);
+  CHECK(underlined(f, 13).empty());
+}
+
+TEST(composed_text_is_shown_in_a_forms_field_and_leaves_with_it) {
+  Fixture f;
+  FormModal form(f.app->widgets(), f.app->root(), f.app->eventLoop(), "Form", {FormField{"Name"}, FormField{"Other"}});
+  std::string value = "unset";
+  std::optional<Cell> at;
+  std::string shown, left;
+  int cleared = -1;
+  const auto allUnderlined = [&] {
+    std::string out;
+    for (int row = 0; row < 14; row++) out += underlined(f, row);
+    return out;
+  };
+  f.app->uiPoster().post([&] {
+    f.backend->pushComposition("xy", 2, 0);
+    shown = allUnderlined();
+    value = form.text(0);
+    f.backend->pushKey(Key::Tab);
+    left = allUnderlined();
+    cleared = f.backend->compositionsCleared();
+    f.backend->pushKey(Key::Escape);
+    f.app->settle();
+  });
+  form.showModal();
+  CHECK(shown == "xy");
+  CHECK(value.empty());
+  CHECK(left.empty());
+  CHECK(cleared == 1);
+}
+
+TEST(composed_text_is_shown_in_a_prompt) {
+  Fixture f;
+  auto host = f.app->root().createChild();
+  host->resize(1, 40);
+  Reader reader(*host);
+  reader.showReader("Find: ");
+  f.backend->pushComposition("xy", 1, 0);
+  const auto composing = f.at();
+  CHECK(underlined(f, 0) == "xy");
+  CHECK(reader.getReaderContents().empty());
+  f.backend->pushComposition("");
+  const auto after = f.at();
+  CHECK(underlined(f, 0).empty());
+  CHECK(composing && after && composing->second == after->second + 1);
+}
+
+TEST(composed_text_is_shown_in_a_controls_entry) {
+  Fixture f;
+  Knob knob(f.app->screen(), "Level", ValueScale{.min = 0.0f, .max = 100.0f});
+  knob.resize(6, 12);
+  knob.setValue(5.0f);
+  f.app->input().setFocus(&knob);
+  knob.startEntry();
+  f.backend->pushComposition("xy", 2, 0);
+  std::string shown;
+  for (int row = 0; row < 6; row++) shown += underlined(f, row);
+  CHECK(shown == "xy");
+  CHECK(knob.value() == 5.0f);
+  f.backend->pushKey(Key::Escape);
+  CHECK(!f.at());
+  CHECK(f.backend->compositionsCleared() == 1);
+}
+
+// A dial's keys come from its owner, and so does what is composed for it.
+TEST(composed_text_is_shown_in_a_dials_editor) {
+  Fixture f;
+  auto plane = f.app->root().createChild();
+  plane->resize(4, 10);
+  Dial dial(*plane, DialSpec{});
+  CHECK(!dial.compose(Composition{"1", 1, 0}));
+  dial.startEdit();
+  dial.draw();
+  const auto open = f.at();
+  CHECK(dial.compose(Composition{"12", 2, 0}));
+  CHECK(dial.composing());
+  dial.draw();
+  const auto composing = f.at();
+  CHECK(open && composing && composing != open);
+  dial.cancelEdit();
+  CHECK(!dial.composing());
 }

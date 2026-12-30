@@ -50,6 +50,7 @@ class ValueControl : public Widget {
   bool turning() const { return dragging_; }
   // In the entry, while it is open.
   std::optional<std::pair<int, int>> textCursor() const override;
+  bool composing() const override { return entry_ && entry_->composing(); }
 
   bool wantsBareEscape() const override { return entering() || dragging_; }
   SemanticInfo semantics() const override;
