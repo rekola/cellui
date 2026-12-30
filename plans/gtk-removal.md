@@ -163,15 +163,22 @@ quarter 0.222 / 0.384, at 1917 × 1008 whole 1.149 / 2.752, quarter 0.650 / 1.56
 
 **Stop. Do not rerun the Wayland input driver. B1 and B2 remain blocked.**
 The window appeared, the desktop froze and the operator returned to GDM.
-At 01:44:07 local time a Wayland client reported a broken pipe. Login followed
-at 01:44:14 on the same boot. The error-level journal does not identify a
-crashing process. No input result or evidence that injection began.
+At 01:44:06 local time GNOME Shell logged a missing GObject signal handler
+and crashed with signal 11 (SIGSEGV). Wayland clients reported broken pipes
+at 01:44:07. The replacement shell reported Mutter 46.2 at 01:44:08.
+Login followed at 01:44:14 on the same boot. The available GNOME Shell Apport
+file was dated December 30 at 13:39, matching an earlier session loss. It
+cannot establish the cause of the December 31 crash.
 
 The driver creates virtual devices before opening the window. After five
 seconds the first focus check can fail before the first event. Exception
 cleanup can then kill the child without withdrawing the exported window.
-Compare the Mutter 46.2 incident in render-thread.md. This is a hypothesis.
-Check the full journal and available crash metadata before attribution.
+The journal confirms neither that cleanup ran nor that input injection began.
+The handler warning and JavaScript context do not identify the native fault.
+Compare the Mutter 46.2 incident in render-thread.md only as a hypothesis.
+Look for a matching native backtrace and the last recorded trial focus and
+event counts. Do not reproduce the crash to collect them.
+
 Do not resume until shutdown and failure handling have been reviewed in
 isolation. Preserve the existing acceptance criteria.
 
