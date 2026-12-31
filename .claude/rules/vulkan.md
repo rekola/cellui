@@ -40,8 +40,8 @@ See `plans/vulkan-hdr-output.md` for the remaining display checks.
 - What has no descriptor gets a deadline, only while it matters: SDL's own key repeat on Wayland, an input method on D-Bus, a
   change of the focus on X11. Any other SDL video driver, or an X11 surface that had to share SDL's connection, is looked at
   every 8 ms.
-- `CELLUI_VULKAN_WORKER=1` makes the frames on the render worker (`Backend::Frames`), off by default until scrolling is on the
-  worker too. NVIDIA's own driver is left out until it has been tried; `force` takes it as well. SDL and the window stay the
+- The Vulkan render worker (`Backend::Frames`) is on by default where eligible. `CELLUI_VULKAN_WORKER=0` opts out;
+  `1` enables it, and `force` also tries NVIDIA's own driver. Scrolling and hardware acceptance remain open. SDL and the window stay the
   application's thread's, everything of the device is the worker's from `beginFrames()` to `endFrames()`, and `Host` is written
   in those two parts. Between them go values, the last of each kind: `WindowState` one way, the output, the text cursor's place
   and the pointer shapes the other. The frames' part never calls SDL.
