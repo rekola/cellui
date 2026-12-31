@@ -3,14 +3,17 @@
 #include "VulkanFixtureSkip.h"
 
 #include "Backend.h"
+#include "Device.h"
 #include "SdlHost.h"
 
 #include <cellui/Application.h>
+#include <cellui/vulkan/Open.h>
 
 #include <SDL3/SDL.h>
 
 #include <atomic>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -93,6 +96,47 @@ struct WorkerWindow {
 };
 
 }  // namespace
+
+TEST(sdl_window_worker_is_default_for_applications_and_can_be_disabled) {
+  // Restore the caller's environment even if the display fixture is unavailable.
+  struct Environment {
+    const char * name;
+    std::optional<std::string> saved;
+    explicit Environment(const char * n) : name(n) {
+      if (const char * value = std::getenv(name)) saved = value;
+    }
+    void set(const char * value) {
+      CHECK((value ? setenv(name, value, 1) : unsetenv(name)) == 0);
+    }
+    ~Environment() {
+      if (saved) setenv(name, saved->c_str(), 1);
+      else unsetenv(name);
+    }
+  } worker("CELLUI_VULKAN_WORKER"), cpu("CELLUI_VULKAN_ALLOW_CPU");
+  cpu.set("1");
+  worker.set(nullptr);
+  std::string error;
+  auto made = vulkan::openBackend("cellui worker default test", &error, true);
+  if (!made) {
+    vulkanFixtureUnavailable("no Vulkan window", error.c_str());
+    return;
+  }
+  auto & native = static_cast<vulkan::Backend &>(*made);
+  const bool eligible = native.host().canUseWorker() && native.device().driverId() != VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+  CHECK(made->framesOnWorker() == eligible);
+  made.reset();
+
+  auto checkMode = [&](const char * value, bool may_use_worker, bool expected) {
+    worker.set(value);
+    auto backend = vulkan::openBackend("cellui worker mode test", &error, may_use_worker);
+    CHECK(backend != nullptr);
+    if (backend) CHECK(backend->framesOnWorker() == expected);
+  };
+  checkMode("0", true, false);
+  checkMode("1", true, eligible);
+  checkMode(nullptr, false, false);
+  checkMode("force", false, false);
+}
 
 TEST(sdl_worker_shows_frames_and_then_both_threads_sleep) {
   WorkerWindow w;
