@@ -187,7 +187,7 @@ class TerminalSession : public Backend {
     bool used = false;
   };
   std::unordered_map<uint64_t, Flattened> flattened_;
-  std::vector<ImagePlacement> flattenPictures(const std::vector<ImagePlacement> & images);
+  std::vector<ImagePlacement> flattenPictures(const std::vector<ImagePlacement> & images, bool backdrop);
   // What a terminal makes of a backdrop (it cannot blur one).
   BackdropEmulation backdrops_;
   std::string setup_;

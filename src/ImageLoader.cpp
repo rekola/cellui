@@ -1,4 +1,4 @@
-#include <cellui/ImageLoader.h>
+#include "ImageInfo.h"
 
 #include <algorithm>
 #include <cstring>
@@ -42,12 +42,17 @@ bool complete(std::span<const unsigned char> bytes) {
 
 }  // namespace
 
-Picture decodeImage(std::span<const unsigned char> bytes, ImageLimits limits) try {
-  if (bytes.size() < 2 || bytes.size() > max_input || !complete(bytes)) return {};
-  const int length = static_cast<int>(bytes.size());
-  int w, h, channels;
-  if (!stbi_info_from_memory(bytes.data(), length, &w, &h, &channels) || !fits(w, h, limits)) return {};
+bool imageSize(std::span<const unsigned char> bytes, ImageLimits limits, int & width, int & height) {
+  if (bytes.size() < 2 || bytes.size() > max_input || !complete(bytes)) return false;
+  int channels;
+  return stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels) &&
+         fits(width, height, limits);
+}
 
+Picture decodeImage(std::span<const unsigned char> bytes, ImageLimits limits) try {
+  int w, h, channels;
+  if (!imageSize(bytes, limits, w, h)) return {};
+  const int length = static_cast<int>(bytes.size());
   int width, height;
   std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> rgba(
       stbi_load_from_memory(bytes.data(), length, &width, &height, &channels, STBI_rgb_alpha), stbi_image_free);

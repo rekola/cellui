@@ -217,6 +217,11 @@ class SurfacePlane : public Plane {
   void drawHdrImage(const std::vector<float> & rgba, int width, int height, uint64_t id = 0, float scale = 1.0f, float peak = 0.0f) override;
   void drawHdrImageAt(int row, int col, const std::vector<float> & rgba, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                       int clip_bottom = INT_MAX, float scale = 1.0f, float peak = 0.0f) override;
+  // Whether the display can upload a PNG unchanged (root only).
+  void setPngUploads(bool on) {
+    if (png_uploads_ != on) invalidateSharedImages();
+    setDisplayValue(png_uploads_, on);
+  }
   // Whether the display takes float pictures (root only).
   void setHdrPictures(bool on) { setDisplayValue(hdr_pictures_, on); }
   void drawGraphicsAt(int row, int col, std::shared_ptr<const Graphics> graphics, uint64_t id = 0,
@@ -227,7 +232,8 @@ class SurfacePlane : public Plane {
   void drawSharedImageAt(int row, int col, ImageKey key, int width, int height, const std::function<std::vector<uint32_t>()> & render,
                          int clip_top = INT_MIN, int clip_bottom = INT_MAX) override;
   void drawSharedImageFitted(int row, int col, int rows, int cols, ImageKey key, int width, int height,
-                             const std::function<std::vector<uint32_t>()> & render, int clip_top = INT_MIN, int clip_bottom = INT_MAX) override;
+                             const std::function<std::vector<uint32_t>()> & render, int clip_top = INT_MIN, int clip_bottom = INT_MAX,
+                             std::shared_ptr<const std::string> png = {}) override;
   void invalidateSharedImages() override { root().shared_images_.clear(); }
   // The cell size in pixels, 0 when pixels cannot be shown (root only). A new size empties the shared
   // pictures: they were drawn for the old one.
@@ -382,6 +388,7 @@ class SurfacePlane : public Plane {
   Color default_fg_ = Color(255, 255, 255), default_bg_ = Color(0, 0, 0);
   double display_scale_ = 1.0;
   bool hdr_pictures_ = false;
+  bool png_uploads_ = false;
   bool smooth_scroll_ = false;
   std::function<double(const std::string &, const TextFace &)> text_measure_;
   bool cell_borders_ = false;
@@ -426,7 +433,8 @@ class SurfacePlane : public Plane {
   std::map<std::tuple<std::string, uint64_t, int, int, int, int>, std::shared_ptr<Image>> shared_images_;
   // drawSharedImageAt() and drawSharedImageFitted(): `fit_rows` x `fit_cols` cells to fit the picture in, 0 for none.
   void placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
-                   const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom);
+                   const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom,
+                   std::shared_ptr<const std::string> png = {});
   void placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
                   const std::function<bool(const PlacedImage &)> & equal, const std::function<scene::Content()> & fresh, ImageKey shared = {});
   std::vector<PlacedImage> images_;

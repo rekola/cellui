@@ -3,6 +3,7 @@
 #include <cellui/Button.h>
 #include <cellui/Charts.h>
 #include <cellui/InputEvents.h>
+#include <cellui/ImageLoader.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Signal.h>
 #include <cellui/WheelAcceleration.h>
@@ -52,6 +53,13 @@ struct TableIcon {
   uint64_t id = 0;
   int width = 0, height = 0;
   std::shared_ptr<const std::vector<uint32_t>> pixels;
+  // Instead of pixels, the original PNG for a display that accepts it.
+  std::shared_ptr<const std::string> png{};
+
+  // Checks the file and output bounds. Keeps standard PNGs compressed and
+  // decodes other formats on the caller's thread. PNG chunk checks do not inflate IDAT.
+  static std::shared_ptr<const TableIcon> fromEncoded(uint64_t id, std::shared_ptr<const std::string> file, ImageLimits limits = {});
+  size_t byteSize() const { return png ? png->size() : pixels ? pixels->size() * sizeof(uint32_t) : 0; }
 };
 
 // What a Table shows. Rows are numbered 0 up to rowCount() in the model's

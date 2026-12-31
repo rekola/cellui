@@ -257,9 +257,12 @@ class Plane {
   // A shared picture shown inside `rows` x `cols` cells from cell (row, col): as large as fits with its proportions
   // kept, centred, the display doing the scaling (its pixel size, scale factor and filter), so the caller knows
   // nothing of pixels. `width` x `height` are the pixels `render` makes, whatever size the caller has them in;
-  // the picture is the same for every box. Without pixel pictures it draws nothing.
+  // the picture is the same for every box. An optional original PNG can replace render() when
+  // no padding or processing is needed. Without pixel pictures it draws nothing.
   virtual void drawSharedImageFitted(int row, int col, int rows, int cols, ImageKey key, int width, int height,
-                                     const std::function<std::vector<uint32_t>()> & render, int clip_top = INT_MIN, int clip_bottom = INT_MAX) {
+                                     const std::function<std::vector<uint32_t>()> & render, int clip_top = INT_MIN, int clip_bottom = INT_MAX,
+                                     std::shared_ptr<const std::string> png = {}) {
+    (void)png;
     (void)row;
     (void)col;
     (void)rows;

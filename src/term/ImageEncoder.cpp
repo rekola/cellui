@@ -1,3 +1,5 @@
+#include "PngPixels.h"
+#include <span>
 #include <cellui/ImageScale.h>
 #include <cellui/StageStats.h>
 #include <cellui/term/ImageEncoder.h>
@@ -24,7 +26,7 @@ constexpr int kCubeLevels[6] = {0, 95, 135, 175, 215, 255};
 // The kitty protocol's largest chunk of base64 data.
 constexpr size_t kKittyChunk = 4096;
 
-std::string base64(const std::vector<uint8_t> & data) {
+std::string base64(std::span<const uint8_t> data) {
   StageTimer timer(Stage::BASE64);
   static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string out;
@@ -1243,7 +1245,9 @@ void ImageEncoder::uploadKitty(const Image & img, uint32_t id, std::string & out
   int colours = pictureColours(quality_);
   // A picture with transparency goes up with its alpha: a palette PNG has none, nor has RGB.
   const bool alpha = std::any_of(img.pixels.begin(), img.pixels.end(), [](uint32_t px) { return Image::alpha(px) != 255; });
-  if (alpha) {
+  if (img.png) {
+    up.png = true;
+  } else if (alpha) {
     up.bytes.reserve(img.pixels.size() * 4);
     for (uint32_t px : img.pixels) up.bytes.insert(up.bytes.end(), { Image::red(px), Image::green(px), Image::blue(px), Image::alpha(px) });
     if (compress_) {
@@ -1271,7 +1275,9 @@ void ImageEncoder::uploadKitty(const Image & img, uint32_t id, std::string & out
     deflate(up);
   }
   bool as_png = up.png, deflated = up.deflated;
-  std::vector<uint8_t> & rgb = up.bytes;
+  const std::span<const uint8_t> rgb = img.png
+      ? std::span(reinterpret_cast<const uint8_t *>(img.png->data()), img.png->size())
+      : std::span<const uint8_t>(up.bytes);
   if (as_png) png_ids_.insert(id);
   if (deflated) deflated_ids_.insert(id);
   std::string data = base64(rgb);
@@ -1338,9 +1344,20 @@ std::string ImageEncoder::kittySharedPlacement(const CellBuffer & frame, const I
   SharedUpload & upload = shared_uploads_[img.version];
   size_t upload_before = sizes_.upload;
   if (upload.id == 0) {
+    // A terminal that rejected PNG gets the ordinary pixel upload on retry.
+    Image fallback;
+    if (img.png && !palette_png_) {
+      fallback = img;
+      fallback.png.reset();
+      fallback.pixels = pngPixels(*img.png, img.width, img.height);
+      if (fallback.pixels.empty()) {
+        shared_uploads_.erase(img.version);
+        return out;
+      }
+    }
     upload.id = registry_->allocate();
     upload.bytes = static_cast<size_t>(img.width) * static_cast<size_t>(img.height) * 4;
-    uploadKitty(img, upload.id, out);
+    uploadKitty(fallback.pixels.empty() ? img : fallback, upload.id, out);
     picture_stats_[statLabel(p)].uploads++;
     picture_stats_[statLabel(p)].bytes += sizes_.upload - upload_before;
   }
@@ -2024,9 +2041,9 @@ std::string ImageEncoder::handleKittyReply(const std::string & body) {
         shown.sent = Image{};
       }
     }
-  } else if (id && png_ids_.erase(id) && palette_png_) {
+  } else if (id && png_ids_.erase(id)) {
     forgetShared();
-    // The terminal refused a palette PNG: quantised RGB from now on, and the refused picture again.
+    // The terminal refused a PNG: quantised RGB from now on, and the refused picture again.
     palette_png_ = false;
     for (auto & [key, shown] : shown_) {
       if (shown.id == id) shown.version = ~uint64_t{0};

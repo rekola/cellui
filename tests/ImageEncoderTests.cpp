@@ -1,3 +1,4 @@
+#include <cellui/Table.h>
 #include "TestFramework.h"
 #include "Inflate.h"
 
@@ -1686,4 +1687,50 @@ TEST(kitty_uploads_a_shared_gauge_raster_once_for_multiple_placements) {
   CHECK(enc.encode(b, root.images(), false).empty());
   auto stats = enc.takePictureStats();
   CHECK(stats.count("bar") == 1 && stats["bar"].uploads == 1);
+}
+TEST(kitty_shared_png_keeps_original_bytes_and_retries_with_pixels_on_refusal) {
+  Image original;
+  original.width = original.height = 4;
+  original.pixels = solid(4, 4, Image::pack(100, 25, 30, 120));
+  auto bytes = encodePng(original, 0, 0, 4, 4);
+  auto file = std::make_shared<const std::string>(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+  auto icon = TableIcon::fromEncoded(7, file, {4, 4, 64});
+  CHECK(icon && icon->png == file && !icon->pixels && icon->byteSize() == bytes.size());
+  CHECK(!TableIcon::fromEncoded(7, file, {4, 4, 63}));
+  CHECK(!TableIcon::fromEncoded(7, file, {3, 4, 64}));
+  auto damaged = *file;
+  damaged[damaged.size() - 13] ^= 1;
+  CHECK(!TableIcon::fromEncoded(7, std::make_shared<const std::string>(damaged)));
+
+  CellBuffer frame(1, 6);
+  auto image = std::make_shared<Image>();
+  image->width = image->height = 4;
+  image->rows = 1;
+  image->cols = 3;
+  image->version = 5;
+  image->png = file;
+  ImagePlacement left;
+  left.image = image;
+  left.shared = {"icon", 7};
+  left.key = 1;
+  ImagePlacement right = left;
+  right.key = 2;
+  right.col = 3;
+  right.index = 1;
+  left.index = 0;
+  for (int c = 0; c < 6; ++c) {
+    CellBuffer::Cell cell;
+    cell.image = c < 3 ? 1 : 2;
+    frame.put(0, c, cell);
+  }
+  ImageEncoder encoder(profile(PixelProtocol::KITTY));
+  auto first = encoder.encode(frame, {left, right}, true);
+  CHECK(count(first, "a=t,f=100,") == 1);
+  CHECK(count(first, "a=p,i=1,") == 2);
+  CHECK(unbase64(kittyPayload(first)) == bytes);
+  CHECK(encoder.encode(frame, {left, right}, false).empty());
+  encoder.handleKittyReply("i=1;EINVAL:PNG refused");
+  auto retry = encoder.encode(frame, {left, right}, false);
+  CHECK(count(retry, "a=t,f=32,") == 1);
+  CHECK(count(retry, "a=p,i=2,") == 2);
 }
