@@ -9,6 +9,7 @@
 #include <cellui/RangeBar.h>
 #include <cellui/SegmentedControl.h>
 #include <cellui/Stepper.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/ToggleControl.h>
 #include <cellui/testing/Driver.h>
 
@@ -413,4 +414,38 @@ TEST(level_bar_reads_its_level) {
   driver.settle();
   CHECK(std::get<std::string>(driver.read(driver.find(Role::Status, "Reduction")).value) == "-6.0 dB");
   CHECK(driver.frameText().find("-6.0 dB") != std::string::npos);
+}
+
+TEST(level_bar_keeps_pixel_span_geometry_from_either_end) {
+  StyleProvider styles;
+  CellBuffer b(3, 40);
+  SurfacePlane root(b, styles);
+  root.setCellPixelSize(20, 10);
+  LevelBar left(root, "Level"), right(root, "Level", true);
+  left.resize(1, 40);
+  right.resize(1, 40);
+  right.move(1, 0);
+  ControlSkin skin;
+  skin.accent = Color(255, 255, 255);
+  skin.track = Color(0, 0, 0);
+  left.setSkin(skin);
+  right.setSkin(skin);
+  left.setLevel(0.25f, "25%");
+  right.setLevel(0.25f, "25%");
+  root.refresh();
+  CHECK(root.images().size() == 2);
+  if (root.images().size() != 2) return;
+  for (const auto & placement : root.images()) {
+    const auto & image = *placement.image;
+    CHECK(image.width == 240 && image.height == 20 && image.pixels.size() == 4800);
+    if (image.pixels.size() != 4800) continue;
+    CHECK(placement.shared.valid());
+    // The white span covers exactly one quarter of the image, at the end
+    // determined by the widget, even though its labels are separate cells.
+    for (int x = 0; x < image.width; x++) {
+      const auto pixel = image.pixels[static_cast<size_t>(x)];
+      const bool filled = placement.row == 0 ? x < 60 : x >= 180;
+      CHECK(filled ? Image::red(pixel) > 240 : Image::red(pixel) < 16);
+    }
+  }
 }

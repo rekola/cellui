@@ -220,7 +220,7 @@ class SurfacePlane : public Plane {
   // Whether the display takes float pictures (root only).
   void setHdrPictures(bool on) { setDisplayValue(hdr_pictures_, on); }
   void drawGraphicsAt(int row, int col, std::shared_ptr<const Graphics> graphics, uint64_t id = 0,
-                    int clip_top = INT_MIN, int clip_bottom = INT_MAX) override;
+                    int clip_top = INT_MIN, int clip_bottom = INT_MAX, const char * shared_kind = nullptr) override;
   bool showErasedImageAt(int row, int col, uint64_t id) override;
   void drawImageAt(int row, int col, const std::vector<uint32_t> & pixels, int width, int height, uint64_t id = 0, int clip_top = INT_MIN,
                    int clip_bottom = INT_MAX) override;
@@ -414,7 +414,7 @@ class SurfacePlane : public Plane {
     uint64_t identity = 0;  // the caller's id, or a hash of the pixels
     bool explicit_id = false;
     int clip_top = INT_MIN, clip_bottom = INT_MAX;  // plane rows it shows in
-    ImageKey shared;  // set for a picture of Plane::drawSharedImageAt()
+    ImageKey shared;  // set for a shared picture or recording
     int max_rows = INT_MAX, max_cols = INT_MAX;  // cells it may cover (an image slot's rectangle)
   };
   // The nodes of the slots of this plane's cells that other threads draw (ImageSlot.h); they go with the plane.
@@ -428,7 +428,7 @@ class SurfacePlane : public Plane {
   void placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
                    const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom);
   void placeImage(int row, int col, uint64_t identity, bool explicit_id, int clip_top, int clip_bottom,
-                  const std::function<bool(const PlacedImage &)> & equal, const std::function<scene::Content()> & fresh);
+                  const std::function<bool(const PlacedImage &)> & equal, const std::function<scene::Content()> & fresh, ImageKey shared = {});
   std::vector<PlacedImage> images_;
   std::vector<PlacedImage> erased_images_;  // what erase() last took away
 };

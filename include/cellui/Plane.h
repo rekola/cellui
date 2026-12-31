@@ -222,9 +222,11 @@ class Plane {
   }
   // Places an immutable drawing, rasterised by the scene renderer, not here.
   // Same placement, clipping and replacement rules as drawImageAt().
+  // For a reused recording, shared_kind (a string literal) permits the backend
+  // to share its picture across placements; the raster version identifies it.
   virtual void drawGraphicsAt(int row, int col, std::shared_ptr<const Graphics> graphics, uint64_t id = 0,
-                            int clip_top = INT_MIN, int clip_bottom = INT_MAX) {
-    (void)row; (void)col; (void)graphics; (void)id; (void)clip_top; (void)clip_bottom;
+                            int clip_top = INT_MIN, int clip_bottom = INT_MAX, const char * shared_kind = nullptr) {
+    (void)row; (void)col; (void)graphics; (void)id; (void)clip_top; (void)clip_bottom; (void)shared_kind;
   }
 
   // Shows the picture that drawImageAt() last drew by `id` (not 0) and erase() then took away, from cell (row, col), without its pixels:

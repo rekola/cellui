@@ -2,6 +2,7 @@
 
 #include <cellui/CellBuffer.h>
 #include <cellui/Gauge.h>
+#include <cellui/Graphics.h>
 #include <cellui/SurfacePlane.h>
 
 #include <limits>
@@ -51,15 +52,29 @@ TEST(pie_gauge_is_a_glyph_without_pictures_and_one_shared_picture_with_them) {
 
 TEST(pie_gauge_picture_fills_clockwise_from_the_top) {
   const unsigned size = 40;
+  StyleProvider styles;
+  CellBuffer cells(1, 2);
+  SurfacePlane root(cells, styles);
+  root.setCellPixelSize(40, 20);
+  auto render = [&](float fraction) -> std::vector<uint32_t> {
+    drawPieGauge(root, 0, 0, fraction, kLook);
+    root.refresh();
+    CHECK(root.images().size() == 1);
+    return root.images().size() == 1 ? root.images()[0].image->pixels : std::vector<uint32_t>{};
+  };
   auto at = [&](const std::vector<uint32_t> & p, unsigned x, unsigned y) { return p[y * size + x]; };
-  auto quarter = gauge_image::renderPie(0.25f, kLook, size, size);
+  auto quarter = render(0.25f);
   CHECK(quarter.size() == size * size);
   if (quarter.size() != size * size) return;
   CHECK(isGreen(at(quarter, 26, 14)));
   CHECK(isBlue(at(quarter, 26, 26)) && isBlue(at(quarter, 14, 26)) && isBlue(at(quarter, 14, 14)));
-  auto most = gauge_image::renderPie(0.75f, kLook, size, size);
+  auto most = render(0.75f);
+  CHECK(most.size() == size * size);
+  if (most.size() != size * size) return;
   CHECK(isGreen(at(most, 26, 14)) && isGreen(at(most, 26, 26)) && isGreen(at(most, 14, 26)) && isBlue(at(most, 14, 14)));
-  auto none = gauge_image::renderPie(0.0f, kLook, size, size), all = gauge_image::renderPie(1.0f, kLook, size, size);
+  auto none = render(0.0f), all = render(1.0f);
+  CHECK(none.size() == size * size && all.size() == size * size);
+  if (none.size() != size * size || all.size() != size * size) return;
   for (auto [x, y] : {std::pair{26u, 14u}, {26u, 26u}, {14u, 26u}, {14u, 14u}, {20u, 20u}}) CHECK(isBlue(at(none, x, y)) && isGreen(at(all, x, y)));
 }
 
@@ -91,10 +106,110 @@ TEST(bar_gauge_is_one_picture_filled_to_the_pixel_where_the_display_has_pictures
   CHECK(root.images().size() == 1);
   for (int c = 0; c < 8; c++) CHECK(b.at(0, c).text.empty() || b.at(0, c).text == " ");  // no block characters
 
-  auto bar = gauge_image::renderBar(13, kLook, 40, 2);
-  CHECK(bar.size() == 80);
-  if (bar.size() != 80) return;
-  for (size_t i = 0; i < bar.size(); i++) CHECK(i % 40 < 13 ? isGreen(bar[i]) : isBlue(bar[i]));
-  auto none = gauge_image::renderBar(-1, kLook, 4, 1), all = gauge_image::renderBar(9, kLook, 4, 1);
+  if (root.images().size() != 1) return;
+  const auto bar = root.images()[0].image;
+  CHECK(bar->width == 40 && bar->height == 20 && bar->pixels.size() == 800);
+  if (bar->pixels.size() != 800) return;
+  const auto pack = [](const Color & color) {
+    const auto c = color.toSrgb8();
+    return Image::pack(c[0], c[1], c[2]);
+  };
+  for (size_t i = 0; i < bar->pixels.size(); i++) CHECK(bar->pixels[i] == (i % 40 < 13 ? pack(kLook.fill) : pack(kLook.track)));
+  auto render = [&](float fraction) -> std::vector<uint32_t> {
+    drawBarGauge(root, 0, 1, 4, fraction, kLook);
+    root.refresh();
+    CHECK(root.images().size() == 1);
+    return root.images().size() == 1 ? root.images()[0].image->pixels : std::vector<uint32_t>{};
+  };
+  auto none = render(-1.0f), all = render(2.0f);
+  CHECK(none.size() == 800 && all.size() == 800);
+  if (none.size() != 800 || all.size() != 800) return;
   CHECK(isBlue(none.front()) && isGreen(all.back()));
+}
+
+TEST(gauges_share_rasters_by_exact_look_geometry_and_value) {
+  StyleProvider styles;
+  CellBuffer cells(2, 12);
+  SurfacePlane root(cells, styles);
+  root.setCellPixelSize(20, 10);
+  auto show = [&](float level) {
+    drawPieGauge(root, 0, 0, level, kLook);
+    drawPieGauge(root, 0, 3, level, kLook);
+    drawBarGauge(root, 1, 0, 4, level, kLook);
+    drawBarGauge(root, 1, 6, 4, level, kLook);
+    root.refresh();
+  };
+  show(0.25f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  const auto pie = root.images()[0].image, bar = root.images()[2].image;
+  CHECK(root.images()[1].image == pie && root.images()[3].image == bar);
+  CHECK(root.images()[0].shared == root.images()[1].shared && root.images()[0].shared.valid());
+  CHECK(root.images()[2].shared == root.images()[3].shared && root.images()[2].shared.valid());
+  CHECK(root.images()[0].shared.id == pie->version && root.images()[2].shared.id == bar->version);
+  show(0.75f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  CHECK(root.images()[0].image != pie && root.images()[2].image != bar);
+  show(0.25f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  CHECK(root.images()[0].image == pie && root.images()[2].image == bar);
+  // The gauges were SDR pictures before the Graphics migration, even on
+  // displays that also show HDR lamps and sparklines.
+  root.setHdrPictures(true);
+  show(0.25f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  for (const auto & placed : root.images()) CHECK(!placed.image->isHdr());
+  const auto sdr_pie = root.images()[0].image, sdr_bar = root.images()[2].image;
+  // A change of physical size changes geometry. A scale change changes the
+  // pie's inset, not a span already snapped to physical pixels.
+  root.setDisplayScale(2.0);
+  show(0.25f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  CHECK(root.images()[0].image != sdr_pie && root.images()[2].image == sdr_bar);
+  root.setCellPixelSize(24, 12);
+  show(0.25f);
+  CHECK(root.images().size() == 4);
+  if (root.images().size() != 4) return;
+  CHECK(root.images()[0].image->width == 24 && root.images()[2].image->width == 48);
+}
+
+TEST(gauge_and_span_publish_shared_geometry_without_rasterising) {
+  StyleProvider styles;
+  SurfacePlane root(2, 12, styles);  // publication-only: no compositor or canvas
+  root.setCellPixelSize(20, 10);
+  drawPieGauge(root, 0, 0, 0.25f, kLook);
+  drawPieGauge(root, 0, 3, 0.251f, kLook);  // same discrete pie step
+  drawBarGauge(root, 1, 0, 4, 0.33f, kLook);
+  drawBarGauge(root, 1, 6, 4, 0.33f, kLook);
+  root.refresh();
+  std::vector<std::shared_ptr<const Graphics>> pies, bars;
+  for (const auto & node : root.sceneOwner().describe()) {
+    if (!node.effects.picture) continue;
+    const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
+    CHECK(drawing && *drawing && !node.effects.hit);
+    if (!drawing || !*drawing) continue;
+    const auto & shared = node.effects.picture->shared;
+    CHECK(shared.valid());
+    if (shared.kind && std::string_view(shared.kind) == "pie") pies.push_back(*drawing);
+    if (shared.kind && std::string_view(shared.kind) == "bar") bars.push_back(*drawing);
+  }
+  CHECK(pies.size() == 2 && bars.size() == 2);
+  if (pies.size() != 2 || bars.size() != 2) return;
+  CHECK(pies[0] == pies[1] && bars[0] == bars[1]);
+  CHECK(pies[0]->colorRange() == graphics::ColorRange::SDR && bars[0]->colorRange() == graphics::ColorRange::SDR);
+  CHECK(pies[0]->commands().size() == 3 && bars[0]->commands().size() == 2);
+  if (pies[0]->commands().size() != 3 || bars[0]->commands().size() != 2) return;
+  const auto & sector = std::get<graphics::DrawPath>(pies[0]->commands().back());
+  CHECK(sector.path.size() == 3);
+  if (sector.path.size() == 3) {
+    CHECK(std::holds_alternative<graphics::MoveTo>(sector.path[0]));
+    CHECK(std::holds_alternative<graphics::Arc>(sector.path[1]));
+    CHECK(std::holds_alternative<graphics::ClosePath>(sector.path[2]));
+  }
+  const auto & fill = std::get<graphics::FillRect>(bars[0]->commands().back());
+  CHECK(fill.x == 0 && fill.width == 13 && fill.height == 20);
 }

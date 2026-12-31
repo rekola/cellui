@@ -40,6 +40,10 @@ struct LinearGradient {
 
 using Paint = std::variant<Ink, LinearGradient>;
 
+// SDR drawings retain their SDR appearance on a display with HDR pictures
+// (e.g. the existing gauges). DISPLAY permits wide-gamut and HDR light.
+enum class ColorRange { DISPLAY, SDR };
+
 // Only the text settings needed by the migrated painters. Match canvas'
 // names and defaults; extend these when a painter needs another setting.
 enum class TextBaseline { ALPHABETIC, MIDDLE };
@@ -68,15 +72,22 @@ struct FillText {
   bool operator==(const FillText &) const = default;
 };
 
-// Only arcs are needed by the first path painter (lamps). Keep the path
-// in local coordinates; replay its geometry, not a flattened raster.
+// Keep paths in local coordinates; replay their geometry, not a flattened raster.
+struct MoveTo {
+  double x, y;
+  bool operator==(const MoveTo &) const = default;
+};
+struct ClosePath {
+  bool operator==(const ClosePath &) const = default;
+};
 struct Arc {
   double x, y, radius, from, to;
   bool anticlockwise;
   bool operator==(const Arc &) const = default;
 };
+using PathElement = std::variant<MoveTo, Arc, ClosePath>;
 struct DrawPath {
-  std::vector<Arc> path;
+  std::vector<PathElement> path;
   Paint paint;
   std::optional<float> strokeWidth;  // absent for a fill
   bool operator==(const DrawPath &) const = default;
@@ -95,6 +106,7 @@ class Graphics {
   int width() const { return width_; }
   int height() const { return height_; }
   double scale() const { return scale_; }
+  graphics::ColorRange colorRange() const { return color_range_; }
   const std::vector<graphics::Command> & commands() const { return commands_; }
   bool operator==(const Graphics &) const = default;
 
@@ -102,10 +114,11 @@ class Graphics {
   friend class graphics::Context;
   Graphics(const Graphics &) = delete;
   Graphics & operator=(const Graphics &) = delete;
-  Graphics(int width, int height, double scale, std::vector<graphics::Command> commands)
-      : width_(width), height_(height), scale_(scale), commands_(std::move(commands)) {}
+  Graphics(int width, int height, double scale, graphics::ColorRange color_range, std::vector<graphics::Command> commands)
+      : width_(width), height_(height), scale_(scale), color_range_(color_range), commands_(std::move(commands)) {}
   int width_, height_;
   double scale_;
+  graphics::ColorRange color_range_;
   std::vector<graphics::Command> commands_;
 };
 
@@ -142,10 +155,18 @@ class Context {
     path_.clear();
     return *this;
   }
+  Context & moveTo(double x, double y) {
+    if (std::isfinite(x) && std::isfinite(y)) path_.emplace_back(MoveTo{x, y});
+    return *this;
+  }
+  Context & closePath() {
+    if (!path_.empty()) path_.emplace_back(ClosePath{});
+    return *this;
+  }
   Context & arc(double x, double y, double radius, double from, double to, bool anticlockwise = false) {
     if (std::isfinite(x) && std::isfinite(y) && std::isfinite(radius) && radius > 0 &&
         std::isfinite(from) && std::isfinite(to))
-      path_.push_back({x, y, radius, from, to, anticlockwise});
+      path_.emplace_back(Arc{x, y, radius, from, to, anticlockwise});
     return *this;
   }
   Context & fill() {
@@ -159,18 +180,18 @@ class Context {
   }
 
   // Consume the recorder and publish only its immutable drawing data.
-  std::shared_ptr<const Graphics> finish() && {
+  std::shared_ptr<const Graphics> finish(ColorRange color_range = ColorRange::DISPLAY) && {
     if (!width_ || !height_ || width_ > std::numeric_limits<int>::max() || height_ > std::numeric_limits<int>::max() ||
         !std::isfinite(scale_) || scale_ <= 0 || size_t(width_) > std::vector<float>().max_size() / 4 / height_)
       return {};
-    return std::shared_ptr<const Graphics>(new const Graphics(static_cast<int>(width_), static_cast<int>(height_), scale_, std::move(commands_)));
+    return std::shared_ptr<const Graphics>(new const Graphics(static_cast<int>(width_), static_cast<int>(height_), scale_, color_range, std::move(commands_)));
   }
 
  private:
   unsigned width_, height_;
   double scale_;
   std::vector<Command> commands_;
-  std::vector<Arc> path_;
+  std::vector<PathElement> path_;
 };
 
 }  // namespace graphics

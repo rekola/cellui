@@ -4,8 +4,6 @@
 #include <cellui/Plane.h>
 
 #include <climits>
-#include <cstdint>
-#include <vector>
 
 namespace cellui {
 
@@ -34,15 +32,5 @@ void drawPieGauge(Plane & plane, int row, int col, float fraction, const GaugeLo
 // characters, in eighths of a cell, are only for a terminal that has none.
 int barGaugeStep(float fraction, int cols);
 void drawBarGauge(Plane & plane, int row, int col, int cols, float fraction, const GaugeLook & look, int clip_top = INT_MIN, int clip_bottom = INT_MAX);
-
-namespace gauge_image {
-
-// The bar as width x height R, G, B, A pixels, opaque, the first `filled` columns of them filled.
-std::vector<uint32_t> renderBar(int filled, const GaugeLook & look, unsigned width, unsigned height);
-
-// The pie as width x height R, G, B, A pixels, opaque; empty when there is nothing to draw with.
-std::vector<uint32_t> renderPie(float fraction, const GaugeLook & look, unsigned width, unsigned height, float scale = 1.0f);
-
-}  // namespace gauge_image
 
 }  // namespace cellui

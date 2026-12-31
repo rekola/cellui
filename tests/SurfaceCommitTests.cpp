@@ -430,10 +430,43 @@ TEST(graphics_recording_snapshots_paths_and_strokes) {
   const auto & disc = std::get<graphics::DrawPath>(list->commands()[0]);
   const auto & stroke = std::get<graphics::DrawPath>(list->commands()[1]);
   const auto & glint = std::get<graphics::DrawPath>(list->commands()[2]);
-  CHECK(disc.path.size() == 1 && disc.path[0].radius == 5 && !disc.path[0].anticlockwise);
+  CHECK(disc.path.size() == 1 && std::get<graphics::Arc>(disc.path[0]).radius == 5 && !std::get<graphics::Arc>(disc.path[0]).anticlockwise);
   CHECK(!disc.strokeWidth && std::get<graphics::Ink>(disc.paint).color == fill);
   CHECK(stroke.path == disc.path && stroke.strokeWidth == 2.0f);
   CHECK(std::get<graphics::Ink>(stroke.paint).color == rim);
-  CHECK(glint.path.size() == 1 && glint.path[0].x == 6 && glint.path[0].radius == 1 && glint.path[0].anticlockwise);
+  CHECK(glint.path.size() == 1 && std::get<graphics::Arc>(glint.path[0]).x == 6 && std::get<graphics::Arc>(glint.path[0]).radius == 1 &&
+        std::get<graphics::Arc>(glint.path[0]).anticlockwise);
   CHECK(!glint.strokeWidth && std::get<graphics::Ink>(glint.paint).alpha == 0.5f);
+}
+
+TEST(commit_shared_graphics_reuses_recording_and_keeps_distinct_placements) {
+  Recorded s;
+  auto plane = s.child();
+  const auto parent = Recorded::id(plane);
+  graphics::Context ctx(8, 16);
+  ctx.fillRect(0, 0, 8, 16);
+  const auto shared = std::move(ctx).finish();
+  plane->drawGraphicsAt(0, 0, shared, 0, 0, 4, "gauge");
+  plane->drawGraphicsAt(0, 2, shared, 0, 0, 4, "gauge");
+  s.root.refresh();
+  const auto pictures = s.pictures(parent);
+  CHECK(pictures.size() == 2);
+  if (pictures.size() != 2) return;
+  for (const auto & pic : pictures) {
+    CHECK(pic.content == scene::Content(shared) && !pic.effects.hit);
+    CHECK(pic.effects.picture->shared == ImageKey({"gauge", 0}));
+  }
+  CHECK(pictures[0].effects.picture->key != pictures[1].effects.picture->key);
+  s.ops.clear();
+  plane->drawGraphicsAt(0, 0, shared, 0, 0, 4, "gauge");
+  plane->drawGraphicsAt(0, 2, shared, 0, 0, 4, "gauge");
+  s.root.refresh();
+  CHECK(s.ops.empty());
+  // An ordinary drawing replacing a shared one stops sharing without
+  // disturbing the other placement of the recording.
+  plane->drawGraphicsAt(0, 0, shared);
+  s.root.refresh();
+  for (const auto & pic : s.pictures(parent)) {
+    CHECK(pic.effects.picture->shared.valid() == (pic.position.col == 2));
+  }
 }
