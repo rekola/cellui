@@ -27,6 +27,8 @@
 #include <type_traits>
 
 #include <dlfcn.h>
+#include <dirent.h>
+#include <sys/resource.h>
 
 namespace cellui::vulkan {
 
@@ -295,6 +297,23 @@ class FrameCallback final : public EventSource {
   void (*cancel_)(void *) = nullptr;
   int (*flush_)(void *) = nullptr;
 };
+
+// Sample before releasing any swapchain resources. Opening the directory itself
+// needs one descriptor and can fail at precisely the limit we want to detect.
+std::string descriptorStatus() {
+  DIR * dir = opendir("/proc/self/fd");
+  if (!dir) return errno == EMFILE ? "process descriptor limit reached" :
+                   errno == ENFILE ? "system descriptor limit reached" : "descriptor count unavailable";
+  size_t count = 0;
+  while (const auto * entry = readdir(dir))
+    if (entry->d_name[0] != '.') ++count;
+  closedir(dir);
+  std::string result = "open descriptors " + std::to_string(count ? count - 1 : 0);
+  struct rlimit limit{};
+  if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY)
+    result += "/" + std::to_string(limit.rlim_cur);
+  return result;
+}
 
 // A Vulkan surface on an X11 connection of its own. The driver waits for its frames' completions on the surface's
 // connection, from threads of its own, and while it does it takes in whatever else arrives there: on SDL's connection that
@@ -1715,11 +1734,21 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     } else if (r != VK_SUCCESS) {
       // The present may or may not have taken the semaphore: a new swap chain starts with new ones.
       s.dirty = true;
-      if (error) *error = failure("vkQueuePresentKHR", r);
+      if (error) {
+        *error = failure("vkQueuePresentKHR", r);
+        if (s.xcb->connection && !s.xcb->shared) {
+          static const auto status = loaded<int (*)(void *)>("libxcb.so.1", "xcb_connection_has_error");
+          if (status) *error += ", XCB connection error " + std::to_string(status(s.xcb->connection));
+        }
+        *error += ", " + descriptorStatus();
+      }
       if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_DEVICE_LOST) {
         s.publishOutput(std::nullopt);
         return Shown::LOST;
       }
+      // Do not allocate a replacement alongside a failed chain. Drain the
+      // submitted work and free the images and present semaphores first.
+      s.dropSwapchain();
       return Shown::FAILED;
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) break;
