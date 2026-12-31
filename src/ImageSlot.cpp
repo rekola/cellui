@@ -28,6 +28,11 @@ bool ImageSlotWriter::publish(Picture picture) {
   return publisher_.publish(scene::Content(std::shared_ptr<const Image>(std::move(image))));
 }
 
+bool ImageSlotWriter::publish(std::shared_ptr<const Graphics> recording) {
+  if (!recording) return false;
+  return publisher_.publish(scene::GraphicsContent{std::move(recording), feature_});
+}
+
 ImageSlot::ImageSlot(Plane & plane, int row, int col, int rows, int cols, FrameRequester frame) {
   SlotLink link;
   if (plane.attachImageSlot(row, col, rows, cols, std::move(frame), link)) attach(std::move(link), {row, col}, {rows, cols});

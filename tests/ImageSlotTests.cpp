@@ -3,6 +3,8 @@
 #include <cellui/SurfacePlane.h>
 #include <cellui/ImageSlot.h>
 #include <cellui/PlatformEventLoop.h>
+#include <cellui/StageStats.h>
+#include <cellui/TraceImage.h>
 
 #include <atomic>
 #include <chrono>
@@ -634,4 +636,125 @@ TEST(optional_producer_tag_follows_published_picture) {
     if (placed.row == 0) CHECK(placed.image->optional_feature == OptionalFeature::PREVIEWS);
     else CHECK(!placed.image->optional_feature);
   }
+}
+
+
+TEST(slot_publishes_immutable_graphics_and_the_latest_recording_wins) {
+  Screen s;
+  ImageSlot slot(s.root, 1, 2, 2, 3);
+  slot.setAllowed(true);
+  s.root.refresh();
+  auto writer = slot.writer();
+  auto record = [](Color ink) {
+    graphics::Context ctx(48, 48);
+    ctx.fillStyle = ink;
+    ctx.fillRect(0, 0, 48, 48);
+    return std::move(ctx).finish(graphics::ColorRange::SDR);
+  };
+  auto first = record(Color(255, 0, 0)), latest = record(Color(0, 255, 0));
+  bool accepted = false;
+  std::thread producer([&] {
+    accepted = writer.wanted() && writer.publish(first) && !writer.wanted() &&
+               writer.accepting() && writer.publish(latest);
+  });
+  producer.join();
+  CHECK(accepted && !writer.wanted() && slot.published() == 2 && slot.loads() == 0);
+  bool found = false;
+  for (const auto & node : s.root.sceneOwner().describe()) {
+    if (const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content)) {
+      CHECK(drawing->recording == latest);
+      found = true;
+    }
+  }
+  CHECK(found && s.root.images().empty());
+  s.root.refresh();
+  CHECK(writer.wanted() && slot.loads() == 1 && s.root.images().size() == 1);
+  if (s.root.images().size() != 1) return;
+  auto image = s.root.images().front().image;
+  CHECK(image->width == 48 && image->height == 48 && image->pixels.front() == Image::pack(0, 255, 0));
+  CHECK(s.imageCells() == 6);  // the slot clips the larger recording
+  // A second publication of the same recording is consumed, but reuses
+  // the picture (including its backend upload version).
+  CHECK(writer.publish(latest));
+  s.root.refresh();
+  CHECK(slot.loads() == 2 && writer.wanted());
+  CHECK(s.root.images().size() == 1 && s.root.images().front().image == image);
+  slot.setPaused(true);
+  CHECK(!writer.wanted() && !writer.publish(first));
+  s.root.refresh();
+  CHECK(s.root.images().size() == 1 && s.root.images().front().image == image);
+  slot.setPaused(false);
+  CHECK(writer.wanted());
+  slot.clear();
+  s.root.refresh();
+  CHECK(s.root.images().empty() && writer.wanted());
+  slot.setAllowed(false);
+  s.root.refresh();
+  CHECK(!writer.publish(latest));
+  slot.close();
+  CHECK(!writer.open() && !writer.publish(latest));
+  ImageSlotWriter inert;
+  CHECK(!inert.publish(latest));
+  CHECK(!inert.publish(std::shared_ptr<const Graphics>{}));
+}
+
+TEST(slot_graphics_attribution_is_part_of_the_raster_cache_identity) {
+  Screen s;
+  ImageSlot preview(s.root, 0, 0, 2, 4), meter(s.root, 3, 0, 2, 4);
+  preview.setAllowed(true);
+  meter.setAllowed(true);
+  s.root.refresh();
+  auto scope_writer = preview.writer(OptionalFeature::PREVIEWS), meter_writer = meter.writer();
+  graphics::Context ctx(32, 32);
+  ctx.fillStyle = Color(80, 120, 160);
+  ctx.fillRect(0, 0, 32, 32);
+  auto list = std::move(ctx).finish(graphics::ColorRange::SDR);
+  CHECK(scope_writer.publish(list) && meter_writer.publish(list));
+  {
+    FeatureStageCapture stages;
+    s.root.refresh();
+    CHECK(stages.costs()[static_cast<size_t>(OptionalFeature::PREVIEWS)].has_value());
+  }
+  CHECK(s.root.images().size() == 2);
+  if (s.root.images().size() != 2) return;
+  std::shared_ptr<const Image> scope, essential;
+  for (const auto & placed : s.root.images()) {
+    if (placed.row == 0) {
+      scope = placed.image;
+      CHECK(scope->optional_feature == OptionalFeature::PREVIEWS);
+    } else {
+      essential = placed.image;
+      CHECK(!essential->optional_feature);
+    }
+  }
+  CHECK(scope && essential && scope != essential && scope->pixels == essential->pixels);
+  CHECK(scope_writer.publish(list) && meter_writer.publish(list));
+  {
+    FeatureStageCapture stages;
+    s.root.refresh();
+    CHECK(!stages.costs()[static_cast<size_t>(OptionalFeature::PREVIEWS)].has_value());
+  }
+  for (const auto & placed : s.root.images()) CHECK(placed.image == (placed.row == 0 ? scope : essential));
+}
+
+TEST(slot_graphics_uses_the_current_display_format_without_requiring_a_new_publish) {
+  Screen s;
+  ImageSlot slot(s.root, 0, 0, 2, 4);
+  slot.setAllowed(true);
+  s.root.refresh();
+  auto writer = slot.writer();
+  TraceLook look{Color(10, 10, 10), Color(200, 200, 200), std::nullopt};
+  look.light_from = LightFrom::HEIGHT;
+  const auto recording = trace_image::record(std::vector<float>{0.0f, 1.0f, 0.3f}, look, 32, 32);
+  CHECK(writer.publish(recording));
+  s.root.refresh();
+  CHECK(slot.loads() == 1 && s.root.images().size() == 1);
+  if (s.root.images().size() != 1) return;
+  auto sdr = s.root.images().front().image;
+  CHECK(!sdr->isHdr());
+  s.root.setHdrPictures(true);
+  s.root.refresh();
+  CHECK(slot.loads() == 1 && writer.wanted() && s.root.images().size() == 1);
+  if (s.root.images().size() != 1) return;
+  CHECK(s.root.images().front().image->isHdr() && s.root.images().front().image != sdr);
 }

@@ -189,13 +189,13 @@ TEST(gauge_and_span_publish_shared_geometry_without_rasterising) {
   std::vector<std::shared_ptr<const Graphics>> pies, bars;
   for (const auto & node : root.sceneOwner().describe()) {
     if (!node.effects.picture) continue;
-    const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
-    CHECK(drawing && *drawing && !node.effects.hit);
-    if (!drawing || !*drawing) continue;
+    const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content);
+    CHECK(drawing && drawing->recording && !node.effects.hit);
+    if (!drawing || !drawing->recording) continue;
     const auto & shared = node.effects.picture->shared;
     CHECK(shared.valid());
-    if (shared.kind && std::string_view(shared.kind) == "pie") pies.push_back(*drawing);
-    if (shared.kind && std::string_view(shared.kind) == "bar") bars.push_back(*drawing);
+    if (shared.kind && std::string_view(shared.kind) == "pie") pies.push_back(drawing->recording);
+    if (shared.kind && std::string_view(shared.kind) == "bar") bars.push_back(drawing->recording);
   }
   CHECK(pies.size() == 2 && bars.size() == 2);
   if (pies.size() != 2 || bars.size() != 2) return;

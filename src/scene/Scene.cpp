@@ -718,7 +718,8 @@ void FrameSource::consume(const NodeInfo & shown) {
   if (it == core_->table.end()) return;
   NodeState & s = *it->second.state;
   const auto * image = std::get_if<std::shared_ptr<const Image>>(&shown.content);
-  if (image && *image && shown.content_version > s.taken_version) s.taken.fetch_add(1);
+  const auto * graphics = std::get_if<GraphicsContent>(&shown.content);
+  if (((image && *image) || (graphics && graphics->recording)) && shown.content_version > s.taken_version) s.taken.fetch_add(1);
   s.taken_version = std::max(s.taken_version, shown.content_version);
   if (it->second.content_version != shown.content_version) return;  // more came after the frame's copy
   s.unconsumed.store(false);

@@ -414,8 +414,8 @@ class SurfacePlane : public Plane {
       return p ? p->get() : nullptr;
     }
     const Graphics * graphics() const {
-      const auto * p = std::get_if<std::shared_ptr<const Graphics>>(&content);
-      return p ? p->get() : nullptr;
+      const auto * p = std::get_if<scene::GraphicsContent>(&content);
+      return p ? p->recording.get() : nullptr;
     }
     uint64_t key = 0;
     uint64_t identity = 0;  // the caller's id, or a hash of the pixels

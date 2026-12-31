@@ -36,6 +36,9 @@ class ImageSlotWriter {
   // rate). False when the slot is closed, scopes are not allowed or it is paused: nothing was done. The version is the
   // process's atomic counter's.
   bool publish(Picture picture);
+  // Publishes drawing data instead of pixels. The scene rasterises it at
+  // presentation time; the same wanted/accepting rules apply.
+  bool publish(std::shared_ptr<const Graphics> recording);
 
  private:
   friend class ImageSlot;
@@ -75,7 +78,7 @@ class ImageSlot : public Slot {
   void setPauseUnderBackdrop(bool on);
   SlotGeometry geometry() const;
 
-  uint64_t loads() const { return publisher_.taken(); }  // for tests: pictures the compositor took
+  uint64_t loads() const { return publisher_.taken(); }  // for tests: pictures or recordings the compositor took
 };
 
 }  // namespace cellui

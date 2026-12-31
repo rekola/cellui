@@ -296,7 +296,7 @@ TEST(pixel_charts_publish_graphics_and_only_changed_lists_are_rasterised) {
   root.refresh();
   int graphics_nodes = 0;
   for (const auto & node : root.sceneOwner().describe())
-    if (std::holds_alternative<std::shared_ptr<const Graphics>>(node.content)) ++graphics_nodes;
+    if (std::holds_alternative<scene::GraphicsContent>(node.content)) ++graphics_nodes;
   CHECK(graphics_nodes == 2);
   CHECK(root.images().size() == 2);
   if (root.images().size() != 2) return;
@@ -360,7 +360,7 @@ TEST(pixel_traces_keep_recordings_when_scrolled_and_repaint_a_changed_fill) {
   };
   auto recording = [&]() -> std::shared_ptr<const Graphics> {
     for (const auto & node : root.sceneOwner().describe())
-      if (const auto * list = std::get_if<std::shared_ptr<const Graphics>>(&node.content)) return *list;
+      if (const auto * list = std::get_if<scene::GraphicsContent>(&node.content)) return list->recording;
     return {};
   };
   draw(0);
@@ -419,12 +419,12 @@ TEST(decorated_trace_recording_owns_its_time_axis_marks_and_paths) {
   bool found = false;
   for (const auto & node : root.sceneOwner().describe()) {
     if (!node.effects.picture) continue;
-    const auto * list = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
-    CHECK(list && *list && !node.effects.hit);
-    if (!list || !*list) continue;
+    const auto * list = std::get_if<scene::GraphicsContent>(&node.content);
+    CHECK(list && list->recording && !node.effects.hit);
+    if (!list || !list->recording) continue;
     found = true;
     int strokes = 0, fills = 0, labels = 0;
-    for (const auto & command : (*list)->commands()) {
+    for (const auto & command : list->recording->commands()) {
       CHECK(!std::holds_alternative<graphics::PlainTrace>(command));
       if (const auto * path = std::get_if<graphics::DrawPath>(&command)) {
         if (path->strokeWidth) ++strokes;
