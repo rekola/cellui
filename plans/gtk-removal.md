@@ -189,6 +189,13 @@ xdg surface. This does not verify Mutter's handling of an exported window
 or a client that cannot service the pipe. Keep Wayland injection disabled
 and do not reproduce the crash on a live desktop.
 
+Mock regression tests in `tools/present/test_input.py` verified that a
+Wayland session, Wayland display variables or an unconfirmed session type
+block the driver before device creation, including with SDL set to X11.
+Missing and lost focus closed the control pipe without killing the child.
+The environment checks are safeguards only. They cannot isolate seat-wide
+input. No live desktop or input devices were used.
+
 #### Trial 1 on real hardware, 2026-12-30
 
 Wayland, SDL 3.5.3 (3005003), Intel Iris Xe (RPL-P), Mesa 25.2.8-0ubuntu0.24.04.5.

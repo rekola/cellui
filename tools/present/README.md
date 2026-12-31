@@ -20,7 +20,10 @@ The paired input trial coincided with a GNOME session loss. Do not repeat it.
 See the incident in plans/gtk-removal.md. No acceptance result was obtained.
 The input driver currently accepts only trial 5 on a dedicated native X11
 test seat with Python evdev and /dev/uinput access. Virtual input is seat-wide.
-Do not run the desktop trial as root or use Xwayland as an isolation boundary.
+The driver checks for an X11 login session and refuses Wayland display
+variables before creating devices. These checks cannot guarantee isolation.
+Do not override session variables, run the trial as root or use Xwayland.
+Focus checks can only detect changes after SDL reports them.
 
 ### Remaining hardware checks
 
@@ -38,9 +41,11 @@ python3 tools/present/input.py active.log "$p" 5
   Check actions=1200. Change output scale through 1, 1.25, 1.5, 2 and cross outputs.
   No missing edge or stretch for over one refresh, no one-second freeze. For 3 check
   the new title at 63 seconds with no content change, buttons, and decoration alignment.
-  Repeat 1 and 2 on GNOME with libdecor and KDE with server decorations.
+  Trial 1 input remains suspended on both GNOME and KDE.
   For 5 cover and expose, test depth 24/30 with compositing, plain and no WM, an X server
-  started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Check depth and shm in stdout.
+  started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Use
+  the trial binary directly for forwarded display checks, without the input
+  driver. Check depth and shm in stdout.
 
 ```sh
 export SDL_VIDEO_DRIVER=wayland

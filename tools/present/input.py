@@ -25,6 +25,9 @@ WAYLAND_HOLD = "Wayland input trial suspended after a GNOME session loss. Do not
 def run(path, cmd, env, save=False):
     if len(cmd) != 2 or cmd[1] != "5" or env.get("SDL_VIDEO_DRIVER") != "x11":
         raise RuntimeError(WAYLAND_HOLD)
+    # SDL's X11 driver alone does not distinguish native X11 from Xwayland.
+    if env.get("XDG_SESSION_TYPE") != "x11" or env.get("WAYLAND_DISPLAY") or env.get("WAYLAND_SOCKET"):
+        raise RuntimeError("Input requires a dedicated native X11 session. " + WAYLAND_HOLD)
     from evdev import UInput, ecodes as e
 
     expected = []
