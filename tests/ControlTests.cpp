@@ -4,6 +4,7 @@
 #include <cellui/TraceImage.h>
 #include <cellui/Fader.h>
 #include <cellui/Knob.h>
+#include <cellui/Graphics.h>
 #include <cellui/LevelBar.h>
 #include <cellui/PolarPad.h>
 #include <cellui/RangeBar.h>
@@ -448,4 +449,124 @@ TEST(level_bar_keeps_pixel_span_geometry_from_either_end) {
       CHECK(filled ? Image::red(pixel) > 240 : Image::red(pixel) < 16);
     }
   }
+}
+
+
+TEST(panel_controls_publish_only_graphics_and_share_the_same_look) {
+  StyleProvider styles;
+  SurfacePlane root(14, 50, styles); // publication only: no canvas or compositor
+  root.setCellPixelSize(20, 10);
+  root.setHdrPictures(true);
+  Knob left(root, "A", ValueScale::percent()), right(root, "B", ValueScale::percent());
+  right.move(0, 10);
+  ControlSkin skin;
+  skin.cap_shape = ControlSkin::Cap::POINTER;
+  left.setSkin(skin);
+  right.setSkin(skin);
+  left.setValue(0.5f);
+  right.setValue(0.5f);
+  PowerButton power(root, "On");
+  power.move(5, 0);
+  Fader fader(root, "Gain", ValueScale::percent());
+  fader.resize(12, 6);
+  fader.move(0, 21);
+  fader.setValue(0.5f);
+  fader.setLevel(0.25f);
+
+  auto drawings = [&](std::string_view kind) {
+    std::vector<std::shared_ptr<const Graphics>> result;
+    for (const auto & node : root.sceneOwner().describe()) {
+      if (!node.effects.picture) continue;
+      const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
+      CHECK(drawing && *drawing && !node.effects.hit);
+      if (!drawing || !*drawing) continue;
+      CHECK((*drawing)->colorRange() == graphics::ColorRange::SDR);
+      if (node.effects.picture->shared.kind && kind == node.effects.picture->shared.kind) result.push_back(*drawing);
+    }
+    return result;
+  };
+  root.refresh();
+  auto knobs = drawings("knob"), powers = drawings("power"), faders = drawings("fader");
+  CHECK(knobs.size() == 2 && powers.size() == 1 && faders.size() == 1);
+  if (knobs.size() != 2 || powers.size() != 1 || faders.size() != 1) return;
+  CHECK(knobs[0] == knobs[1]);
+  CHECK(knobs[0]->width() == 90 && knobs[0]->height() == 40);
+  bool has_pointer_polygon = false;
+  for (const auto & cmd : knobs[0]->commands()) {
+    if (const auto * path = std::get_if<graphics::DrawPath>(&cmd);
+        path && path->path.size() == 5 && std::holds_alternative<graphics::ClosePath>(path->path.back()))
+      has_pointer_polygon = std::holds_alternative<graphics::LineTo>(path->path[1]);
+  }
+  CHECK(has_pointer_polygon);
+  const auto old_power = powers[0], old_fader = faders[0];
+  CHECK(old_fader->width() == 60 && old_fader->height() == 200);
+  const auto & fill = std::get<graphics::FillRect>(old_fader->commands()[2]);
+  CHECK(fill.y == 100 && fill.height == 100);
+  power.setOn(true);
+  fader.setLevel(0.75f);
+  root.refresh();
+  faders = drawings("fader");
+  powers = drawings("power");
+  CHECK(faders.size() == 1 && faders[0] != old_fader);
+  CHECK(powers.size() == 1 && powers[0] != old_power);
+  power.setOn(false);
+  root.refresh();
+  powers = drawings("power");
+  CHECK(powers.size() == 1 && powers[0] == old_power);
+
+  // The same physical extent, but a different UI scale, changes the ring
+  // geometry (the old shared picture key did not include this for knobs).
+  root.setDisplayScale(2.0);
+  left.setSkin(skin);
+  right.setSkin(skin);
+  root.refresh();
+  const auto larger = drawings("knob");
+  CHECK(larger.size() == 2 && larger[0] == larger[1] && larger[0] != knobs[0]);
+}
+
+TEST(polar_pad_records_its_sector_and_label_as_independent_drawing_calls) {
+  StyleProvider styles;
+  SurfacePlane root(9, 18, styles);
+  root.setCellPixelSize(20, 10);
+  PolarPad pad(root, "Direction");
+  pad.resize(9, 18);
+  pad.setHandle("Azimuth", "Spread", ValueScale::number(0.0f, 180.0f), true);
+  pad.setValues(90.0f, 20.0f);
+  pad.setMarks({{.angle = 0.0f, .distance = 0.5f, .label = "A"}});
+  auto recording = [&]() -> std::shared_ptr<const Graphics> {
+    root.refresh();
+    for (const auto & node : root.sceneOwner().describe()) {
+      if (!node.effects.picture) continue;
+      CHECK(!node.effects.hit && !node.effects.picture->shared.valid());
+      if (const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content)) return *drawing;
+    }
+    return {};
+  };
+  const auto first = recording();
+  CHECK(first && first->width() == 180 && first->height() == 180);
+  if (!first) return;
+  bool sector = false, label = false;
+  for (const auto & cmd : first->commands()) {
+    if (const auto * path = std::get_if<graphics::DrawPath>(&cmd);
+        path && path->path.size() == 3 && !path->strokeWidth)
+      sector = std::holds_alternative<graphics::MoveTo>(path->path[0]) &&
+               std::holds_alternative<graphics::Arc>(path->path[1]) &&
+               std::holds_alternative<graphics::ClosePath>(path->path[2]) &&
+               std::get<graphics::Ink>(path->paint).alpha == 0.28f;
+    if (const auto * text = std::get_if<graphics::FillText>(&cmd)) {
+      label = text->text == "A" && text->font.weight == "bold" && text->align == graphics::TextAlign::CENTER &&
+              text->baseline == graphics::TextBaseline::MIDDLE && text->x == 90.0 && text->y == 47.5;
+    }
+  }
+  CHECK(sector && label);
+  pad.render();
+  CHECK(recording() == first); // ordinary equal recording keeps its identity
+  pad.setMarks({{.angle = 0.0f, .distance = 0.5f, .label = "B"}});
+  const auto next = recording();
+  CHECK(next && next != first);
+  // A commit still holding first has the old immutable label.
+  CHECK(std::any_of(first->commands().begin(), first->commands().end(), [](const auto & cmd) {
+    const auto * text = std::get_if<graphics::FillText>(&cmd);
+    return text && text->text == "A";
+  }));
 }

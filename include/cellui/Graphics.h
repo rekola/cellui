@@ -47,10 +47,11 @@ enum class ColorRange { DISPLAY, SDR };
 // Only the text settings needed by the migrated painters. Match canvas'
 // names and defaults; extend these when a painter needs another setting.
 enum class TextBaseline { ALPHABETIC, MIDDLE };
-enum class TextAlign { LEFT };
+enum class TextAlign { LEFT, CENTER };
 struct Font {
   std::string family = "sans-serif";
   float size = 10.0f;
+  std::string weight = "normal";
   bool operator==(const Font &) const = default;
 };
 
@@ -77,6 +78,10 @@ struct MoveTo {
   double x, y;
   bool operator==(const MoveTo &) const = default;
 };
+struct LineTo {
+  double x, y;
+  bool operator==(const LineTo &) const = default;
+};
 struct ClosePath {
   bool operator==(const ClosePath &) const = default;
 };
@@ -85,7 +90,7 @@ struct Arc {
   bool anticlockwise;
   bool operator==(const Arc &) const = default;
 };
-using PathElement = std::variant<MoveTo, Arc, ClosePath>;
+using PathElement = std::variant<MoveTo, LineTo, Arc, ClosePath>;
 struct DrawPath {
   std::vector<PathElement> path;
   Paint paint;
@@ -157,6 +162,10 @@ class Context {
   }
   Context & moveTo(double x, double y) {
     if (std::isfinite(x) && std::isfinite(y)) path_.emplace_back(MoveTo{x, y});
+    return *this;
+  }
+  Context & lineTo(double x, double y) {
+    if (std::isfinite(x) && std::isfinite(y)) path_.emplace_back(LineTo{x, y});
     return *this;
   }
   Context & closePath() {

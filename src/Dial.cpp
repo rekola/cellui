@@ -2,15 +2,14 @@
 
 #include <cellui/Utf8.h>
 
+#include "GraphicsCache.h"
 
 #include <format>
 #include <charconv>
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <map>
 #include <tuple>
 
 namespace cellui {
@@ -61,34 +60,21 @@ void drawDial(Plane & plane, int row, int col, int rows, int cols, const DialRea
     drawCellDial(plane, row, col, rows, cols, reading, look, clip_top, clip_bottom);
     return;
   }
-  unsigned width = static_cast<unsigned>(cols * cell_w), height = static_cast<unsigned>(rows * cell_h);
-  float scale = static_cast<float>(plane.displayScale());
-  // The picture depends only on what it shows, so it is shared by key: drawn once for the whole tree,
-  // and dials that show the same (every send of a track at its default, say) are one picture, which a
-  // terminal that stores pictures takes once.
-  auto quantized = static_cast<int>(std::clamp(reading.fraction, 0.0f, 1.0f) * 1024.0f + 0.5f);
-  auto fg = look.foreground.toSrgb8(), bg = look.background.toSrgb8();
-  auto pack = [](const std::array<uint8_t, 3> & c) { return static_cast<uint64_t>(c[0]) << 16 | static_cast<uint64_t>(c[1]) << 8 | c[2]; };
-  uint64_t hash = 14695981039346656037ull;
-  auto mix = [&](uint64_t v) { hash = (hash ^ v) * 1099511628211ull; };
-  for (char c : reading.letter) mix(static_cast<uint64_t>(static_cast<unsigned char>(c)));
-  mix(static_cast<uint64_t>(quantized));
-  mix(pack(fg));
-  mix(pack(bg));
-  mix(reading.editing ? 1u : 0u);  // only dims the ring: what is typed is text, not part of the picture
-  mix(static_cast<uint64_t>(static_cast<int>(scale * 100.0f)));
-  bool no_pixels = false;
-  plane.drawSharedImageAt(
-    row, col, ImageKey{"dial", hash}, static_cast<int>(width), static_cast<int>(height),
-    [&]() {
-      DialReading quantized_reading = reading;
-      quantized_reading.fraction = static_cast<float>(quantized) / 1024.0f;
-      std::vector<uint32_t> pixels = dial_image::render(quantized_reading, look, width, height, scale);
-      no_pixels = pixels.empty();
-      return pixels;
-    },
-    clip_top, clip_bottom);
-  if (no_pixels) drawCellDial(plane, row, col, rows, cols, reading, look, clip_top, clip_bottom);  // canvas has no pixel backend
+  if (cell_h <= 0 || cell_w <= 0 || cols > INT_MAX / cell_w || rows > INT_MAX / cell_h) return;
+  const unsigned width = static_cast<unsigned>(cols * cell_w), height = static_cast<unsigned>(rows * cell_h);
+  const float scale = std::max(1.0f, std::round(static_cast<float>(plane.displayScale())));
+  // Quantize only the visible angle, as before. Dials with the same geometry
+  // share a recording and the compositor's raster, not an application bitmap.
+  const int quantized = reading.fraction > 0.0f ? static_cast<int>(std::min(reading.fraction, 1.0f) * 1024.0f + 0.5f) : 0;
+  const auto key = std::tuple{width, height, scale, quantized, reading.letter, reading.editing,
+    look.foreground.toSrgb8(), look.background.toSrgb8()};
+  auto drawing = graphics::cachedRecording(key, [&] {
+    DialReading quantized_reading = reading;
+    quantized_reading.fraction = static_cast<float>(quantized) / 1024.0f;
+    return dial_image::record(quantized_reading, look, width, height, scale);
+  });
+  if (drawing) plane.drawGraphicsAt(row, col, std::move(drawing), 0, clip_top, clip_bottom, "dial");
+  else drawCellDial(plane, row, col, rows, cols, reading, look, clip_top, clip_bottom);
   (void)id;
 }
 

@@ -380,12 +380,16 @@ TEST(graphics_recording_captures_paint_and_text_state_in_order) {
   ctx.fillStyle = fg;
   ctx.font.family = "serif";
   ctx.font.size = 8.5f;
+  ctx.font.weight = "bold";
+  ctx.textAlign = graphics::TextAlign::CENTER;
   ctx.textBaseline = graphics::TextBaseline::MIDDLE;
   std::string label = "label";
   ctx.fillText(label, 2, 9);
   ctx.fillStyle = bg;
   ctx.font.family = "sans-serif";
   ctx.font.size = 10.0f;
+  ctx.font.weight = "normal";
+  ctx.textAlign = graphics::TextAlign::LEFT;
   ctx.textBaseline = graphics::TextBaseline::ALPHABETIC;
   label.clear();
   ctx.fillText("second", 0, 0);
@@ -403,11 +407,12 @@ TEST(graphics_recording_captures_paint_and_text_state_in_order) {
   CHECK(paint.stops[0].ink.color == fg && paint.stops[1].ink.alpha == 0.5f);
   const auto & text = std::get<graphics::FillText>(list->commands()[2]);
   CHECK(text.text == "label" && text.x == 2 && text.y == 9);
-  CHECK(text.font.family == "serif" && text.font.size == 8.5f);
-  CHECK(text.baseline == graphics::TextBaseline::MIDDLE && text.align == graphics::TextAlign::LEFT);
+  CHECK(text.font.family == "serif" && text.font.size == 8.5f && text.font.weight == "bold");
+  CHECK(text.baseline == graphics::TextBaseline::MIDDLE && text.align == graphics::TextAlign::CENTER);
   CHECK(std::get<graphics::Ink>(text.paint).color == fg);
   const auto & last = std::get<graphics::FillText>(list->commands()[3]);
   CHECK(last.font.family == "sans-serif" && last.font.size == 10.0f && last.baseline == graphics::TextBaseline::ALPHABETIC);
+  CHECK(last.font.weight == "normal" && last.align == graphics::TextAlign::LEFT);
   CHECK(!graphics::Context(0, 32).finish());
   CHECK(!graphics::Context(24, 32, 0.0).finish());
 }
@@ -469,4 +474,24 @@ TEST(commit_shared_graphics_reuses_recording_and_keeps_distinct_placements) {
   for (const auto & pic : s.pictures(parent)) {
     CHECK(pic.effects.picture->shared.valid() == (pic.position.col == 2));
   }
+}
+
+
+TEST(graphics_records_lines_and_closed_polygons_in_order) {
+  graphics::Context ctx(40, 40);
+  ctx.beginPath().moveTo(2, 3).lineTo(17, 4).lineTo(9, 20).closePath().fill();
+  ctx.beginPath().moveTo(0, 0).lineTo(40, 40).stroke();
+  auto drawing = std::move(ctx).finish();
+  CHECK(drawing && drawing->commands().size() == 2);
+  if (!drawing || drawing->commands().size() != 2) return;
+  const auto & polygon = std::get<graphics::DrawPath>(drawing->commands()[0]);
+  const auto & line = std::get<graphics::DrawPath>(drawing->commands()[1]);
+  CHECK(polygon.path.size() == 4 && !polygon.strokeWidth);
+  CHECK(line.path.size() == 2 && line.strokeWidth == 1.0f);
+  if (polygon.path.size() != 4 || line.path.size() != 2) return;
+  CHECK(std::holds_alternative<graphics::MoveTo>(polygon.path[0]));
+  const auto * segment = std::get_if<graphics::LineTo>(&polygon.path[1]);
+  CHECK(segment && segment->x == 17 && segment->y == 4);
+  CHECK(std::holds_alternative<graphics::ClosePath>(polygon.path[3]));
+  CHECK(std::holds_alternative<graphics::LineTo>(line.path[1]));
 }

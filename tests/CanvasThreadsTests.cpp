@@ -5,6 +5,8 @@
 #include <cellui/SparklineImage.h>
 #include <cellui/TraceImage.h>
 
+#include "scene/GraphicsRasterizer.h"
+
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -39,11 +41,7 @@ Pictures drawEverything(const StyleProvider & styles) {
   out.all.push_back(sparkline_image::renderPicture(bars, look, 96, 48, styles, 2.0f, true, 16.0f));
   DialReading reading{ "V", 0.4f, "40", false, {} };
   DialLook dial{ Color(10, 20, 30), Color(200, 200, 200) };
-  Picture dial_picture;
-  dial_picture.width = 48;
-  dial_picture.height = 48;
-  dial_picture.pixels = dial_image::render(reading, dial, 48, 48, 1.0f);
-  out.all.push_back(std::move(dial_picture));
+  out.all.push_back(rasterizeGraphics(*dial_image::record(reading, dial, 48, 48, 1.0f), false));
   std::vector<float> values;
   for (int i = 0; i < 64; i++) values.push_back(static_cast<float>(i % 17));
   TraceLook trace{ Color(10, 20, 30), Color(200, 100, 50) };
