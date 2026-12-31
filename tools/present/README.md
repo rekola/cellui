@@ -14,28 +14,41 @@ Keep WAYLAND_DEBUG=1 stderr for any failure. Repeat timings without tracing. Use
 session for the unlocked control and stalls. Stop at a failure and consult the table in
 [the plan](../../plans/gtk-removal.md). No automated result constitutes acceptance.
 
-- 1 (Wayland) or 5 (X11). Use a dedicated test seat with python-evdev and access to
-  /dev/uinput. Focus the window and centre the pointer within five seconds. Leave
-  input alone until the 40-second sequence ends. The baseline maps one static picture.
-  Compare p99 (increase at most 2 ms), check 1,000 ordered events. Review capture for
-  first frame, increasing numbers and 100 opens. Check SDL's own frame callbacks in the trace.
+### Wayland input trial suspended
+
+The paired input trial coincided with a GNOME session loss. Do not repeat it.
+See the incident in plans/gtk-removal.md. No acceptance result was obtained.
+The input driver currently accepts only trial 5 on a dedicated native X11
+test seat with Python evdev and /dev/uinput access. Virtual input is seat-wide.
+The driver checks for an X11 login session and refuses Wayland display
+variables before creating devices. These checks cannot guarantee isolation.
+Do not override session variables, run the trial as root or use Xwayland.
+Focus checks can only detect changes after SDL reports them.
+
+### Remaining hardware checks
+
+- 5 (native X11). Focus the window and centre the pointer within five seconds. Leave input alone for the 40-second sequence. Keep the two p99 reports for comparison
+  and follow the resize procedure below in the same runs.
 
 ```sh
-n=1  # 5 for X
-BASELINE=1 python3 tools/present/input.py baseline.log "$p" "$n"
-python3 tools/present/input.py active.log "$p" "$n"
+export SDL_VIDEO_DRIVER=x11
+BASELINE=1 python3 tools/present/input.py baseline.log "$p" 5
+python3 tools/present/input.py active.log "$p" 5
 ```
 
-- 2, 3 and 5. Drag edges and corners for the first minute (for 5, after the input
+- 2, 3 and 5. Use SDL_VIDEO_DRIVER=wayland for 2 and 3. Drag edges and corners for the first minute (for 5, after the input
   sequence), then watch 200 cycles of maximize, fullscreen and hide, each with its inverse.
   Check actions=1200. Change output scale through 1, 1.25, 1.5, 2 and cross outputs.
   No missing edge or stretch for over one refresh, no one-second freeze. For 3 check
   the new title at 63 seconds with no content change, buttons, and decoration alignment.
-  Repeat 1 and 2 on GNOME with libdecor and KDE with server decorations.
+  Trial 1 input remains suspended on both GNOME and KDE.
   For 5 cover and expose, test depth 24/30 with compositing, plain and no WM, an X server
-  started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Check depth and shm in stdout.
+  started with -extension MIT-SHM, and SSH X forwarding (PLAIN=1). Use
+  the trial binary directly for forwarded display checks, without the input
+  driver. Check depth and shm in stdout.
 
 ```sh
+export SDL_VIDEO_DRIVER=wayland
 "$p" 2
 SLOW=1 "$p" 2
 cmake -S tools/present -B b1-ts -DCMAKE_CXX_FLAGS="-g -O1 -fsanitize=thread" && cmake --build b1-ts

@@ -432,6 +432,8 @@ bool run(int n, int w, int h, int target, int seconds) {
   auto xd = static_cast<Display *>(SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER,nullptr));
   if (xd) XSync(xd, False);
   bool baseline = getenv("BASELINE");
+  bool guardInput = (n == 1 || n == 5) && getenv("INPUT_GUARD");
+  bool focused = false;
   bool titled = false, quit = false, quickActions = getenv("SMOKE");
   auto start = Clock::now(), next = start, action = start+1s;
   int changes = 0, events = 0, ticks = 0;
@@ -457,6 +459,15 @@ bool run(int n, int w, int h, int target, int seconds) {
       if (read(timer, &count, sizeof count) == sizeof count) {
         for (; count; --count, deadline += period) t.app.mark("fd", deadline);
       } else check(errno == EAGAIN || errno == EINTR, "timer read");
+    }
+    if (guardInput) {
+      // The input driver owns the write end. On cancellation take the normal
+      // shutdown path, including the worker join, and skip further windows.
+      pollfd control{STDIN_FILENO, POLLIN, 0};
+      if (poll(&control, 1, 0) > 0) {
+        puts("input driver disconnected");
+        quit = true;
+      }
     }
     if (quit || (target && t.frames >= target) || now-start >= std::chrono::seconds(seconds)) break;
     auto elapsed = now-start;
@@ -507,6 +518,13 @@ bool run(int n, int w, int h, int target, int seconds) {
       }
     }
     t.app.mark("pump", pumping);
+    if (guardInput) {
+      bool ready = SDL_GetKeyboardFocus() == window && SDL_GetMouseFocus() == window;
+      if (ready != focused) {
+        printf("focus %d\n", int(ready));
+        focused = ready;
+      }
+    }
     if (n == 6) pump += cpu()-before;
     if (n == 4 && t.stage.exchange(0)) {
       SDL_SetWindowSize(window, 600 + changes++%200, 400);
@@ -611,6 +629,8 @@ bool run(int n, int w, int h, int target, int seconds) {
   t.notify();
   if (worker.joinable()) worker.join();
   if (timer >= 0) close(timer);
+  if (guardInput && t.display && quit && !SDL_HideWindow(window))
+    fprintf(stderr, "window withdrawal failed: %s\n", SDL_GetError());
   SDL_DestroyWindow(window);
   std::cout << std::format("frames={} ticks={} events={} actions={} slots={} discarded={} main_ms={:.4f} lock_max_ms={:.4f} close_ms={:.2f}\n",
          t.frames.load(), ticks,events,changes,t.peak,t.dropped,cost/std::max(1,baseline?ticks:t.frames.load()),
