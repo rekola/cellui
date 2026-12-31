@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -98,7 +99,20 @@ struct DrawPath {
   bool operator==(const DrawPath &) const = default;
 };
 
-using Command = std::variant<FillRect, FillText, DrawPath>;
+// Compact, already sampled geometry for the existing direct trace rasteriser.
+// One sample per pixel column. Not a chart model: no time axis, labels,
+// borrowed inputs or widget state. A plain trace occupies its own picture.
+struct PlainTrace {
+  std::vector<float> level, light;
+  std::vector<uint8_t> present;
+  Color background, line;
+  std::optional<Color> fill;
+  float hdr_gain, line_width;
+  bool light_by_height;
+  bool operator==(const PlainTrace &) const = default;
+};
+
+using Command = std::variant<FillRect, FillText, DrawPath, PlainTrace>;
 class Context;
 
 }  // namespace graphics
@@ -186,6 +200,16 @@ class Context {
     if (!path_.empty() && std::isfinite(lineWidth) && lineWidth > 0)
       commands_.emplace_back(DrawPath{path_, strokeStyle, lineWidth});
     return *this;
+  }
+
+  // The specialised trace kernel paints a whole picture, not an operation
+  // that can be interleaved with paths. Preserve its compact representation.
+  std::shared_ptr<const Graphics> finishTrace(PlainTrace trace) && {
+    if (!commands_.empty() || trace.level.size() != width_ ||
+        trace.light.size() != width_ || trace.present.size() != width_)
+      return {};
+    commands_.emplace_back(std::move(trace));
+    return std::move(*this).finish();
   }
 
   // Consume the recorder and publish only its immutable drawing data.

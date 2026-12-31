@@ -47,6 +47,10 @@ Pictures drawEverything(const StyleProvider & styles) {
   TraceLook trace{ Color(10, 20, 30), Color(200, 100, 50) };
   out.all.push_back(trace_image::renderPicture(values, trace, 120, 40, 1.0f, false));
   out.all.push_back(trace_image::renderPicture(values, trace, 120, 40, 1.0f, true));
+  const std::vector<TraceMark> marks{{0.5f, 0.5f, 5, Color(60, 80, 200), "3", Color(255, 255, 255)}};
+  trace.marks = marks;
+  trace.cursor = 0.2f;
+  out.all.push_back(trace_image::renderPicture(values, trace, 120, 40, 1.5f, false));
   return out;
 }
 
@@ -55,7 +59,7 @@ Pictures drawEverything(const StyleProvider & styles) {
 TEST(drawing_on_other_threads_gives_the_pictures_one_thread_does) {
   StyleProvider styles;
   Pictures expected = drawEverything(styles);
-  CHECK(expected.all.size() == 5);
+  CHECK(expected.all.size() == 6);
   CHECK(!expected.all[0].pixels.empty());
   constexpr int kThreads = 4, kRounds = 20;
   std::atomic<int> different{ 0 };
