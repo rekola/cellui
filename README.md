@@ -22,7 +22,7 @@ cellui is a C++ UI toolkit with cell-based layout, pixel graphics and a concurre
 
 **One extensible event loop.** Display input, application I/O (such as sockets and MIDI devices), timers and cross-thread wakeups share the same loop. Applications can add sources or drive the loop themselves. See [Events](docs/events.md).
 
-**Concurrency by design.** Worker threads publish ordered scene transactions and immutable content; widgets stay on the application thread. The [render-thread plan](plans/render-thread.md) will move rendering off the application thread on every interactive backend—even terminals—drawing the newest state only when needed, without application-managed threads. See [Concurrent scene tree](docs/scene.md).
+**Concurrency by design.** Worker threads publish ordered scene transactions and immutable content; widgets stay on the application thread. Vulkan renders on a separate thread by default where supported; the [render-thread plan](plans/render-thread.md) extends this to every interactive backend, even terminals. See [Concurrent scene tree](docs/scene.md).
 
 **Adapt to the connection, not just the screen.** Terminals measure link capacity; graphical backends can measure delivered frame rates. Applications can adapt redraw cadence and demanding effects to available update capacity. See [Adaptive displays](docs/adaptation.md).
 
