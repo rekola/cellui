@@ -344,3 +344,98 @@ TEST(graphics_replay_applies_coordinate_scale_and_drawing_order) {
   CHECK(same(at(image.pixels, 16, 10, 9), bg));
   CHECK(same(at(image.pixels, 16, 4, 10), bg));
 }
+
+TEST(pixel_traces_keep_recordings_when_scrolled_and_repaint_a_changed_fill) {
+  StyleProvider styles;
+  CellBuffer cells(6, 12);
+  SurfacePlane root(cells, styles);
+  root.setCellPixelSize(16, 8);
+  auto charts = pixelCharts();
+  std::vector<float> values{0.25f, 0.75f, 0.5f}, light{0.0f, 1.0f, 0.5f};
+  TraceLook look{Color(10, 10, 10), Color(200, 200, 200), Color::linear(0.1f, 0.1f, 0.1f), 4.0f, light};
+  auto draw = [&](int row) {
+    root.erase();
+    charts->drawTrace(root, row, 0, 3, 10, values, look, 1, 5, 42);
+    root.refresh();
+  };
+  auto recording = [&]() -> std::shared_ptr<const Graphics> {
+    for (const auto & node : root.sceneOwner().describe())
+      if (const auto * list = std::get_if<std::shared_ptr<const Graphics>>(&node.content)) return *list;
+    return {};
+  };
+  draw(0);
+  auto first = recording();
+  CHECK(first && first->commands().size() == 1 && root.images().size() == 1);
+  if (!first || root.images().size() != 1) return;
+  const auto * trace = std::get_if<graphics::PlainTrace>(&first->commands().front());
+  CHECK(trace && trace->level.size() == 80 && trace->light.size() == 80 && trace->present.size() == 80);
+  if (!trace) return;
+  auto initial = root.images().front().image;
+  CHECK(!cells.at(0, 0).image && cells.at(1, 0).image && cells.at(2, 0).image);
+  draw(2);
+  CHECK(recording() == first && root.images().size() == 1);
+  if (root.images().size() != 1) return;
+  CHECK(root.images().front().image == initial);
+  CHECK(!cells.at(1, 0).image && cells.at(2, 0).image && cells.at(4, 0).image);
+  // Only green and blue have changed in linear Rec.2020. The former hash
+  // cache considered these fills identical.
+  look.fill = Color::linear(0.1f, 0.7f, 0.3f);
+  draw(2);
+  auto changed = recording();
+  CHECK(root.images().size() == 1);
+  if (root.images().size() != 1) return;
+  CHECK(changed != first && root.images().front().image != initial);
+  CHECK(root.images().front().image->pixels != initial->pixels);
+  root.setHdrPictures(true);
+  root.refresh();
+  CHECK(recording() == changed && root.images().size() == 1);
+  if (root.images().size() != 1) return;
+  CHECK(root.images().front().image->isHdr());
+  values.assign(3, 0.0f);
+  light.assign(3, 0.0f);
+  draw(2);
+  CHECK(recording() != changed && trace->light[40] > 0.9f);
+}
+
+TEST(decorated_trace_recording_owns_its_time_axis_marks_and_paths) {
+  StyleProvider styles;
+  SurfacePlane root(6, 12, styles); // no compositor: only drawing data on the app thread
+  root.setCellPixelSize(16, 8);
+  auto charts = pixelCharts();
+  {
+    const std::vector<float> values{1, 2, 3, 2};
+    const std::vector<double> at{2, 4, 7, 9};
+    const std::vector<uint8_t> broken{0, 0, 1, 0};
+    const std::vector<TraceMark> marks{{0.5f, 0.5f, 5, Color(200, 40, 30), "M", Color(255, 255, 255)}};
+    TraceLook look{Color(10, 10, 10), Color(60, 180, 80), Color(60, 180, 80)};
+    look.at = at;
+    look.domain = {{0, 10}};
+    look.broken = broken;
+    look.marks = marks;
+    look.cursor = 0.4f;
+    charts->drawTrace(root, 1, 0, 3, 10, values, look, 0, 6);
+  }
+  root.refresh();
+  bool found = false;
+  for (const auto & node : root.sceneOwner().describe()) {
+    if (!node.effects.picture) continue;
+    const auto * list = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
+    CHECK(list && *list && !node.effects.hit);
+    if (!list || !*list) continue;
+    found = true;
+    int strokes = 0, fills = 0, labels = 0;
+    for (const auto & command : (*list)->commands()) {
+      CHECK(!std::holds_alternative<graphics::PlainTrace>(command));
+      if (const auto * path = std::get_if<graphics::DrawPath>(&command)) {
+        if (path->strokeWidth) ++strokes;
+        else ++fills;
+      }
+      if (const auto * label = std::get_if<graphics::FillText>(&command)) {
+        CHECK(label->text == "M" && label->align == graphics::TextAlign::CENTER);
+        ++labels;
+      }
+    }
+    CHECK(strokes > 2 && fills > 2 && labels == 1);
+  }
+  CHECK(found);
+}

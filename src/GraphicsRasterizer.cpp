@@ -1,4 +1,5 @@
 #include "scene/GraphicsRasterizer.h"
+#include "scene/PlainTraceRasterizer.h"
 
 #include "NativeContext.h"
 #include <cellui/StageStats.h>
@@ -49,6 +50,10 @@ Picture rasterizeOpaqueRects(const Graphics & drawing) {
 
 Picture rasterizeGraphics(const Graphics & drawing, bool hdr) {
   StageTimer timer(Stage::PICTURE_RENDER);
+  if (drawing.commands().size() == 1) {
+    if (const auto * trace = std::get_if<graphics::PlainTrace>(&drawing.commands().front()))
+      return rasterizePlainTrace(*trace, static_cast<unsigned>(drawing.width()), static_cast<unsigned>(drawing.height()), static_cast<float>(drawing.scale()), hdr);
+  }
   if (auto picture = rasterizeOpaqueRects(drawing); picture.width) return picture;
   const unsigned w = static_cast<unsigned>(drawing.width()), h = static_cast<unsigned>(drawing.height());
   LinearContext drawn = nativeLinearContext(w, h, 1.0f, hdr && drawing.colorRange() == graphics::ColorRange::DISPLAY);
@@ -88,8 +93,8 @@ Picture rasterizeGraphics(const Graphics & drawing, bool hdr) {
       ctx.textBaseline = text.baseline == graphics::TextBaseline::MIDDLE ? canvas::TextBaseline::MIDDLE : canvas::TextBaseline::ALPHABETIC;
       ctx.textAlign = text.align == graphics::TextAlign::CENTER ? canvas::TextAlign::CENTER : canvas::TextAlign::LEFT;
       ctx.fillText(text.text, px(text.x), px(text.y));
-    } else {
-      const auto & path = std::get<graphics::DrawPath>(command);
+    } else if (const auto * path_command = std::get_if<graphics::DrawPath>(&command)) {
+      const auto & path = *path_command;
       const bool stroke = path.strokeWidth.has_value();
       const float width = static_cast<float>(px(path.strokeWidth.value_or(1.0f)));
       if ((stroke && (!std::isfinite(width) || width <= 0)) ||

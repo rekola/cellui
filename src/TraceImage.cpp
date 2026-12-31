@@ -1,23 +1,14 @@
-#include <cellui/StageStats.h>
 #include <cellui/TraceImage.h>
 
-#include <canvas/Context.h>
-#include "NativeContext.h"
+#include "scene/GraphicsRasterizer.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <limits>
 
 namespace cellui {
 
 namespace trace_image {
-
-namespace {
-
-// A colour as canvas takes it from a linear Rec.2020 context: the components as they are.
-canvas::Color toCanvas(const Color & c, float alpha = 1.0f) { return canvas::Color(c.r(), c.g(), c.b(), alpha); }
-
-}  // namespace
 
 std::vector<float> resample(std::span<const float> values, size_t count, std::optional<std::pair<float, float>> range) {
   std::vector<float> finite;
@@ -162,138 +153,21 @@ std::vector<float> resampleLight(const TraceLook & look, size_t values_size, siz
   return out;
 }
 
-namespace {
-
-// The plain line with its fill, which is all a table's cell is, rasterised here: one height to a pixel column needs no
-// general path renderer, and a screen of new rows has dozens to draw between two frames. Marks, a cursor and dashed
-// stretches are left to the canvas. The colours are those the canvas paths would have: blended in linear light for a
-// float picture, in encoded sRGB for an 8-bit one.
-Picture renderPlain(const Samples & samples, const TraceLook & look, unsigned width, unsigned height, float scale, bool hdr) {
-  using Rgb = std::array<float, 3>;
-  auto rgb = [hdr](const Color & c) -> Rgb {
-    if (hdr) return {c.r(), c.g(), c.b()};
-    const std::array<uint8_t, 3> s = c.toSrgb8();
-    return {static_cast<float>(s[0]), static_cast<float>(s[1]), static_cast<float>(s[2])};
-  };
-  auto over = [](float * dst, const Rgb & src, float a) {
-    for (size_t k = 0; k < 3; k++) dst[k] += (src[k] - dst[k]) * a;
-  };
-  const size_t n = static_cast<size_t>(width) * height;
-  const Rgb paper = rgb(look.background);
-  std::vector<float> px(n * 3);
-  for (size_t i = 0; i < n; i++) std::copy(paper.begin(), paper.end(), &px[i * 3]);
-
-  // Everything from here is in pixels.
-  const float h = static_cast<float>(height);
-  const float inset = std::min(2.0f * scale, h / 4.0f);
-  std::vector<float> ys(width);
-  for (size_t x = 0; x < width; x++) ys[x] = h - (samples.level[x] * (h - 2.0f * inset) + inset);
-  const float half = std::max(0.5f, look.line_width * scale * 0.5f);
-  std::vector<float> coverage(n, 0.0f);
-
-  for (size_t begin = 0; begin < width;) {
-    if (!samples.present[begin]) {
-      begin++;
-      continue;
-    }
-    size_t end = begin;
-    while (end < width && samples.present[end]) end++;
-    if (look.fill && end - begin > 1) {
-      // Fades in from nothing at the bottom, and at its strongest is only as bright as a neutral line is. It runs from the
-      // middle of the first column to the middle of the last.
-      const Rgb fill = rgb(*look.fill);
-      for (size_t y = 0; y < height; y++) {
-        const float up = (h - (static_cast<float>(y) + 0.5f)) / h;
-        const float alpha = (0.03f + 0.27f * up) * kNeutralLine;
-        for (size_t x = begin; x < end; x++) {
-          const float below = std::clamp(static_cast<float>(y + 1) - ys[x], 0.0f, 1.0f);
-          if (below > 0.0f) over(&px[(y * width + x) * 3], fill, alpha * below * (x == begin || x + 1 == end ? 0.5f : 1.0f));
-        }
-      }
-    }
-    // How much of each pixel the stroke covers, from its distance to the nearest segment.
-    for (size_t i = begin; i < end; i++) {
-      const size_t j = std::min(i + 1, end - 1);
-      const float x0 = static_cast<float>(i) + 0.5f, x1 = static_cast<float>(j) + 0.5f, y0 = ys[i], y1 = ys[j];
-      const float dx = x1 - x0, dy = y1 - y0, length2 = dx * dx + dy * dy;
-      const int reach = static_cast<int>(std::ceil(half + 0.5f));
-      const int left = std::max(static_cast<int>(begin), static_cast<int>(i) - reach), right = std::min(static_cast<int>(end) - 1, static_cast<int>(j) + reach);
-      const int top = std::max(0, static_cast<int>(std::floor(std::min(y0, y1))) - reach);
-      const int bottom = std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(std::max(y0, y1))) + reach);
-      for (int y = top; y <= bottom; y++) {
-        for (int x = left; x <= right; x++) {
-          const float cx = static_cast<float>(x) + 0.5f - x0, cy = static_cast<float>(y) + 0.5f - y0;
-          const float t = length2 > 0.0f ? std::clamp((cx * dx + cy * dy) / length2, 0.0f, 1.0f) : 0.0f;
-          const float ex = cx - t * dx, ey = cy - t * dy;
-          float & c = coverage[static_cast<size_t>(y) * width + static_cast<size_t>(x)];
-          c = std::max(c, std::clamp(half + 0.5f - std::sqrt(ex * ex + ey * ey), 0.0f, 1.0f));
-        }
-      }
-    }
-    begin = end;
-  }
-
-  // The line's colour goes by the column (the light along the line) or by the row (its height).
-  const bool by_height = look.light_from == LightFrom::HEIGHT;
-  std::vector<Rgb> colors(by_height ? height : width);
-  for (size_t i = 0; i < colors.size(); i++) {
-    const float t = by_height ? (h - (static_cast<float>(i) + 0.5f)) / h : samples.light[i];
-    colors[i] = i > 0 && !by_height && t == samples.light[i - 1] ? colors[i - 1] : rgb(lineColorAt(look, t, true));
-  }
-  for (size_t y = 0; y < height; y++) {
-    for (size_t x = 0; x < width; x++) {
-      const float a = coverage[y * width + x];
-      if (a > 0.0f) over(&px[(y * width + x) * 3], colors[by_height ? y : x], a);
-    }
-  }
-
-  Picture out;
-  out.width = static_cast<int>(width);
-  out.height = static_cast<int>(height);
-  if (hdr) {
-    // As a float canvas keeps light past white: the floats stay within 1 and the scale says what they are worth.
-    float peak = 0.0f;
-    for (float v : px) peak = std::max(peak, v);
-    out.hdr_scale = std::max(1.0f, peak);
-    out.hdr_peak = peak;
-    out.hdr.resize(n * 4);
-    const float inverse = 1.0f / out.hdr_scale;
-    for (size_t i = 0; i < n; i++) {
-      for (size_t k = 0; k < 3; k++) out.hdr[i * 4 + k] = px[i * 3 + k] * inverse;
-      out.hdr[i * 4 + 3] = 1.0f;
-    }
-  } else {
-    out.pixels.resize(n);
-    for (size_t i = 0; i < n; i++) {
-      const auto byte = [&](size_t k) { return static_cast<uint32_t>(px[i * 3 + k] + 0.5f); };
-      out.pixels[i] = byte(0) | (byte(1) << 8) | (byte(2) << 16) | 0xff000000u;
-    }
-  }
-  return out;
-}
-
-}  // namespace
-
-Picture renderPicture(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale, bool prefer_float) {
-  StageTimer timer(Stage::PICTURE_RENDER);
-  Picture blank;
-  blank.width = static_cast<int>(width);
-  blank.height = static_cast<int>(height);
-  blank.pixels.assign(static_cast<size_t>(width) * height, 0);
-  if (width == 0 || height == 0) return blank;
-
+std::shared_ptr<const Graphics> record(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale) {
+  if (!width || !height || width > std::numeric_limits<int>::max() || height > std::numeric_limits<int>::max()) return {};
   scale = std::max(1.0f, scale);
-  // One point per pixel column. A trace with a time axis has columns with no line (before its first value, after its last) and
-  // stretches that are dashed: it is the same sampling the cells use (sampleTrace()), so the two versions agree.
-  const Samples samples = sampleTrace(values, look, width);
-  if (look.marks.empty() && !look.cursor && std::none_of(samples.dashed.begin(), samples.dashed.end(), [](uint8_t d) { return d != 0; }))
-    return renderPlain(samples, look, width, height, scale, prefer_float);
+  graphics::Context ctx(width, height, scale);
+  // One sample per pixel column. Cells and pictures use the same sampling,
+  // including time spans with no data and dashed stretches.
+  Samples samples = sampleTrace(values, look, width);
+  if (look.marks.empty() && !look.cursor && std::none_of(samples.dashed.begin(), samples.dashed.end(), [](uint8_t d) { return d != 0; })) {
+    return std::move(ctx).finishTrace({std::move(samples.level), std::move(samples.light), std::move(samples.present),
+                                      look.background, look.line, look.fill, look.hdr_gain, look.line_width,
+                                      look.light_from == LightFrom::HEIGHT});
+  }
 
-  LinearContext drawn = nativeLinearContext(width, height, scale, prefer_float);
-  if (!drawn.context) return blank;
-  canvas::Context & ctx = *drawn.context;
   const float w = static_cast<float>(width) / scale, h = static_cast<float>(height) / scale;
-  ctx.fillStyle = toCanvas(look.background);
+  ctx.fillStyle = graphics::Ink(look.background);
   ctx.fillRect(0, 0, std::ceil(w), std::ceil(h));
 
   // The line is a little in from the top and bottom edges so the stroke is not cut off.
@@ -328,8 +202,8 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
       // Fades in from nothing at the bottom, so the line's body is the brightest part of the fill, and at its
       // strongest it is only as bright as a neutral line is (kNeutralLine of the colour at 0.30). None under a dashed stretch.
       auto fill = ctx.createLinearGradient(0, h, 0, 0);
-      fill.addColorStop(0.0f, toCanvas(*look.fill, 0.03f * kNeutralLine));
-      fill.addColorStop(1.0f, toCanvas(*look.fill, 0.30f * kNeutralLine));
+      fill.addColorStop(0.0f, graphics::Ink(*look.fill, 0.03f * kNeutralLine));
+      fill.addColorStop(1.0f, graphics::Ink(*look.fill, 0.30f * kNeutralLine));
       for (const auto & [begin, end] : runs(solid)) {
         ctx.beginPath().moveTo(x_at(begin), h);
         for (size_t x = begin; x < end; x++) ctx.lineTo(x_at(x), y_at(x));
@@ -344,13 +218,13 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
       auto stroke = ctx.createLinearGradient(0, h, 0, 0);
       for (int i = 0; i <= 8; i++) {
         const float t = static_cast<float>(i) / 8.0f;
-        stroke.addColorStop(t, toCanvas(lineColorAt(look, t, true)));
+        stroke.addColorStop(t, graphics::Ink(lineColorAt(look, t, true)));
       }
       ctx.strokeStyle = stroke;
     } else {
       // The brightness changes along the line, so the gradient runs across the box with a stop for each pixel column.
       auto stroke = ctx.createLinearGradient(0, 0, w, 0);
-      for (size_t x = 0; x < samples.light.size(); x++) stroke.addColorStop(static_cast<float>(x_at(x) * scale / static_cast<double>(width)), toCanvas(lineColorAt(look, samples.light[x], true)));
+      for (size_t x = 0; x < samples.light.size(); x++) stroke.addColorStop(static_cast<float>(x_at(x) * scale / static_cast<double>(width)), graphics::Ink(lineColorAt(look, samples.light[x], true)));
       ctx.strokeStyle = stroke;
     }
     ctx.lineWidth = look.line_width;
@@ -366,7 +240,7 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
     // (counted from the start of the stretch, so a stretch is the same whatever else is in the box). Each dash reaches the next column so
     // that a dashed stretch joins the solid line at both ends.
     const size_t dash = std::max<size_t>(2, static_cast<size_t>(std::lround(4.0f * scale)));
-    ctx.strokeStyle = toCanvas(look.background.blend(kDashedLine, look.line));
+    ctx.strokeStyle = graphics::Ink(look.background.blend(kDashedLine, look.line));
     ctx.lineWidth = std::max(1.0f, look.line_width * 0.75f);
     for (const auto & [begin, end] : runs([&](size_t x) { return samples.present[x] && samples.dashed[x]; })) {
       const size_t from = begin > 0 && samples.present[begin - 1] ? begin - 1 : begin;
@@ -379,7 +253,7 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
     // The lone point at the end of a dashed stretch: a dot, in the colour of the dashes but full.
     if (samples.lone && samples.present[last] && samples.dashed[last]) {
       ctx.beginPath().arc(x_at(last), y_at(last), 3.0, 0.0, 6.2831853);
-      ctx.fillStyle = toCanvas(lineColorAt(look, 1.0f, false));
+      ctx.fillStyle = graphics::Ink(lineColorAt(look, 1.0f, false));
       ctx.fill();
     }
 
@@ -388,11 +262,11 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
       size_t x = static_cast<size_t>(std::lround(std::clamp(*look.cursor, 0.0f, 1.0f) * static_cast<float>(levels.size() - 1)));
       x = std::clamp(x, first, last);
       ctx.beginPath().moveTo(x_at(x), 0).lineTo(x_at(x), h);
-      ctx.strokeStyle = toCanvas(look.background.blend(0.6f, look.line));
+      ctx.strokeStyle = graphics::Ink(look.background.blend(0.6f, look.line));
       ctx.lineWidth = 1.0f;
       ctx.stroke();
       ctx.beginPath().arc(x_at(x), y_at(x), 3.0, 0.0, 6.2831853);
-      ctx.fillStyle = toCanvas(lineColorAt(look, 1.0f, false));
+      ctx.fillStyle = graphics::Ink(lineColorAt(look, 1.0f, false));
       ctx.fill();
     }
   }
@@ -403,22 +277,32 @@ Picture renderPicture(std::span<const float> values, const TraceLook & look, uns
     const float y = std::clamp(h - (mark.y * (h - 2.0f * inset) + inset), std::min(edge, h / 2.0f), std::max(h - edge, h / 2.0f));
     // A rim of the background sets it off from the line it is on.
     ctx.beginPath().arc(x, y, edge, 0.0, 6.2831853);
-    ctx.fillStyle = toCanvas(look.background);
+    ctx.fillStyle = graphics::Ink(look.background);
     ctx.fill();
     ctx.beginPath().arc(x, y, mark.radius, 0.0, 6.2831853);
-    ctx.fillStyle = toCanvas(mark.color);
+    ctx.fillStyle = graphics::Ink(mark.color);
     ctx.fill();
     if (mark.label.empty()) continue;
     ctx.font.family = "sans-serif";
     ctx.font.size = mark.radius * 1.5f;
-    ctx.textBaseline = canvas::TextBaseline::MIDDLE;
-    ctx.textAlign = canvas::TextAlign::LEFT;
-    ctx.fillStyle = toCanvas(mark.ink);
-    ctx.fillText(mark.label, x - static_cast<float>(ctx.measureText(mark.label).width) / 2.0f, y);
+    ctx.textBaseline = graphics::TextBaseline::MIDDLE;
+    ctx.textAlign = graphics::TextAlign::CENTER;
+    ctx.fillStyle = graphics::Ink(mark.ink);
+    ctx.fillText(mark.label, x, y);
   }
 
-  Picture out = readPicture(drawn, width, height, scale);
-  return out.width ? out : blank;
+  return std::move(ctx).finish();
+}
+
+Picture renderPicture(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale, bool prefer_float) {
+  if (auto drawing = record(values, look, width, height, scale)) {
+    if (auto picture = rasterizeGraphics(*drawing, prefer_float); picture.width) return picture;
+  }
+  Picture blank;
+  blank.width = static_cast<int>(width);
+  blank.height = static_cast<int>(height);
+  blank.pixels.assign(static_cast<size_t>(width) * height, 0);
+  return blank;
 }
 
 std::vector<uint32_t> render(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale) {

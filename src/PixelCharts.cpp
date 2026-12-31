@@ -10,8 +10,6 @@
 #include <cellui/Utf8.h>
 
 #include <algorithm>
-#include <functional>
-#include <map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -119,51 +117,7 @@ class PixelCharts : public Charts {
     if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
     const unsigned width = static_cast<unsigned>(cols * cell_w), height = static_cast<unsigned>(rows * cell_h);
     const float scale = static_cast<float>(plane.displayScale());
-    const bool hdr = plane.hdrPictures();
-    // A table redraws on every scroll step; a trace whose series and look have not changed keeps its picture.
-    if (id == 0) {
-      drawPictureAt(plane, row, col, trace_image::renderPicture(values, look, width, height, scale, hdr), id, clip_top, clip_bottom);
-      return;
-    }
-    size_t print = std::hash<unsigned>()(width * 31u + height) ^ std::hash<float>()(scale) ^ std::hash<bool>()(hdr);
-    auto mix = [&](float v) { print = print * 1099511628211ull + std::hash<float>()(v); };
-    for (float v : values) mix(v);
-    for (float v : look.light) mix(v);
-    // The time axis and the dashed stretches are part of what the picture is (a gap that closes is another picture).
-    auto mixWide = [&](double v) { print = print * 1099511628211ull + std::hash<double>()(v); };  // seconds do not fit a float
-    for (double a : look.at) mixWide(a);
-    mixWide(look.domain ? look.domain->first : -3.0);
-    mixWide(look.domain ? look.domain->second : -4.0);
-    for (uint8_t b : look.broken) mix(b ? 1.0f : 0.0f);
-    mix(static_cast<float>(look.at.size()) + 0.25f * static_cast<float>(look.broken.size()));
-    mix(look.line_width);
-    mix(look.light_from == LightFrom::HEIGHT ? 1.0f : 0.0f);
-    for (const Color * c : {&look.background, &look.line}) {
-      mix(c->r());
-      mix(c->g());
-      mix(c->b());
-    }
-    mix(look.fill ? look.fill->r() + 1.0f : 0.0f);
-    mix(look.hdr_gain);
-    mix(look.range ? look.range->first : -1.0f);
-    mix(look.range ? look.range->second : -2.0f);
-    mix(look.cursor ? *look.cursor : -1.0f);
-    for (const auto & mark : look.marks) {
-      for (float v : {mark.x, mark.y, mark.radius}) mix(v);
-      for (const Color * c : {&mark.color, &mark.ink}) {
-        mix(c->r());
-        mix(c->g());
-        mix(c->b());
-      }
-      print = print * 1099511628211ull + std::hash<std::string>()(mark.label);
-    }
-    auto key = std::make_pair(&plane, id);
-    auto found = traces_.find(key);
-    if (found == traces_.end() || found->second.print != print) {
-      if (traces_.size() > 2048) traces_.clear();
-      found = traces_.insert_or_assign(key, CachedTrace{print, trace_image::renderPicture(values, look, width, height, scale, hdr)}).first;
-    }
-    drawPictureAt(plane, row, col, found->second.picture, id, clip_top, clip_bottom);
+    plane.drawGraphicsAt(row, col, trace_image::record(values, look, width, height, scale), id, clip_top, clip_bottom);
   }
   void drawWaveformRow(Plane & plane, int row, int col, int width, const std::vector<float> & slices, const WaveformLook & look) const override {
     int cell_h = 0, cell_w = 0;
@@ -181,12 +135,6 @@ class PixelCharts : public Charts {
  private:
   // The meters (plane, id) that have been drawn as pixels.
   mutable std::set<std::pair<const Plane *, uint64_t>> drawn_;
-  // The traces' last pictures by (plane, id), with a print of what they were drawn from.
-  struct CachedTrace {
-    size_t print = 0;
-    Picture picture;
-  };
-  mutable std::map<std::pair<const Plane *, uint64_t>, CachedTrace> traces_;
 };
 
 }  // namespace

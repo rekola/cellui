@@ -2,9 +2,11 @@
 
 #include <cellui/Color.h>
 #include <cellui/Picture.h>
+#include <cellui/Graphics.h>
 #include <cellui/StyleProvider.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -92,9 +94,12 @@ inline constexpr float kDashedLine = 0.4f;
 
 // The line's colour at brightness `t` (0 medium, 1 the brightest). With `hdr`
 // the high end is lit past white by look.hdr_gain.
+inline Color lineColorAt(Color background, Color line, float hdr_gain, float t, bool hdr) {
+  Color base = background.blend(kNeutralLine + (1.0f - kNeutralLine) * t, line);
+  return hdr ? base * StyleProvider::litGain(t, 0.35f, hdr_gain) : base;
+}
 inline Color lineColorAt(const TraceLook & look, float t, bool hdr) {
-  Color base = look.background.blend(kNeutralLine + (1.0f - kNeutralLine) * t, look.line);
-  return hdr ? base * StyleProvider::litGain(t, 0.35f, look.hdr_gain) : base;
+  return lineColorAt(look.background, look.line, look.hdr_gain, t, hdr);
 }
 
 // `values` as `count` evenly spaced points from 0 (the lowest value) to 1
@@ -126,10 +131,15 @@ float placeOf(std::span<const float> values, const TraceLook & look, size_t inde
 // number for each value.
 std::vector<float> resampleLight(const TraceLook & look, size_t values_size, size_t count);
 
+// Owns all sampled geometry and decoration. No pixels or native drawing
+// resources are created; display colour range is selected during replay.
+std::shared_ptr<const Graphics> record(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale = 1.0f);
+
+// For picture producers outside the scene: record and replay
+// synchronously on the caller's thread.
 // The trace as pixels, `width` x `height`, at `scale`, the display scale
-// (line widths are in logical units). Drawn on a float canvas when
-// `prefer_float` and the backend has one, else on an 8-bit one that maps each
-// colour to sRGB.
+// (line widths are in logical units). Plain traces use the direct kernel;
+// decorated traces use the shared Graphics rasteriser.
 Picture renderPicture(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale, bool prefer_float);
 
 std::vector<uint32_t> render(std::span<const float> values, const TraceLook & look, unsigned width, unsigned height, float scale = 1.0f);
