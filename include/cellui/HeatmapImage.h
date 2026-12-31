@@ -1,7 +1,8 @@
 #pragma once
 
 #include <cellui/HeatmapChart.h>
-#include <cellui/Picture.h>
+#include <cellui/Graphics.h>
+#include <cellui/PictureData.h>
 #include <cellui/StyleProvider.h>
 
 #include <algorithm>
@@ -42,20 +43,20 @@ inline Color litCellColor(const Color & background, float saturation, float valu
 // How much of a label's white shows over the heatmap (0 to 1).
 constexpr float kLabelAlpha = 0.55f;
 
-// The heatmap as pixels: `brightness`/`saturation` are cols*rows entries,
-// row 0 at the bottom (HeatmapChart::setGrid()), smoothly scaled up to
-// width x height, a 3x3 white square on each marker (u, v in 0..1, v up),
-// then each label's text drawn with canvas in a font `label_px` tall, in white
-// at kLabelAlpha so the heatmap shows through it.
-// Returns width*height pixels, row 0 at the top, one uint32_t per pixel with
-// bytes R, G, B, A in memory order (all opaque).
+// Records one linear-light pixel per grid bin (row 0 at the bottom),
+// followed by markers and text. The renderer enlarges the grid without
+// smoothing and overlays the ordinary rectangle and text commands.
+std::shared_ptr<const Graphics> record(const std::vector<float> & brightness, const std::vector<float> & saturation, int cols, int rows,
+                                      const std::vector<HeatmapChart::Marker> & markers, const std::vector<HeatmapChart::Label> & labels,
+                                      unsigned width, unsigned height, const StyleProvider & styles, float label_px);
+
+// Synchronous replay for callers outside the scene. The recording is
+// the same for SDR and HDR, with colour mapping after compositing.
 std::vector<uint32_t> render(const std::vector<float> & brightness, const std::vector<float> & saturation, int cols, int rows,
                              const std::vector<HeatmapChart::Marker> & markers, const std::vector<HeatmapChart::Label> & labels,
                              unsigned width, unsigned height, const StyleProvider & styles, float label_px);
 
-// The same as a Picture. With `prefer_float` the grid is enlarged into floats (linear Rec.2020: each cell a block
-// of one colour, hot cells lit past white) with the markers and labels over it; no canvas backend with float
-// surfaces is needed, since only the labels' text uses canvas. Otherwise it is render()'s 8-bit picture.
+// The same as a Picture, with float linear Rec.2020 output when requested.
 Picture renderPicture(const std::vector<float> & brightness, const std::vector<float> & saturation, int cols, int rows,
                       const std::vector<HeatmapChart::Marker> & markers, const std::vector<HeatmapChart::Label> & labels, unsigned width,
                       unsigned height, const StyleProvider & styles, float label_px, bool prefer_float);

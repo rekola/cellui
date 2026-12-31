@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cellui/Color.h>
+#include <cellui/PictureData.h>
 
 #include <cmath>
 #include <cstddef>
@@ -71,7 +72,19 @@ struct FillText {
   TextBaseline baseline;
   TextAlign align;
   Paint paint;
+  // When present, x anchors this fraction of the run and its left edge
+  // is clamped to the target extent. The renderer measures the run.
+  std::optional<double> clampedAnchor;
   bool operator==(const FillText &) const = default;
+};
+
+// A source picture owned by the recording, in the same straight-alpha
+// formats as a pixel producer. Its dimensions need not match the target.
+struct DrawImage {
+  Picture image;
+  double x, y, width, height;
+  bool smoothing;
+  bool operator==(const DrawImage &) const = default;
 };
 
 // Keep paths in local coordinates; replay their geometry, not a flattened raster.
@@ -112,7 +125,7 @@ struct PlainTrace {
   bool operator==(const PlainTrace &) const = default;
 };
 
-using Command = std::variant<FillRect, FillText, DrawPath, PlainTrace>;
+using Command = std::variant<FillRect, FillText, DrawPath, PlainTrace, DrawImage>;
 class Context;
 
 }  // namespace graphics
@@ -157,6 +170,7 @@ class Context {
   Font font;
   TextBaseline textBaseline = TextBaseline::ALPHABETIC;
   TextAlign textAlign = TextAlign::LEFT;
+  bool imageSmoothingEnabled = true;
 
   LinearGradient createLinearGradient(double x0, double y0, double x1, double y1) const {
     return {x0, y0, x1, y1, {}};
@@ -166,7 +180,31 @@ class Context {
     return *this;
   }
   Context & fillText(const std::string & text, double x, double y) {
-    commands_.emplace_back(FillText{text, x, y, font, textBaseline, textAlign, fillStyle});
+    commands_.emplace_back(FillText{text, x, y, font, textBaseline, textAlign, fillStyle, std::nullopt});
+    return *this;
+  }
+
+  // Text anchored by a fraction of its measured width, kept inside the
+  // drawing's horizontal extent (e.g. labels on either edge of a chart).
+  Context & fillTextClamped(const std::string & text, double x, double y, double anchor) {
+    if (std::isfinite(anchor))
+      commands_.emplace_back(FillText{text, x, y, font, textBaseline, TextAlign::LEFT, fillStyle, anchor});
+    return *this;
+  }
+
+  // Canvas 2D's destination-rectangle form. Move a picture in to avoid a
+  // copy; recording owns the pixels, not a mutable producer buffer.
+  Context & drawImage(Picture image, double x, double y, double width, double height) {
+    if (image.width <= 0 || image.height <= 0 || !std::isfinite(x) || !std::isfinite(y) ||
+        !std::isfinite(width) || !std::isfinite(height) || width == 0 || height == 0) return *this;
+    const size_t w = static_cast<size_t>(image.width), h = static_cast<size_t>(image.height);
+    if (w > std::numeric_limits<size_t>::max() / h) return *this;
+    const size_t count = w * h;
+    if (image.isHdr()) {
+      if (!image.pixels.empty() || count > std::numeric_limits<size_t>::max() / 4 ||
+          image.hdr.size() != count * 4 || !(image.hdr_scale > 0) || !std::isfinite(image.hdr_scale)) return *this;
+    } else if (image.pixels.size() != count) return *this;
+    commands_.emplace_back(DrawImage{std::move(image), x, y, width, height, imageSmoothingEnabled});
     return *this;
   }
 

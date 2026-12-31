@@ -18,6 +18,7 @@ struct Picture {
   float hdr_scale = 1.0f;
   float hdr_peak = 0.0f;
   bool isHdr() const { return !hdr.empty(); }
+  bool operator==(const Picture &) const = default;
 };
 
 }  // namespace cellui
