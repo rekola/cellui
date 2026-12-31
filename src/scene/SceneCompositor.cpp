@@ -1,6 +1,5 @@
 #include "SceneCompositor.h"
 #include "GraphicsRasterizer.h"
-#include <cellui/StageStats.h>
 
 #include <algorithm>
 #include <array>
@@ -315,9 +314,7 @@ std::shared_ptr<const Image> SceneCompositor::graphicsImage(const GraphicsConten
     it->second.used = true;
     return it->second.image;
   }
-  // Rasterising new optional content is part of the frame's quality budget.
-  StageTimer update(content.optional_feature);
-  Picture picture = rasterizeGraphics(*content.recording, display_.hdr);
+  Picture picture = rasterizeGraphics(*content.recording, display_.hdr, content.optional_feature);
   if (!picture.width) return {};
   auto image = std::make_shared<Image>();
   image->width = picture.width;
