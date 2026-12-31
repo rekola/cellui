@@ -3,6 +3,7 @@
 #include "HeatmapGrid.h"
 
 #include <cellui/HeatmapImage.h>
+#include <cellui/Picture.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/Plane.h>
 #include <cellui/SparklineImage.h>
@@ -20,8 +21,7 @@ using namespace heatmap_grid;
 
 namespace {
 
-// The heatmap as the plane's image, drawn with canvas at the plane's size
-// in pixels.
+// The heatmap as a sample grid and an overlay, recorded for the renderer.
 class PixelHeatmapChart : public HeatmapChart {
 public:
   PixelHeatmapChart(Plane & parent, int grid_cols, int grid_rows)
@@ -52,8 +52,8 @@ public:
     // Labels are drawn into the image itself: text in the plane's cells would
     // be hidden under the bitmap. Small, unobtrusive marks: a bit over half
     // the cell's height.
-    drawPicture(getPlane(), heatmap_image::renderPicture(brightness_, saturation_, gridCols(), gridRows(), markers_, labels_, pxx, pxy,
-                                                         getPlane().getStyles(), static_cast<float>(celldimy) * 0.6f, getPlane().hdrPictures()));
+    getPlane().drawGraphicsAt(0, 0, heatmap_image::record(brightness_, saturation_, gridCols(), gridRows(), markers_, labels_, pxx, pxy,
+                                                         getPlane().getStyles(), static_cast<float>(celldimy) * 0.6f));
   }
 
 private:

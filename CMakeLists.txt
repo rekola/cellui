@@ -650,6 +650,7 @@ add_executable(cellui_tests
   tests/ApplicationTests.cpp
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
+  tests/GraphicsImageTests.cpp
   tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp

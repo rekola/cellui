@@ -80,8 +80,13 @@ clone. The first PR needs only:
 Subsequent painters can extend the API when needed: path construction (lines, curves, arcs, rectangles), fill and
 stroke, line styles, local transforms, clipping and save/restore. Look at their existing canvas calls first. Do not
 add unused methods, flags, colour spaces or state machinery in anticipation. No pixel readback, native surfaces,
-synchronous queries of the renderer or arbitrary executable drawing commands. Pixels by nature stay on the
-existing Pixels API. Measure text on the application thread through the shared text metrics contract below.
+synchronous queries of the renderer or arbitrary executable drawing commands. Pixel-only content stays on the existing Pixels API. A recording that mixes pixels and geometry or text may own
+a source picture and record Canvas 2D's five-argument `drawImage(image, x, y, width, height)` with the sampled
+`imageSmoothingEnabled` state (nearest neighbour or smoothing). It publishes the source at its original resolution,
+not an enlarged bitmap. The common CPU renderer samples and composites it in linear premultiplied light, including
+HDR, in command order. No image readback, file decoding or native image handles in the recorder. Measure text on the
+application thread through the shared text metrics contract below; a width-anchored, clamped overlay label can instead
+defer placement and measurement to the renderer.
 For each new drawing operation identify the painter that needs it and how it fits the small common CPU fill/stroke/text
 path. Do not design new operations for a hypothetical GPU implementation.
 
@@ -170,7 +175,7 @@ contexts, not a canvas in each widget. This is the first implementation, not a t
 Once the clients publish Graphics, switch them behind the same API to the approved common CPU renderer. It uses
 one antialiased path fill over flattened segments; the stroker produces filled outlines, and a shared text provider
 on each platform supplies glyph/run coverage. Keep the existing direct opaque-rectangle and plain-trace paths where
-applicable, and direct pixel heatmaps. Reuse rather than duplicate sampling and colour code.
+applicable, and the shared image sampling/compositing path for heatmaps. Reuse rather than duplicate sampling and colour code.
 Compare each painter with canvas on each platform (appearance, time and memory gates in
 [canvas-replacement.md](canvas-replacement.md#canvas-is-the-reference-until-the-switch)). Windows
 gets the same HDR-capable geometry code as Linux and macOS. No changes to the widgets on switching renderer defaults.
@@ -371,8 +376,9 @@ large-changing-picture case for the approved CPU renderer's default-switch trial
 2. **Other painters**, one at a time: lamps (path arcs, fill and stroke), then meters, gauges and shared control spans,
    remaining panel controls and the dial, curves and traces.
    Move embedded text with the geometry using the same adapter. Preserve the specialised direct trace renderer
-   behind the scene API, and measure the large changing trace case. Heatmaps stay pixels, as they are written
-   directly; move their text overlays to the common text provider. Include synth's picture-producing clients in the
+   behind the scene API, and measure the large changing trace case. Heatmaps record a sample-resolution image and ordinary marker/text
+   commands; enlarge and composite it on the worker, preserving HDR beneath labels. Their labels use the common text
+   provider when it replaces Canvas. Include synth's picture-producing clients in the
    migration, keeping producer sampling and slot lifetime/quality rules intact. Include stocks' chart and meter
    clients; its icon loader passes encoded files to TableIcon in C1b. Unchanged PNGs can go straight
    to Kitty. Icons that need decoding remain Pixels. See canvas-replacement C6 for the cross-repo rollout; complete Graphics client migrations
@@ -407,7 +413,7 @@ geometry or text. The topology/layout follow-up stays independent.
 
 ## Done when
 
-- Graphical geometry painters publish immutable Graphics; pixels by nature stay Pixels and cell fallbacks stay cells.
+- Graphical geometry painters publish immutable Graphics; pixel-only content stays Pixels, mixed drawings can contain source pixels, and cell fallbacks stay cells.
   No Graphics API or scene type depends on canvas; drawing commands never create hit regions. The worker-side
   canvas adapter and existing picture formats are
   sufficient for this migration; the later FP16 renderer and dedicated text provider have separate acceptance criteria.
