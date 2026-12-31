@@ -22,6 +22,7 @@
 #include <climits>
 #include <source_location>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -131,8 +132,18 @@ class CellGrid {
   std::vector<TextRun> runs_;
 };
 
+// Producer attribution belongs to the published content, not to Graphics:
+// the same immutable recording may be shown by essential and optional slots.
+struct GraphicsContent {
+  std::shared_ptr<const Graphics> recording;
+  std::optional<OptionalFeature> optional_feature;
+  GraphicsContent(std::shared_ptr<const Graphics> drawing, std::optional<OptionalFeature> feature = {})
+      : recording(std::move(drawing)), optional_feature(feature) {}
+  bool operator==(const GraphicsContent &) const = default;
+};
+
 // Nothing, a grid of cells, pixels, or a recorded drawing.
-using Content = std::variant<std::monostate, std::shared_ptr<const CellGrid>, std::shared_ptr<const Image>, std::shared_ptr<const Graphics>>;
+using Content = std::variant<std::monostate, std::shared_ptr<const CellGrid>, std::shared_ptr<const Image>, GraphicsContent>;
 
 // What a writer draws with: immutable, and allocated only when something in it changes. The generation differs from
 // the last whenever anything changed, and when the node comes back to be drawn (resumed after a pause, allowed
@@ -198,7 +209,7 @@ class Publisher {
   // Content accepted and not yet taken by a frame, or cleared by the application and not yet shown.
   bool fresh() const;
   uint64_t published() const;  // accepted publishes
-  uint64_t taken() const;      // pictures a frame took (Owner::consume() of a node holding an Image)
+  uint64_t taken() const;      // pictures or recordings a frame took (FrameSource::consume())
   // Swaps new content in and asks for a frame. False when refused (not ready, gone, not allowed or paused): nothing
   // happens.
   bool publish(Content content);

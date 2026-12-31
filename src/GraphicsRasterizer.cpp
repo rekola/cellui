@@ -48,7 +48,8 @@ Picture rasterizeOpaqueRects(const Graphics & drawing) {
 }
 }  // namespace
 
-Picture rasterizeGraphics(const Graphics & drawing, bool hdr) {
+Picture rasterizeGraphics(const Graphics & drawing, bool hdr, std::optional<OptionalFeature> feature) {
+  StageTimer update(feature);
   StageTimer timer(Stage::PICTURE_RENDER);
   if (drawing.commands().size() == 1) {
     if (const auto * trace = std::get_if<graphics::PlainTrace>(&drawing.commands().front()))

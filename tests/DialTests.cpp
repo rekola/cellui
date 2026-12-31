@@ -336,9 +336,9 @@ TEST(dial_publication_shares_the_sdr_recording_across_clipped_placements) {
     for (const auto & node : root.sceneOwner().describe()) {
       if (!node.effects.picture) continue;
       CHECK(node.effects.picture->shared == ImageKey({"dial", 0}) && !node.effects.hit);
-      const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
-      CHECK(drawing && *drawing);
-      if (drawing && *drawing) result.push_back(*drawing);
+      const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content);
+      CHECK(drawing && drawing->recording);
+      if (drawing && drawing->recording) result.push_back(drawing->recording);
       CHECK(node.effects.picture->clip_top == (node.position.col == 0 ? 1 : 0));
       CHECK(node.effects.picture->clip_bottom == (node.position.col == 0 ? 6 : 2));
     }

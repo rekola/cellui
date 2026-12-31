@@ -477,11 +477,11 @@ TEST(panel_controls_publish_only_graphics_and_share_the_same_look) {
     std::vector<std::shared_ptr<const Graphics>> result;
     for (const auto & node : root.sceneOwner().describe()) {
       if (!node.effects.picture) continue;
-      const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
-      CHECK(drawing && *drawing && !node.effects.hit);
-      if (!drawing || !*drawing) continue;
-      CHECK((*drawing)->colorRange() == graphics::ColorRange::SDR);
-      if (node.effects.picture->shared.kind && kind == node.effects.picture->shared.kind) result.push_back(*drawing);
+      const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content);
+      CHECK(drawing && drawing->recording && !node.effects.hit);
+      if (!drawing || !drawing->recording) continue;
+      CHECK(drawing->recording->colorRange() == graphics::ColorRange::SDR);
+      if (node.effects.picture->shared.kind && kind == node.effects.picture->shared.kind) result.push_back(drawing->recording);
     }
     return result;
   };
@@ -538,7 +538,7 @@ TEST(polar_pad_records_its_sector_and_label_as_independent_drawing_calls) {
     for (const auto & node : root.sceneOwner().describe()) {
       if (!node.effects.picture) continue;
       CHECK(!node.effects.hit && !node.effects.picture->shared.valid());
-      if (const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content)) return *drawing;
+      if (const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content)) return drawing->recording;
     }
     return {};
   };
