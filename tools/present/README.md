@@ -25,6 +25,31 @@ variables before creating devices. These checks cannot guarantee isolation.
 Do not override session variables, run the trial as root or use Xwayland.
 Focus checks can only detect changes after SDL reports them.
 
+### Private Mutter shutdown check only
+
+This separate diagnostic uses a headless virtual monitor. It does not open a
+window on the desktop or use evdev. The target is a merged-/usr Ubuntu test
+machine with bubblewrap, dbus-run-session, standalone Mutter, python3-gi and
+SDL3 installed under /usr or /usr/local. Keep the desktop input trial suspended.
+
+```sh
+sh tools/present/private-input.sh ./b1/present-trial
+```
+
+Run as a normal user. If isolation is unavailable, stop and report the error.
+Do not bypass the launcher, override namespace policy or grant device access.
+Bubblewrap starts a private session bus, device directory and runtime directory
+without the host display or network. The driver checks the bus owner against
+the child PID and addresses only that unique connection.
+
+The first window cancels after a frame without sending test input. The next
+two exercise static and active windows. Inside the private compositor only,
+the pointer enters the window, one A key goes down and up, then the pointer
+leaves. The driver closes its pipe and checks orderly exit, Wayland teardown
+and compositor responsiveness after each case. Report the three status lines
+or the first failure. Zero exports leaves the suspected export cleanup path
+untested. No result authorizes a live Wayland run or counts toward acceptance.
+
 ### Remaining hardware checks
 
 - 5 (native X11). Focus the window and centre the pointer within five seconds. Leave input alone for the 40-second sequence. Keep the two p99 reports for comparison
