@@ -92,6 +92,7 @@ struct DisplayInfo {
   bool drag_drop = false;
   // Whether the application can make its window fill the screen (Application::setFullscreen()).
   bool fullscreen = false;
+  bool png_uploads = false;  // Can place a shared PNG without decoding it first.
 };
 
 }  // namespace cellui

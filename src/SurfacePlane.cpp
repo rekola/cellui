@@ -526,13 +526,18 @@ void SurfacePlane::drawSharedImageAt(int row, int col, ImageKey key, int width, 
 }
 
 void SurfacePlane::drawSharedImageFitted(int row, int col, int rows, int cols, ImageKey key, int width, int height,
-                                        const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom) {
+                                        const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom, std::shared_ptr<const std::string> png) {
   if (rows <= 0 || cols <= 0 || root().cell_px_h_ <= 0 || root().cell_px_w_ <= 0) return;  // no pictures here
-  placeShared(row, col, rows, cols, key, width, height, render, clip_top, clip_bottom);
+  if (png) {
+    const auto box_w = static_cast<long long>(cols) * root().cell_px_w_;
+    const auto box_h = static_cast<long long>(rows) * root().cell_px_h_;
+    if (!root().png_uploads_ || width * box_h != height * box_w) png.reset();
+  }
+  placeShared(row, col, rows, cols, key, width, height, render, clip_top, clip_bottom, std::move(png));
 }
 
 void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, ImageKey key, int width, int height,
-                              const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom) {
+                              const std::function<std::vector<uint32_t>()> & render, int clip_top, int clip_bottom, std::shared_ptr<const std::string> png) {
   touched();
   if (!key.valid() || width <= 0 || height <= 0) return;
   const bool fitted = fit_rows > 0 && fit_cols > 0;
@@ -544,12 +549,14 @@ void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, Ima
     if (it != registry.end()) return it->second;
     // Bounded: a dial dragged through every value makes a picture for each. The places showing one keep it.
     if (registry.size() >= kSharedPictureLimit) registry.clear();
-    std::vector<uint32_t> pixels = render();
-    if (pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) return std::shared_ptr<Image>();
+    std::vector<uint32_t> pixels;
+    if (!png) pixels = render();
+    if (!png && pixels.size() < static_cast<size_t>(width) * static_cast<size_t>(height)) return std::shared_ptr<Image>();
     auto image = std::make_shared<Image>();
     image->width = width;
     image->height = height;
     image->pixels = std::move(pixels);
+    image->png = png;
     if (fitted) {
       // The display stretches a picture over its cells, so the box's proportions are given to the picture: it is
       // centred in transparent margins, and nothing is resampled here.
@@ -584,6 +591,7 @@ void SurfacePlane::placeShared(int row, int col, int fit_rows, int fit_cols, Ima
   mix(static_cast<uint64_t>(fit_cols));
   auto same = [&](const PlacedImage & placed) {
     if (!placed.shared.valid() || !(placed.shared == key) || !placed.image()) return false;
+    if (static_cast<bool>(placed.image()->png) != static_cast<bool>(png)) return false;
     if (fitted) return placed.image()->rows == fit_rows && placed.image()->cols == fit_cols && placed.image()->stretched();
     return placed.image()->width == width && placed.image()->height == height && !placed.image()->stretched();
   };

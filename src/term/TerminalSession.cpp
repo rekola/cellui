@@ -1,3 +1,4 @@
+#include "PngPixels.h"
 #include <cellui/term/CellCharts.h>
 #include <cellui/term/TerminalSession.h>
 
@@ -696,11 +697,28 @@ void TerminalSession::present(const CellBuffer & frame, const CursorRequest & cu
 // A terminal has no float surface: a float picture is tone mapped and its light past white bloomed
 // here, once per version, and the placements carry the result: dithered 8-bit pixels (Kitty, iTerm2), or for
 // Sixel the encoded floats before any rounding.
-std::vector<ImagePlacement> TerminalSession::flattenPictures(const std::vector<ImagePlacement> & images) {
+std::vector<ImagePlacement> TerminalSession::flattenPictures(const std::vector<ImagePlacement> & images, bool backdrop) {
   std::vector<ImagePlacement> out = images;
   for (auto & entry : flattened_) entry.second.used = false;
   for (ImagePlacement & placement : out) {
-    if (!placement.image || !placement.image->isHdr()) continue;
+    if (!placement.image) continue;
+    if (backdrop && placement.image->png) {
+      // Backdrop filtering and colour sampling read pixels. Reuse the decoded
+      // picture across frames for as long as it is needed.
+      Flattened & decoded = flattened_[placement.key];
+      if (!decoded.flat || decoded.version != placement.image->version) {
+        auto image = std::make_shared<Image>(*placement.image);
+        image->pixels = pngPixels(*image->png, image->width, image->height);
+        image->png.reset();
+        if (image->pixels.empty()) image->pixels.resize(static_cast<size_t>(image->width) * static_cast<size_t>(image->height));
+        decoded.flat = std::move(image);
+        decoded.version = placement.image->version;
+      }
+      decoded.used = true;
+      placement.image = decoded.flat;
+      continue;
+    }
+    if (!placement.image->isHdr()) continue;
     Flattened & entry = flattened_[placement.key];
     if (!entry.flat || entry.version != placement.image->version) {
       // Sixel is given the encoded floats of stage A, undithered: it snaps them to its own 101 levels. Kitty and
@@ -719,11 +737,14 @@ std::vector<ImagePlacement> TerminalSession::flattenPictures(const std::vector<I
 void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & raw_images,
                                 const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders) {
   frame_presented_ = true;
-  const bool any_hdr = std::any_of(raw_images.begin(), raw_images.end(), [](const ImagePlacement & p) { return p.image && p.image->isHdr(); });
+  const bool backdrop = !layers.empty() || backdrops_.holdsState();
+  const bool needs_pixels = std::any_of(raw_images.begin(), raw_images.end(), [backdrop](const ImagePlacement & p) {
+    return p.image && (p.image->isHdr() || (backdrop && p.image->png));
+  });
   std::vector<ImagePlacement> flat;
-  if (any_hdr) flat = flattenPictures(raw_images);
+  if (needs_pixels) flat = flattenPictures(raw_images, backdrop);
   else flattened_.clear();
-  const std::vector<ImagePlacement> & images = any_hdr ? flat : raw_images;
+  const std::vector<ImagePlacement> & images = needs_pixels ? flat : raw_images;
   const auto quality = link_.status().quality_level;
   images_.setPictureQuality(pictureQualityFor(quality));
   // Sixel pictures that are moving are left out until they have settled.
@@ -745,7 +766,7 @@ void TerminalSession::sendFrame(const CellBuffer & frame, const CursorRequest & 
   std::string body;
   // A backdrop is made of what the terminal can show; the frame and its
   // pictures are copied only then.
-  if (!layers.empty() || backdrops_.holdsState()) {
+  if (backdrop) {
     CellBuffer shown = base;
     std::vector<ImagePlacement> placements = drawn;
     backdrops_.setMode(backdropModeFor(quality, caps_.display.pictures && caps_.display.cell_px_height > 0));

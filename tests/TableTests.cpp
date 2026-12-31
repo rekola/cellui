@@ -1,4 +1,5 @@
 #include <cellui/term/CellCharts.h>
+#include <cellui/term/ImageEncoder.h>
 #include "TestFramework.h"
 
 #include <cellui/SurfacePlane.h>
@@ -665,6 +666,30 @@ TEST(table_shows_an_icon_column_as_one_picture_for_every_row_that_has_it) {
   if (f.root.images().empty()) return;  // no pixel backend in this build
   CHECK(f.root.images().size() == 2);
   CHECK(f.root.images()[0].shared.valid() && f.root.images()[0].shared == f.root.images()[1].shared);
+}
+
+TEST(table_keeps_png_only_for_an_unchanged_fit_on_a_capable_display) {
+  Image image;
+  image.width = image.height = 2;
+  image.pixels.assign(4, Image::pack(100, 25, 30, 120));
+  auto bytes = term::encodePng(image, 0, 0, 2, 2);
+  auto file = std::make_shared<const std::string>(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+  for (int mode = 0; mode < 3; ++mode) {
+    IconFixture f(true);
+    f.root.setPngUploads(mode != 0);
+    if (mode == 2) f.root.setCellPixelSize(16, 12);  // wider than the logo
+    auto model = std::make_shared<IconModel>();
+    model->shared = TableIcon::fromEncoded(91, file);
+    f.table.setModel(model);
+    f.root.refresh();
+    CHECK(f.root.images().size() == 2);
+    for (const auto & placement : f.root.images()) {
+      const auto & shown = *placement.image;
+      if (mode == 1) CHECK(shown.png == file && shown.pixels.empty());
+      else if (mode == 0) CHECK(!shown.png && shown.pixels == image.pixels);
+      else CHECK(!shown.png && shown.width == 3 && shown.height == 2 && shown.pixels.size() == 6);
+    }
+  }
 }
 
 TEST(table_icon_column_takes_no_room_where_the_display_has_no_pictures) {

@@ -374,8 +374,8 @@ large-changing-picture case for the approved CPU renderer's default-switch trial
    behind the scene API, and measure the large changing trace case. Heatmaps stay pixels, as they are written
    directly; move their text overlays to the common text provider. Include synth's picture-producing clients in the
    migration, keeping producer sampling and slot lifetime/quality rules intact. Include stocks' chart and meter
-   clients; its icon loader moves to cellui's decodeImage independently in C1b, retaining decoded
-   icons as Pixels. See canvas-replacement C6 for the cross-repo rollout; complete Graphics client migrations
+   clients; its icon loader passes encoded files to TableIcon in C1b. Unchanged PNGs can go straight
+   to Kitty. Icons that need decoding remain Pixels. See canvas-replacement C6 for the cross-repo rollout; complete Graphics client migrations
    before C5.
 3. **Graph with explicit geometry and a view transform** ([graph.md](graph.md)). Keep its existing layout and label
    geometry on the application thread for now. Publish graphics in graph coordinates and independent hit regions

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -43,6 +44,9 @@ struct Image {
   // Producer attribution for backend upload/bloom update costs, not the
   // cost of drawing a retained picture. Essential images leave this empty.
   std::optional<OptionalFeature> optional_feature{};
+
+  // Instead of pixels, a shared PNG when the destination can upload it unchanged.
+  std::shared_ptr<const std::string> png{};
 
   bool isHdr() const { return !hdr.empty(); }
   bool isEncodedFloat() const { return !encoded.empty(); }

@@ -1011,6 +1011,7 @@ void Application::configurePlane() {
   if (display.default_fg && display.default_bg) root_plane_.setDefaultColors(*display.default_fg, *display.default_bg);
   root_plane_.setDisplayScale(display.display_scale);
   root_plane_.setHdrPictures(display.hdr_pictures);
+  root_plane_.setPngUploads(display.png_uploads);
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
   root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);

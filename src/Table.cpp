@@ -1,5 +1,7 @@
 #include <cellui/Table.h>
 
+#include "PngPixels.h"
+
 #include <cellui/Scrollbar.h>
 #include <cellui/Utf8.h>
 
@@ -701,10 +703,10 @@ void Table::drawRow(const Layout & l, const StyleProvider & styles, int position
 // stays shared.
 void Table::drawIcon(int y, int x, int width, const std::shared_ptr<const TableIcon> & icon, bool inverted, const Color & paper, const Color & ink,
                      bool light_ink) {
-  if (!icon || !icon->pixels || icon->width <= 0 || icon->height <= 0) return;
+  if (!icon || (!icon->pixels && !icon->png) || icon->width <= 0 || icon->height <= 0) return;
   const std::array<uint8_t, 3> pa = paper.toSrgb8(), in = ink.toSrgb8();
   auto render = [icon, inverted, pa, in, light_ink] {
-    std::vector<uint32_t> pixels = *icon->pixels;
+    auto pixels = icon->pixels ? *icon->pixels : pngPixels(*icon->png, icon->width, icon->height);
     if (inverted) {
       for (uint32_t & p : pixels) {
         auto * b = reinterpret_cast<unsigned char *>(&p);  // bytes R, G, B, A in memory
@@ -716,7 +718,7 @@ void Table::drawIcon(int y, int x, int width, const std::shared_ptr<const TableI
     return pixels;
   };
   getPlane().drawSharedImageFitted(y, x, row_height_, width, ImageKey{inverted ? "icon-inverted" : "icon", icon->id}, icon->width, icon->height, render, 0,
-                                   getDim().first + 1);
+                                   getDim().first + 1, inverted ? nullptr : icon->png);
 }
 
 void Table::drawScrollbar(const Layout & l, const StyleProvider & styles) {

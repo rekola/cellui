@@ -1,3 +1,4 @@
+#include "Crc32.h"
 #include <cellui/StageStats.h>
 #include <cellui/term/Deflate.h>
 
@@ -20,25 +21,6 @@ bool g_portable_only = false;
 
 // ---------------------------------------------------------------------------------------------
 // Check values
-
-struct CrcTables {
-  uint32_t t[8][256];
-  CrcTables() {
-    for (uint32_t n = 0; n < 256; n++) {
-      uint32_t c = n;
-      for (int k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
-      t[0][n] = c;
-    }
-    for (uint32_t n = 0; n < 256; n++) {
-      for (int k = 1; k < 8; k++) t[k][n] = (t[k - 1][n] >> 8) ^ t[0][t[k - 1][n] & 0xff];
-    }
-  }
-};
-
-const CrcTables & crcTables() {
-  static const CrcTables tables;
-  return tables;
-}
 
 uint32_t load32(const uint8_t * p) {
   uint32_t v;
@@ -639,17 +621,7 @@ uint32_t adler32(const uint8_t * data, size_t size, uint32_t adler) {
 }
 
 uint32_t crc32(const uint8_t * data, size_t size, uint32_t crc) {
-  const auto & t = crcTables().t;
-  crc = ~crc;
-  while (size >= 8) {
-    uint32_t a = load32(data) ^ crc, b = load32(data + 4);
-    crc = t[7][a & 0xff] ^ t[6][(a >> 8) & 0xff] ^ t[5][(a >> 16) & 0xff] ^ t[4][a >> 24] ^ t[3][b & 0xff] ^ t[2][(b >> 8) & 0xff] ^
-          t[1][(b >> 16) & 0xff] ^ t[0][b >> 24];
-    data += 8;
-    size -= 8;
-  }
-  while (size-- > 0) crc = t[0][(crc ^ *data++) & 0xff] ^ (crc >> 8);
-  return ~crc;
+  return detail::crc32(data, size, crc);
 }
 
 std::vector<uint8_t> zlibCompress(const uint8_t * data, size_t size, int level, size_t row_bytes) {

@@ -226,6 +226,7 @@ add_library(cellui STATIC
   src/MenuBar.cpp
   src/MenuBarWidget.cpp
   src/Table.cpp
+  src/TableIcon.cpp
   src/Tooltip.cpp
   src/TooltipService.cpp
   src/Charts.cpp
