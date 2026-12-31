@@ -1035,6 +1035,26 @@ TEST(sdl_window_a_resize_to_other_cells_shows_the_old_scene_and_then_the_applica
   CHECK(w.backend->scene().width() == static_cast<uint32_t>(w.backend->cols() * cell_w));
 }
 
+TEST(sdl_window_recovers_from_an_unknown_present_error) {
+  TestWindow w;
+  if (!w) return;
+  auto & host = dynamic_cast<SdlHost &>(w.backend->host());
+  settle(w);
+  CellBuffer frame(w.backend->rows(), w.backend->cols());
+  const auto before = host.presentCount();
+  host.faults().present = VK_ERROR_UNKNOWN;
+  w.backend->present(frame);
+  CHECK(host.presentCount() == before);
+  CHECK(w.backend->lastError().find("vkQueuePresentKHR") != std::string::npos);
+  CHECK(w.backend->lastError().find("descriptor") != std::string::npos);
+  CHECK(!w.backend->dead());
+  for (int i = 0; i < 6; ++i) {
+    w.backend->present(frame);
+    CHECK(w.backend->lastError().empty());
+  }
+  CHECK(host.presentCount() == before + 6);
+}
+
 TEST(sdl_window_a_failed_submit_after_an_acquire_leaves_the_next_frame_able_to_show) {
   TestWindow w;
   if (!w) return;
