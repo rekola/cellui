@@ -181,6 +181,7 @@ add_library(cellui::testing ALIAS cellui_testing)
 target_link_libraries(cellui_testing PUBLIC cellui)
 
 add_library(cellui STATIC
+  src/ImageLoader.cpp
   src/Application.cpp
   src/Backend.cpp
   src/BackendChoice.cpp
@@ -464,6 +465,7 @@ target_link_libraries(cellui PUBLIC cellui_widgets canvas cellui_compositor)
 target_compile_features(cellui PUBLIC cxx_std_20)
 target_include_directories(cellui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(cellui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(cellui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 if(CELLUI_UTF8PROC_FETCHED)
   # The fetched target carries its include directory and UTF8PROC_STATIC.
   target_link_libraries(cellui_scene PUBLIC utf8proc)
@@ -650,6 +652,7 @@ add_executable(cellui_tests
   tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp
+  tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
   target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
