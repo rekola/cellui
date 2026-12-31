@@ -460,6 +460,15 @@ bool run(int n, int w, int h, int target, int seconds) {
         for (; count; --count, deadline += period) t.app.mark("fd", deadline);
       } else check(errno == EAGAIN || errno == EINTR, "timer read");
     }
+    if (guardInput) {
+      // The input driver owns the write end. On cancellation take the normal
+      // shutdown path, including the worker join, and skip further windows.
+      pollfd control{STDIN_FILENO, POLLIN, 0};
+      if (poll(&control, 1, 0) > 0) {
+        puts("input driver disconnected");
+        quit = true;
+      }
+    }
     if (quit || (target && t.frames >= target) || now-start >= std::chrono::seconds(seconds)) break;
     auto elapsed = now-start;
     bool animate = n != 7 || elapsed < 1s || elapsed >= 62s;
@@ -620,6 +629,8 @@ bool run(int n, int w, int h, int target, int seconds) {
   t.notify();
   if (worker.joinable()) worker.join();
   if (timer >= 0) close(timer);
+  if (guardInput && t.display && quit && !SDL_HideWindow(window))
+    fprintf(stderr, "window withdrawal failed: %s\n", SDL_GetError());
   SDL_DestroyWindow(window);
   std::cout << std::format("frames={} ticks={} events={} actions={} slots={} discarded={} main_ms={:.4f} lock_max_ms={:.4f} close_ms={:.2f}\n",
          t.frames.load(), ticks,events,changes,t.peak,t.dropped,cost/std::max(1,baseline?ticks:t.frames.load()),

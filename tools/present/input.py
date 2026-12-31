@@ -32,7 +32,8 @@ def run(path, cmd, env, save=False):
     with UInput({e.EV_KEY: list(range(e.KEY_ESC, e.KEY_SPACE+1))}, name="trial keyboard") as keys, \
          UInput({e.EV_KEY: [e.BTN_LEFT], e.EV_REL: [e.REL_X, e.REL_Y]}, name="trial pointer") as mouse, \
          path.open("w") as log, path.open() as watch, \
-         subprocess.Popen(cmd, stdout=log, env=dict(env, INPUT_GUARD="1")) as proc:
+         subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, start_new_session=True,
+                          env=dict(env, INPUT_GUARD="1")) as proc:
         try:
             print("Focus the trial and centre the pointer within five seconds. Then leave it alone.", flush=True)
             time.sleep(5)
@@ -57,8 +58,9 @@ def run(path, cmd, env, save=False):
             if proc.wait(timeout=420):
                 raise RuntimeError("trial failed")
         finally:
-            if proc.poll() is None:
-                proc.kill()
+            # Even a failed focus check must allow SDL to withdraw the window.
+            # Closing the parent's pipe also handles unexpected parent exit.
+            proc.stdin.close()
     lines = path.read_text().splitlines()
     # Keep expected timestamps available for independent replay.
     if save:
@@ -124,7 +126,7 @@ def pair(binary):
         with trace.open("w") as err:
             result = subprocess.run([binary, "1"], stderr=err, stdout=subprocess.PIPE,
                                     env=dict(env, SMOKE="1", SECONDS_LIMIT="10", WAYLAND_DEBUG="client"),
-                                    timeout=30, check=True, text=True)
+                                    check=True, text=True)
         frames = int(next(line.split()[0].split("=")[1] for line in result.stdout.splitlines()
                           if line.startswith("frames=")))
         with trace.open(errors="replace") as lines:

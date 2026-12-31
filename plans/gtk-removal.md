@@ -170,17 +170,24 @@ Login followed at 01:44:14 on the same boot. The available GNOME Shell Apport
 file was dated December 30 at 13:39, matching an earlier session loss. It
 cannot establish the cause of the December 31 crash.
 
-The driver creates virtual devices before opening the window. After five
-seconds the first focus check can fail before the first event. Exception
-cleanup can then kill the child without withdrawing the exported window.
-The journal confirms neither that cleanup ran nor that input injection began.
-The handler warning and JavaScript context do not identify the native fault.
-Compare the Mutter 46.2 incident in render-thread.md only as a hypothesis.
-Look for a matching native backtrace and the last recorded trial focus and
-event counts. Do not reproduce the crash to collect them.
+No matching coredump was available. The baseline log contained no focus
+records and no input records. Virtual devices were created before the window
+opened. The driver starts with focus false and requires a positive report
+before writing any event. If it reached the five-second check with this log,
+it would have failed before injection and forcibly killed the child if still
+running. The log cannot establish whether the session had already failed.
+The Mutter 46.2 issue in render-thread.md remains a possible explanation,
+not a confirmed diagnosis.
 
-Do not resume until shutdown and failure handling have been reviewed in
-isolation. Preserve the existing acceptance criteria.
+**Shutdown change, isolated checks only.** The input driver now closes a
+control pipe on failure. The child stops the worker, hides the Wayland window
+and exits through SDL teardown. A mock missing-focus check sent no events
+and the child observed EOF. On private headless Weston with SDL 3.2.10,
+closing the pipe without input gave normal exit in both static and active
+runs. Traces showed buffer detachment and destruction of the toplevel and
+xdg surface. This does not verify Mutter's handling of an exported window
+or a client that cannot service the pipe. Keep Wayland injection disabled
+and do not reproduce the crash on a live desktop.
 
 #### Trial 1 on real hardware, 2026-12-30
 
