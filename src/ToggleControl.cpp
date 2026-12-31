@@ -111,20 +111,19 @@ void PowerButton::draw(const ControlLook & look) {
     const Color color = focused() ? look.focus_ink : ink;
     const int width = cols * cell_w, height = rows * cell_h;
     const float unit = std::max(1.0f, static_cast<float>(getPlane().displayScale()));
-    PictureHash hash;
-    hash.add(color).add(ground).add(on() ? 1u : 0u).add(static_cast<uint64_t>(cols));
-    bool drawn = true;
-    getPlane().drawSharedImageAt(0, 0, ImageKey{"power", hash.value()}, width, height, [&] {
-      auto pixels = paintPicture(width, height, ground, [&](canvas::Context & ctx) {
+    const auto key = std::tuple{width, height, unit, on(), graphics::colorKey(color), graphics::colorKey(ground)};
+    auto drawing = graphics::cachedRecording(key, [&] {
+      return recordPicture(width, height, ground, [&](graphics::Context & ctx) {
         const float x = static_cast<float>(width) / 2.0f, h = static_cast<float>(height), y = h * 0.53f, r = h * 0.3f;
         const float thick = on() ? 2.2f * unit : 1.3f * unit;
         arc(ctx, color, thick, x, y, r, -0.28 * kPi, 1.28 * kPi);
         line(ctx, color, thick, x, y - r * 1.25f, x, y - (on() ? 0.0f : r * 0.4f));
       });
-      drawn = !pixels.empty();
-      return pixels;
     });
-    if (drawn) return;
+    if (drawing) {
+      getPlane().drawGraphicsAt(0, 0, std::move(drawing), 0, INT_MIN, INT_MAX, "power");
+      return;
+    }
   }
   putstr(rows / 2, cols / 2, on() ? "●" : "○");
 }

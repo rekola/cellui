@@ -14,7 +14,7 @@ namespace {
 constexpr int kSteps = 192;  // positions drawn: about a pixel at the rim of a large one
 constexpr double kStart = 0.75 * kPi, kSweep = 1.5 * kPi;
 
-void paintKnob(canvas::Context & ctx, const ControlLook & look, float w, float h, float at, float origin, bool lit, float scale) {
+void paintKnob(graphics::Context & ctx, const ControlLook & look, float w, float h, float at, float origin, bool lit, float scale) {
   const float unit = std::max(1.0f, scale);
   const float cx = w / 2.0f;
   // The arc is open at the bottom, so what the height has to hold is the arc above and only the cap below.
@@ -59,7 +59,7 @@ void paintKnob(canvas::Context & ctx, const ControlLook & look, float w, float h
     disc(ctx, body, cx, cy, cap);
     // A long nose towards the value, round behind.
     const float nx = -dy, ny = dx, wide = cap * 0.3f, thin = cap * 0.12f;
-    ctx.fillStyle = toCanvas(look.pointer);
+    ctx.fillStyle = look.pointer;
     ctx.beginPath();
     ctx.moveTo(cx - dx * cap * 0.45f + nx * wide, cy - dy * cap * 0.45f + ny * wide);
     ctx.lineTo(cx + dx * cap * 0.95f + nx * thin, cy + dy * cap * 0.95f + ny * thin);
@@ -87,23 +87,21 @@ bool Knob::drawPicture(const ControlLook & look, int rows, int cols) {
   int cell_h = 0, cell_w = 0;
   if (rows <= 0 || !getPlane().cellPixelSize(cell_h, cell_w)) return false;
   const int width = cols * cell_w, height = rows * cell_h;
-  const auto display = static_cast<float>(getPlane().displayScale());
+  const auto display = std::max(1.0f, static_cast<float>(getPlane().displayScale()));
   const auto steps = [](float at) { return static_cast<uint64_t>(std::lround(at * static_cast<float>(kSteps))); };
   const bool lit = (hovered() || turning()) && enabled();
   const auto at = steps(fraction()), origin = steps(scale().originFraction());
-  PictureHash hash;
-  hash.add(at).add(origin).add(static_cast<uint64_t>(look.cap_shape)).add((lit ? 1u : 0u) | (look.ticks ? 2u : 0u));
-  hash.add(static_cast<uint64_t>(rows)).add(static_cast<uint64_t>(cols));
-  for (const Color & color : {look.background, look.ink, look.quiet, look.accent, look.track, look.cap, look.pointer}) hash.add(color);
-  bool drawn = true;
-  getPlane().drawSharedImageAt(0, 0, ImageKey{"knob", hash.value()}, width, height, [&] {
-    auto pixels = paintPicture(width, height, look.background, [&](canvas::Context & ctx) {
+  const auto key = std::tuple{width, height, display, at, origin, look.cap_shape, lit, look.ticks,
+    graphics::colorKey(look.background), graphics::colorKey(look.ink), graphics::colorKey(look.quiet),
+    graphics::colorKey(look.accent), graphics::colorKey(look.track), graphics::colorKey(look.cap), graphics::colorKey(look.pointer)};
+  auto drawing = graphics::cachedRecording(key, [&] {
+    return recordPicture(width, height, look.background, [&](graphics::Context & ctx) {
       paintKnob(ctx, look, static_cast<float>(width), static_cast<float>(height), static_cast<float>(at) / kSteps, static_cast<float>(origin) / kSteps, lit, display);
     });
-    drawn = !pixels.empty();
-    return pixels;
   });
-  return drawn;
+  if (!drawing) return false;
+  getPlane().drawGraphicsAt(0, 0, std::move(drawing), 0, INT_MIN, INT_MAX, "knob");
+  return true;
 }
 
 void Knob::draw(const ControlLook & look) {

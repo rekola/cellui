@@ -175,7 +175,7 @@ bool PolarPad::drawPicture(const ControlLook & look, int rows, int cols) {
   if (!getPlane().cellPixelSize(cell_h, cell_w)) return false;
   const int width = cols * cell_w, height = rows * cell_h;
   const float unit = std::max(1.0f, static_cast<float>(getPlane().displayScale()));
-  auto pixels = paintPicture(width, height, look.screen, [&](canvas::Context & ctx) {
+  auto drawing = recordPicture(width, height, look.screen, [&](graphics::Context & ctx) {
     const float cx = static_cast<float>(width) / 2.0f, cy = static_cast<float>(height) / 2.0f, radius = std::min(cx, cy) - 5.0f * unit;
     auto at = [&](float angle, float distance) {
       const float a = angle * static_cast<float>(kPi) / 180.0f;
@@ -186,7 +186,7 @@ bool PolarPad::drawPicture(const ControlLook & look, int rows, int cols) {
     line(ctx, look.screen_ink, unit, cx - radius, cy, cx + radius, cy, 0.2f);
     if (has_handle_ && spread_) {
       const double middle = (static_cast<double>(angle_) - 90.0) * kPi / 180.0, half = std::min(static_cast<double>(second_), 180.0) * kPi / 180.0;
-      ctx.fillStyle = toCanvas(look.accent, 0.28f);
+      ctx.fillStyle = graphics::Ink{look.accent, 0.28f};
       ctx.beginPath();
       if (half < kPi) ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, radius, middle - half, middle + half);
@@ -204,9 +204,9 @@ bool PolarPad::drawPicture(const ControlLook & look, int rows, int cols) {
       ctx.font.family = "sans-serif";
       ctx.font.weight = "bold";
       ctx.font.size = dot * 1.5f;
-      ctx.textBaseline = canvas::TextBaseline::MIDDLE;
-      ctx.textAlign = canvas::TextAlign::CENTER;
-      ctx.fillStyle = toCanvas(strength > 0.35f ? look.screen : look.ink);
+      ctx.textBaseline = graphics::TextBaseline::MIDDLE;
+      ctx.textAlign = graphics::TextAlign::CENTER;
+      ctx.fillStyle = strength > 0.35f ? look.screen : look.ink;
       ctx.fillText(mark.label, x, y);
     }
     disc(ctx, look.ink, cx, cy, 2.5f * unit);
@@ -216,8 +216,8 @@ bool PolarPad::drawPicture(const ControlLook & look, int rows, int cols) {
       disc(ctx, focused_ && enabled() ? look.focus : look.accent, x, y, 5.0f * unit);
     }
   });
-  if (pixels.empty()) return false;
-  getPlane().drawImageAt(0, 0, pixels, width, height, 1);
+  if (!drawing) return false;
+  getPlane().drawGraphicsAt(0, 0, std::move(drawing), 1);
   return true;
 }
 

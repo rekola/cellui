@@ -2,6 +2,9 @@
 
 #include <cellui/SurfacePlane.h>
 #include <cellui/Dial.h>
+#include <cellui/Graphics.h>
+
+#include "scene/GraphicsRasterizer.h"
 
 using namespace cellui;
 
@@ -22,7 +25,7 @@ TEST(dial_image_has_a_ring_open_at_the_bottom_and_a_pointer_that_follows_the_val
   DialLook look{Color(10, 20, 30), Color(250, 250, 250)};
   const unsigned size = 40;
   // Without a letter, so that nothing but the ring and pointer is drawn.
-  auto img = dial_image::render(DialReading{"", 0.5f, ""}, look, size, size);
+  auto img = rasterizeGraphics(*dial_image::record(DialReading{"", 0.5f, ""}, look, size, size), false).pixels;
   if (img.empty()) return;  // no pixel backend in this build
   CHECK(img.size() == size * size);
   // The ring: its left, top and right are foreground; the bottom is open.
@@ -35,8 +38,8 @@ TEST(dial_image_has_a_ring_open_at_the_bottom_and_a_pointer_that_follows_the_val
   CHECK(same(at(img, size, 24, 10), look.background));
   CHECK(same(at(img, size, 20, 30), look.background));
   // At 0 it points to the bottom left, at 1 to the bottom right.
-  auto low = dial_image::render(DialReading{"", 0.0f, ""}, look, size, size);
-  auto high = dial_image::render(DialReading{"", 1.0f, ""}, look, size, size);
+  auto low = rasterizeGraphics(*dial_image::record(DialReading{"", 0.0f, ""}, look, size, size), false).pixels;
+  auto high = rasterizeGraphics(*dial_image::record(DialReading{"", 1.0f, ""}, look, size, size), false).pixels;
   CHECK(same(at(low, size, 13, 29), look.foreground));
   CHECK(same(at(high, size, 27, 29), look.foreground));
   CHECK(same(at(low, size, 20, 10), look.background));
@@ -298,4 +301,51 @@ TEST(dial_widget_typed_text_is_a_layer_over_the_picture_not_part_of_it) {
   dial.draw();
   plane.refresh();
   CHECK(plane.images().size() == 1 && plane.images()[0].image->pixels == before);
+}
+
+
+TEST(dial_records_dimming_and_bold_letter_without_the_entry_text) {
+  const DialLook look{Color(10, 20, 30), Color(250, 250, 250)};
+  const auto drawing = dial_image::record(DialReading{"A", 0.5f, "12", true, "typed"}, look, 40, 40, 2.0f);
+  CHECK(drawing && drawing->colorRange() == graphics::ColorRange::SDR && drawing->commands().size() == 5);
+  if (!drawing || drawing->commands().size() != 5) return;
+  CHECK(std::get<graphics::Ink>(std::get<graphics::FillRect>(drawing->commands()[0]).paint).alpha == 1.0f);
+  const auto & ring = std::get<graphics::DrawPath>(drawing->commands()[1]);
+  const auto & notch = std::get<graphics::DrawPath>(drawing->commands()[2]);
+  const auto & pointer = std::get<graphics::DrawPath>(drawing->commands()[3]);
+  CHECK(ring.strokeWidth == 8.0f && pointer.strokeWidth == 8.0f && notch.strokeWidth == 16.0f);
+  CHECK(std::get<graphics::Ink>(ring.paint).alpha == 0.3f && std::get<graphics::Ink>(notch.paint).alpha == 0.3f &&
+        std::get<graphics::Ink>(pointer.paint).alpha == 0.3f);
+  const auto & text = std::get<graphics::FillText>(drawing->commands()[4]);
+  CHECK(text.text == "A" && text.font.weight == "bold" && text.align == graphics::TextAlign::CENTER &&
+        text.baseline == graphics::TextBaseline::MIDDLE && std::get<graphics::Ink>(text.paint).alpha == 0.3f);
+}
+
+TEST(dial_publication_shares_the_sdr_recording_across_clipped_placements) {
+  StyleProvider styles;
+  SurfacePlane root(6, 20, styles);
+  root.setCellPixelSize(20, 10);
+  root.setHdrPictures(true);
+  const DialLook look{Color(10, 20, 30), Color(250, 250, 250)};
+  auto drawings = [&](float scale) {
+    root.setDisplayScale(scale);
+    drawDial(root, 0, 0, 3, 6, DialReading{"A", 0.5f, "0"}, look, 1, 6);
+    drawDial(root, 0, 8, 3, 6, DialReading{"A", 0.5f, "-12"}, look, 0, 2);
+    root.refresh();
+    std::vector<std::shared_ptr<const Graphics>> result;
+    for (const auto & node : root.sceneOwner().describe()) {
+      if (!node.effects.picture) continue;
+      CHECK(node.effects.picture->shared == ImageKey({"dial", 0}) && !node.effects.hit);
+      const auto * drawing = std::get_if<std::shared_ptr<const Graphics>>(&node.content);
+      CHECK(drawing && *drawing);
+      if (drawing && *drawing) result.push_back(*drawing);
+      CHECK(node.effects.picture->clip_top == (node.position.col == 0 ? 1 : 0));
+      CHECK(node.effects.picture->clip_bottom == (node.position.col == 0 ? 6 : 2));
+    }
+    return result;
+  };
+  const auto first = drawings(1.0f);
+  CHECK(first.size() == 2 && first[0] == first[1]);
+  const auto second = drawings(2.0f);
+  CHECK(second.size() == 2 && second[0] == second[1] && first.size() == 2 && second[0] != first[0]);
 }

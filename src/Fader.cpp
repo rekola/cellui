@@ -39,15 +39,14 @@ bool Fader::drawPicture(const ControlLook & look, int from, int length) {
   const int cols = getDim().second, width = cols * cell_w, height = length * cell_h;
   auto pixel = [height](float at) { return static_cast<int>(std::lround(std::clamp(at, 0.0f, 1.0f) * static_cast<float>(height))); };
   const int filled = pixel(fraction()), level = level_ < 0.0f ? -1 : pixel(level_);
-  control_drawing::PictureHash hash;
-  hash.add(static_cast<uint64_t>(filled)).add(static_cast<uint64_t>(level + 1)).add(static_cast<uint64_t>(cols)).add(static_cast<uint64_t>(length)).add(look.ticks ? 1u : 0u);
-  for (const Color & color : {look.background, look.ink, look.quiet, look.accent, look.track, look.pointer}) hash.add(color);
-  bool drawn = true;
-  getPlane().drawSharedImageAt(from, 0, ImageKey{"fader", hash.value()}, width, height, [&] {
-    auto pixels = control_drawing::paintPicture(width, height, look.background, [&](canvas::Context & ctx) {
+  const auto key = std::tuple{width, height, cell_w, cell_h, filled, level, look.ticks,
+    graphics::colorKey(look.background), graphics::colorKey(look.ink), graphics::colorKey(look.quiet),
+    graphics::colorKey(look.accent), graphics::colorKey(look.track), graphics::colorKey(look.pointer)};
+  auto drawing = graphics::cachedRecording(key, [&] {
+    return control_drawing::recordPicture(width, height, look.background, [&](graphics::Context & ctx) {
       const auto cell = static_cast<float>(cell_w), high = static_cast<float>(height);
       auto box = [&](const Color & color, float x, float top, float w, float h) {
-        ctx.fillStyle = control_drawing::toCanvas(color);
+        ctx.fillStyle = color;
         ctx.fillRect(x, top, w, h);
       };
       const float middle = std::floor(static_cast<float>(width) / 2.0f), line = std::max(3.0f, cell * 0.8f);
@@ -67,10 +66,10 @@ bool Fader::drawPicture(const ControlLook & look, int from, int length) {
       box(look.pointer, middle - wide / 2.0f, top, wide, thick);
       box(look.background, middle - wide / 2.0f, std::round(top + thick / 2.0f), wide, 1.0f);
     });
-    drawn = !pixels.empty();
-    return pixels;
   });
-  return drawn;
+  if (!drawing) return false;
+  getPlane().drawGraphicsAt(from, 0, std::move(drawing), 0, INT_MIN, INT_MAX, "fader");
+  return true;
 }
 
 void Fader::draw(const ControlLook & look) {

@@ -22,7 +22,7 @@ struct DialReading {
   // What the dial's slot shows where no picture can be: the value, in the
   // middle of a rounded box with the letter in its bottom border.
   std::string text;
-  // While a value is being typed the picture dims its ring (it draws no text), and the cell
+  // While a value is being typed the picture dims its ring (it draws no value text), and the cell
   // version shows `edit_text` with a caret in the box. `Dial` writes what is typed as text on
   // a plane of its own over the dial instead.
   bool editing = false;
@@ -38,11 +38,9 @@ struct DialLook {
 
 namespace dial_image {
 
-// A width x height picture of the dial, as large as fits, centred. Returns
-// width*height pixels, row 0 at the top, bytes R, G, B, A (all opaque), or
-// nothing where canvas has no pixel backend. Drawn at `scale`, the display
-// scale: the ring is 4 pixels thick at scale 1.
-std::vector<uint32_t> render(const DialReading & reading, const DialLook & look, unsigned width, unsigned height, float scale = 1.0f);
+// Records the dial in width x height physical pixels; its colour intent is SDR.
+// Drawn at `scale`, the display scale: the ring is 4 pixels thick at scale 1.
+std::shared_ptr<const Graphics> record(const DialReading & reading, const DialLook & look, unsigned width, unsigned height, float scale = 1.0f);
 
 }  // namespace dial_image
 

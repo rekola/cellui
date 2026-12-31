@@ -84,8 +84,9 @@ Picture rasterizeGraphics(const Graphics & drawing, bool hdr) {
           !std::isfinite(size) || size <= 0 || !setPaint(ctx.fillStyle, text.paint)) continue;
       ctx.font.family = text.font.family;
       ctx.font.size = size;
+      ctx.font.weight = text.font.weight;
       ctx.textBaseline = text.baseline == graphics::TextBaseline::MIDDLE ? canvas::TextBaseline::MIDDLE : canvas::TextBaseline::ALPHABETIC;
-      ctx.textAlign = canvas::TextAlign::LEFT;
+      ctx.textAlign = text.align == graphics::TextAlign::CENTER ? canvas::TextAlign::CENTER : canvas::TextAlign::LEFT;
       ctx.fillText(text.text, px(text.x), px(text.y));
     } else {
       const auto & path = std::get<graphics::DrawPath>(command);
@@ -97,6 +98,8 @@ Picture rasterizeGraphics(const Graphics & drawing, bool hdr) {
       for (const auto & part : path.path) {
         if (const auto * move = std::get_if<graphics::MoveTo>(&part)) {
           if (std::isfinite(px(move->x)) && std::isfinite(px(move->y))) ctx.moveTo(px(move->x), px(move->y));
+        } else if (const auto * line = std::get_if<graphics::LineTo>(&part)) {
+          if (std::isfinite(px(line->x)) && std::isfinite(px(line->y))) ctx.lineTo(px(line->x), px(line->y));
         } else if (const auto * a = std::get_if<graphics::Arc>(&part)) {
           const double x = px(a->x), y = px(a->y), radius = px(a->radius);
           if (std::isfinite(x) && std::isfinite(y) && std::isfinite(radius) && radius > 0) ctx.arc(x, y, radius, a->from, a->to, a->anticlockwise);
