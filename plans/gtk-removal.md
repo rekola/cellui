@@ -196,6 +196,21 @@ Missing and lost focus closed the control pipe without killing the child.
 The environment checks are safeguards only. They cannot isolate seat-wide
 input. No live desktop or input devices were used.
 
+**Isolated lifecycle follow-up, headless only.** The [private Mutter
+check](../tools/present/README.md#private-mutter-shutdown-check-only) uses
+a separate headless compositor instead of nesting a window on the desktop.
+It requires a private device tree and session bus and checks the compositor
+PID before virtual input. No uinput or desktop fallback. This is a cancellation
+and focus-loss diagnostic, not the 1,000-event latency test.
+
+Seven mock and parser tests passed. Two rounds of cancellation after the first
+frame on private Weston 14 with SDL 3.2.10 exited normally in both static and
+active modes. The second round verified surface detachment and teardown in
+the trace. Weston exported no window, so the suspected Mutter path remains
+unverified. Bubblewrap could not open a network namespace routing socket in
+the build environment and stopped before launching Mutter. The full isolated
+Mutter check is pending. Live Wayland input, B1 and B2 remain blocked.
+
 #### Trial 1 on real hardware, 2026-12-30
 
 Wayland, SDL 3.5.3 (3005003), Intel Iris Xe (RPL-P), Mesa 25.2.8-0ubuntu0.24.04.5.
