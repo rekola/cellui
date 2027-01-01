@@ -61,6 +61,18 @@ TEST(pacer_keeps_frames_with_nothing_to_send_apart_by_the_floor) {
   }
 }
 
+TEST(pacer_a_first_frame_of_a_few_bytes_does_not_hold_back_the_screen_after_it) {
+  for (int transfer : {1, 12}) {  // too short to time, and long enough
+    FramePacer p(true);
+    startUp(p, 16, 1, 1);
+    send(p, 17000, 30);
+    ack(p, 31, 31 + transfer);
+    CHECK(p.stats(at(50)).bandwidth > 1000000.0);
+    p.requestFrame();
+    CHECK(p.mayStart(at(60)));
+  }
+}
+
 TEST(pacer_allows_one_more_frame_before_the_first_answer) {
   FramePacer p(true);
   p.requestFrame();

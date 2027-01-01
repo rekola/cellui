@@ -217,6 +217,7 @@ class FramePacer {
   bool starting_probe_ = false;  // the frame now starting is a probe frame
 
   double bandwidth_ = 0;
+  bool timed_ = false;  // whether the estimate comes from a frame that took long enough to time
   // The terminal's response delay: lead fence to reply, each with when it was read.
   std::deque<std::pair<TimePoint, double>> delays_;
   double delayUs() const;  // the minimum over the window, 0 until known

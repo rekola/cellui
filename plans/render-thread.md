@@ -516,6 +516,7 @@ Not built: fading, for which no plane of cellui's has a use yet.
 - **A reply has the time it was read**, so a busy application or a long encode is not taken for a slow link.
 - **Between frames only the last of each kind waits**: the clipboard, the mouse modes, the pointer's shape, the cell size asked for. They are written when the queue is empty, so a terminal that reads nothing makes none pile up. After a second without progress the link's status says `stalled`.
 - **Animations follow the link** by a value that comes back with each frame (`Backend::framePace()`): what the link needs for such a frame, or what making it took, a quarter of a second at most. Steps for input do not wait for it.
+- **A first frame of a few bytes no longer sets the pace.** The worker can draw before the application's first commit. That frame's 16 bytes gave a bandwidth of 1000 B/s, which later samples could only double each time, so the first full screen held the next frame back for seconds. An estimate that is only a bound now limits no sample.
 - **Signals** as designed above. A restoration also waits for room, half a second at most, where a full terminal used to cut it short.
 - **The session's owner restores the modes, not the worker**, once both threads have ended. A terminal that is slow to read is then waited for as before, instead of being left in its modes after the two seconds of a stuck worker.
 

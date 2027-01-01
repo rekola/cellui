@@ -1,6 +1,7 @@
 #include <cellui/term/FramePacer.h>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 namespace cellui::term {
@@ -206,11 +207,14 @@ void FramePacer::onAck(TimePoint t_ack) {
     double first = valid ? payload / own : bound;
     if (first > 0) {
       bandwidth_ = first;
+      timed_ = valid;
       last_sample_ = first;
       last_grade_ = valid ? 1 : 0;
     }
   } else {
     double d_us = typicalDelayUs();
+    // An estimate that is only a bound so far, as from a first frame of a few bytes, limits no sample.
+    const double most = timed_ ? config_.sample_cap * bandwidth_ : std::numeric_limits<double>::infinity();
     // Saturation-grade: the pipe was full when it was sent, so the frame's time is the link's. Probe-grade:
     // sent faster than the estimate, and big enough that its time at the estimate is above the floor.
     double floor_bytes = std::min(static_cast<double>(config_.grade_floor_bytes), config_.saturation_fraction * bandwidth_ * floor_s);
@@ -244,7 +248,7 @@ void FramePacer::onAck(TimePoint t_ack) {
     const bool link_timed = taking >= config_.busy_share * span;
     last_grade_ = valid ? (saturated ? 2 : probe_grade ? 3 : 1) : 0;
     if (valid) {
-      double sample = std::min(bytes / span, config_.sample_cap * bandwidth_);
+      double sample = std::min(bytes / span, most);
       last_sample_ = sample;
       samples_.push_back({sample, may_lower && link_timed});
       while (samples_.size() > config_.sample_window) samples_.pop_front();
@@ -259,7 +263,8 @@ void FramePacer::onAck(TimePoint t_ack) {
         bandwidth_ += config_.down_weight * (std::min(lower, bandwidth_) - bandwidth_);  // only a grade one lowers it
       }
     }
-    if (!valid && bound > bandwidth_) bandwidth_ = std::min(bound, config_.sample_cap * bandwidth_);
+    if (!valid && bound > bandwidth_) bandwidth_ = std::min(bound, most);
+    timed_ |= valid;
     // Queueing: later than the terminal's delay, the transfer and a slack. Only a frame that could have
     // been queued counts either way.
     double slack = std::max(config_.queue_slack_d * d_us, static_cast<double>(config_.queue_slack_floor.count()));
