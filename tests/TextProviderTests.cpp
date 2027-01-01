@@ -4,6 +4,8 @@
 
 #include "text/TextProvider.h"
 
+#include <cellui/ApplicationFonts.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
@@ -162,4 +164,17 @@ TEST(text_provider_keeps_to_faces_without_colour_when_asked) {
   auto p = makeTextProvider(setup());
   const Coverage c = p->draw(p->shape("\xF0\x9F\x98\x80", font), 0, 30);  // U+1F600, which DejaVu Sans has
   CHECK(c.colour.empty() && ink(c) > 0);
+}
+
+TEST(text_provider_takes_the_applications_font_for_its_characters) {
+  const std::string marks = CELLUI_TEST_DIR "/fixtures/test_marks.ttf";
+  CHECK(cellui::addApplicationFont(marks, {{0xE000, 0xE000}}));
+  CHECK(cellui::addApplicationFont(marks, {{0xE002, 0xE002}}, cellui::GlyphPlacement::CENTERED));
+  const Shaped line = shaped("a\xee\x80\x80");  // U+E000
+  CHECK(line.missing == 0 && line.faces.size() == 2 && line.faces.back().file == marks);
+  // The line keeps the asked-for font's height, not the application font's tall one.
+  CHECK(line.ascent == shaped("a").ascent && line.descent == shaped("a").descent);
+  // U+E002 is a low box on the baseline in its font; centred, it is off it.
+  const Shaped low = shaped("\xee\x80\x82");
+  CHECK(low.glyphs.size() == 1 && low.glyphs[0].y < 0 && low.ink.bottom < 0);
 }

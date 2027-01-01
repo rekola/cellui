@@ -435,8 +435,8 @@ distribution's package. FreeSerif (GPL-3+ with a font exception) and Unifont (GP
 symbols too, but their terms would come with the file.
 
 The direct text stack is chosen but not written, so this is built on today's paths (canvas, `FontFallback`, Pango in the
-GTK window, DirectWrite in the Win32 one). The provider takes the same registry as an input when it is switched to: it
-loads a fontconfig configuration of its own, so it has to add the registry's files to that.
+GTK window, DirectWrite in the Win32 one). The provider reads the same registry: a grapheme
+that begins with one of its characters is set in that file, without asking fontconfig, and raised the same way.
 
 ### Interface
 

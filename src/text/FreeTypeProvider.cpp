@@ -2,6 +2,8 @@
 
 #include "TextProvider.h"
 
+#include "ApplicationFontRegistry.h"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -331,9 +333,16 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     bool italic = font.italic;
     for (const Span & s : spans)
       if (code.bytes[from] >= s.from && code.bytes[from] < s.to) weight = s.weight, italic = s.italic, group = s.group;
-    const FcFontSet * fonts = chain(font.family, weight, italic);
-    if (!fonts || fonts->nfont == 0) return line;
-    const Face face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from, font.colour), weight, italic);
+    Face face;
+    if (const ApplicationFont * shipped = applicationFontFor(code.points[from])) {
+      face.file = shipped->path;
+      face.embolden = weight >= 600;
+      face.slant = italic;
+    } else {
+      const FcFontSet * fonts = chain(font.family, weight, italic);
+      if (!fonts || fonts->nfont == 0) return line;
+      face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from, font.colour), weight, italic);
+    }
     const auto known = std::find(line.faces.begin(), line.faces.end(), face);
     const auto index = static_cast<size_t>(known - line.faces.begin());
     if (known == line.faces.end()) line.faces.push_back(face);
@@ -388,7 +397,9 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     const hb_glyph_info_t * info = hb_buffer_get_glyph_infos(buffer, &n);
     const hb_glyph_position_t * at = hb_buffer_get_glyph_positions(buffer, &n);
     for (unsigned g = 0; g < n; g++) {
-      const double x = line.advance + at[g].x_offset * scale / 64.0, y = -at[g].y_offset * scale / 64.0;
+      const double x = line.advance + at[g].x_offset * scale / 64.0;
+      // A symbol font's glyph may be moved off its baseline (GlyphPlacement::CENTERED).
+      const double y = -at[g].y_offset * scale / 64.0 - applicationFontRaise(code.points[info[g].cluster]) * font.pixels;
       double step = at[g].x_advance * scale / 64.0;
       if (face.embolden && step > 0) step += boldBy(font.pixels);
       line.glyphs.push_back({info[g].codepoint, faces[item.from], groups[item.from], x, y});
