@@ -4,6 +4,7 @@
 #include <cellui/Charts.h>
 #include <cellui/InputEvents.h>
 #include <cellui/ImageLoader.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Signal.h>
 #include <cellui/WheelAcceleration.h>
@@ -257,6 +258,7 @@ class Table : public Widget {
   bool beginThumbDrag(int screen_row, int screen_col, float pointer_y);
   double trackPosition(int screen_row, float pointer_y) const;
   void dragThumb(int screen_row, float pointer_y);
+  PlaneScroll::Rows placeRows(int count);  // scrolls the rows' plane and says which rows go on it
   // The row a drag that began on a row is over, by the pointer's screen row alone: above the rows (the heading
   // included) the first one in view, below them the last, and with `scroll` the view moves one row that way, so a
   // drag past an edge reaches the rows beyond it. -1 when there are no rows.
@@ -295,10 +297,15 @@ class Table : public Widget {
   int row_height_ = 1;
   TextFont font_ = TextFont::PROPORTIONAL;
   ScrollAxis rows_;
+  PlaneScroll scroll_;
+  // The position `line` rows from the top of the view, unset where that is in doubt.
+  std::optional<int> positionAt(int line) const;
   WheelAcceleration wheel_pace_;
   // The rows' own plane over the table's, under the heading: the display shifts it by the part of a row the rows
   // are scrolled into while they ease.
   std::unique_ptr<Plane> body_;
+  int drawn_rows_ = 0;  // of cells on it, those out of view included
+  int drawn_first_ = 0;  // the row on the first line of the rows' plane
   bool shown_ = true;
   bool focused_ = false;
   // While the left button is held: the heading or the row it is over (-1 for none) is drawn pressed, and moves with the

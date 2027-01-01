@@ -25,6 +25,7 @@ set(visual_headers
   include/cellui/CellBorder.h
   include/cellui/CellBuffer.h
   include/cellui/Color.h
+  include/cellui/Glide.h # a value and the time, nothing else
   include/cellui/Hatch.h
   include/cellui/FrameRequester.h
   include/cellui/Graphics.h

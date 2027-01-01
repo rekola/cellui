@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <cellui/Glide.h>
+
 // Which part of a larger content a widget shows, and the rules every
 // scrolling widget shares: the offset stays inside the content, the wheel
 // moves the view and not the cursor (Shift: sideways) and leaves it
@@ -57,10 +59,14 @@ class ScrollAxis {
     if (!smooth_) shown_ = std::round(shown_);
     offset_ = static_cast<int>(std::lround(shown_));
     resting_ = true;
+    // A movement the display makes by itself ends here too.
+    glide_ = Glide::rest(shown_);
+    followed_ = shown_from_ = shown_;
   }
   // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth, eased or not: it follows a
   // hand. Its offset is the nearest cell, where tick() takes it once it is let go; not eased, it rests where it is. Returns how far it moved: the caller keeps the rest for the next move.
   double dragBy(double delta) {
+    if (!animating()) moving_ = false;
     const double before = shown_;
     resting_ = false;
     shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
@@ -118,15 +124,49 @@ class ScrollAxis {
   bool animating() const { return eased_ && !resting_ && shown_ != static_cast<double>(offset_); }
   // Moves the view toward the offset by `seconds` of the animation: it
   // closes the distance exponentially, so it starts fast and settles, with a
-  // time constant of kSettleSeconds.
+  // time constant of kSettleSeconds. The first tick of a movement counts for a frame at most: the seconds a caller has
+  // are since its last frame, and the view may have rested for most of them.
   void tick(double seconds) {
-    if (!animating()) return;
+    if (timed_ || !animating()) return;
     double distance = offset_ - shown_;
+    if (!moving_) seconds = std::min(seconds, kFirstTickSeconds);
+    moving_ = true;
     shown_ += distance * (1.0 - std::exp(-std::max(0.0, seconds) / kSettleSeconds));
     if (std::abs(offset_ - shown_) < kSnap) shown_ = offset_;
   }
-  static constexpr double kSettleSeconds = 0.06;
-  static constexpr double kSnap = 0.02;
+  static constexpr double kSettleSeconds = Glide::kSettleSeconds;
+  static constexpr double kSnap = Glide::kSnap;
+
+  // Where the display moves the view by itself, the position follows from the time and not from tick(): see PlaneScroll.
+  void setTimed(bool timed) {
+    if (timed == timed_) return;
+    timed_ = timed;
+    glide_ = Glide::rest(shown_);
+    followed_ = shown_;
+  }
+  bool timed() const { return timed_; }
+  const Glide & glide() const { return glide_; }
+  // Brings shown() up to date and begins the movement to an offset set since; not timed, it is tick().
+  void advance(Glide::TimePoint now, double seconds) {
+    if (!timed_) {
+      tick(seconds);
+      return;
+    }
+    if (shown_ == followed_) {  // nothing has put it elsewhere since
+      shown_ = glide_.at(now);
+      // The display went no further than it had rows for, if this took long.
+      if (now - advanced_ > kLate) shown_ = std::clamp(shown_, std::min(first_, shown_from_), std::max(last_, shown_from_));
+    }
+    const double end = eased_ && !resting_ ? offset_ : shown_;
+    if (end != glide_.to || shown_ != glide_.at(now)) glide_ = {shown_, end, now};
+    followed_ = shown_from_ = shown_;
+    advanced_ = now;
+  }
+  // The positions the display can show without another drawing.
+  void setReach(double first, double last) {
+    first_ = first;
+    last_ = last;
+  }
 
   // The index of the cell shown `cell` cells from the top of the view: the
   // one under the middle of that cell, which is what a click is on while the
@@ -139,10 +179,13 @@ class ScrollAxis {
  private:
   // One that is not eased and stays at its offset stays where a drag left it.
   void moveTo(int offset) {
+    if (!animating()) moving_ = false;
     if (!eased_ && (offset != offset_ || resting_)) shown_ = offset;
     offset_ = offset;
     resting_ = false;
   }
+  static constexpr double kFirstTickSeconds = 1.0 / 60;
+  bool moving_ = false;  // the movement has had its first tick
   int inside(int offset) const { return unbounded_ ? offset : std::clamp(offset, 0, maxOffset()); }
 
   int offset_ = 0;
@@ -152,6 +195,13 @@ class ScrollAxis {
   bool smooth_ = false, eased_ = false;
   bool unbounded_ = false;
   bool resting_ = false;  // put between cells by jumpTo()
+
+  static constexpr std::chrono::milliseconds kLate{100};
+  bool timed_ = false;
+  Glide glide_;
+  double followed_ = 0, shown_from_ = 0;
+  double first_ = 0, last_ = 0;
+  Glide::TimePoint advanced_{};
 };
 
 // Two dimensions, with the detached state the wheel sets.

@@ -115,6 +115,23 @@ TEST(commit_each_setter_writes_its_own_operation_once_and_nothing_for_the_same_v
   plane.setScrollOffset(0.5, 0);
   s.root.refresh();
   CHECK(s.take(id) == kNone);
+  // A movement is one operation, however long it lasts.
+  plane.setScrollOffset(0, 0);
+  s.root.setSmoothScroll(true);
+  s.root.setGlides(true);
+  s.root.refresh();
+  s.ops.clear();
+  ScrollGlide glide{Glide{0, 3, {}}, 0, 3, 1};
+  const int held = plane.getDim().first + 4;
+  plane.setScrollGlide(glide, held, 0);
+  s.root.refresh();
+  CHECK(s.take(id) == (std::vector<Kind>{Kind::SCROLL, Kind::CONTENT}));
+  plane.setScrollGlide(glide, held, 0);
+  s.root.refresh();
+  CHECK(s.take(id) == kNone);
+  plane.setScrollOffset(0, 0);
+  s.root.refresh();
+  s.ops.clear();
   once([&] { plane.setCaret(scene::Caret{1, 1}); }, Kind::CARET);
   once([&] { plane.setElevation(2); }, Kind::EFFECTS);
   once([&] { plane.setCornerRadius(4); }, Kind::EFFECTS);

@@ -41,7 +41,8 @@ paths:
 - A picture, graphics recording or image slot is a node under its plane, drawn with its parent's cells and under its other children.
 - Graphics recordings never carry canvas handles, UI pointers or hit identities. Drawing commands create no hit regions. The compositor rasterises and retains their pictures, keyed by immutable identity and raster parameters.
 - What a plane last froze is its own (`published_`), and nothing is keyed by an address but the plane's owner tag (hit areas).
-- When nothing was committed since the last frame, the last one is handed out again (`sceneReuses()`), in microseconds;
+- A frame is composed for a time. While a `ScrollGlide` or `Band::row_glide` in it is on its way, `FrameRenderer` asks for the next by itself, for times on the grid of the display's refreshes.
+- When nothing was committed since the last frame and nothing moves, the last one is handed out again (`sceneReuses()`), in microseconds;
   `composeNextRefresh()` is for a caller that wrote over the cells it was given.
 - The writing side does not link the compositor. `tests/SurfaceCommitTests.cpp`, built without it, holds the contract: each
   setter writes its operation once and nothing for the same value, and all of it reaches the scene at the next refresh, in one

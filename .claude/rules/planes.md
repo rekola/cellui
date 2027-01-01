@@ -41,6 +41,14 @@ paths:
 - Where `DisplayInfo::smooth_scroll`, it animates the shown position, and a widget on a plane of its own draws one row more and
   calls `setScrollOffset()` with the fraction. The plane is then a `BackdropLayer::scroll` layer that the window translates,
   keeping its pictures, proportional text and shadows.
+- **Where the render worker makes the frames (`Plane::glides()`) it moves the view too.** What is committed is a `ScrollGlide`:
+  from, to and start, from which the compositor and the widget both work out the position for a time (`Glide`). `PlaneScroll` does
+  it for a list, in place of `setScrollOffset()`, `firstShown()` and `indexAt()`: it says which rows to draw (those a movement
+  passes, for a view's height ahead), and the widget goes on stepping only for its scrollbar and the rows after those. A band
+  that eases has `Band::row_glide`. `Graph` and sideways scrolling still move by the application's steps.
+- **A pointer on such a list is matched by the time of its event** (`FrameFeedback::at()`), with every frame that may have been on
+  the screen then. `PlaneScroll::indexAt()` is unset where they name different rows, and nothing may be activated; a press then
+  stops the movement (`pressAt()`). `rowsChanged()`, or a key for each row, says that the numbers mean other rows.
 - With reduced motion (a LOW link's too) nothing eases, but a drag still follows the pointer by parts of a cell
   (`setSmooth(smooth, eased)`).
 - A scrolled plane's pictures are placed in the plane's cells (`ScrollContent::cells`), not the screen's. Only a Sixel terminal may

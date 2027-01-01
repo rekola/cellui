@@ -20,6 +20,7 @@ struct FrameState {
   std::vector<CursorArea> takeMouseCursors() { return std::move(mouse_cursors_); }
   std::vector<CellBorder> takeBorders() { return std::move(borders_); }
   std::vector<HitArea> takeHitAreas() { return std::move(hit_areas_); }
+  std::vector<ShownScroll> takeScrolls() { return std::move(scrolls_); }
 
   std::vector<ImagePlacement> placements_;
   std::vector<TextRun> text_runs_;
@@ -28,6 +29,7 @@ struct FrameState {
   std::vector<CursorArea> mouse_cursors_;
   std::vector<CellBorder> borders_;
   std::vector<HitArea> hit_areas_;
+  std::vector<ShownScroll> scrolls_;
   std::optional<scene::Caret> caret_;
   std::shared_ptr<const FrameNotes> notes_;
 };

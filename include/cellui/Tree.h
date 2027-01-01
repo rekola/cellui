@@ -186,6 +186,7 @@ class Tree : public Widget {
     handle<Wheel>([this](const Wheel & e, EventContext &) { return wheel(e) ? Handled::yes : Handled::no; });
     handle<MouseDown>([this](const MouseDown & e, EventContext &) {
       if (e.button != 1) return Handled::no;
+      view_.stopAt(e.row);
       view_.setPressed(view_.rowAt(e.row, e.col));
       render();
       return Handled::yes;

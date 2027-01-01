@@ -1019,6 +1019,7 @@ void Application::configurePlane() {
     return measure->width(text, face);
   });
   root_plane_.setSmoothScroll(display.smooth_scroll);
+  root_plane_.setGlides(worker_ != nullptr);
   root_plane_.setCellBorders(display.cell_borders);
   uiContext()->setKeymapProfile(keymap_override_.value_or(display.keymap_profile));
   root_plane_.setThemedBases(true);
@@ -1097,8 +1098,16 @@ void Application::handle(const BackendEvent & event) {
       // Through the reader, which folds a bare Escape and the key after it into one Meta key.
       key_reader_.push(event.input);
       Input in(0, -1, -1, false, false, false, false);
-      aimAt(event.generation);
+      // The worker may have gone on since, if this thread was busy: what counts is what was there when the person acted.
+      if (worker_) {
+        auto shown = feedback_->at(event.input.getTimestamp());
+        dispatcher_->setHitAreas(std::move(shown.areas));
+        root_plane_.setShownScrolls(std::move(shown.scrolls));
+      } else {
+        aimAt(event.generation);
+      }
       while (key_reader_.next(&in)) offerInput(in);
+      root_plane_.setShownScrolls(std::nullopt);
       aimAt();
       break;
     }

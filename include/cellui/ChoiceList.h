@@ -92,6 +92,8 @@ class ChoiceList {
   // Where the scrollbar's thumb is in a track of `track` cells beside a window of `rows` rows: unset when every
   // entry fits. Draw it with drawScrollbar() (Scrollbar.h), over the rows' own column.
   std::optional<ScrollbarThumb> thumb(int rows, int track) const { return scrollbarThumb(track, count_, rows, window_.shown()); }
+  ScrollAxis & axis() { return window_; }
+  const ScrollAxis & axis() const { return window_; }
   // The entry under row `row` of the window, as drawn now.
   int indexAt(int row) const { return window_.indexAt(row); }
 

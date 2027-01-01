@@ -3,6 +3,7 @@
 #include <cellui/Backdrop.h>
 #include <cellui/BlendMode.h>
 #include <cellui/CellBuffer.h>
+#include <cellui/Glide.h>
 
 #include <algorithm>
 #include <array>
@@ -54,6 +55,8 @@ struct Band {
   // band. Below it the border is whole (a tall band around something that
   // stands in its first row).
   double border_skip_rows = 0;
+  // `row` moves: a frame has it where it is by then. Only for a plane the display moves by itself (Plane::glides()).
+  std::optional<Glide> row_glide = std::nullopt;
   bool operator==(const Band &) const = default;
 };
 

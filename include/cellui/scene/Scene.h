@@ -8,6 +8,7 @@
 #include <cellui/BackdropLayer.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/FrameRequester.h>
+#include <cellui/Glide.h>
 #include <cellui/Image.h>
 #include <cellui/Graphics.h>
 #include <cellui/SlotGeometry.h>
@@ -99,6 +100,8 @@ struct Effects {
 
 struct Scroll {
   double rows = 0, cols = 0;  // a fraction of a cell the node is shifted
+  // In place of `rows`: each frame is scrolled to where this is by then, and asks for the next while it moves.
+  std::optional<ScrollGlide> glide = std::nullopt;
   bool operator==(const Scroll &) const = default;
 };
 

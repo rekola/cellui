@@ -2,6 +2,8 @@
 
 #include "TestFramework.h"
 
+#include <cmath>
+
 using namespace cellui;
 
 TEST(scroll_axis_keeps_its_offset_inside_the_content) {
@@ -92,6 +94,7 @@ TEST(scroll_axis_animates_toward_its_offset_when_smooth) {
   axis.scrollTo(10);
   // The offset is where the view is going, shown() where it is.
   CHECK(axis.offset() == 10 && axis.shown() == 0.0 && axis.animating());
+  axis.tick(0);
   axis.tick(ScrollAxis::kSettleSeconds);
   CHECK(axis.shown() > 5.0 && axis.shown() < 7.0);
   CHECK(axis.firstShown() == static_cast<int>(axis.shown()) && axis.fraction() > 0.0 && axis.fraction() < 1.0);
@@ -103,6 +106,36 @@ TEST(scroll_axis_animates_toward_its_offset_when_smooth) {
   CHECK(axis.shown() < 10.0 && axis.shown() > 0.0);
 }
 
+// The seconds a caller has are since its last frame, and before the first one of a movement the view was at rest.
+TEST(scroll_axis_does_not_jump_when_a_movement_begins_after_a_rest) {
+  const auto begin = [](double seconds) {
+    ScrollAxis axis;
+    axis.setExtent(100, 10);
+    axis.setSmooth(true);
+    axis.scrollTo(9);
+    axis.tick(seconds);
+    return axis;
+  };
+  ScrollAxis axis = begin(0.1);
+  CHECK(axis.shown() > 0 && axis.shown() == begin(1.0 / 60).shown());
+  CHECK(begin(0.005).shown() < axis.shown());
+  // Under way, all of the time counts, also when it is sent elsewhere.
+  const double before = axis.shown();
+  axis.scrollTo(20);
+  axis.tick(0.1);
+  CHECK_NEAR(axis.shown(), 20 - (20 - before) * std::exp(-0.1 / ScrollAxis::kSettleSeconds), 1e-9);
+  // And after the next rest it begins anew, by a drag that is let go as well.
+  for (int i = 0; i < 100; i++) axis.tick(0.016);
+  CHECK(!axis.animating());
+  axis.scrollTo(11);
+  axis.tick(0.1);
+  CHECK_NEAR(20 - axis.shown(), begin(0.1).shown(), 1e-9);
+  for (int i = 0; i < 100; i++) axis.tick(0.016);
+  axis.dragBy(0.4);
+  axis.tick(0.1);
+  CHECK(axis.shown() > 11.2);
+}
+
 TEST(scroll_axis_index_at_is_what_is_shown_under_a_cell) {
   ScrollAxis axis;
   axis.setExtent(100, 10);
@@ -110,6 +143,7 @@ TEST(scroll_axis_index_at_is_what_is_shown_under_a_cell) {
   CHECK(axis.indexAt(0) == 7 && axis.indexAt(3) == 10);
   axis.setSmooth(true);
   axis.scrollTo(8);
+  axis.tick(0);
   axis.tick(ScrollAxis::kSettleSeconds);
   // Between 7 and 8, the view moved more than half a row: row 8 is under the top cell.
   CHECK(axis.shown() > 7.5 && axis.indexAt(0) == 8);
@@ -220,4 +254,19 @@ TEST(scroll_axis_dragged_by_whole_cells_says_what_is_left) {
     CHECK(axis.fraction() == 0.0 && !axis.animating());
   }
   CHECK(axis.offset() == -12);
+}
+
+// Where the display moves the view by itself, a view put between two rows stays there too.
+TEST(scroll_axis_put_between_cells_rests_where_the_display_moves_it) {
+  ScrollAxis axis;
+  axis.setSmooth(true);
+  axis.setExtent(100, 10);
+  axis.setTimed(true);
+  const Glide::TimePoint start{};
+  axis.scrollTo(20);
+  axis.advance(start, 0);  // on its way
+  axis.jumpTo(5.5);
+  axis.advance(start + std::chrono::seconds(1), 0);
+  CHECK(axis.shown() == 5.5 && !axis.animating());
+  CHECK(axis.glide().from == 5.5 && axis.glide().to == 5.5);
 }

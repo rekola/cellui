@@ -85,6 +85,7 @@ CardView::Place CardView::placeOf(CardPos pos) const {
 bool CardView::setSections(std::vector<CardSection> sections) {
   if (sections == sections_) return false;
   sections_ = std::move(sections);
+  scroll_.rowsChanged();
   layout();
   // The cursor stays on its place, or comes to the nearest card.
   if (cursor_.valid()) {
@@ -244,7 +245,9 @@ std::optional<CardPos> CardView::cardAt(int screen_y, int screen_x) const {
   const auto [top, left] = parent_.screenPosition();
   const int y = screen_y - top - area_y_, x = screen_x - left - area_x_;
   if (y < 0 || y >= area_rows_ || x < 0 || x >= usableCols()) return std::nullopt;
-  const int row = viewport_.rows.indexAt(y);
+  const auto at = scroll_.indexAt(*plane_, viewport_.rows, y);
+  if (!at) return std::nullopt;
+  const int row = *at;
   for (int s = 0; s < static_cast<int>(sections_.size()); s++) {
     const int rows = rowsOfCards(s);
     const int first = headingRow(s) + 1 + kHeadingGap;
@@ -261,6 +264,8 @@ std::optional<CardPos> CardView::cardAt(int screen_y, int screen_x) const {
   }
   return std::nullopt;
 }
+
+void CardView::stopAt(int screen_y) { scroll_.pressAt(*plane_, viewport_.rows, screen_y - parent_.screenPosition().first - area_y_); }
 
 void CardView::setPressed(std::optional<CardPos> pos) {
   if (pos == pressed_) return;
@@ -316,7 +321,7 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
   const auto now = plane_->uiNow();
   if (last_tick_ == std::chrono::steady_clock::time_point{}) last_tick_ = now;
   const double seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
-  viewport_.tick(seconds);
+  scroll_.advance(*plane_, viewport_.rows, seconds);
   last_tick_ = now;
   if (viewport_.rows.shown() != drawn_shown_ || focused != drawn_focused_) dirty_ = true;
   if (!dirty_) return false;
@@ -325,12 +330,9 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
   drawn_focused_ = focused;
 
   const int usable = usableCols();
-  const int first = viewport_.rows.firstShown();
-  // One row more than fits, for the plane to shift into view.
-  const int drawn = area_rows_ + (viewport_.rows.smooth() ? 1 : 0);
   parent_.placeChild(*plane_, area_y_, area_x_);
   plane_->resize(area_rows_, usable);
-  plane_->setScrollOffset(viewport_.rows.fraction(), 0);
+  const auto [first, drawn] = scroll_.place(*plane_, viewport_.rows);
   plane_->erase();
   plane_->setFgColor(styles.window_fg_color);
   plane_->setBgColor(styles.window_bg_color);
