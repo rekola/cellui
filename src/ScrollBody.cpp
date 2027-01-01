@@ -52,7 +52,7 @@ bool ScrollBody::onBar(int row, int col) const {
 bool ScrollBody::press(int row, int col) {
   if (!onBar(row, col)) return false;
   auto jump = drag_.begin(bar_rows_, count_, bar_rows_, axis_.shown(), track(row));
-  if (jump) axis_.jumpTo(*jump);
+  if (jump) axis_.jumpTo(std::round(*jump));
   return drag_.active();
 }
 

@@ -59,7 +59,7 @@ class ChoiceList {
   // the track the pointer is. Like the wheel it scrolls without moving the selection.
   bool beginThumbDrag(int rows, int pos) {
     auto jump = drag_.begin(rows, count_, rows, window_.shown(), pos);
-    if (jump) scrollTo(*jump, rows);
+    if (jump) scrollTo(static_cast<int>(std::lround(*jump)), rows);
     return drag_.active();
   }
   bool thumbDragging() const { return drag_.active(); }

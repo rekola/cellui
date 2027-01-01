@@ -96,7 +96,7 @@ TEST(choicedialog_long_lists_scroll_and_show_a_scrollbar_on_the_edge) {
     auto text = buffer.toPlainText();
     int row = 0;
     for (size_t start = 0, end; (end = text.find('\n', start)) != std::string::npos || start < text.size(); start = end + 1, row++) {
-      if (text.substr(start, end == std::string::npos ? end : end - start).find("┃") != std::string::npos) return row;
+      if (text.substr(start, end == std::string::npos ? end : end - start).find("█") != std::string::npos) return row;
       if (end == std::string::npos) break;
     }
     return -1;

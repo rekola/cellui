@@ -292,7 +292,7 @@ bool CardView::onBar(int screen_y, int screen_x) const {
 bool CardView::press(int screen_y, int screen_x) {
   if (!onBar(screen_y, screen_x)) return false;
   auto jump = drag_.begin(area_rows_, content_rows_, area_rows_, viewport_.rows.shown(), screen_y - parent_.screenPosition().first - area_y_);
-  if (jump) viewport_.rows.jumpTo(*jump);
+  if (jump) viewport_.rows.jumpTo(std::round(*jump));
   viewport_.wheel(0, false, 0);  // detached: the view follows the bar, not the cursor
   dirty_ = true;
   return drag_.active();
