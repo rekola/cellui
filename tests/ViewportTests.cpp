@@ -255,3 +255,18 @@ TEST(scroll_axis_dragged_by_whole_cells_says_what_is_left) {
   }
   CHECK(axis.offset() == -12);
 }
+
+// Where the display moves the view by itself, a view put between two rows stays there too.
+TEST(scroll_axis_put_between_cells_rests_where_the_display_moves_it) {
+  ScrollAxis axis;
+  axis.setSmooth(true);
+  axis.setExtent(100, 10);
+  axis.setTimed(true);
+  const Glide::TimePoint start{};
+  axis.scrollTo(20);
+  axis.advance(start, 0);  // on its way
+  axis.jumpTo(5.5);
+  axis.advance(start + std::chrono::seconds(1), 0);
+  CHECK(axis.shown() == 5.5 && !axis.animating());
+  CHECK(axis.glide().from == 5.5 && axis.glide().to == 5.5);
+}

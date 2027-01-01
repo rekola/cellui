@@ -51,7 +51,7 @@ void Table::init() {
   });
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
-    if (beginThumbDrag(e.row, e.col)) return Handled::yes;
+    if (beginThumbDrag(e.row, e.col, e.y)) return Handled::yes;
     int heading = -1, position = -1;
     const int line = localCell(e.row, e.col).first - 1;
     // A press on rows that are moving, or moved as it was made, stops them and does nothing else.
@@ -72,7 +72,7 @@ void Table::init() {
     if (!e.buttons && !thumb_drag_.active()) hoverAt(e.row, e.col);
     else hoverAt(-1, -1);  // a drag is not a rest on a cell
     if (thumb_drag_.active()) {
-      if (e.buttons & 1) dragThumb(e.row);
+      if (e.buttons & 1) dragThumb(e.row, e.y);
       return Handled::yes;
     }
     if (!pressing_ || !(e.buttons & 1)) return Handled::no;
@@ -92,7 +92,7 @@ void Table::init() {
   });
   handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button == 1 && thumb_drag_.active()) {
-      dragThumb(e.row);
+      dragThumb(e.row, e.y);
       thumb_drag_.end();
       return Handled::yes;
     }
@@ -325,13 +325,13 @@ void Table::hoverAt(int screen_row, int screen_col) {
 }
 
 // A press on the scrollbar's column below the heading takes the thumb (or jumps it to the pointer).
-bool Table::beginThumbDrag(int screen_row, int screen_col) {
+bool Table::beginThumbDrag(int screen_row, int screen_col, float pointer_y) {
   auto [py, px] = screenPosition();
   int y = screen_row - py, x = screen_col - px;
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   if (!scrollable() || x != getDim().second - 1 || y < 1 || y > track) return false;
   rows_.setExtent(count, visibleRows());
-  auto jump = thumb_drag_.begin(track, count, visibleRows(), rows_.shown(), y - 1);
+  auto jump = thumb_drag_.begin(track, count, visibleRows(), rows_.shown(), trackPosition(screen_row, pointer_y));
   if (!thumb_drag_.active()) return false;
   if (jump) {
     rows_.jumpTo(*jump);
@@ -340,13 +340,35 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
   return true;
 }
 
-void Table::dragThumb(int screen_row) {
+// How far down the scrollbar's track the pointer is, with the part of a cell where the display says it.
+double Table::trackPosition(int screen_row, float pointer_y) const {
+  return localCell(screen_row, 0).first - 1 + (static_cast<double>(pointer_y) - screen_row);
+}
+
+void Table::dragThumb(int screen_row, float pointer_y) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
   const double before = rows_.shown();
-  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), localCell(screen_row, 0).first - 1));
-  // The pointer is reported far more finely than the thumb moves, and a redraw that shows the same rows only delays the next.
-  if (rows_.shown() != before) render();
+  rows_.jumpTo(thumb_drag_.position(track, count, visibleRows(), trackPosition(screen_row, pointer_y)));
+  // The pointer may be reported more finely than anything here moves, and a redraw that shows the same only delays the next.
+  if (rows_.shown() == before) return;
+  // Where the rows' plane holds the same rows as before, only it and the thumb move.
+  if (rows_.smooth() && body_) {
+    const auto drawn = placeRows(count);
+    if (drawn.first == drawn_first_ && drawn.count * row_height_ == drawn_rows_) {
+      drawScrollbar(layout(), getPlane().getStyles());
+      invalidate();
+      return;
+    }
+  }
+  render();
+}
+
+PlaneScroll::Rows Table::placeRows(int count) {
+  return scroll_.place(*body_, rows_, 0, count, [this](int position) {
+    const int row = order_[static_cast<size_t>(position)];
+    return model_->rowKey(row).value_or(static_cast<uint64_t>(row));
+  });
 }
 
 int Table::dragPosition(int screen_row, bool scroll) {
@@ -574,14 +596,12 @@ void Table::render() {
   }
   getPlane().placeChild(*body_, 1, 0);
   body_->resize(view * row_height_, l.scrollbar_x < 0 ? cols : std::max(0, cols - 1));
-  const auto drawn = scroll_.place(*body_, rows_, 0, count, [this](int position) {
-    const int row = order_[static_cast<size_t>(position)];
-    return model_->rowKey(row).value_or(static_cast<uint64_t>(row));
-  });
+  const auto drawn = placeRows(count);
   body_->erase();
   swapPlane(body_);  // the drawing helpers now draw on the rows' plane; body_ holds the table's own
   setFgColor(styles.window_fg_color);
   setBgColor(styles.window_bg_color);
+  drawn_first_ = drawn.first;
   drawn_rows_ = drawn.count * row_height_;
   for (int i = 0; i < drawn.count && drawn.first + i < count; i++) drawRow(l, styles, drawn.first + i, i * row_height_);
   swapPlane(body_);

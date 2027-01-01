@@ -181,7 +181,7 @@ void PopupMenu::mouseDown(const MouseDown & e) {
   if (!pressed_inside_) done(kClosed);  // a click away closes it, and goes no further
   else if (overflows() && e.col == x_ + width_ - 1) {
     const auto jump = drag_.begin(rows_, static_cast<int>(items_.size()), rows_, list_.shown(), e.row - y_);
-    if (jump) scrollTo(*jump, e.row, e.col);
+    if (jump) scrollTo(static_cast<int>(std::lround(*jump)), e.row, e.col);
   } else if (const int i = indexAt(e.row, e.col); choosable(i)) select(i);
 }
 
