@@ -61,7 +61,7 @@ struct LinkStatus {
   bool quality_available = false;
   CadenceBudget cadence;
   std::optional<RenderingCostStats> costs;
-  // The display has not taken the frame being shown for a second (told only where another thread shows them).
+  // The display has taken nothing of what is to be shown for a second (told only where another thread shows it, and by a terminal).
   bool stalled = false;
   // Goes up with a change worth showing at once. One without it is a measurement, for whoever draws anyway.
   uint64_t revision = 0;
@@ -188,6 +188,7 @@ class LinkMonitor {
   void setDescription(std::string description, bool tell = false);
   // The quality classifier has a transport/resource observation.
   void setQualityAvailable(bool available);
+  void setStalled(bool stalled);
   const QualityClassifierConfig & classifierConfig() const { return classifier_.config(); }
   // Replaces the status (a test's, or a backend that classifies elsewhere) and tells the handler.
   void set(const LinkStatus & status);

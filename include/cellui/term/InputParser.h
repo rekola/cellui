@@ -2,6 +2,7 @@
 
 #include <cellui/term/TermEvent.h>
 
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <optional>
@@ -61,7 +62,8 @@ class InputParser {
     cell_px_w_ = cell_px_width;
   }
   // CSI row;col R is a cursor report only while one was asked for;
-  // otherwise it is F3 with modifiers.
+  // otherwise it is F3 with modifiers. This and the next may be called by
+  // the thread that writes the query, ahead of writing it, while another feeds.
   void expectCursorReport() { cursor_reports_expected_++; }
   // CSI ? row ; col R is the reply to CSI ? 6 n, which nothing else sends;
   // it cannot be mistaken for a key but is only taken for one while it is
@@ -137,7 +139,7 @@ class InputParser {
   bool pixel_mouse_ = false;
   int cell_px_h_ = 0, cell_px_w_ = 0;
   int screen_rows_ = 0, screen_cols_ = 0;
-  int cursor_reports_expected_ = 0, dec_reports_expected_ = 0;
+  std::atomic<int> cursor_reports_expected_{0}, dec_reports_expected_{0};
   TimePoint last_now_{};
   Orphan orphan_ = Orphan::NONE;
   TimePoint orphan_until_{};

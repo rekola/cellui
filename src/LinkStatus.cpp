@@ -216,6 +216,12 @@ void LinkMonitor::setQualityAvailable(bool available) {
   notifyIfChanged(before);
 }
 
+void LinkMonitor::setStalled(bool stalled) {
+  if (stalled == status_.stalled) return;
+  status_.stalled = stalled;
+  notify();
+}
+
 void LinkMonitor::pinCadence(std::optional<CadenceDivisor> divisor) {
   const auto & cadence = status_.cadence;
   if (cadence.kind != PresentationKind::GRAPHICAL || (divisor && !validCadenceDivisor(*divisor))) return;

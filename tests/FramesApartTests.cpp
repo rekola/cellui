@@ -99,6 +99,26 @@ TEST(an_animations_steps_fall_between_the_frames_reported) {
   CHECK(pacer.begin(kStart + milliseconds(60)) == kStart + milliseconds(56));
 }
 
+TEST(an_animation_goes_no_faster_than_the_way_to_the_display_and_input_does_not_wait_for_it) {
+  StepPacer pacer;
+  FrameReport slow = report(kStart);
+  slow.pace = milliseconds(100);
+  pacer.reported(slow);
+  pacer.requestAutonomous();
+  pacer.begin(kStart);
+  pacer.ended(kStart);
+  pacer.requestAutonomous();
+  CHECK(pacer.due() && *pacer.due() >= kStart + milliseconds(50));
+  pacer.request();
+  CHECK(pacer.due() == kStart + milliseconds(4));
+  pacer.begin(kStart + milliseconds(4));
+  // No report holds it back for long.
+  slow.pace = seconds(30);
+  pacer.reported(slow);
+  pacer.requestAutonomous();
+  CHECK(pacer.due() && *pacer.due() <= kStart + milliseconds(4) + 2 * StepPacer::kLongestPace);
+}
+
 TEST(an_animation_goes_on_without_reports) {
   StepPacer pacer;
   TimePoint now = kStart;

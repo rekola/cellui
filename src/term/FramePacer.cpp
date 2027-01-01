@@ -34,8 +34,7 @@ bool FramePacer::inFlightAllows() const {
   return static_cast<double>(inFlightBytes()) <= cap;
 }
 
-std::optional<FramePacer::TimePoint> FramePacer::gapEnd() const {
-  if (!last_start_) return std::nullopt;
+double FramePacer::gapSeconds() const {
   double gap = duration<double>(config_.min_frame_interval).count();
   if (!fences_) {
     gap = std::max(gap, 1.0 / config_.fallback_fps);
@@ -43,7 +42,14 @@ std::optional<FramePacer::TimePoint> FramePacer::gapEnd() const {
     double rate = bandwidth_ * (wouldProbe() ? config_.probe_gain : 1.0);
     gap = std::max(gap, static_cast<double>(last_sent_bytes_) / rate);
   }
-  return plus(*last_start_, gap);
+  return gap;
+}
+
+std::optional<FramePacer::TimePoint> FramePacer::gapEnd() const {
+  std::optional<TimePoint> end;
+  if (last_start_) end = plus(*last_start_, gapSeconds());
+  if (last_empty_) end = std::max(end.value_or(TimePoint{}), *last_empty_ + config_.min_frame_interval);
+  return end;
 }
 
 bool FramePacer::windowAllows() const {

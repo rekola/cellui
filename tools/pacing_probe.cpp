@@ -9,10 +9,12 @@
 //   --mode static  N pictures drawn once, then a text change, then one picture removed
 //   --img WxH      the churning picture's pixels (3 bytes each, 4/3 as base64)
 //   --images N     static mode: how many pictures
+//   --worker 1     frames on one thread and the events on another, as an application has them
 #include <cellui/SurfacePlane.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/term/TerminalSession.h>
 
+#include <atomic>
 #include <format>
 #include <charconv>
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -53,6 +56,7 @@ int main(int argc, char ** argv) {
   double burst_seconds = 3;
   int small_bytes = 1500;
   std::string pin;
+  bool worker = false;
   for (int i = 1; i + 1 < argc; i += 2) {
     std::string a = argv[i];
     if (a == "--mode") mode = argv[i + 1];
@@ -61,6 +65,7 @@ int main(int argc, char ** argv) {
     else if (a == "--images") images = std::atoi(argv[i + 1]);
     else if (a == "--min-interval-ms") min_interval_ms = std::atoi(argv[i + 1]);
     else if (a == "--pin") pin = argv[i + 1];
+    else if (a == "--worker") worker = std::atoi(argv[i + 1]) != 0;
     else if (a == "--burst-seconds") burst_seconds = number(argv[i + 1]);
     else if (a == "--small-bytes") small_bytes = std::atoi(argv[i + 1]);
     else if (a == "--img") std::sscanf(argv[i + 1], "%dx%d", &img_w, &img_h);
@@ -71,6 +76,7 @@ int main(int argc, char ** argv) {
 
   SessionOptions options;
   options.mouse = false;
+  options.may_use_worker = worker;
   if (min_interval_ms >= 0) options.pacer.min_frame_interval = std::chrono::milliseconds(min_interval_ms);
   std::string error;
   auto session = TerminalSession::open(options, &error);
@@ -165,7 +171,9 @@ int main(int argc, char ** argv) {
   });
   session->requestFrame();
 
-  EventLoop & loop = session->eventLoop();
+  PollEventLoop frames;
+  EventLoop & loop = worker ? static_cast<EventLoop &>(frames) : session->eventLoop();
+  if (worker) session->beginFrames(frames);
   auto start = Clock::now();
   auto end = start + std::chrono::microseconds(static_cast<long long>(seconds * 1e6));
   int phase = 0;
@@ -206,7 +214,16 @@ int main(int argc, char ** argv) {
     }
     if (now >= end) loop.quit();
   });
+  std::atomic<bool> done{false};
+  std::thread events;
+  if (worker) events = std::thread([&] { while (!done) session->eventLoop().iterate(true); });
   loop.run();
+  if (worker) {
+    session->endFrames();
+    done = true;
+    session->eventLoop().wake();
+    events.join();
+  }
 
   PacerStats s = session->pacerStats();
   double elapsed = std::chrono::duration<double>(Clock::now() - start).count();

@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 is built ([as built](#scrolling-on-the-worker-as-built-in-step-7)); real-screen acceptance tests remain open, and the default is an early-development decision, not a claim that those tests have passed.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 is built ([as built](#scrolling-on-the-worker-as-built-in-step-7)), and so is step 8, the terminal ([as built](#the-terminal-on-the-worker-as-built-in-step-8)); real-screen acceptance tests remain open, and the default is an early-development decision, not a claim that those tests have passed.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -431,7 +431,7 @@ mixed state in between is not a goal.
 |---|---|---|
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)). **Built, on by default where eligible; hardware acceptance open** | `vulkan/` |
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event**. **Built for lists; what is left is [below](#scrolling-on-the-worker-as-built-in-step-7)** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
-| 8 | **Terminal** | `term/` |
+| 8 | **Terminal**. **Built, on by default** ([below](#the-terminal-on-the-worker-as-built-in-step-8)) | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
 | 10 | **Win32** | `win32/` |
 
@@ -508,6 +508,26 @@ Not built: fading, for which no plane of cellui's has a use yet.
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met in the model: it has 21 % where one thread has 14 %, and 59 % where it has 47 %. Steps 6 and 7 still go one after the other. The Vulkan worker is on by default during early development; its scroll and clicks still need to be measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.
 
 **The removal of GTK** has steps of its own, in [gtk-removal.md](gtk-removal.md). None of the steps here waits for it, but its last step, the deletion, waits for step 9 with its acceptance tests. Until it is gone the GTK backend runs on one thread.
+
+### The terminal on the worker, as built in step 8
+
+- `TerminalSession` is cut in two: `TerminalOutput` is the worker's, `TerminalInput` the reader's. Without a worker (`CELLUI_TERMINAL_WORKER=0`) one thread has both, by the same code.
+- **The reader stamps what it reads** with the time and the generation shown, and folds pointer motion that the application has not taken yet into its last position. Wheel steps and a held key's repeats are not added up yet.
+- **A reply has the time it was read**, so a busy application or a long encode is not taken for a slow link.
+- **Between frames only the last of each kind waits**: the clipboard, the mouse modes, the pointer's shape, the cell size asked for. They are written when the queue is empty, so a terminal that reads nothing makes none pile up. After a second without progress the link's status says `stalled`.
+- **Animations follow the link** by a value that comes back with each frame (`Backend::framePace()`): what the link needs for such a frame, or what making it took, a quarter of a second at most. Steps for input do not wait for it.
+- **Signals** as designed above. A restoration also waits for room, half a second at most, where a full terminal used to cut it short.
+- **The session's owner restores the modes, not the worker**, once both threads have ended. A terminal that is slow to read is then waited for as before, instead of being left in its modes after the two seconds of a stuck worker.
+
+One program on a pseudo-terminal that reads at once, a 600x400 picture that changes with every frame, 6 s each, a descriptor of its own written every 7 ms: how late its handler ran.
+
+| | One thread, 99th percentile and maximum | Worker | Frames, one thread and worker |
+|---|---|---|---|
+| kitty | 25.3, 46.5 ms | 0.3, 1.1 ms | 209, 211 |
+| Sixel | 95.5, 120.9 ms | 0.3, 1.3 ms | 60, 61 |
+| Text only | 0.3, 1.4 ms | 0.3, 1.0 ms | |
+
+**Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. And no real terminal has been tried with the worker.
 
 ## Acceptance
 
