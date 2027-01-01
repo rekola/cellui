@@ -42,6 +42,7 @@ class Window : public Backend {
   const DisplayInfo & display() const override;
   int rows() const override;
   int cols() const override;
+  std::unique_ptr<TextMeasure> makeTextMeasure() const override;
 
   EventLoop & eventLoop() override;
   void requestFrame() override;

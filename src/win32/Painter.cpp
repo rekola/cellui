@@ -20,13 +20,12 @@ D2D1_COLOR_F colorOf(const Color & c, float alpha = 1.0f) {
 std::unique_ptr<Painter> Painter::create(HWND hwnd, const std::string & font, double font_points, const WindowState & state) {
   std::unique_ptr<Painter> p(new Painter());
   p->hwnd_ = hwnd;
-  p->font_ = font;
-  p->font_points_ = font_points;
   p->state_ = state;
   if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void **>(p->d2d.put())))) return nullptr;
-  if (!createTextFactory(p->dwrite)) return nullptr;
-  p->makeFonts();
-  if (!p->formats[0] || !p->createTarget()) return nullptr;
+  p->text_ = std::make_unique<TextFormats>(font, font_points, state.dpi);
+  p->cell_w = state.cell.width;
+  p->cell_h = state.cell.height;
+  if (!p->text_->valid() || !p->createTarget()) return nullptr;
   return p;
 }
 
@@ -54,7 +53,9 @@ void Painter::dropTarget() {
 void Painter::follow(const WindowState & state) {
   const WindowState before = std::exchange(state_, state);
   if (state.dpi != before.dpi) {
-    makeFonts();
+    text_->setDpi(state.dpi);
+    cell_w = state.cell.width;
+    cell_h = state.cell.height;
     bitmaps.clear();
   }
   if (target && (state.width != before.width || state.height != before.height) &&
@@ -73,25 +74,6 @@ void Painter::setFrame(const CellBuffer & cells, const CursorRequest & caret, co
   text_runs = info ? info->text_runs : std::vector<TextRun>();
 }
 
-// The text formats at the monitor's DPI.
-void Painter::makeFonts() {
-  cell_w = state_.cell.width;
-  cell_h = state_.cell.height;
-  font_size = fontPixels(font_points_, state_.dpi);
-  weighted.clear();
-  const std::wstring family = widen(font_);
-  for (int i = 0; i < 4; i++) {
-    DWRITE_FONT_WEIGHT weight = (i & 1) ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL;
-    DWRITE_FONT_STYLE style = (i & 2) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-    dwrite->CreateTextFormat(family.c_str(), nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL, font_size, L"", formats[i].put());
-    if (formats[i]) {
-      formats[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    }
-    dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, style, DWRITE_FONT_STRETCH_NORMAL, font_size, L"", proportional[i].put());
-    if (proportional[i]) proportional[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-  }
-}
-
 // A picture's Direct2D bitmap, made again when its version changed.
 ID2D1Bitmap * Painter::bitmapFor(const ImagePlacement & placement) {
   if (!placement.image || !target) return nullptr;
@@ -108,28 +90,13 @@ ID2D1Bitmap * Painter::bitmapFor(const ImagePlacement & placement) {
   return b.bitmap.get();
 }
 
-// The face for a weight and slant: the four made at start for normal and
-// bold, any other made on first use.
-IDWriteTextFormat * Painter::textFormat(bool prop, int weight, bool italic) {
-  if (weight == kWeightNormal || weight == kWeightBold) return (prop ? proportional : formats)[(weight == kWeightBold ? 1 : 0) | (italic ? 2 : 0)].get();
-  Com<IDWriteTextFormat> & slot = weighted[(weight * 2 + (italic ? 1 : 0)) * 2 + (prop ? 1 : 0)];
-  if (!slot) {
-    std::wstring family = prop ? std::wstring(L"Segoe UI") : widen(font_);
-    dwrite->CreateTextFormat(family.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight), italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-                             DWRITE_FONT_STRETCH_NORMAL, font_size, L"", slot.put());
-    if (slot) slot->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-  }
-  return slot.get();
-}
-
 void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg) {
-  IDWriteTextFormat * format = textFormat(run.font == TextFont::PROPORTIONAL, run.weight, run.italic);
+  IDWriteTextFormat * format = text_->format(run.font, run.weight, run.italic);
   if (!format) return;
   const float w = static_cast<float>(box_cols * cell_w), h = static_cast<float>(cell_h);
-  std::wstring text = widen(run.text);
   Com<IDWriteTextLayout> layout;
-  if (FAILED(dwrite->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format, w, h, layout.put()))) return;
-  if (run.underline) layout->SetUnderline(TRUE, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(text.size()) });
+  if (!text_->layout(run.text, format, w, h, layout)) return;
+  if (run.underline) layout->SetUnderline(TRUE, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(widen(run.text).size()) });
   // The emphasised parts (byte ranges of the UTF-8 text, so their places in the UTF-16 one are counted), bold and in
   // their own colour: a brush as the drawing effect of the range.
   auto utf16_at = [&](int byte) { return static_cast<UINT32>(widen(run.text.substr(0, static_cast<size_t>(std::max(0, byte)))).size()); };
@@ -152,17 +119,16 @@ void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, c
     const UINT32 start = utf16_at(from), end = utf16_at(to);
     if (end > start) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, DWRITE_TEXT_RANGE{ start, end - start });
   }
-  DWRITE_TEXT_METRICS natural;
   TextRoom room{ 0, w };
-  if (run.font == TextFont::PROPORTIONAL && SUCCEEDED(layout->GetMetrics(&natural)))
-    room = textRoom(w, natural.widthIncludingTrailingWhitespace, run.align, textMargin(state_.scale()));
+  if (run.font == TextFont::PROPORTIONAL)
+    room = textRoom(w, TextFormats::width(*layout.get()), run.align, textMargin(state_.scale()));
   const float left = static_cast<float>(room.left), width = static_cast<float>(room.width);
   layout->SetMaxWidth(width);
   if (run.align == TextAlign::RIGHT) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
   else if (run.align == TextAlign::CENTER) layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
   if (run.overflow == TextOverflow::ELLIPSIS) {
     Com<IDWriteInlineObject> sign;
-    if (SUCCEEDED(dwrite->CreateEllipsisTrimmingSign(layout.get(), sign.put()))) {
+    if (SUCCEEDED(text_->factory()->CreateEllipsisTrimmingSign(layout.get(), sign.put()))) {
       DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
       layout->SetTrimming(&trimming, sign.get());
     }
@@ -170,10 +136,45 @@ void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, c
   DWRITE_TEXT_METRICS metrics;
   float top = 0;
   if (SUCCEEDED(layout->GetMetrics(&metrics))) top = std::max(0.0f, (h - metrics.height) / 2.0f);
+  // An application's font has its own line box; the run stays on the baseline of its format's font.
+  Com<IDWriteTextLayout> own;
+  if (!applicationFonts().empty() && SUCCEEDED(text_->factory()->CreateTextLayout(L"M", 1, format, w, h, own.put()))) {
+    DWRITE_TEXT_METRICS own_metrics;
+    DWRITE_LINE_METRICS own_line{}, line{};
+    UINT32 lines = 0;
+    if (SUCCEEDED(own->GetMetrics(&own_metrics)) && SUCCEEDED(own->GetLineMetrics(&own_line, 1, &lines)) &&
+        SUCCEEDED(layout->GetLineMetrics(&line, 1, &lines)))
+      top = std::max(0.0f, (h - own_metrics.height) / 2.0f) + own_line.baseline - line.baseline;
+  }
   brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
   rt_->PushAxisAlignedClip(D2D1::RectF(x + left, y, x + left + width, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
   rt_->DrawTextLayout(D2D1::Point2F(x + left, y + top), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   rt_->PopAxisAlignedClip();
+}
+
+// A cell's character that an application's font draws: centred in its cells, or shrunk to them, on the cells' baseline.
+// False, having drawn nothing, for any other.
+bool Painter::drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & format, float x, float y, float room) {
+  if (applicationFonts().empty()) return false;
+  Com<IDWriteTextLayout> layout;
+  if (FAILED(text_->factory()->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), &format, room, static_cast<float>(cell_h), layout.put())) ||
+      !text_->applyApplicationFonts(*layout.get(), text))
+    return false;
+  float size = text_->size();
+  DWRITE_TEXT_METRICS metrics;
+  if (SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.width > room) {
+    size *= room / metrics.width;
+    layout->SetFontSize(size, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(text.size()) });
+  }
+  layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+  DWRITE_LINE_METRICS line{};
+  UINT32 lines = 0;
+  layout->GetLineMetrics(&line, 1, &lines);
+  const uint32_t cp = text.size() > 1 && text[0] >= 0xD800 && text[0] < 0xDC00 ? 0x10000u + ((text[0] - 0xD800u) << 10) + (text[1] - 0xDC00u)
+                                                                             : static_cast<uint32_t>(text[0]);
+  rt_->DrawTextLayout(D2D1::Point2F(x, y + state_.cell.baseline - line.baseline - applicationFontRaise(cp) * size), layout.get(), brush.get(),
+                      D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+  return true;
 }
 
 void Painter::drawCells(const CellBuffer & cells, bool transparent, int origin_row, int origin_col, double shift_x, double shift_y, const CellRange * only) {
@@ -236,13 +237,14 @@ void Painter::drawCells(const CellBuffer & cells, bool transparent, int origin_r
         // A double-width character spans its continuation cell too.
         bool wide = c + 1 < cells.cols() && cells.at(r, c + 1).continuation;
         std::wstring text = widen(cell.text);
-        IDWriteTextFormat * format = textFormat(false, cell.weight, cell.italic);
+        IDWriteTextFormat * format = text_->format(TextFont::MONOSPACE, cell.weight, cell.italic);
         if (format) {
           brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
           D2D1_RECT_F box = D2D1::RectF(x, y, x + (wide ? 2 * w : w), y + h);
           rt_->PushAxisAlignedClip(box, D2D1_ANTIALIAS_MODE_ALIASED);
-          rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, D2D1::RectF(x, y, x + 4 * w, y + 2 * h), brush.get(),
-                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+          if (!drawBorrowedGlyph(text, *format, x, y, wide ? 2 * w : w))
+            rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, D2D1::RectF(x, y, x + 4 * w, y + 2 * h), brush.get(),
+                          D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
           rt_->PopAxisAlignedClip();
         }
       }

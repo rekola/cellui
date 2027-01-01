@@ -423,17 +423,62 @@ canvas, directly or transitively; geometry is the common deterministic CPU path 
 all platforms, HDR Graphics pictures are half-floats, text comes from the chosen platform providers
 with matching local measurement, and the per-painter acceptance gates have been met.
 
-## Last: a fallback font shipped with synth (research)
+## Last: a fallback font shipped with synth
 
-synth's note names use musical symbols (U+1D12A to U+1D133) that few fonts have, and a machine without one shows tofu.
-Research shipping a font with synth, after the provider is in. Nothing is chosen yet.
+synth's note names use musical symbols (U+266D to U+266F, U+1D12A to U+1D133) that few fonts have, and a machine
+without one shows tofu. synth ships Noto Music and hands it to cellui, which knows only that an application gave it a
+font file and the characters it is for.
 
-- **Noto Music** is the first to look at: OFL-1.1, about 80 KB. It has the accidentals but not the arrows U+2191 and
-  U+2193, which came from the main font in the trial.
-- **License.** OFL-1.1 lets a font be bundled and embedded with software under another license (synth is MIT): ship its
-  copyright notice and license text, do not sell the font by itself, and do not give a modified or subset copy a reserved
-  name. FreeSerif (GPL-3+ with a font exception) and Unifont (GPL-2+ as Ubuntu packages it) also have the symbols, but
-  their terms would come with the file: avoid them unless nothing else serves.
-- To settle: a file synth registers with fontconfig (and with DirectWrite and Core Text) or a dependency on the
-  distribution's package; the whole font or a subset; how it looks beside the main font and in a fixed-width cell.
+Noto Music is OFL-1.1 with no reserved font name, about 80 KB, and has every one of these but not the arrows U+2191 and
+U+2193, which stay with the text's font. It is shipped whole and unmodified, as a file rather than a dependency on a
+distribution's package. FreeSerif (GPL-3+ with a font exception) and Unifont (GPL-2+ as Ubuntu packages it) have the
+symbols too, but their terms would come with the file.
 
+The direct text stack is chosen but not written, so this is built on today's paths (canvas, `FontFallback`, Pango in the
+GTK window, DirectWrite in the Win32 one). The provider takes the same registry as an input when it is switched to: it
+loads a fontconfig configuration of its own, so it has to add the registry's files to that.
+
+### Interface
+
+`cellui/ApplicationFonts.h`: `addApplicationFont(path, ranges, placement)`, called before the `Application` is made. From then on
+the font draws the characters of `ranges` that it has, **ahead of the font the text asks for** and of installed fonts.
+For any other
+character it is merely one more installed font.
+
+The ranges are what makes it win. As a mere fallback it would be asked only where the text's own font lacks a character:
+♭♮♯ would come from whatever the monospace font is, and the others from whichever installed font fontconfig ranks first
+(FreeSerif, say), so one note name could mix two designs and differ between machines. Naming the ranges also keeps a
+font with other coverage from taking over letters. Arrows are in no range and stay with the text's font.
+
+### Placement
+
+Such a font's line box is not the text's (Noto Music's is 1.79 em), so its glyphs are placed **on the baseline of the
+font asked for**, never centred on their own metrics. The same size in em is used. In a cell, a glyph narrower than the
+cell is centred and a wider one is shrunk to it; in a run it keeps its own advance.
+
+A music font puts its accidentals where a staff wants them: on the text's baseline Noto Music's ♯ spans -0.25 to
+0.51 em, where capitals span 0 to 0.73. Seen in a screenshot, they hang low. The placement `CENTERED` raises each glyph
+so that the middle of its ink is the middle of the capitals (0.36 em), which puts ♭ ♮ ♯ and 𝄫 from about the baseline
+to the capitals' top and 𝄪 in the middle, as a text font has them. On Windows this holds in cells, not in proportional
+runs.
+
+### Where it applies
+
+| Path | How |
+| --- | --- |
+| Linux canvas: cell rasterizer, text runs and their measure, text in pictures | registered with `FcConfigAppFontAddFile`; the text is cut into spans, and the font's spans name its family |
+| GTK window (Pango) | the same registration; a family attribute over those bytes of each layout |
+| Win32 window (DirectWrite) | a private font collection built from the file, set on those ranges of each layout |
+| macOS (Core Text) | `CTFontManagerRegisterFontsForURL` for the process; the spans name its family |
+| Terminal cells, line prompt, no screen | **not possible**: the terminal's own font draws the text |
+
+Gaps: text in pictures on Windows (canvas' GDI+ backend draws every string in one fixed family); macOS and Windows have
+no test that looks at the pixels.
+
+Fontconfig and Core Text select by family name, so a system copy of the same family competes with the file. Fontconfig
+prefers the higher font version among otherwise equal matches, so an older installed copy loses.
+
+### Tests
+
+Under a fontconfig configuration with no font that has the symbols, each code point draws the same pixels as the font's
+own glyph and not the missing-glyph box; a character of no range still comes from the text's font.

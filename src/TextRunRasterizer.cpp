@@ -1,6 +1,7 @@
 #include "TextRunRasterizer.h"
 
 #include "FontFallback.h"
+#include "FontSpans.h"
 #include "NativeContext.h"
 #include "TextMargin.h"
 
@@ -63,26 +64,18 @@ struct TextRunRasterizer::Faces {
   }
 
   // The text in stretches that one font draws each (the family empty for the one asked for).
-  struct Span {
-    std::string text, family;
-  };
-  std::vector<Span> spans(const std::string & text, TextFont font) const {
+  std::vector<FontSpan> spans(const std::string & text, TextFont font) const {
     FontFallback & fonts = font == TextFont::MONOSPACE ? monospace_fallback : proportional_fallback;
-    std::vector<Span> out;
-    for (size_t at = 0; at < text.size();) {
-      size_t end = at + 1;
-      while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) end++;
-      const std::string & family = fonts.familyFor(firstCodepoint(text.substr(at, end - at)));
-      if (out.empty() || out.back().family != family) out.push_back({"", family});
-      out.back().text.append(text, at, end - at);
-      at = end;
-    }
-    return out;
+    return fontSpans(text, [&](uint32_t cp) -> const std::string & { return fonts.familyFor(cp); });
   }
 
   double advance(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic) const {
+    face(ctx, font, weight, italic);
+    // The ink's width, as text of one font is measured here; text that brings in an application's font is measured by
+    // how far the pen moves.
+    if (usesApplicationFont(text)) return spansAdvance(ctx, spans(text, font));
     double total = 0.0;
-    for (const Span & span : spans(text, font)) {
+    for (const FontSpan & span : spans(text, font)) {
       face(ctx, font, weight, italic, span.family);
       total += ctx.measureText(span.text).width;
     }
@@ -91,7 +84,9 @@ struct TextRunRasterizer::Faces {
 
   // Draws the text from `pen` on, stretch by stretch; says where it ends.
   double draw(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic, double pen, double y) const {
-    for (const Span & span : spans(text, font)) {
+    face(ctx, font, weight, italic);
+    if (usesApplicationFont(text)) return fillSpans(ctx, spans(text, font), pen, y);
+    for (const FontSpan & span : spans(text, font)) {
       face(ctx, font, weight, italic, span.family);
       ctx.fillText(span.text, pen, y);
       pen += ctx.measureText(span.text).width;

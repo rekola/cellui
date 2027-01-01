@@ -35,7 +35,7 @@ paths:
 - The application never measures text by counting cells: `Plane::textWidth(text, face)` is how wide the display makes it, in
   cells and not whole ones. A dialog that wraps its text uses it. The answer is a `TextMeasure`'s, which the backend makes
   (`makeTextMeasure()`) and the application keeps until the next `DISPLAY` event: it has fonts of its own, so measuring never
-  waits for what draws. `TextRunRasterizer` is the one place text is set, for measuring and for drawing.
+  waits for what draws. `TextRunRasterizer` is the one place text is set, for measuring and for drawing; on Win32 it is `TextFormats`.
 - Weight (100 to 900) and slant are a `TextFace` given to `putstr()`/`putText()`, not plane state. The terminal writes bold
   from 600.
 - `TextFace::zoom` is how much larger the text is drawn, up to what the display allows; a terminal ignores it. Text written in
@@ -44,6 +44,10 @@ paths:
   draws only the first colour.
 - `utf8` does grapheme-aware width, truncation and padding, keeping flags and emoji ZWJ sequences whole. `markdown` is the info
   dialogs' tiny subset.
+
+An application's own font file (`ApplicationFonts.h`) is applied by each path that picks fonts: canvas text is cut into
+spans (`FontSpans.h`), Pango gets a family attribute, DirectWrite a private collection. A new path that draws text needs the
+same. The terminal's cells cannot have it.
 
 ## The pointer and tooltips
 

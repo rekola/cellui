@@ -129,11 +129,15 @@ void Table::init() {
   handle<Wheel>([this](const Wheel & e, EventContext &) {
     if (e.dy == 0) return Handled::no;
     rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
-    rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep, uiNow()));
-    render();
+    rows_.scrollBy(-e.dy * wheel_pace_.step(kWheelStep, e, uiNow()));
+    drawLater();
     return Handled::yes;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) { return key(e) ? Handled::yes : Handled::no; });
+  handle<FrameStarted>([this](const FrameStarted &, EventContext &) {
+    if (draw_due_) render();
+    return Handled::no;
+  });
   handle<FocusIn>([this](const FocusIn &, EventContext &) {
     focused_ = true;
     render();
@@ -203,6 +207,13 @@ void Table::setRowHeight(int cells) {
 
 void Table::onResize() { render(); }
 
+void Table::drawLater() {
+  // One in no tree hears of no frames.
+  if (!parent()) return render();
+  draw_due_ = true;
+  invalidate();
+}
+
 int Table::visibleRows() const {
   int rows = getDim().first - 1;  // the heading
   return std::max(0, rows / row_height_);
@@ -263,7 +274,7 @@ void Table::select(int model_row) {
   setSelected(model_row);
   rows_.setExtent(static_cast<int>(order_.size()), visibleRows());
   if (selected_ >= 0) rows_.reveal(selectedPosition());
-  render();
+  drawLater();
   selection_changed.emit(selected_);
 }
 
@@ -526,7 +537,7 @@ void Table::moveCursor(int delta) {
   const int i = std::clamp(static_cast<int>(at - all.begin()) + delta, 0, static_cast<int>(all.size()) - 1);
   cursor_column_ = all[static_cast<size_t>(i)].first;
   cursor_button_ = all[static_cast<size_t>(i)].second;
-  render();
+  drawLater();
 }
 
 void Table::cursorSpan(const Layout & l, std::pair<int, int> stop, int & x, int & width) const {
@@ -584,6 +595,7 @@ bool Table::tick(double seconds) {
 }
 
 void Table::render() {
+  draw_due_ = false;
   if (!hasPlane()) return;
   auto [rows, cols] = getDim();
   if (rows <= 0 || cols <= 0) return;

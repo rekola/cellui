@@ -237,7 +237,7 @@ A GPU driver, a compositor or a terminal can stop taking frames for seconds. The
 - The application hears that nothing was shown for a second, as link status, and can say so on another output or in its log. It recovers without help: the next frame has the newest state.
 
 **A stalled application** is the other case. Input is kept in order. Presses, releases and text are never dropped or reordered. Between two of them, pointer motion keeps only the last
-position, wheel steps are added up, and a held key's repeats are counted in one event. The window shows its last scene again when it is exposed. What a person types and clicks meanwhile is kept, without a limit (rule 6).
+position. Wheel steps and a held key's repeats are all kept ([why](#steps-that-waited)). The window shows its last scene again when it is exposed. What a person types and clicks meanwhile is kept, without a limit (rule 6).
 
 *Considered and dropped:* a queue of commits that the worker applies, folded into one state when it grows too long. The folded state is a second scene with a second set of the rules in `Core::apply()`, which must agree with the first for ever, and slots would become ready only when
 the worker gets to them. The lock costs the application one copy of the nodes at worst.
@@ -512,7 +512,7 @@ Not built: fading, for which no plane of cellui's has a use yet.
 ### The terminal on the worker, as built in step 8
 
 - `TerminalSession` is cut in two: `TerminalOutput` is the worker's, `TerminalInput` the reader's. Without a worker (`CELLUI_TERMINAL_WORKER=0`) one thread has both, by the same code.
-- **The reader stamps what it reads** with the time and the generation shown, and folds pointer motion that the application has not taken yet into its last position. Wheel steps and a held key's repeats are not added up yet.
+- **The reader stamps what it reads** with the time and the generation shown, and folds pointer motion that the application has not taken yet into its last position. Wheel steps and a held key's repeats stay events of their own ([why](#steps-that-waited)).
 - **A reply has the time it was read**, so a busy application or a long encode is not taken for a slow link.
 - **Between frames only the last of each kind waits**: the clipboard, the mouse modes, the pointer's shape, the cell size asked for. They are written when the queue is empty, so a terminal that reads nothing makes none pile up. After a second without progress the link's status says `stalled`.
 - **Animations follow the link** by a value that comes back with each frame (`Backend::framePace()`): what the link needs for such a frame, or what making it took, a quarter of a second at most. Steps for input do not wait for it.
@@ -528,7 +528,14 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 | Sixel | 95.5, 120.9 ms | 0.3, 1.3 ms | 60, 61 |
 | Text only | 0.3, 1.4 ms | 0.3, 1.0 ms | |
 
-**Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. And no real terminal has been tried with the worker.
+**Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. The worker has been looked at in a real terminal, with nothing found wrong; a slow link has not been reported on.
+
+### Steps that waited
+
+The design said that wheel steps are added up and a held key's repeats counted in one event. Measured before it was built, the events were not what cost: all that waited are taken in one turn and shown in one frame. `Table` drew itself for each of them, 1.5 ms a step at 50x200 cells, so 1000 steps took 1.7 s. It now draws
+once a frame, as `Graph` does, and they take 5 ms. A count in the event would have to be honoured by every widget and key binding, and one that forgot would move too little.
+
+What did go wrong: **a notch was timed when it was taken**, so slow ones that waited together passed for a quick spin, and ten moved 28 rows. `Wheel` now says when it was turned, and `WheelAcceleration` goes by that.
 
 ### Win32 on the worker, as built in step 10
 
@@ -540,7 +547,7 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 - **Pointer motion** that the application has not taken yet is folded into its last place; Windows did that while the messages waited in its queue.
 - **A change of scale or of the system's colours** is a `DISPLAY` event, so the application's cells follow it. The application was not told before.
 - **`VISIBLE`** says hidden and minimised. A window that is covered, or on another virtual desktop, does not say so.
-- The application's `TextMeasure` is still the one that counts cells; measuring with DirectWrite is not a part of this step.
+- The application measures text with DirectWrite formats of its own (`TextFormats`, which `Painter` uses too). It counted cells when this step was built; that followed as a change of its own.
 
 A handler that is to run every 7 ms and presents a frame each time, for 4 s, under Wine on Xvfb, with 40 ms added to each drawing: how late it ran. The application's thread drawing (`CELLUI_WIN32_WORKER=0`), then the worker.
 
