@@ -36,7 +36,7 @@ paths:
 
 - `Viewport.h` holds the offset, `reveal()` margins and the wheel's detached state for every scrolling widget
   (`setUnbounded()`, `dragBy()` for a canvas with no ends).
-- `drawScrollbar()` (`Scrollbar.h`) places the thumb between cells: a picture where there are pictures, else the left half of a
+- `drawScrollbar()` (`Scrollbar.h`) places the thumb between cells: a picture where there are pictures, else the right half of a
   cell in sextants or quadrants (`DisplayInfo::cell_blocks`), and keeps one picture id. A `Table`'s dragged thumb leaves a smooth view between two rows (`jumpTo()`).
 - Where `DisplayInfo::smooth_scroll`, it animates the shown position, and a widget on a plane of its own draws one row more and
   calls `setScrollOffset()` with the fraction. The plane is then a `BackdropLayer::scroll` layer that the window translates,
