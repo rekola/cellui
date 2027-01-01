@@ -15,43 +15,62 @@ void PlaneScroll::advance(const Plane & plane, ScrollAxis & axis, double seconds
   axis.advance(plane.uiNow(), seconds);
 }
 
-PlaneScroll::Rows PlaneScroll::place(Plane & plane, ScrollAxis & axis, double cols, int rows, const Key & key) {
-  const int view = axis.view();
-  if (!plane.glides() || !axis.smooth()) {
-    last_ = first_ - 1;
-    plane.setScrollOffset(axis.fraction(), cols);
-    return {axis.firstShown(), view + (axis.smooth() ? 1 : 0)};
-  }
+// The cells stay as they are until half of those ahead have passed.
+ScrollGlide::Axis PlaneScroll::Reach::follow(ScrollAxis & axis, Glide::TimePoint now) {
   // A movement begun since the last advance() starts here.
   axis.setTimed(true);
-  axis.advance(plane.uiNow(), 0);
+  axis.advance(now, 0);
   const double at = axis.shown(), end = axis.glide().to;
-  const int here = static_cast<int>(std::floor(at)), ahead = std::max(view, kAhead);
+  const int here = static_cast<int>(std::floor(at)), ahead = std::max(axis.view(), kAhead);
   if (at == end) {
-    first_ = here;
-    last_ = static_cast<int>(std::ceil(at));
+    first = here;
+    last = static_cast<int>(std::ceil(at));
   } else {
-    // The rows stay as they are until half of those ahead have passed.
     const bool down = end > at;
-    const double left = down ? last_ - at : at - first_;
-    const bool all = down ? last_ >= end : first_ <= end;
-    if (at < first_ || at > last_ || (!all && left < ahead / 2)) {
-      first_ = down ? here : std::max(static_cast<int>(std::floor(end)), here - ahead);
-      last_ = down ? std::min(static_cast<int>(std::ceil(end)), here + ahead) : static_cast<int>(std::ceil(at));
+    const double left = down ? last - at : at - first;
+    const bool all = down ? last >= end : first <= end;
+    if (at < first || at > last || (!all && left < ahead / 2)) {
+      first = down ? here : std::max(static_cast<int>(std::floor(end)), here - ahead);
+      last = down ? std::min(static_cast<int>(std::ceil(end)), here + ahead) : static_cast<int>(std::ceil(at));
     }
   }
-  const Rows drawn{first_, last_ - first_ + view + 1};
+  axis.setReach(first, last);
+  return {axis.glide(), first, static_cast<double>(first), static_cast<double>(last)};
+}
+
+PlaneScroll::Rows PlaneScroll::place(Plane & plane, ScrollAxis & axis, int rows, const Key & key) {
+  const int view = axis.view();
+  if (!plane.glides() || !axis.smooth()) {
+    rows_ = {};
+    plane.setScrollOffset(axis.fraction(), 0);
+    return {axis.firstShown(), view + (axis.smooth() ? 1 : 0)};
+  }
+  const auto glide = rows_.follow(axis, plane.uiNow());
+  const Rows drawn{rows_.first, rows_.count(view)};
   if (key) {
-    Keys now{revision_, first_, {}};
-    for (int row = first_; row < std::min(rows, first_ + drawn.count); row++) now.keys.push_back(key(row));
+    Keys now{revision_, drawn.first, {}};
+    for (int row = drawn.first; row < std::min(rows, drawn.first + drawn.count); row++) now.keys.push_back(key(row));
     if (keys_.empty() || keys_.back().first != now.first || keys_.back().keys != now.keys) {
       now.revision = ++revision_;
       keys_.push_back(std::move(now));
       if (keys_.size() > kRemembered) keys_.pop_front();
     }
   }
-  axis.setReach(first_, last_);
-  plane.setScrollGlide({axis.glide(), static_cast<double>(first_), static_cast<double>(last_), revision_}, drawn.count, cols);
+  plane.setScrollGlide({glide, {}, revision_}, drawn.count, 0);
+  return drawn;
+}
+
+PlaneScroll::Cells PlaneScroll::place(Plane & plane, Viewport & viewport) {
+  ScrollAxis & rows = viewport.rows, & cols = viewport.cols;
+  if (!plane.glides() || !rows.smooth() || !cols.smooth()) {
+    rows_ = cols_ = {};
+    plane.setScrollOffset(rows.fraction(), cols.fraction());
+    return {{rows.firstShown(), rows.view() + (rows.smooth() ? 1 : 0)}, cols.firstShown(), cols.view() + (cols.smooth() ? 1 : 0)};
+  }
+  const auto now = plane.uiNow();
+  const ScrollGlide glide{rows_.follow(rows, now), cols_.follow(cols, now), revision_};
+  const Cells drawn{{rows_.first, rows_.count(rows.view())}, cols_.first, cols_.count(cols.view())};
+  plane.setScrollGlide(glide, drawn.rows.count, drawn.cols);
   return drawn;
 }
 

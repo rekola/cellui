@@ -3,10 +3,13 @@
 #include "StallingBackend.h"
 
 #include <cellui/Application.h>
+#include <cellui/CardView.h>
 #include <cellui/ChoiceDialog.h>
+#include <cellui/Graph.h>
 #include <cellui/PlaneScroll.h>
 #include <cellui/SurfacePlane.h>
 #include <cellui/Table.h>
+#include <cellui/TreeView.h>
 
 #include <algorithm>
 #include <chrono>
@@ -327,6 +330,254 @@ TEST(a_moved_plane_looks_like_one_drawn_at_each_position) {
     }
   }
   CHECK(shifted > 20);
+}
+
+// The same sideways and both ways at once, of cells that say where they are.
+TEST(a_plane_moved_both_ways_looks_like_one_drawn_at_each_position) {
+  StyleProvider styles;
+  auto clock = std::make_shared<ManualClock>();
+  struct Side {
+    Side(const StyleProvider & styles, const std::shared_ptr<UiClock> & clock, bool glides) : cells(8, 12), root(cells, styles) {
+      root.uiContext()->setClock(clock);
+      root.setSmoothScroll(true);
+      root.setGlides(glides);
+      plane = root.createChild();
+      plane->move(1, 2);
+    }
+    void draw(double seconds) {
+      view.setSmooth(true);
+      view.setExtent(100, 100, 5, 9);
+      scroll.advance(*plane, view.rows, seconds);
+      scroll.advance(*plane, view.cols, seconds);
+      plane->resize(5, 9);
+      const auto drawn = scroll.place(*plane, view);
+      plane->erase();
+      for (int r = 0; r < drawn.rows.count; r++) {
+        for (int c = 0; c < drawn.cols; c++) plane->putstr(r, c, std::string(1, static_cast<char>('0' + ((drawn.rows.first + r) * 7 + drawn.first_col + c) % 64)));
+      }
+      root.refresh();
+      layers = root.takeBackdropLayers();
+    }
+    CellBuffer cells;
+    SurfacePlane root;
+    std::unique_ptr<Plane> plane;
+    PlaneScroll scroll;
+    Viewport view;
+    std::vector<BackdropLayer> layers;
+  };
+  Side by_frame(styles, clock, false), by_time(styles, clock, true);
+  by_frame.draw(0);
+  by_time.draw(0);
+  int shifted = 0;
+  for (const auto & [row, col] : {std::pair{0, 5}, {6, 40}, {6, 0}, {0, 3}}) {
+    for (Side * side : {&by_frame, &by_time}) {
+      side->view.rows.scrollTo(row);
+      side->view.cols.scrollTo(col);
+      side->draw(0);
+    }
+    for (int step = 0; step < 50; step++) {
+      clock->advance(milliseconds(10));
+      by_frame.draw(0.01);
+      if (step % 5 == 0 || std::abs(by_time.view.cols.shown() - col) > 4) by_time.draw(0);
+      else by_time.root.refresh(), by_time.layers = by_time.root.takeBackdropLayers();
+      CHECK(by_frame.layers.size() == by_time.layers.size());
+      if (by_frame.layers.size() != by_time.layers.size()) return;
+      if (by_frame.layers.empty()) {
+        CHECK(by_frame.cells.toPlainText() == by_time.cells.toPlainText());
+        continue;
+      }
+      shifted++;
+      const ScrollContent & a = *by_frame.layers[0].scroll, & b = *by_time.layers[0].scroll;
+      CHECK_NEAR(a.shift_rows, b.shift_rows, 1e-6);
+      CHECK_NEAR(a.shift_cols, b.shift_cols, 1e-6);
+      CHECK(a.cells.toPlainText() == b.cells.toPlainText());
+    }
+  }
+  CHECK(shifted > 20);
+}
+
+namespace {
+
+// Keeps the column a tree's or a graph's layer starts with in each frame: that of its first 'x'.
+class SideRecorder : public test::StallingBackend {
+ public:
+  using StallingBackend::StallingBackend;
+  void present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) override {
+    StallingBackend::present(frame, cursor, images, info);
+    std::optional<double> at = find(frame);
+    for (const BackdropLayer & layer : info->backdrops) {
+      if (!layer.scroll) continue;
+      if (const auto there = find(layer.scroll->cells)) at = *there - layer.scroll->shift_cols;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    frames_.push_back({steady_clock::now(), at});
+  }
+  struct Frame {
+    steady_clock::time_point at;
+    std::optional<double> x;
+  };
+  std::vector<Frame> recorded() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return frames_;
+  }
+
+ private:
+  static std::optional<double> find(const CellBuffer & cells) {
+    for (int r = 0; r < cells.rows(); r++) {
+      for (int c = 0; c < cells.cols(); c++) {
+        if (cells.at(r, c).text == "x") return c;
+      }
+    }
+    return std::nullopt;
+  }
+  std::mutex mutex_;
+  std::vector<Frame> frames_;
+};
+
+}  // namespace
+
+TEST(a_tree_goes_on_sideways_while_the_application_is_busy) {
+  auto owned = std::make_unique<SideRecorder>(8, 20, smoothDisplay());
+  owned->setMinFrameInterval(milliseconds(5));
+  auto * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  {
+    TreeView tree(app->root());
+    tree.setRows({{0, "a name that is as wide as two x views of it", false}});
+    tree.setArea(0, 0, 8, 20);
+    tree.render(app->styles(), true);
+    app->present();
+    CHECK(backend->waitText("a name"));
+    CHECK(!backend->recorded().back().x.has_value());  // past the edge
+    std::this_thread::sleep_for(milliseconds(30));  // the next frame is due
+    Wheel wheel{};
+    wheel.dx = 15;
+    tree.wheel(wheel);
+    tree.render(app->styles(), true);
+    app->present();
+    std::this_thread::sleep_for(milliseconds(500));
+    const auto frames = backend->recorded();
+    const double end = frames.back().x.value_or(-1);
+    CHECK(end >= 0 && end == std::floor(end));
+    int between = 0;
+    std::optional<double> before;
+    for (const auto & frame : frames) {
+      if (!frame.x) continue;
+      if (before) CHECK(*frame.x <= *before);
+      if (*frame.x > end) between++;
+      before = frame.x;
+    }
+    CHECK(between > 3);
+  }
+  app.reset();
+}
+
+namespace {
+
+// A row of nodes, the middle one with a label to be found by.
+class Row : public GraphModel {
+ public:
+  std::shared_ptr<const GraphTopology> topology() const override { return graph; }
+  std::string label(uint32_t node) const override { return node == 2 ? "x" : "-"; }
+  std::shared_ptr<const GraphTopology> graph = GraphTopology::make(5, {{0, 1}, {1, 2}, {2, 3}, {3, 4}});
+};
+class RowLayout : public GraphLayout {
+ public:
+  void start(std::shared_ptr<const GraphTopology> topology, std::span<GraphPoint>) override { count_ = topology->nodeCount(); }
+  bool step(std::span<GraphPoint> positions, const std::atomic<bool> &) override {
+    for (uint32_t i = 0; i < count_; i++) positions[i] = {static_cast<float>(i), 0};
+    return false;
+  }
+
+ private:
+  uint32_t count_ = 0;
+};
+
+}  // namespace
+
+// It goes on without the application, and the pointer is on what was there when the event was made.
+TEST(a_graph_goes_on_while_the_application_is_busy_and_is_hit_where_it_was) {
+  DisplayInfo display = smoothDisplay();
+  display.pictures = true;
+  display.cell_px_width = 10;
+  display.cell_px_height = 20;
+  auto owned = std::make_unique<SideRecorder>(10, 60, display);
+  owned->setMinFrameInterval(milliseconds(5));
+  auto * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  app->styles().reduced_motion = false;
+  {
+    Graph graph(app->screen(), app->charts());
+    graph.setLayout(std::make_unique<RowLayout>());
+    graph.resize(10, 60);
+    graph.setModel(std::make_shared<Row>());
+    const auto turns = [&](milliseconds time) {
+      for (const auto end = steady_clock::now() + time; steady_clock::now() < end; std::this_thread::sleep_for(milliseconds(1))) app->step();
+    };
+    turns(milliseconds(150));
+    const auto rest = backend->recorded().back().x;
+    CHECK(rest.has_value());
+    const auto cell = graph.cellOf(2);
+    CHECK(cell.has_value());
+    if (!rest || !cell) return;
+    std::vector<std::optional<uint32_t>> hovered;
+    auto connection = graph.node_hovered.connect([&](std::optional<uint32_t> node) { hovered.push_back(node); });
+    const auto still = steady_clock::now();
+    std::this_thread::sleep_for(milliseconds(50));
+    const size_t before = backend->recorded().size();
+    backend->pushMouse(cell->first, cell->second, Key::Button5, kModShift);
+    app->step();
+    app->present();
+    std::this_thread::sleep_for(milliseconds(500));
+    const auto frames = backend->recorded();
+    CHECK(frames.size() > before + 5);
+    const double end = frames.back().x.value_or(-1);
+    CHECK(end >= 0 && end < *rest - 1);
+    for (size_t i = before + 1; i < frames.size(); i++) CHECK(*frames[i].x <= *frames[i - 1].x);
+    // The application hears only now that the pointer was on the node before all that.
+    const auto point = [&](double x, steady_clock::time_point at) {
+      hovered.clear();
+      for (const int col : {0, static_cast<int>(std::floor(x))}) {
+        backend->push(BackendEvent::makeInput(Input(Key::Motion, col == 0 ? 0 : cell->first, col, false, false, false, false, Input::Kind::RELEASE).withTimestamp(at)));
+        app->step();
+      }
+      return hovered.empty() ? std::nullopt : hovered.back();
+    };
+    CHECK(point(cell->second, still) == 2u);
+    CHECK(point(cell->second + end - *rest, still) != 2u);
+    CHECK(point(cell->second, steady_clock::now()) != 2u);
+    CHECK(point(cell->second + end - *rest, steady_clock::now()) == 2u);
+  }
+  app.reset();
+}
+
+// One drawing after the wheel is enough: what the widget shows has not moved by then, but the display has to be told.
+TEST(a_page_of_cards_goes_on_after_one_drawing) {
+  auto owned = std::make_unique<test::StallingBackend>(8, 30, smoothDisplay());
+  owned->setMinFrameInterval(milliseconds(5));
+  auto * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  {
+    CardView page(app->root(), app->charts());
+    std::vector<CardSection> sections(12);
+    for (size_t i = 0; i < sections.size(); i++) sections[i].heading = "part " + std::to_string(i);
+    page.setSections(sections);
+    page.setArea(0, 0, 8, 30);
+    page.render(app->styles(), true);
+    app->present();
+    CHECK(backend->waitText("part 0"));
+    std::this_thread::sleep_for(milliseconds(30));
+    const size_t before = backend->shownFrames();
+    Wheel wheel{};
+    wheel.dy = -4;
+    page.wheel(wheel);
+    page.render(app->styles(), true);
+    app->present();
+    std::this_thread::sleep_for(milliseconds(400));
+    CHECK(backend->shownFrames() > before + 3);
+    CHECK(backend->shownText().find("part 0") == std::string::npos);
+  }
+  app.reset();
 }
 
 TEST(the_cursor_band_of_a_list_moves_without_the_application) {

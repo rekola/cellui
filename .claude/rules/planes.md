@@ -42,11 +42,14 @@ paths:
 - **Where the render worker makes the frames (`Plane::glides()`) it moves the view too.** What is committed is a `ScrollGlide`:
   from, to and start, from which the compositor and the widget both work out the position for a time (`Glide`). `PlaneScroll` does
   it for a list, in place of `setScrollOffset()`, `firstShown()` and `indexAt()`: it says which rows to draw (those a movement
-  passes, for a view's height ahead), and the widget goes on stepping only for its scrollbar and the rows after those. A band
-  that eases has `Band::row_glide`. `Graph` and sideways scrolling still move by the application's steps.
+  passes, for a view's height ahead) and, given a `Viewport`, which columns, and the widget goes on stepping only for its
+  scrollbar and the cells after those. A band that eases has `Band::row_glide`. `Graph` commits its own, which reaches only as
+  far as its tiles are drawn. A widget that draws only when something changed draws also when a movement began: nothing it shows
+  has moved yet, but the display has to be told.
 - **A pointer on such a list is matched by the time of its event** (`FrameFeedback::at()`), with every frame that may have been on
   the screen then. `PlaneScroll::indexAt()` is unset where they name different rows, and nothing may be activated; a press then
   stops the movement (`pressAt()`). `rowsChanged()`, or a key for each row, says that the numbers mean other rows.
+  `Graph::nodeAtPoint()` goes the same way.
 - With reduced motion (a LOW link's too) nothing eases, but a drag still follows the pointer by parts of a cell
   (`setSmooth(smooth, eased)`).
 - A scrolled plane's pictures are placed in the plane's cells (`ScrollContent::cells`), not the screen's. Only a Sixel terminal may

@@ -20,14 +20,20 @@ class PlaneScroll {
   struct Rows {
     int first = 0, count = 0;  // row `first` of the list goes on row 0 of the plane
   };
+  struct Cells {
+    Rows rows;
+    int first_col = 0, cols = 0;  // the same for the columns
+  };
   // Names a row by something that stays with it when the rows are sorted or others come between.
   using Key = std::function<uint64_t(int row)>;
 
   // Moves the axis on, `seconds` after the last time where the display does not do it.
   void advance(const Plane & plane, ScrollAxis & axis, double seconds);
-  // Scrolls the plane, which has its size, and says what to draw on it. `cols` is the fraction of a column it is shifted by. With
-  // `key`, and for the `rows` there are, a click finds a row that was moved since it was shown; without, rowsChanged() says that rows were.
-  Rows place(Plane & plane, ScrollAxis & axis, double cols = 0, int rows = 0, const Key & key = {});
+  // Scrolls the plane, which has its size, and says what to draw on it. With `key`, and for the `rows` there are, a click finds a row that
+  // was moved since it was shown; without, rowsChanged() says that rows were.
+  Rows place(Plane & plane, ScrollAxis & axis, int rows = 0, const Key & key = {});
+  // The same for a view that scrolls sideways too.
+  Cells place(Plane & plane, Viewport & viewport);
   void rowsChanged() { revision_++; }
 
   // The row under the middle of a cell of the plane, which may be past the last. Unset where it is in doubt, which only a moving or
@@ -42,11 +48,17 @@ class PlaneScroll {
     int first = 0;
     std::vector<uint64_t> keys;
   };
+  // The cells of one axis that are held for a movement.
+  struct Reach {
+    int first = 0, last = -1;
+    int count(int view) const { return last - first + view + 1; }
+    ScrollGlide::Axis follow(ScrollAxis & axis, Glide::TimePoint now);
+  };
   std::optional<int> nowAt(const ShownScroll & shown, int cell) const;
 
   uint64_t revision_ = 1;
   std::deque<Keys> keys_;  // the latest last
-  int first_ = 0, last_ = -1;  // what the plane held rows for while it moved
+  Reach rows_, cols_;
 };
 
 }  // namespace cellui

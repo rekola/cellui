@@ -574,7 +574,7 @@ void Table::render() {
   }
   getPlane().placeChild(*body_, 1, 0);
   body_->resize(view * row_height_, l.scrollbar_x < 0 ? cols : std::max(0, cols - 1));
-  const auto drawn = scroll_.place(*body_, rows_, 0, count, [this](int position) {
+  const auto drawn = scroll_.place(*body_, rows_, count, [this](int position) {
     const int row = order_[static_cast<size_t>(position)];
     return model_->rowKey(row).value_or(static_cast<uint64_t>(row));
   });

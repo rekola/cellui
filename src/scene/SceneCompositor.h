@@ -46,8 +46,8 @@ class SceneCompositor {
     const NodeInfo * info = nullptr;
     const CellGrid * grid = nullptr;  // its cells, as the node's content holds them
     const std::vector<TextRun> * texts = nullptr;
-    // Scrolled by whole rows, a view is the part of its grid from `first` on, and a row more than it shows.
-    int first = 0;
+    // Scrolled by whole cells, a view is the part of its grid from (first, first_col) on, and a row and a column more than it shows.
+    int first = 0, first_col = 0;
     bool glides = false;
     double shift_rows = 0, shift_cols = 0;
     std::optional<Band> band;
@@ -55,8 +55,11 @@ class SceneCompositor {
       if (!grid) return 0;
       return glides ? std::clamp(grid->rows() - first, 0, info->size.rows + 1) : grid->rows();
     }
-    int cols() const { return grid ? grid->cols() : 0; }
-    const CellBuffer::Cell & at(int row, int col) const { return grid->at(first + row, col); }
+    int cols() const {
+      if (!grid) return 0;
+      return glides ? std::clamp(grid->cols() - first_col, 0, info->size.cols + 1) : grid->cols();
+    }
+    const CellBuffer::Cell & at(int row, int col) const { return grid->at(first + row, first_col + col); }
     // As many of its cells from (row, col) as there are, up to `up_to_rows` x `up_to_cols`.
     CellBuffer part(int row, int col, int up_to_rows, int up_to_cols) const {
       CellBuffer out(std::min(rows() - row, up_to_rows), std::min(cols() - col, up_to_cols));

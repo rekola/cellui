@@ -179,11 +179,13 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   auto now = plane_->uiNow();
   auto seconds = was_idle_ ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   scroll_.advance(*plane_, viewport_.rows, seconds);
-  viewport_.cols.tick(seconds);
+  scroll_.advance(*plane_, viewport_.cols, seconds);
   tickCursor(seconds);
   last_tick_ = now;
   was_idle_ = !animating();
 
+  // A movement the display makes is told to it before it shows.
+  if (viewport_.rows.timed() && animating()) dirty_ = true;
   if (viewport_.rows.shown() != drawn_rows_shown_ || viewport_.cols.shown() != drawn_cols_shown_ || focused != drawn_focused_ ||
       cursor_y_ != drawn_cursor_y_) {
     dirty_ = true;
@@ -192,23 +194,24 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   dirty_ = false;
   drawn_rows_shown_ = viewport_.rows.shown();
   drawn_cols_shown_ = viewport_.cols.shown();
-  drawn_first_col_ = viewport_.cols.firstShown();
   drawn_focused_ = focused;
   drawn_cursor_y_ = cursor_y_;
 
   parent_.placeChild(*plane_, area_y_, area_x_);
   // One column more than fits too, for the plane to shift into view.
   plane_->resize(area_rows_, area_cols_ + (viewport_.cols.smooth() ? 1 : 0));
-  // With the rows that come into view as it moves.
-  const auto drawn = scroll_.place(*plane_, viewport_.rows, viewport_.cols.fraction());
+  // With what comes into view as it moves.
+  const auto drawn = scroll_.place(*plane_, viewport_);
+  drawn_first_col_ = drawn.first_col;
+  drawn_cols_ = drawn.cols;
   plane_->erase();
-  for (int i = 0; i < drawn.count; i++) drawRow(styles, i, i + drawn.first);
+  for (int i = 0; i < drawn.rows.count; i++) drawRow(styles, i, i + drawn.rows.first);
   drawCursor(styles, focused);
   return true;
 }
 
 void TreeView::drawRow(const StyleProvider & styles, int display_row, int index) {
-  auto width = area_cols_ + (viewport_.cols.smooth() ? 1 : 0);
+  auto width = drawn_cols_;
   bool pressed = pressed_ >= 0 && pressed_ == index;
   auto fg = pressed ? styles.highlight_fg_color : styles.window_fg_color;
   auto bg = pressed ? styles.row_pressed_bg_color : styles.window_bg_color;
@@ -216,7 +219,7 @@ void TreeView::drawRow(const StyleProvider & styles, int display_row, int index)
   plane_->setBgColor(bg);
   // The row's colour spans the tree, as the cursor's band does; the extra column kept for the smooth scroll has the
   // plain one.
-  auto panel_width = std::min(width, area_cols_);
+  auto panel_width = width - (viewport_.cols.smooth() ? 1 : 0);
   plane_->putstr(display_row, 0, std::string(static_cast<size_t>(std::max(0, panel_width)), ' '));
   if (width > panel_width) {
     plane_->setBgColor(styles.window_bg_color);
@@ -234,10 +237,7 @@ void TreeView::drawRow(const StyleProvider & styles, int display_row, int index)
   // A heading in the bright text and a heavier weight, the rest quiet.
   if (data.heading && !pressed) plane_->setFgColor(styles.window_accent_fg_color);
   TextFace face{data.heading ? 600 : kWeightNormal};
-  if (x < 0) {
-    // Scrolled partly off to the left: whole cells, cut at the edge.
-    plane_->putstr(display_row, 0, utf8::truncateToWidth(utf8::dropLeadingColumns(data.label, -x), width), face);
-  } else if (width > x) {
+  if (width > x) {
     plane_->putText(display_row, x, width - x, data.label, TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, face});
   }
 }

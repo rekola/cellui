@@ -78,11 +78,11 @@ void SurfacePlane::resize(int rows, int cols) {
   rows = std::max(0, rows);
   cols = std::max(0, cols);
   int extra = overscan_ ? 1 : 0;
-  if (extra) detail::checkedCellCount(rows + extra_rows_, cols);
-  const int held = rows + extra + (overscan_ ? extra_rows_ : 0);
-  CellBuffer resized(held, cols + extra);
+  if (extra) detail::checkedCellCount(rows + extra_rows_, cols + extra_cols_);
+  const int held = rows + extra + (overscan_ ? extra_rows_ : 0), held_cols = cols + extra + (overscan_ ? extra_cols_ : 0);
+  CellBuffer resized(held, held_cols);
   for (int r = 0; r < std::min(held, local_.rows()); r++) {
-    for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
+    for (int c = 0; c < std::min(held_cols, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
   }
   local_ = std::move(resized);
   touched();
@@ -151,9 +151,9 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
   if (!root().smooth_scroll_) rows = cols = 0;
   rows = std::clamp(rows, 0.0, 0.999);
   cols = std::clamp(cols, 0.0, 0.999);
-  if (((rows > 0 || cols > 0) && !overscan_) || extra_rows_ > 0) {
+  if (((rows > 0 || cols > 0) && !overscan_) || extra_rows_ > 0 || extra_cols_ > 0) {
     overscan_ = true;
-    extra_rows_ = 0;
+    extra_rows_ = extra_cols_ = 0;
     try {
       resize(getDim().first, getDim().second);
     } catch (...) {
@@ -170,24 +170,24 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
   }
 }
 
-void SurfacePlane::setScrollGlide(const ScrollGlide & glide, int rows, double cols) {
+void SurfacePlane::setScrollGlide(const ScrollGlide & glide, int rows, int cols) {
   if (!glides()) return;
   const auto [view_rows, view_cols] = getDim();
-  const int extra = std::max(0, rows - view_rows - 1);
-  if (!overscan_ || extra != extra_rows_) {
+  const int extra = std::max(0, rows - view_rows - 1), extra_cols = std::max(0, cols - view_cols - 1);
+  if (!overscan_ || extra != extra_rows_ || extra_cols != extra_cols_) {
     const bool overscan = std::exchange(overscan_, true);
-    const int extra_before = std::exchange(extra_rows_, extra);
+    const int extra_before = std::exchange(extra_rows_, extra), extra_cols_before = std::exchange(extra_cols_, extra_cols);
     try {
       resize(view_rows, view_cols);
     } catch (...) {
       overscan_ = overscan;
       extra_rows_ = extra_before;
+      extra_cols_ = extra_cols_before;
       throw;
     }
   }
-  scroll_rows_ = 0;
-  scroll_cols_ = std::clamp(cols, 0.0, 0.999);
-  scene::Scroll scroll{0, scroll_cols_, glide};
+  scroll_rows_ = scroll_cols_ = 0;
+  const scene::Scroll scroll{0, 0, glide};
   if (!(scroll == scroll_sent_) && node_) {
     if (auto * tx = changes()) tx->scroll(node_, scroll);
     scroll_sent_ = scroll;

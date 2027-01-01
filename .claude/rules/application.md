@@ -45,7 +45,8 @@ paths:
   `setNativeSelection()` (the user selects text and the application gets no clicks), `setFullscreen()` (windows only).
 - `TerminalSession`, the `Window`s, the Vulkan `Backend`, `NoScreenBackend` and `test::TestBackend` implement it.
 - **While it runs the application asks the backend nothing.** `takeState()` gives it a `BackendState` at the start, and events
-  carry what changed: `RESIZE`, `DISPLAY` (a whole `DisplayState`: size, `TextMeasure`, charts), `LINK`, `FULLSCREEN`.
+  carry what changed: `RESIZE`, `DISPLAY` (a whole `DisplayState`: size, `TextMeasure`, charts), `LINK`, `FULLSCREEN`,
+  `VISIBLE`.
   `Application` keeps the last and answers `display()`, `linkStatus()`, `renderingBudget()` and `fullscreen()` from it, so what
   was asked for a moment ago shows only once the loop has turned. New state of a backend goes this way too, never by a call.
 - What it wants done is a `BackendRequest`, a value without an answer (`send()`): the clipboard, full screen, the pins, pointer
@@ -54,7 +55,10 @@ paths:
 - A backend implements `readEvents()`; `poll()` fills in a `DISPLAY` event, joins sizes that follow each other, and adds `LINK`
   and `FULLSCREEN` where they differ from what was last told. An event of the backend's own goes through `report()`.
 - `LinkStatus::revision` goes up with a change worth showing, and only then `Application::link_changed` is emitted. `LINK`,
-  `FULLSCREEN` and `FAILURE` ask for no frame.
+  `FULLSCREEN`, `VISIBLE` and `FAILURE` ask for no frame.
+- **While `VISIBLE` says the window cannot be seen, what moves waits**: a frame asked for from within a frame
+  (`requestFrame()` in `FrameStarted`) and every `requestAutonomousFrame()` are kept for when it is seen again. One that new
+  data or an event asks for is made. Only the Vulkan window says so; the others are taken to be seen.
 - One that fails while it runs reports a `FAILURE`, each message once; `Application` prints it and ends with status 1 when it
   is `fatal`.
 - `Backend::eventLoop()` gives the `EventLoop`: `PollEventLoop` (the terminal, `TestBackend`, Vulkan), `GlibEventLoop`,
