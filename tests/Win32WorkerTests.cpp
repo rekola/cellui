@@ -5,9 +5,12 @@
 #include <cellui/Application.h>
 #include <cellui/win32/Window.h>
 
+#include "win32/TextFormats.h"
+
 #include <windows.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -324,6 +327,27 @@ TEST(win32_display_with_another_scale_gives_the_application_another_cell) {
   SendMessageW(w.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&place));
   CHECK(w.turnUntil([&] { return w.app->display().cell_px_width > cell && w.window->paintCount() > before; }));
   CHECK(w.app->cols() == w.window->cols());
+}
+
+TEST(win32_application_measures_text_in_the_font_it_is_drawn_in_at_any_scale) {
+  WorkerWindow w;
+  if (!w) return;
+  CHECK(w.ready());
+  const win32::WindowOptions font;
+  const auto measured = [&] {
+    const auto & display = w.app->display();
+    const auto alone = win32::textFormatsMeasure(font.font, font.font_points, static_cast<UINT>(std::lround(display.display_scale * 96)), display.cell_px_width);
+    return w.app->root().textWidth("Hill, Mill and Hall", kBoldFace) == alone->width("Hill, Mill and Hall", kBoldFace);
+  };
+  CHECK(measured());
+  CHECK(w.app->root().textWidth("iiii", kPlainFace) < w.app->root().textWidth("MMMM", kPlainFace));
+  const double scale = w.app->display().display_scale;
+  const UINT dpi = static_cast<UINT>(std::lround(scale * 96 * 1.5));
+  RECT place;
+  GetWindowRect(w.hwnd, &place);
+  SendMessageW(w.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&place));
+  CHECK(w.turnUntil([&] { return w.app->display().display_scale > scale; }));
+  CHECK(measured());
 }
 
 TEST(win32_worker_that_never_comes_back_leaves_no_window_on_the_screen) {
