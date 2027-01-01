@@ -32,26 +32,33 @@ struct Glide {
   bool operator==(const Glide &) const = default;
 };
 
-// Where a plane's content is scrolled to, in the rows of the whole content: the plane's first row of cells is row
-// `first` of it, and the view goes no further than `last`, beyond which the plane has no cells to show.
+// Where a plane's content is scrolled to, in the cells of the whole content: the plane's first row and column of cells are `origin` of
+// each, and the view starts no earlier than `first` and no later than `last`: past them the plane has no cells to show.
 struct ScrollGlide {
-  Glide rows;
-  double first = 0, last = 0;
-  // Another one says that the same numbers now mean other rows.
+  struct Axis {
+    Glide glide;
+    int origin = 0;
+    double first = 0, last = 0;
+
+    double at(Glide::TimePoint now) const { return inside(glide.at(now)); }
+    bool moving(Glide::TimePoint now) const { return at(now) != inside(glide.to); }
+    bool operator==(const Axis &) const = default;
+
+   private:
+    double inside(double cell) const { return std::clamp(cell, first, std::max(first, last)); }
+  };
+  Axis rows, cols;
+  // Another one says that the same numbers now mean other cells.
   uint64_t revision = 0;
 
-  double at(Glide::TimePoint now) const { return inside(rows.at(now)); }
-  bool moving(Glide::TimePoint now) const { return at(now) != inside(rows.to); }
+  bool moving(Glide::TimePoint now) const { return rows.moving(now) || cols.moving(now); }
   bool operator==(const ScrollGlide &) const = default;
-
- private:
-  double inside(double row) const { return std::clamp(row, first, std::max(first, last)); }
 };
 
-// Where a frame showed a plane's content: the row at the top of the plane.
+// Where a frame showed a plane's content: the row at the top of the plane and the column at its left.
 struct ShownScroll {
   uint64_t plane = 0;  // its node's id
-  double row = 0;
+  double row = 0, col = 0;
   uint64_t revision = 0;
   bool operator==(const ShownScroll &) const = default;
 };

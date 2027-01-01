@@ -165,7 +165,7 @@ class TreeView {
   bool dirty_ = true;
   double drawn_rows_shown_ = -1, drawn_cols_shown_ = -1, drawn_cursor_y_ = -1;
   bool drawn_focused_ = false;
-  int drawn_first_col_ = 0;
+  int drawn_first_col_ = 0, drawn_cols_ = 0;
 };
 
 }  // namespace cellui

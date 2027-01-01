@@ -40,9 +40,7 @@ void ToggleControl::init(std::string name) {
   handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button != 1 || !pressed_) return Handled::no;
     pressed_ = false;
-    const auto [row, col] = localCell(e.row, e.col);
-    const auto [rows, cols] = getDim();
-    if (row >= 0 && row < rows && col >= 0 && col < cols) toggle();  // let go elsewhere: thought better of
+    if (pointerOver(e)) toggle();  // let go elsewhere: thought better of
     return Handled::yes;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) {

@@ -59,9 +59,7 @@ class ScrollAxis {
     if (!smooth_) shown_ = std::round(shown_);
     offset_ = static_cast<int>(std::lround(shown_));
     resting_ = true;
-    // A movement the display makes by itself ends here too.
-    glide_ = Glide::rest(shown_);
-    followed_ = shown_from_ = shown_;
+    restHere();
   }
   // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth, eased or not: it follows a
   // hand. Its offset is the nearest cell, where tick() takes it once it is let go; not eased, it rests where it is. Returns how far it moved: the caller keeps the rest for the next move.
@@ -72,6 +70,7 @@ class ScrollAxis {
     shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
     if (!unbounded_) shown_ = std::clamp(shown_, 0.0, static_cast<double>(maxOffset()));
     offset_ = static_cast<int>(std::lround(shown_));
+    restHere();
     return shown_ - before;
   }
 
@@ -183,6 +182,11 @@ class ScrollAxis {
     if (!eased_ && (offset != offset_ || resting_)) shown_ = offset;
     offset_ = offset;
     resting_ = false;
+  }
+  // It was put where it is: a movement the display makes by itself ends here too.
+  void restHere() {
+    glide_ = Glide::rest(shown_);
+    followed_ = shown_from_ = shown_;
   }
   static constexpr double kFirstTickSeconds = 1.0 / 60;
   bool moving_ = false;  // the movement has had its first tick

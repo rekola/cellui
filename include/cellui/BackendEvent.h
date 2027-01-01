@@ -19,6 +19,7 @@ struct BackendEvent {
     CLOSE,   // the backend is gone: end of input, hang-up or a closed window
     DISPLAY, // the display's description changed: display holds all of it, the size too
     FOCUS,   // the window gained or lost the focus: focused holds which
+    VISIBLE, // the window can be seen again or no longer (minimised, covered, on another workspace): visible holds which
     LINE,    // a line of the command prompt (line platform): text holds it, without its newline
     POINTER_LEAVE, // the pointer left the display; no position is available
     LINK,    // the link's status changed, if only in a measurement: link holds it
@@ -35,6 +36,7 @@ struct BackendEvent {
   int rows = 0, cols = 0;
   std::string text;
   bool focused = true;
+  bool visible = true;
   int start = 0, length = 0;
   // A paste asked for with the paste shortcut (Ctrl+V in a window): where nothing takes the text, the key is
   // offered as an ordinary one, so a program's own paste command runs.
@@ -79,6 +81,12 @@ struct BackendEvent {
     BackendEvent e;
     e.type = Type::FOCUS;
     e.focused = focused;
+    return e;
+  }
+  static BackendEvent makeVisible(bool visible) {
+    BackendEvent e;
+    e.type = Type::VISIBLE;
+    e.visible = visible;
     return e;
   }
   static BackendEvent makeLine(std::string text) {

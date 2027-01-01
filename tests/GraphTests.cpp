@@ -1118,9 +1118,9 @@ TEST(graph_over_glass_the_cursors_label_is_marked_and_the_glass_shows_while_it_s
 namespace {
 
 // What is on the screen at a point, in cells with fractions: the picture's pixel there, as shifted as it is shown.
-std::optional<uint32_t> pictureAt(const WindowFixture & f, double x, double y) {
-  const CellBuffer * cells = &f.backend->frame();
-  for (const auto & layer : f.backend->info().backdrops) {
+std::optional<uint32_t> pictureAt(const CellBuffer & frame, const std::vector<BackdropLayer> & layers, const std::vector<ImagePlacement> & images, double x, double y) {
+  const CellBuffer * cells = &frame;
+  for (const auto & layer : layers) {
     if (!layer.scroll) continue;
     const ScrollContent & content = *layer.scroll;
     if (y < content.row || y >= content.row + content.rows || x < content.col || x >= content.col + content.cols) continue;
@@ -1132,11 +1132,13 @@ std::optional<uint32_t> pictureAt(const WindowFixture & f, double x, double y) {
   if (x < 0 || y < 0 || x >= cells->cols() || y >= cells->rows()) return std::nullopt;
   const int index = cells->at(static_cast<int>(y), static_cast<int>(x)).image;
   if (index <= 0) return std::nullopt;
-  const ImagePlacement & placed = f.backend->images().at(static_cast<size_t>(index - 1));
+  const ImagePlacement & placed = images.at(static_cast<size_t>(index - 1));
   const int px = static_cast<int>(std::floor((x - placed.col) * 10)), py = static_cast<int>(std::floor((y - placed.row) * 20));
   if (px < 0 || py < 0 || px >= placed.image->width || py >= placed.image->height) return std::nullopt;
   return placed.image->pixels[static_cast<size_t>(py) * static_cast<size_t>(placed.image->width) + static_cast<size_t>(px)];
 }
+
+std::optional<uint32_t> pictureAt(const WindowFixture & f, double x, double y) { return pictureAt(f.backend->frame(), f.backend->info().backdrops, f.backend->images(), x, y); }
 
 // The middle of a node's mark, from where the pointer is on it.
 std::pair<double, double> middleOf(const Graph & graph, uint32_t node) {
@@ -1226,6 +1228,93 @@ TEST(graph_marks_edges_labels_and_hits_stay_together_all_through_a_drag) {
   }
   // It was drawn again on the way, and not in every step.
   CHECK(versions >= 2 && versions <= 12);
+}
+
+// What the display makes of a movement by itself is what drawing each step makes.
+TEST(graph_moved_by_the_display_is_as_when_each_step_is_drawn) {
+  const WindowFixture charts(true);
+  struct Side {
+    Side(const WindowFixture & f, const std::shared_ptr<UiClock> & clock, bool glides) : root(cells, styles) {
+      styles.reduced_motion = false;
+      root.uiContext()->setClock(clock);
+      root.setSmoothScroll(true);
+      root.setCellPixelSize(20, 10);
+      root.setGlides(glides);
+      graph = std::make_unique<Graph>(root, f.app->charts());
+      graph->setLayout(std::make_unique<FixedLayout>(std::vector<GraphPoint>{{0, 0}, {-2, 0}, {2, 0}, {0, -2}, {0, 2}, {4, 0}}));
+      graph->resize(20, 60);
+      graph->setModel(f.model);
+    }
+    void frame(double seconds) {
+      graph->post(FrameStarted{seconds});
+      show();
+    }
+    void show() {
+      root.refresh();
+      layers = root.takeBackdropLayers();
+    }
+    void wheel(int dx, int dy) { graph->post(Wheel{30.5f, 9.5f, 9, 30, dx, dy, {}}); }
+    StyleProvider styles;
+    CellBuffer cells{20, 60};
+    SurfacePlane root;
+    std::unique_ptr<Graph> graph;
+    std::vector<BackdropLayer> layers;
+  };
+  auto clock = std::make_shared<ManualClock>();
+  Side drawn(charts, clock, false), moved(charts, clock, true);
+  const auto both = [&](auto && fn) { fn(drawn), fn(moved); };
+  both([](Side & side) { side.frame(0); });
+  int moving = 0;
+  const auto compare = [&](int frames, int every = 1) {
+    both([](Side & side) { side.frame(0); });  // both begin at the same time
+    for (int i = 0; i < frames; i++) {
+      clock->advance(std::chrono::milliseconds(16));
+      drawn.frame(0.016);
+      // The one the display moves need not be drawn for that.
+      if (i % every == every - 1) moved.frame(0.016);
+      else moved.show();
+      const auto shift = [&](const Side & side) { return side.layers.empty() || !side.layers[0].scroll ? std::pair(0.0, 0.0) : std::pair(side.layers[0].scroll->shift_rows, side.layers[0].scroll->shift_cols); };
+      const auto a = shift(drawn), b = shift(moved);
+      if (a != std::pair(0.0, 0.0)) moving++;
+      CHECK(near(a.first, b.first) && near(a.second, b.second));
+      int apart = 0;
+      for (int y = 0; y < 200; y++) {
+        for (int x = 0; x < 300; x++) {
+          const double at_x = (2 * x + 0.5) / 10.0, at_y = (2 * y + 0.5) / 20.0;
+          if (pictureAt(drawn.cells, drawn.layers, drawn.root.images(), at_x, at_y) != pictureAt(moved.cells, moved.layers, moved.root.images(), at_x, at_y)) apart++;
+        }
+      }
+      CHECK(apart == 0);
+    }
+  };
+  both([](Side & side) { side.wheel(0, -1); });
+  compare(6, 3);
+  // Sideways and down at once, and turned back on the way.
+  both([](Side & side) { side.wheel(2, 0); });
+  compare(4, 2);
+  both([](Side & side) { side.wheel(-3, 2); });
+  compare(20, 4);
+  // A hand takes it while it moves, and lets go between two cells.
+  both([](Side & side) { side.wheel(0, -1); });
+  compare(2);
+  both([](Side & side) { side.graph->post(MouseDown{30.5f, 3.5f, 3, 30, 1, {}}); });
+  for (int i = 1; i < 6; i++) {
+    const float x = 30.5f - 0.7f * static_cast<float>(i), y = 3.5f + 0.35f * static_cast<float>(i);
+    both([&](Side & side) { side.graph->post(MouseMove{x, y, static_cast<int>(y), static_cast<int>(x), 1, {}}); });
+    compare(1);
+  }
+  both([](Side & side) { side.graph->post(MouseUp{27.0f, 5.25f, 5, 27, 1, {}}); });
+  compare(20, 4);
+  // Zoomed while it moves, then sent further than is drawn ahead.
+  both([](Side & side) { side.wheel(0, -1); });
+  compare(2);
+  both([](Side & side) { side.graph->zoomBy(3); });
+  compare(3);
+  both([](Side & side) { side.graph->setCursor(5u); });
+  compare(20);
+  both([](Side & side) { side.graph->fitView(); });
+  compare(3, 3);
+  CHECK(moving > 10);
 }
 
 TEST(graph_scrolling_taken_up_again_or_turned_back_goes_on_from_where_it_is) {

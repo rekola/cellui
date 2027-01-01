@@ -82,7 +82,6 @@ class Button : public Widget {
   void init();
   void fit();
   void activate();
-  bool inside(int screen_row, int screen_col) const;
 
   ButtonFace face_;
   Command command_;

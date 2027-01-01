@@ -58,7 +58,7 @@ void Graph::init() {
   handle<FrameStarted>([this](const FrameStarted & e, EventContext &) {
     if (viewport_.animating() && !panning_) {
       followStyles();
-      viewport_.tick(e.seconds);
+      advance(e.seconds);
       changed_ = true;
     }
     auto alive = life();
@@ -119,13 +119,15 @@ void Graph::init() {
     }
     // A press that has hardly moved may still be a click.
     if (!panning_ && std::fabs(e.x - drag_x_) < kDragCols && std::fabs(e.y - drag_y_) < kDragRows) return Handled::yes;
-    if (!panning_) {
+    const bool begins = !panning_;
+    if (begins) {
       panning_ = true;
       if (!endPress()) return Handled::yes;
     }
     // Where the view goes by whole cells, what is left of the way stays for the next move.
     fitted_ = false;
     followStyles();
+    if (begins) advance(0);
     drag_y_ -= static_cast<float>(viewport_.rows.dragBy(static_cast<double>(drag_y_ - e.y)));
     drag_x_ -= static_cast<float>(viewport_.cols.dragBy(static_cast<double>(drag_x_ - e.x)));
     show();
@@ -218,6 +220,7 @@ void Graph::adopt() {
     }
   }
   const bool had_cursor = cursor_.has_value();
+  places_revision_++;
   topology_ = std::move(topology);
   keys_ = std::move(keys);
   positions_ = std::move(positions);
@@ -330,6 +333,7 @@ void Graph::fitNow() {
 
 void Graph::fitView() {
   fitted_ = true;
+  places_revision_++;
   placesChanged();
 }
 
@@ -354,6 +358,8 @@ void Graph::zoomAt(double factor, double row, double col) {
 
 // What was scrolled becomes part of the view's own place.
 void Graph::foldScroll() {
+  if (!panning_) advance(0);
+  places_revision_++;
   middle_x_ += viewport_.cols.shown() / zoom_;
   middle_y_ += viewport_.rows.shown() / (zoom_ * rowsPerCol());
   viewport_.rows.jumpTo(0);
@@ -372,6 +378,14 @@ void Graph::reveal(uint32_t node) {
 
 // By parts of a cell where the display can. Where motion is to be spared nothing eases, and a drag still follows the pointer.
 void Graph::followStyles() { viewport_.setSmooth(hasPlane() && getPlane().smoothScroll(), hasPlane() && !getPlane().getStyles().reducedMotion()); }
+
+void Graph::advance(double seconds) {
+  if (!hasPlane()) return;
+  for (ScrollAxis * axis : {&viewport_.rows, &viewport_.cols}) {
+    axis->setTimed(getPlane().glides() && axis->smooth());
+    axis->advance(uiNow(), seconds);
+  }
+}
 
 std::optional<std::pair<int, int>> Graph::cellOf(uint32_t node) const {
   if (node >= positions_.size() || !positions_[node].placed()) return std::nullopt;
@@ -393,7 +407,20 @@ std::optional<uint32_t> Graph::nodeAtPoint(float x, float y) const {
   if (row < 0 || row >= rows || col < 0 || col >= cols) return std::nullopt;
   const bool whole_cell = std::floor(x) == x && std::floor(y) == y;
   if (whole_cell) row += 0.5, col += 0.5;  // somewhere in it
-  row += viewport_.rows.shown(), col += viewport_.cols.shown();
+  const auto shown = marks_ ? marks_->shownScrolls() : std::nullopt;
+  if (!shown) return nodeUnder(row + viewport_.rows.shown(), col + viewport_.cols.shown(), whole_cell);
+  // Of the frames that may have been on the screen, all have to say the same.
+  std::optional<uint32_t> node;
+  for (const ShownScroll & frame : *shown) {
+    const auto there = frame.revision == places_revision_ ? nodeUnder(row + frame.row, col + frame.col, whole_cell) : std::nullopt;
+    if (!there || (node && node != there)) return std::nullopt;
+    node = there;
+  }
+  return node;
+}
+
+// The node whose mark or label is at a point of the graph's cells.
+std::optional<uint32_t> Graph::nodeUnder(double row, double col, bool whole_cell) const {
   if (const auto node = markAt(row, col, whole_cell)) return node;
   const int in_row = static_cast<int>(std::floor(row)), in_col = static_cast<int>(std::floor(col));
   auto on = [&](const LabelBox & box) { return box.row == in_row && in_col >= box.col && in_col < box.col + box.cols; };
@@ -630,6 +657,9 @@ void Graph::draw() {
   if (!hasPlane()) return;
   if (metrics() != metrics_) findPlaces();
   if (!changed_ && !all_changed_ && !tiles_missing_) return;
+  followStyles();
+  if (gliding_ != (getPlane().glides() && viewport_.rows.smooth())) all_changed_ = true, gliding_ = !gliding_;
+  if (!panning_ || viewport_.rows.timed() != gliding_) advance(0);
   // While the layout runs every frame has other places, so there is nothing to keep, and tiles would draw the lines that cross
   // several of them that many times.
   if (whole_ != running_) all_changed_ = true;
@@ -646,12 +676,13 @@ void Graph::draw() {
   }
   marks_drawn_ = marks;
   // Once it scrolls, the planes reach past the view on every side, so that few steps need others.
-  const Area shown = view();
-  const bool scrolled = viewport_.rows.shown() != 0.0 || viewport_.cols.shown() != 0.0;
-  if (all_changed_ || whole_ || !drawn_.contains(scrolled ? shown.grown(kTileRows, kTileCols) : shown)) {
-    setDrawn(scrolled ? shown.grown(std::max(2 * kTileRows, shown.rows / 4), std::max(2 * kTileCols, shown.cols / 4)) : shown);
-    labels_changed = true;
-  }
+  const Area shown = passing(view());
+  const bool scrolled = viewport_.rows.shown() != 0.0 || viewport_.cols.shown() != 0.0 || viewport_.animating();
+  const bool redrawn = all_changed_ || whole_ || !drawn_.contains(scrolled ? shown.grown(kTileRows, kTileCols) : shown);
+  if (redrawn) setDrawn(scrolled ? shown.grown(std::max(2 * kTileRows, shown.rows / 4), std::max(2 * kTileCols, shown.cols / 4)) : shown);
+  labels_changed |= redrawn;
+  placePlanes(shown);
+  if (redrawn) takeTiles();
   changed_ = all_changed_ = false;
   if (whole_) drawPart(shown, 1, std::nullopt, std::nullopt);
   else drawTiles(shown, scrolled);
@@ -660,9 +691,49 @@ void Graph::draw() {
     layOutLabels(drawn_);
     paintLabels(drawn_);
   }
+}
+
+// Where the display moves the view by itself, all it shows until kPassing has gone by is to be drawn: the view as it is, grown to where
+// it will be then, but by no more than a view.
+Graph::Area Graph::passing(const Area & shown) {
+  if (!gliding_ || whole_ || panning_) return shown;
+  constexpr std::chrono::milliseconds kPassing{100};
+  const auto from = [&](const ScrollAxis & axis, int first, int count) {
+    const double at = axis.glide().at(uiNow() + kPassing);
+    const int ahead = std::max(axis.view(), kTileRows);
+    const int low = std::clamp(static_cast<int>(std::floor(at)), first - ahead, first);
+    const int high = std::clamp(static_cast<int>(std::ceil(at)) + axis.view(), first + count, first + count + ahead);
+    return std::pair{low, high - low};
+  };
+  const auto [row, rows] = from(viewport_.rows, shown.row, shown.rows);
+  const auto [col, cols] = from(viewport_.cols, shown.col, shown.cols);
+  return {row, col, rows, cols};
+}
+
+// Shows the part of the planes that is in view; `shown` is how much of them is or will be drawn.
+void Graph::placePlanes(const Area & shown) {
+  const auto [view_rows, view_cols] = getDim();
+  if (!gliding_) {
+    const Area now = view();
+    for (Plane * plane : {marks_.get(), labels_.get()}) {
+      if (plane->getDim() != std::pair(drawn_.rows, drawn_.cols)) plane->resize(drawn_.rows, drawn_.cols);
+      plane->move(drawn_.row - now.row, drawn_.col - now.col);
+      plane->setScrollOffset(viewport_.rows.fraction(), viewport_.cols.fraction());
+    }
+    return;
+  }
+  const auto moved = [&](ScrollAxis & axis, int origin, int first, int count) {
+    // A picture of the whole view is of where it is now and no more.
+    const Glide glide = whole_ ? Glide::rest(axis.shown()) : axis.glide();
+    const double low = whole_ ? axis.shown() : first, high = whole_ ? axis.shown() : first + count - axis.view();
+    axis.setReach(low, high);
+    return ScrollGlide::Axis{glide, origin, low, high};
+  };
+  const ScrollGlide glide{moved(viewport_.rows, drawn_.row, shown.row, shown.rows), moved(viewport_.cols, drawn_.col, shown.col, shown.cols), places_revision_};
   for (Plane * plane : {marks_.get(), labels_.get()}) {
-    plane->move(drawn_.row - shown.row, drawn_.col - shown.col);
-    plane->setScrollOffset(viewport_.rows.fraction(), viewport_.cols.fraction());
+    if (plane->getDim() != std::pair(view_rows, view_cols)) plane->resize(view_rows, view_cols);
+    plane->move(0, 0);
+    plane->setScrollGlide(glide, drawn_.rows, drawn_.cols);
   }
 }
 
@@ -680,7 +751,7 @@ void Graph::findColors() {
   }
 }
 
-// The marks and the labels are to be of the tiles that `area` touches. The pictures of those already drawn stay.
+// The marks and the labels are to be of the tiles that `area` touches.
 void Graph::setDrawn(const Area & area) {
   const int top = floorDiv(area.row, kTileRows), left = floorDiv(area.col, kTileCols);
   drawn_ = {top * kTileRows, left * kTileCols, 0, 0};
@@ -688,15 +759,16 @@ void Graph::setDrawn(const Area & area) {
     drawn_.rows = (floorDiv(area.row + area.rows - 1, kTileRows) + 1 - top) * kTileRows;
     drawn_.cols = (floorDiv(area.col + area.cols - 1, kTileCols) + 1 - left) * kTileCols;
   }
-  for (Plane * plane : {marks_.get(), labels_.get()}) {
-    plane->erase();
-    plane->resize(drawn_.rows, drawn_.cols);
-  }
+  for (Plane * plane : {marks_.get(), labels_.get()}) plane->erase();
   drawn_places_ = places_;
   for (GraphPoint & p : drawn_places_) {
     p.x -= static_cast<float>(drawn_.col);
     p.y -= static_cast<float>(drawn_.row);
   }
+}
+
+// Keeps the pictures of the tiles that were drawn and still are to be.
+void Graph::takeTiles() {
   std::erase_if(tiles_, [&](const auto & tile) {
     const Area at = tileArea(tile);
     return !drawn_.contains(at) || !marks_->showErasedImageAt(at.row - drawn_.row, at.col - drawn_.col, tileId(tile));

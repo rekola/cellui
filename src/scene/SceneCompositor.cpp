@@ -37,7 +37,7 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
     frame_.text_runs.push_back((*view.texts)[static_cast<size_t>(mark - 1)]);
     auto & run = frame_.text_runs.back();
     run.box_row += row - view.first;
-    run.box_col += col;
+    run.box_col += col - view.first_col;
     mapped = static_cast<int>(frame_.text_runs.size());
   }
   return mapped;
@@ -62,10 +62,13 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     view.shift_rows = info.scroll.rows;
     view.shift_cols = info.scroll.cols;
     if (info.scroll.glide) {
-      const double at = info.scroll.glide->at(now) - info.scroll.glide->first;
+      const auto & [rows, cols, revision] = *info.scroll.glide;
+      const double row = rows.at(now) - rows.origin, col = cols.at(now) - cols.origin;
       view.glides = true;
-      view.first = static_cast<int>(std::floor(at));
-      view.shift_rows = at - view.first;
+      view.first = static_cast<int>(std::floor(row));
+      view.first_col = static_cast<int>(std::floor(col));
+      view.shift_rows = row - view.first;
+      view.shift_cols = col - view.first_col;
     }
     if (!info.effects.bands.empty()) {
       view.band = info.effects.bands.front();
@@ -96,7 +99,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   // The slots on a view that is composed: the frame takes what they hold.
   for (const Paint & p : paints) {
     if (const auto & glide = p.view->info->scroll.glide) {
-      frame_.scrolls.push_back({p.view->info->id, glide->at(now), glide->revision});
+      frame_.scrolls.push_back({p.view->info->id, glide->rows.at(now), glide->cols.at(now), glide->revision});
       frame_.moving |= glide->moving(now);
     }
     if (p.view->band && p.view->band->row_glide) frame_.moving |= p.view->band->row != p.view->band->row_glide->to;
@@ -118,6 +121,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     bool inside = r0 < r1 && c0 < c1;
     if (auto caret = p.view->info->caret; caret && inside) {
       caret->row -= p.view->first;
+      caret->col -= p.view->first_col;
       // Check in local coordinates before translating, including ancestor clipping.
       if (caret->row >= r0 - p.row && caret->row < r1 - p.row &&
           caret->col >= c0 - p.col && caret->col < c1 - p.col) {
@@ -385,7 +389,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       // Only rasterise if the placement intersects the visible rectangle.
       // Keep one extra cell at the far edge for fractional scrolling.
       const auto at = pic->info->position;
-      const int64_t r = at.row - view.first, c = at.col;
+      const int64_t r = at.row - view.first, c = at.col - view.first_col;
       const int64_t bottom = std::min<int64_t>(r + std::min((graphics->recording->height() - 1) / display_.cell_height + 1, place.max_rows), fromFirst(place.clip_bottom, view.first));
       const int64_t right = c + std::min((graphics->recording->width() - 1) / display_.cell_width + 1, place.max_cols);
       const int64_t top = std::max<int64_t>(r, fromFirst(place.clip_top, view.first));
@@ -397,7 +401,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       if (image && shared.valid()) shared.id = image->version;
     }
     if (!image) continue;
-    shown_images.push_back(Shown{ pic->info->position.row - view.first, pic->info->position.col, image, place.key, shared, fromFirst(place.clip_top, view.first), fromFirst(place.clip_bottom, view.first), place.max_rows, place.max_cols });
+    shown_images.push_back(Shown{ pic->info->position.row - view.first, pic->info->position.col - view.first_col, image, place.key, shared, fromFirst(place.clip_top, view.first), fromFirst(place.clip_bottom, view.first), place.max_rows, place.max_cols });
   }
   // The view's own rectangle, inside the clip.
   int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);

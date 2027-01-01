@@ -323,6 +323,8 @@ bool CardView::render(const StyleProvider & styles, bool focused) {
   const double seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   scroll_.advance(*plane_, viewport_.rows, seconds);
   last_tick_ = now;
+  // A movement the display makes is told to it before it shows.
+  if (viewport_.rows.timed() && viewport_.animating()) dirty_ = true;
   if (viewport_.rows.shown() != drawn_shown_ || focused != drawn_focused_) dirty_ = true;
   if (!dirty_) return false;
   dirty_ = false;

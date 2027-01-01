@@ -62,6 +62,8 @@ paths:
   pointer event is tested against that frame's hit areas (`FrameFeedback`), not against a newer one's.
 - Pointer events go to the topmost widget in those areas, with a grab from press
   to release and `Enter`/`Leave` from successive hit tests. The root sees every pointer event first.
+- A control that acts when it is let go asks `Widget::pointerOver(event)`, which goes by those areas too (`MouseUp::over`), and
+  not by its own place: it may have moved since.
 - Modal layers, the menu and the status line are capture handlers on the root, ahead of the focused widget, so a key is
   offered to the dispatcher once. A fresh left press activates the widget under it unless one of those swallows it.
 - A drag is a `MouseMove` with the held `buttons`, to the widget that got the press, on every display: the terminal's "press

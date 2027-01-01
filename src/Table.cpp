@@ -365,7 +365,7 @@ void Table::dragThumb(int screen_row, float pointer_y) {
 }
 
 PlaneScroll::Rows Table::placeRows(int count) {
-  return scroll_.place(*body_, rows_, 0, count, [this](int position) {
+  return scroll_.place(*body_, rows_, count, [this](int position) {
     const int row = order_[static_cast<size_t>(position)];
     return model_->rowKey(row).value_or(static_cast<uint64_t>(row));
   });

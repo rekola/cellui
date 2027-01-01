@@ -121,12 +121,12 @@ TEST(commit_each_setter_writes_its_own_operation_once_and_nothing_for_the_same_v
   s.root.setGlides(true);
   s.root.refresh();
   s.ops.clear();
-  ScrollGlide glide{Glide{0, 3, {}}, 0, 3, 1};
-  const int held = plane.getDim().first + 4;
-  plane.setScrollGlide(glide, held, 0);
+  const ScrollGlide glide{{Glide{0, 3, {}}, 0, 0, 3}, {Glide{0, 2, {}}, 0, 0, 2}, 1};
+  const int held = plane.getDim().first + 4, held_cols = plane.getDim().second + 3;
+  plane.setScrollGlide(glide, held, held_cols);
   s.root.refresh();
   CHECK(s.take(id) == (std::vector<Kind>{Kind::SCROLL, Kind::CONTENT}));
-  plane.setScrollGlide(glide, held, 0);
+  plane.setScrollGlide(glide, held, held_cols);
   s.root.refresh();
   CHECK(s.take(id) == kNone);
   plane.setScrollOffset(0, 0);

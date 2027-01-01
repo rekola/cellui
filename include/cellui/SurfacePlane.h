@@ -147,7 +147,7 @@ class SurfacePlane : public Plane {
     style_.lift_shadow = casts_shadow;
   }
   void setScrollOffset(double rows, double cols) override;
-  void setScrollGlide(const ScrollGlide & glide, int rows, double cols) override;
+  void setScrollGlide(const ScrollGlide & glide, int rows, int cols) override;
   // Whether what composes the frames does it on its own time (root only).
   void setGlides(bool on) { glides_ = on; }
   bool glides() const override { return root().glides_ && root().smooth_scroll_; }
@@ -369,7 +369,7 @@ class SurfacePlane : public Plane {
   float blend_alpha_ = 1.0f;
   bool blended() const { return blend_ != BlendMode::NORMAL || blend_alpha_ < 1.0f; }
   bool overscan_ = false;
-  int extra_rows_ = 0;  // the rows of cells past the overscan's
+  int extra_rows_ = 0, extra_cols_ = 0;  // the cells past the overscan's
   bool glides_ = false;  // root only
   std::optional<ShownScrolls> shown_scrolls_;  // root only
   bool visible_ = true;

@@ -160,6 +160,11 @@ class Graph : public Widget {
   void draw();
   void findColors();
   void setDrawn(const Area & area);
+  // How far the view goes before it is drawn again, as it is moved by the display.
+  Area passing(const Area & shown);
+  void placePlanes(const Area & shown);
+  void advance(double seconds);
+  void takeTiles();
   static Area tileArea(const std::pair<int, int> & tile);
   void dropTiles(const Marks & now);
   void drawTiles(const Area & shown, bool ahead);
@@ -182,6 +187,7 @@ class Graph : public Widget {
   bool endPress();
   void fitNow();
   std::string partId(uint32_t node) const;
+  std::optional<uint32_t> nodeUnder(double row, double col, bool whole_cell) const;
   std::optional<uint32_t> nodeOf(const std::string & id) const;
   uint32_t nodeCount() const { return topology_ ? topology_->nodeCount() : 0; }
   // What the graph is drawn on, where that is a colour.
@@ -221,6 +227,8 @@ class Graph : public Widget {
   std::vector<GraphPoint> drawn_places_;  // `places_` in the planes' cells
   std::set<std::pair<int, int>> tiles_;   // those of them that are drawn and as they should be
   bool tiles_missing_ = false;            // some past the view are still to be drawn
+  bool gliding_ = false;                  // the display moves the planes
+  uint64_t places_revision_ = 1;          // another when the graph's cells are not the ones they were
   bool whole_ = false;                    // the view is drawn as one picture, not in tiles
   Marks marks_drawn_;
 

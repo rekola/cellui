@@ -368,9 +368,9 @@ class Plane {
   // it shows, for the content to shift into view. Images in such a plane
   // are not shifted. Default no-op.
   virtual void setScrollOffset(double rows, double cols) { (void)rows; (void)cols; }
-  // Where glides(): scrolls the plane by whole rows and parts of them for as long as the movement goes on. The plane holds `rows` rows
-  // of cells, more than it shows. PlaneScroll does this for a list.
-  virtual void setScrollGlide(const ScrollGlide & glide, int rows, double cols) { (void)glide; (void)rows; (void)cols; }
+  // Where glides(): scrolls the plane by whole cells and parts of them for as long as the movement goes on. The plane holds `rows` x `cols`
+  // cells, more than it shows. PlaneScroll does this for a list.
+  virtual void setScrollGlide(const ScrollGlide & glide, int rows, int cols) { (void)glide; (void)rows; (void)cols; }
   // A translucent band over the plane (see Band), where the display scrolls
   // smoothly; it stays until cleared. Default no-op.
   virtual void setBand(const Band & band) { (void)band; }
