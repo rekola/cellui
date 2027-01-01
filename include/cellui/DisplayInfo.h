@@ -10,6 +10,9 @@ namespace cellui {
 // The reported primaries of a display. UNKNOWN when the host cannot determine them.
 enum class Gamut { SRGB, DISPLAY_P3, REC2020, UNKNOWN };
 
+// The finest block characters the display draws a part of a cell with: halves of it, 2x2 or 2x3.
+enum class CellBlocks { HALVES, QUADRANTS, SEXTANTS };
+
 // What a display that shows HDR says of itself. Luminances are relative to
 // SDR white (1.0 is what a Color of 1 shows), so the application never deals
 // in nits.
@@ -56,6 +59,7 @@ struct DisplayInfo {
   // Whether a plane's content can be shown shifted by a fraction of a cell
   // (Plane::setScrollOffset()), so a view can scroll smoothly.
   bool smooth_scroll = false;
+  CellBlocks cell_blocks = CellBlocks::HALVES;  // for drawing without pictures
   // Whether a band's border is drawn on the display, as lines on the cell edges (the terminal with kitty
   // graphics) or as the window's own border (smooth_scroll displays); else the application tints.
   bool cell_borders = false;

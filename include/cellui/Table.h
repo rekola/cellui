@@ -258,6 +258,8 @@ class Table : public Widget {
   bool beginThumbDrag(int screen_row, int screen_col, float pointer_y);
   double trackPosition(int screen_row, float pointer_y) const;
   void dragThumb(int screen_row, float pointer_y);
+  void putThumb(double position);
+  double thumbPosition() const;  // in rows, for the scrollbar
   PlaneScroll::Rows placeRows(int count);  // scrolls the rows' plane and says which rows go on it
   // The row a drag that began on a row is over, by the pointer's screen row alone: above the rows (the heading
   // included) the first one in view, below them the last, and with `scroll` the view moves one row that way, so a
@@ -316,6 +318,7 @@ class Table : public Widget {
   int press_position_ = -1;                   // the row it went down on (-1: none, or a heading)
   bool pressing_ = false;
   ScrollbarDrag thumb_drag_;
+  double thumb_at_ = 0, thumb_rows_ = -1;  // where a drag put the thumb, and the rows then shown
   CellHit hover_;  // the cell cell_hovered last said
   void hoverAt(int screen_row, int screen_col);
 };
