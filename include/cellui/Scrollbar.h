@@ -72,10 +72,13 @@ class ScrollbarDrag {
   double press_ = -1.0;  // where the button went down: no move from there changes nothing
 };
 
+// The picture id of a scrollbar, plus its column: above what a widget numbers its own pictures by.
+inline constexpr uint64_t kScrollbarPicture = 0x7363726f6c6c0000;
+
 // Draws it in column `col` of `plane`, the track from row `row` down: a thin line with a wider thumb on it, the
 // look every scrolling list shares. Nothing when the content fits. The thumb stands between cells: a picture where the
-// display shows them, else block characters, to an eighth of a cell. `glass`: over glass, the track and thumb
-// have no background, and blocks go by halves.
+// display shows them, else the left half of the finest block characters it has (Plane::cellBlocks()), to a third or a
+// half of a cell. `glass`: over glass, the track and thumb have no background.
 inline void drawScrollbar(Plane & plane, int row, int col, int track, int content, int view, double shown, const Color & background,
                           const Color & track_color, const Color & thumb_color, bool glass = false) {
   auto thumb = scrollbarThumb(track, content, view, shown);
@@ -98,31 +101,31 @@ inline void drawScrollbar(Plane & plane, int row, int col, int track, int conten
     ctx.fillRect((cell_w - line) / 2, 0, line, height);
     ctx.fillStyle = graphics::Ink{thumb_color};
     ctx.fillRect((cell_w - wide) / 2, top, wide, size);
-    plane.drawGraphicsAt(row, col, std::move(ctx).finish(graphics::ColorRange::SDR));
+    // One identity wherever the thumb is, so that a display replaces the picture it holds rather than showing both.
+    plane.drawGraphicsAt(row, col, std::move(ctx).finish(graphics::ColorRange::SDR), kScrollbarPicture + static_cast<uint64_t>(col));
     return;
   }
-  static constexpr const char * kLower[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
-  const int unit = glass ? 4 : 1;  // an upper block can be had only as a half without a background to paint it with
-  auto eighths = [unit](double cells) { return static_cast<int>(std::lround(cells * 8 / unit)) * unit; };
-  const int size = std::clamp(eighths(thumb->size), 8, track * 8);
-  const int top = std::clamp(eighths(thumb->top), 0, track * 8 - size);
+  // The thumb's glyph for the parts [from, to) of a cell, in halves or thirds of it.
+  static constexpr const char * kHalves[3] = {"▀", "▄", "█"};
+  static constexpr const char * kQuadrants[3] = {"▘", "▖", "▌"};
+  static constexpr const char * kSextants[6] = {"🬀", "🬄", "▌", "🬃", "🬓", "🬏"};  // 0-1, 0-2, 0-3, 1-2, 1-3, 2-3
+  const CellBlocks blocks = plane.cellBlocks();
+  const int steps = blocks == CellBlocks::SEXTANTS ? 3 : 2;
+  const int size = std::clamp(static_cast<int>(std::lround(thumb->size * steps)), steps, track * steps);
+  const int top = std::clamp(static_cast<int>(std::lround(thumb->top * steps)), 0, track * steps - size);
   for (int y = 0; y < track; y++) {
-    const int from = std::clamp(top - y * 8, 0, 8), to = std::clamp(top + size - y * 8, 0, 8);
+    const int from = std::clamp(top - y * steps, 0, steps), to = std::clamp(top + size - y * steps, 0, steps);
     plain();
+    plane.setFgColor(to > from ? thumb_color : track_color);
+    const char * glyph = "│";
     if (to <= from) {
-      plane.setFgColor(track_color);
-      plane.putstr(row + y, col, "│");
-    } else if (to == 8) {  // all of the cell, or its lower part
-      plane.setFgColor(thumb_color);
-      plane.putstr(row + y, col, kLower[8 - from]);
-    } else if (glass) {
-      plane.setFgColor(thumb_color);
-      plane.putstr(row + y, col, "▀");
-    } else {  // the upper part: a lower block of the background on the thumb's colour
-      plane.setBgColor(thumb_color);
-      plane.setFgColor(background);
-      plane.putstr(row + y, col, kLower[8 - to]);
+    } else if (blocks == CellBlocks::SEXTANTS) {
+      glyph = kSextants[from == 0 ? to - 1 : from == 1 ? to + 1 : 5];
+    } else {
+      const int half = to - from == 2 ? 2 : from;
+      glyph = blocks == CellBlocks::QUADRANTS ? kQuadrants[half] : kHalves[half];
     }
+    plane.putstr(row + y, col, glyph);
   }
 }
 

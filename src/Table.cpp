@@ -334,7 +334,7 @@ bool Table::beginThumbDrag(int screen_row, int screen_col, float pointer_y) {
   auto jump = thumb_drag_.begin(track, count, visibleRows(), rows_.shown(), trackPosition(screen_row, pointer_y));
   if (!thumb_drag_.active()) return false;
   if (jump) {
-    rows_.jumpTo(*jump);
+    putThumb(*jump);
     render();
   }
   return true;
@@ -345,23 +345,34 @@ double Table::trackPosition(int screen_row, float pointer_y) const {
   return localCell(screen_row, 0).first - 1 + (static_cast<double>(pointer_y) - screen_row);
 }
 
+// The thumb stays where the pointer put it, though rows that stay whole are at the nearest one.
+void Table::putThumb(double position) {
+  rows_.jumpTo(position);
+  thumb_at_ = position;
+  thumb_rows_ = rows_.shown();
+}
+
+double Table::thumbPosition() const { return rows_.shown() == thumb_rows_ ? thumb_at_ : rows_.shown(); }
+
 void Table::dragThumb(int screen_row, float pointer_y) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
-  const double before = rows_.shown();
-  rows_.jumpTo(thumb_drag_.position(track, count, visibleRows(), trackPosition(screen_row, pointer_y)));
+  const double before = rows_.shown(), thumb = thumbPosition();
+  putThumb(thumb_drag_.position(track, count, visibleRows(), trackPosition(screen_row, pointer_y)));
   // The pointer may be reported more finely than anything here moves, and a redraw that shows the same only delays the next.
-  if (rows_.shown() == before) return;
+  if (thumbPosition() == thumb) return;
   // Where the rows' plane holds the same rows as before, only it and the thumb move.
-  if (rows_.smooth() && body_) {
+  bool same = rows_.shown() == before;
+  if (!same && rows_.smooth() && body_) {
     const auto drawn = placeRows(count);
-    if (drawn.first == drawn_first_ && drawn.count * row_height_ == drawn_rows_) {
-      drawScrollbar(layout(), getPlane().getStyles());
-      invalidate();
-      return;
-    }
+    same = drawn.first == drawn_first_ && drawn.count * row_height_ == drawn_rows_;
   }
-  render();
+  if (same) {
+    drawScrollbar(layout(), getPlane().getStyles());
+    invalidate();
+  } else {
+    render();
+  }
 }
 
 PlaneScroll::Rows Table::placeRows(int count) {
@@ -754,7 +765,7 @@ void Table::drawIcon(int y, int x, int width, const std::shared_ptr<const TableI
 
 void Table::drawScrollbar(const Layout & l, const StyleProvider & styles) {
   if (l.scrollbar_x < 0) return;
-  cellui::drawScrollbar(getPlane(), 1, l.scrollbar_x, std::max(0, getDim().first - 1), static_cast<int>(order_.size()), visibleRows(), rows_.shown(),
+  cellui::drawScrollbar(getPlane(), 1, l.scrollbar_x, std::max(0, getDim().first - 1), static_cast<int>(order_.size()), visibleRows(), thumbPosition(),
                         styles.window_bg_color, styles.theme.surface_overlay, styles.window_accent_fg_color);
 }
 

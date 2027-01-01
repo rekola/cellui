@@ -1029,6 +1029,7 @@ void Application::configurePlane() {
     return measure->width(text, face);
   });
   root_plane_.setSmoothScroll(display.smooth_scroll);
+  root_plane_.setCellBlocks(display.cell_blocks);
   root_plane_.setGlides(worker_ != nullptr);
   root_plane_.setCellBorders(display.cell_borders);
   uiContext()->setKeymapProfile(keymap_override_.value_or(display.keymap_profile));

@@ -1038,9 +1038,39 @@ TEST(scrollbar_thumb_stands_between_cells_in_block_characters) {
     for (int y = 0; y < 5; y++) cells += buffer.at(y, 0).text;
     return cells;
   };
-  CHECK(column(0) == "█▆│││");    // from the top, a quarter into the second cell
-  CHECK(column(1) == "▆▄│││");    // a quarter cell down
-  CHECK(column(15) == "│││▂█");   // at the end
+  CHECK(column(0) == "█▀│││");
+  CHECK(column(15) == "│││▄█");
+  root.setCellBlocks(CellBlocks::QUADRANTS);
+  CHECK(column(0) == "▌▘│││");
+  root.setCellBlocks(CellBlocks::SEXTANTS);
+  CHECK(column(0) == "▌🬀│││");
+  CHECK(column(4.0 / 3) == "🬓🬄│││");  // a third of a cell down
+  CHECK(column(15) == "│││🬏▌");
+}
+
+// Whole rows and a pointer known finely: the thumb goes where the pointer is, not where the row would put it.
+TEST(table_a_dragged_thumb_follows_the_pointer_where_rows_stay_whole) {
+  Fixture f;
+  for (int i = 0; i < 3; i++) f.model->rows.push_back({"row", "1.00", {1, 2}});
+  f.root.setCellPixelSize(20, 10);
+  f.table.modelChanged();
+  auto thumb = [&] {
+    f.root.refresh();
+    for (const auto & node : f.root.sceneOwner().describe()) {
+      const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content);
+      if (drawing && drawing->recording && node.effects.picture && drawing->recording->width() == 10) {
+        return std::pair{std::get<graphics::FillRect>(drawing->recording->commands().back()).y, node.effects.picture->key};
+      }
+    }
+    return std::pair{-1.0, uint64_t{0}};
+  };
+  f.press(2, 29);
+  const auto start = thumb();
+  f.table.post(MouseMove{29, 2.1f, 2, 29, 1u, {}});
+  const auto moved = thumb();
+  CHECK(f.table.scrollPosition() == std::floor(f.table.scrollPosition()));  // whole rows
+  CHECK(moved.first == start.first + 2);                                    // a tenth of a 20 pixel cell
+  CHECK(moved.second == start.second);                                      // the same picture, changed
 }
 
 TEST(scrollbar_is_a_picture_where_the_display_shows_them_and_its_thumb_moves_by_pixels) {

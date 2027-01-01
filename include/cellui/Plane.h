@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/DisplayInfo.h>
 #include <cellui/Hatch.h>
 #include <cellui/UiContext.h>
 #include <cellui/scene/Scene.h>
@@ -120,6 +121,7 @@ class Plane {
   virtual std::optional<std::vector<ShownScroll>> shownScrolls() const { return std::nullopt; }
   // Whether setScrollOffset() shifts a plane here.
   virtual bool smoothScroll() const { return false; }
+  virtual CellBlocks cellBlocks() const { return CellBlocks::HALVES; }  // DisplayInfo::cell_blocks
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
   // face itself, so it is not the count of cells it takes as cell text. The application measures nothing else.
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }

@@ -174,6 +174,8 @@ class SurfacePlane : public Plane {
   // are shown unshifted otherwise (root only).
   void setSmoothScroll(bool smooth) { setDisplayValue(smooth_scroll_, smooth); }
   bool smoothScroll() const override { return root().smooth_scroll_; }
+  void setCellBlocks(CellBlocks blocks) { setDisplayValue(cell_blocks_, blocks); }
+  CellBlocks cellBlocks() const override { return root().cell_blocks_; }
   // How the display measures text it lays out itself (TextMeasure); unset, cells' own width.
   void setTextMeasure(std::function<double(const std::string &, const TextFace &)> measure) { text_measure_ = std::move(measure); }
   double textWidth(const std::string & text, const TextFace & face) const override {
@@ -401,6 +403,7 @@ class SurfacePlane : public Plane {
   bool hdr_pictures_ = false;
   bool png_uploads_ = false;
   bool smooth_scroll_ = false;
+  CellBlocks cell_blocks_ = CellBlocks::HALVES;
   std::function<double(const std::string &, const TextFace &)> text_measure_;
   bool cell_borders_ = false;
   bool proportional_text_ = false;

@@ -351,6 +351,7 @@ Capabilities Discovery::result() const {
   caps.octants = env_.octants_override == "1";
   caps.quadrants = caps.sextants || name == "wezterm" || name == "alacritty" || name == "iterm2" ||
                    name == "konsole" || name == "mlterm" || name == "terminology" || name == "rxvt" || name == "windows";
+  caps.display.cell_blocks = caps.sextants ? CellBlocks::SEXTANTS : caps.quadrants ? CellBlocks::QUADRANTS : CellBlocks::HALVES;
   caps.braille = name != "rxvt" && name != "linux";
   caps.half_blocks = name != "linux";
   caps.undercurl = name == "kitty" || name == "vte" || name == "mintty" || (name == "wezterm" && version >= "20210610");
