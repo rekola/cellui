@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 is built ([as built](#scrolling-on-the-worker-as-built-in-step-7)), and so is step 8, the terminal ([as built](#the-terminal-on-the-worker-as-built-in-step-8)); real-screen acceptance tests remain open, and the default is an early-development decision, not a claim that those tests have passed.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 is built ([as built](#scrolling-on-the-worker-as-built-in-step-7)), and so are step 8, the terminal ([as built](#the-terminal-on-the-worker-as-built-in-step-8)), and step 10, Win32, which did not have to wait for step 9 ([as built](#win32-on-the-worker-as-built-in-step-10)); real-screen acceptance tests remain open, and the default is an early-development decision, not a claim that those tests have passed.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -323,7 +323,7 @@ latency* is from a commit to the frame that shows it. They are counted separatel
 | Signals are blocked by the thread that writes to the terminal | The handler and the writer agree through two flags |
 | `FrameStarted` is sent by the frame being made | Sent by the application's clock |
 | `Backend::poll()` is public, for a driver that hands events on itself | Protected: programs and their tests take events from the loop |
-| The backend makes the event loop that the application adds its sources to, and is a source of it | The same where the application's thread has the platform's input (Vulkan). For the terminal and Win32 the application's loop is a plain one and its source is the queue of events. On Linux there is then one kind of loop, the one on descriptors; only Win32 has another, for its window's thread |
+| The backend makes the event loop that the application adds its sources to, and is a source of it | The same where the application's thread has the platform's input (Vulkan). For the terminal and Win32 the application's loop is a plain one and its source is the queue of events. On Linux there is then one kind of loop, the one on descriptors; only Win32 has another: its loop goes on serving the thread's message queue, for what a program itself has there, though no window of cellui's is on it |
 | `StageStats` measures one thread | Its stages are counted for each thread |
 
 What does not change: how a widget is written and when it draws, `Plane`'s drawing calls, `ImageSlotWriter`, `UiPoster`, `showModal()`, and that widgets, planes and cells belong to the application's thread.
@@ -433,7 +433,7 @@ mixed state in between is not a goal.
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event**. **Built for lists; what is left is [below](#scrolling-on-the-worker-as-built-in-step-7)** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal**. **Built, on by default** ([below](#the-terminal-on-the-worker-as-built-in-step-8)) | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
-| 10 | **Win32** | `win32/` |
+| 10 | **Win32**. **Built, on by default, before step 9; tried under Wine only** ([below](#win32-on-the-worker-as-built-in-step-10)) | `win32/` |
 
 ### One thread, as after step 4
 
@@ -486,7 +486,7 @@ Left to do: runs on real screens, Intel's first; NVIDIA's own driver; and the ev
 - `Table`, the choice dialog, the palette, `ScrollBody`, `TreeView` and `CardView` use it through `PlaneScroll`, and the cursor bands that ease go the same way. The scrollbar's thumb stays the application's.
 - **Columns go the way rows do**, so `TreeView` scrolls sideways on the worker. `Graph` moves both ways at once; the view may go as far as its tiles are drawn, which is where it will be in 0.1 s, and a view's size at most. While its layout runs every frame has a new picture, and it
   moves by the application's steps. A drag puts it where the pointer is and is a position at rest.
-- **A hidden or minimised window pauses what moves** (`BackendEvent::VISIBLE`, which the Vulkan window sends): a frame asked for from within a frame waits until the window is seen, and one that new data asks for is made. Win32 does not say so yet, which belongs to step 10.
+- **A hidden or minimised window pauses what moves** (`BackendEvent::VISIBLE`, which the Vulkan and Win32 windows send): a frame asked for from within a frame waits until the window is seen, and one that new data asks for is made.
 - **Frames are for times on the grid of refreshes**, and not for when the thread woke up.
 - **The record of frames was needed.** With the stamp at collection alone, the test named a wrong row for 16 of the events made during one scroll. With the record it names the right one or none. An event that came within two refreshes of a frame belongs to both, and where they differ nothing is activated.
 - A `Table` finds a row that was sorted elsewhere, or had others put before it, by its key. The other lists take a change of their rows as doubt.
@@ -529,6 +529,29 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 | Text only | 0.3, 1.4 ms | 0.3, 1.0 ms | |
 
 **Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. And no real terminal has been tried with the worker.
+
+### Win32 on the worker, as built in step 10
+
+- **The backend could not open a window before this step**, on any Windows: its window procedure answered the messages of the window's creation with a handle it did not have yet, and the creation failed. CI said "no display" and skipped the tests. So there is no earlier behaviour to compare with. The first picture showed text runs painted over by the backgrounds of their own cells, which is mended.
+- `WindowThread` has the window, `Painter` draws. The window's thread is there in both ways; `CELLUI_WIN32_WORKER=0` moves only the frames.
+- **The window's thread waits for nobody.** Others wait for it in three places: opening, closing, and hiding a window whose worker is stuck, half a second at most.
+- **Sizes**: each goes by value to both threads, and only the last counts. The worker resizes its target and shows the last scene again until the application has committed one of that size.
+- **Requests** (clipboard, full screen, the pointer's shape) go to the window's thread, the last of each kind, and are done even if the program ends right after.
+- **Pointer motion** that the application has not taken yet is folded into its last place; Windows did that while the messages waited in its queue.
+- **A change of scale or of the system's colours** is a `DISPLAY` event, so the application's cells follow it. The application was not told before.
+- **`VISIBLE`** says hidden and minimised. A window that is covered, or on another virtual desktop, does not say so.
+- The application's `TextMeasure` is still the one that counts cells; measuring with DirectWrite is not a part of this step.
+
+A handler that is to run every 7 ms and presents a frame each time, for 4 s, under Wine on Xvfb, with 40 ms added to each drawing: how late it ran. The application's thread drawing (`CELLUI_WIN32_WORKER=0`), then the worker.
+
+| | One thread, 99th percentile and maximum | Worker | Frames, one thread and worker |
+|---|---|---|---|
+| At rest | 40.7, 40.7 ms | 2.6, 2.9 ms | 93, 93 |
+| While the window is moved | 41.2, 41.2 ms | 2.4, 3.1 ms | 92, 94 |
+| Nothing added, at rest | 2.0, 3.2 ms | 3.0, 5.0 ms | 572, 225 |
+| Nothing added, moved | 0.9, 1.6 ms | 3.0, 13.4 ms | 572, 226 |
+
+**Open**: a real Windows desktop: how the edge looks while it is dragged, as the worker's picture can be a size behind, and what presenting costs.
 
 ## Acceptance
 

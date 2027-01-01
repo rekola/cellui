@@ -96,7 +96,8 @@ TEST(win32_window_messages_reach_the_event_handler_in_the_turn_that_takes_them) 
     if (e.type == BackendEvent::Type::INPUT && e.input.getId() == Key::Up) keys.push_back(e.input.getId());
   });
   PostMessageW(static_cast<HWND>(w->nativeHandle()), WM_KEYDOWN, VK_UP, 1);
-  w->eventLoop().iterate(true);
+  // A turn can be for something else the window's thread has to say.
+  for (int i = 0; i < 20 && keys.empty(); i++) w->eventLoop().iterate(true);
   CHECK(keys.size() == 1);
   w->setEventHandler(nullptr);
   SendMessageW(static_cast<HWND>(w->nativeHandle()), WM_KEYUP, VK_UP, 1 | (1 << 30) | (1u << 31));

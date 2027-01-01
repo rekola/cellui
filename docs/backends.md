@@ -7,7 +7,7 @@ The UI stays cell-based across backends. A backend changes **how** cells, pictur
 | Dumb terminal / teleprinter | Line-oriented command prompt | Named commands without cursor-addressed screen rendering. |
 | Terminal | Text and ANSI escapes; optional image protocols | Wide terminal compatibility, colour fallback, optional Kitty/iTerm2/Sixel pictures. Key release and pointer precision depend on the emulator. |
 | GTK | Custom `GtkWidget`, GTK scene graph and Pango | Native window management, text shaping, image textures, blur and shadows; caches changed text/background bands. Not a tree of native GTK controls. |
-| Win32 | Custom Windows window | Built and given synthetic input in CI; full desktop behaviour, IME and native controls are not yet established. |
+| Win32 | Custom Windows window | Opened and given synthetic input under Wine; behaviour on a real desktop, IME and native controls are not yet established. |
 | macOS | Partial platform implementation | Availability depends on the supported platform components. |
 | Vulkan | GPU renderer with Linux SDL3 host | GPU pipelines for text, pictures, blending, scrolling, shadows, blur and bloom; requires hardware Vulkan by default. Current window output is SDR. |
 | Test | No window or terminal | Deterministic input/frame inspection in tests. |
@@ -32,6 +32,8 @@ Colours use linear Rec.2020 internally. Backends map colours to the display's ca
 The Vulkan window normally draws and presents its frames on a thread of cellui's own, keeping GPU and display waits off the application thread. A program needs no change for it. Set `CELLUI_VULKAN_WORKER=0` to compare with the single-threaded path (`1` explicitly enables the worker). The worker is enabled early in development; scrolling and hardware validation remain open. NVIDIA's own driver is excluded unless the value is `force`, and windows without a suitable display connection cannot use the worker.
 
 The terminal backend does the same: one thread of cellui's own encodes and writes the frames, and another reads what the terminal sends. A terminal that stops reading, or a large picture, then holds up neither the application nor its keys. `CELLUI_TERMINAL_WORKER=0` keeps everything on the application thread.
+
+So does the Win32 window, and it has one more thread, which has the window and its messages. Windows holds that thread while the user moves or resizes the window or has its menu open; the application and its frames go on. `CELLUI_WIN32_WORKER=0` keeps the frames on the application thread.
 
 ## Dumb terminals
 
