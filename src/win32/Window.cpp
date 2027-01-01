@@ -23,6 +23,9 @@ struct Window::Impl {
   // The application's.
   DisplayInfo display_info;
   int rows = 0, cols = 0;
+  std::string font;
+  double font_points = 0;
+  UINT dpi = 96;
   void follow(const WindowState & state);
 
   // The rest is the frames'.
@@ -54,6 +57,7 @@ struct Window::Impl {
 void Window::Impl::follow(const WindowState & state) {
   rows = state.rows();
   cols = state.cols();
+  dpi = state.dpi;
   display_info.cell_px_height = state.cell.height;
   display_info.cell_px_width = state.cell.width;
   display_info.display_scale = state.scale();
@@ -131,6 +135,8 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   if (!impl.window) return nullptr;
   impl.window->take(impl.seen);
   impl.follow(impl.seen);
+  impl.font = options.font;
+  impl.font_points = options.font_points;
   impl.painter = Painter::create(impl.window->hwnd(), options.font, options.font_points, impl.seen);
   if (!impl.painter) {
     if (error) *error = "Direct2D or the font is not available";
@@ -162,6 +168,9 @@ Window::~Window() {
 }
 
 const DisplayInfo & Window::display() const { return impl_->display_info; }
+std::unique_ptr<TextMeasure> Window::makeTextMeasure() const {
+  return textFormatsMeasure(impl_->font, impl_->font_points, impl_->dpi, impl_->display_info.cell_px_width);
+}
 int Window::rows() const { return impl_->rows; }
 int Window::cols() const { return impl_->cols; }
 EventLoop & Window::eventLoop() { return impl_->loop; }

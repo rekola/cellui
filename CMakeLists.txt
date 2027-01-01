@@ -452,7 +452,7 @@ endif()
 # it is part of Windows, so there is nothing to find.
 if(WIN32)
   target_sources(cellui PRIVATE src/win32/Win32EventLoop.cpp src/win32/Win32Util.cpp src/win32/Window.cpp src/win32/WindowState.cpp
-                 src/win32/WindowThread.cpp src/win32/Painter.cpp)
+                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp)
   target_link_libraries(cellui PRIVATE user32 gdi32 d2d1 dwrite dwmapi ole32 uuid)
   target_compile_definitions(cellui PUBLIC CELLUI_HAS_WIN32)
 endif()
@@ -708,7 +708,8 @@ target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT
 add_test(NAME cellui_tests COMMAND cellui_tests)
 if(WIN32)
   # The window tests need a desktop; ctest reports them skipped where there is none.
-  add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp tests/Win32WorkerTests.cpp)
+  add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp tests/Win32WorkerTests.cpp
+                 tests/Win32TextTests.cpp)
   target_link_libraries(cellui_win32_tests PRIVATE cellui)
   target_include_directories(cellui_win32_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_test(NAME cellui_win32_tests COMMAND cellui_win32_tests)

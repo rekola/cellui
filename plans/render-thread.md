@@ -528,7 +528,7 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 | Sixel | 95.5, 120.9 ms | 0.3, 1.3 ms | 60, 61 |
 | Text only | 0.3, 1.4 ms | 0.3, 1.0 ms | |
 
-**Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. And no real terminal has been tried with the worker.
+**Open**: hit areas belong to a frame from the time it was handed to the queue. On a slow link it is seen later, when its fence is answered; a click in between is taken for the new frame, as it was with one thread. The worker has been looked at in a real terminal, with nothing found wrong; a slow link has not been reported on.
 
 ### Win32 on the worker, as built in step 10
 
@@ -540,7 +540,7 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 - **Pointer motion** that the application has not taken yet is folded into its last place; Windows did that while the messages waited in its queue.
 - **A change of scale or of the system's colours** is a `DISPLAY` event, so the application's cells follow it. The application was not told before.
 - **`VISIBLE`** says hidden and minimised. A window that is covered, or on another virtual desktop, does not say so.
-- The application's `TextMeasure` is still the one that counts cells; measuring with DirectWrite is not a part of this step.
+- The application measures text with DirectWrite formats of its own (`TextFormats`, which `Painter` uses too). It counted cells when this step was built; that followed as a change of its own.
 
 A handler that is to run every 7 ms and presents a frame each time, for 4 s, under Wine on Xvfb, with 40 ms added to each drawing: how late it ran. The application's thread drawing (`CELLUI_WIN32_WORKER=0`), then the worker.
 

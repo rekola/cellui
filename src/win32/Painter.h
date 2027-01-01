@@ -2,6 +2,7 @@
 
 #include <cellui/Backend.h>
 
+#include "TextFormats.h"
 #include "WindowState.h"
 
 #include <d2d1.h>
@@ -31,21 +32,14 @@ class Painter {
   Painter() = default;
   bool createTarget();
   void dropTarget();
-  void makeFonts();
 
   HWND hwnd_ = nullptr;
-  std::string font_;
-  double font_points_ = 0;
   WindowState state_;
   int cell_h = 0, cell_w = 0;
 
   Com<ID2D1Factory> d2d;
-  Com<IDWriteFactory> dwrite;
+  std::unique_ptr<TextFormats> text_;
   Com<ID2D1HwndRenderTarget> target;
-  Com<IDWriteTextFormat> formats[4];  // by bold | italic << 1
-  Com<IDWriteTextFormat> proportional[4];  // the same in the system UI font
-  std::map<int, Com<IDWriteTextFormat>> weighted;  // the other weights, by (weight * 2 + italic) * 2 + proportional
-  float font_size = 0;
   Com<ID2D1SolidColorBrush> brush;
 
   // The frame being shown: what lies above the backdrops, and the layers
@@ -75,7 +69,6 @@ class Painter {
   void drawCells(const CellBuffer & cells, bool transparent, int origin_row, int origin_col, double shift_x, double shift_y,
                  const CellRange * only = nullptr);
   // A proportional-text run in the box of `cols` cells at (x, y).
-  IDWriteTextFormat * textFormat(bool prop, int weight, bool italic);
   void drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg);
   // A blend laid over a region: the target has no blend modes, so what is
   // below is drawn again there with every colour blended (blendRegion()).
