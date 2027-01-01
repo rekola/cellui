@@ -2,6 +2,7 @@
 
 #include <cellui/Color.h>
 #include <cellui/Plane.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Viewport.h>
 
@@ -29,9 +30,9 @@ class ScrollBody {
   void layout(Plane & screen, Plane & box, int box_row, int box_col, int top, int rows, int cols, const Color & background,
               const Color & foreground, const Color & track, const Color & thumb);
   Plane & plane() { return *plane_; }
-  int firstLine() const { return axis_.firstShown(); }
-  // One more than shown where the display scrolls by parts of a row.
-  int drawnRows() const { return axis_.view() + (axis_.smooth() ? 1 : 0); }
+  int firstLine() const { return drawn_.first; }
+  // More than shown where the display scrolls smoothly.
+  int drawnRows() const { return drawn_.count; }
 
   // Scrolling, by lines; the wheel is the dialog's to scale.
   void scrollBy(int delta) { axis_.scrollBy(delta); }
@@ -55,6 +56,8 @@ class ScrollBody {
 
   int count_ = 0;
   ScrollAxis axis_;
+  PlaneScroll scroll_;
+  PlaneScroll::Rows drawn_;
   ScrollbarDrag drag_;
   std::unique_ptr<Plane> plane_;
   std::chrono::steady_clock::time_point last_tick_;

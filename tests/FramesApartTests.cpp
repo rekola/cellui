@@ -116,16 +116,46 @@ TEST(areas_are_kept_by_generation_and_only_where_they_changed) {
   FrameFeedback feedback;
   const std::vector<HitArea> a{{0, 0, 1, 4, 7}}, b{{2, 0, 1, 4, 7}};
   CHECK(!feedback.areasOf(0));
-  feedback.setAreas(1, a);
-  feedback.setAreas(2, a);
-  feedback.setAreas(3, b);
+  feedback.begin(1, a, {}, {});
+  feedback.begin(2, a, {}, {});
+  feedback.begin(3, b, {}, {});
   CHECK(feedback.entries() == 2);
   CHECK(!feedback.areasOf(0));
   CHECK(feedback.areasOf(2) && *feedback.areasOf(2) == a);
   CHECK(feedback.areasOf(9) && *feedback.areasOf(9) == b);
-  for (uint64_t g = 4; g < 4 + 2 * FrameFeedback::kEntries; g++) feedback.setAreas(g, g % 2 ? a : b);
+  for (uint64_t g = 4; g < 4 + 2 * FrameFeedback::kEntries; g++) feedback.begin(g, g % 2 ? a : b, {}, {});
   CHECK(feedback.entries() == FrameFeedback::kEntries);
   CHECK(!feedback.areasOf(3));
+}
+
+TEST(what_was_on_the_screen_at_a_time_is_every_frame_it_may_have_been) {
+  FrameFeedback feedback;
+  const auto t = [](int ms) { return FrameFeedback::TimePoint{} + seconds(10) + milliseconds(ms); };
+  const auto frame = [&](uint64_t generation, double row, int begun, int done) {
+    feedback.begin(generation, {{static_cast<int>(generation), 0, 1, 1, 7}}, {{3, row, 1}}, t(begun));
+    feedback.shown({generation, t(begun), milliseconds(10)}, t(done));
+  };
+  const auto rows = [&](int ms) {
+    std::vector<double> out;
+    for (const auto & scrolls : feedback.at(t(ms)).scrolls) out.push_back(scrolls->at(0).row);
+    return out;
+  };
+  CHECK(feedback.at(t(0)).scrolls.empty() && !feedback.at(t(0)).areas);
+  frame(1, 1, 0, 2);
+  frame(2, 2, 100, 102);
+  CHECK(rows(50) == std::vector<double>{1});
+  CHECK(rows(101) == (std::vector<double>{2, 1}));  // on its way
+  CHECK(feedback.at(t(101)).areas->at(0).row == 1);
+  CHECK(rows(110) == (std::vector<double>{2, 1}));  // handed over, perhaps not visible yet
+  CHECK(feedback.at(t(110)).areas->at(0).row == 2);
+  CHECK(rows(130) == std::vector<double>{2});
+  CHECK(rows(-5).empty());  // before the first
+  // One that is held stays in doubt.
+  feedback.begin(3, {}, {{3, 3, 1}}, t(200));
+  CHECK(rows(5000) == (std::vector<double>{3, 2}));
+  // And what is forgotten is not guessed.
+  for (uint64_t g = 4; g < 4 + FrameFeedback::kEntries; g++) frame(g, static_cast<double>(g), 6000 + static_cast<int>(g), 6000 + static_cast<int>(g));
+  CHECK(feedback.at(t(50)).scrolls.empty() && !feedback.at(t(50)).areas);
 }
 
 TEST(a_press_goes_to_what_was_on_the_screen_when_it_was_made) {

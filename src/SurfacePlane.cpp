@@ -78,9 +78,10 @@ void SurfacePlane::resize(int rows, int cols) {
   rows = std::max(0, rows);
   cols = std::max(0, cols);
   int extra = overscan_ ? 1 : 0;
-  if (extra) detail::checkedCellCount(rows, cols);
-  CellBuffer resized(rows + extra, cols + extra);
-  for (int r = 0; r < std::min(rows + extra, local_.rows()); r++) {
+  if (extra) detail::checkedCellCount(rows + extra_rows_, cols);
+  const int held = rows + extra + (overscan_ ? extra_rows_ : 0);
+  CellBuffer resized(held, cols + extra);
+  for (int r = 0; r < std::min(held, local_.rows()); r++) {
     for (int c = 0; c < std::min(cols + extra, local_.cols()); c++) resized.put(r, c, local_.at(r, c));
   }
   local_ = std::move(resized);
@@ -150,8 +151,9 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
   if (!root().smooth_scroll_) rows = cols = 0;
   rows = std::clamp(rows, 0.0, 0.999);
   cols = std::clamp(cols, 0.0, 0.999);
-  if ((rows > 0 || cols > 0) && !overscan_) {
+  if (((rows > 0 || cols > 0) && !overscan_) || extra_rows_ > 0) {
     overscan_ = true;
+    extra_rows_ = 0;
     try {
       resize(getDim().first, getDim().second);
     } catch (...) {
@@ -166,6 +168,42 @@ void SurfacePlane::setScrollOffset(double rows, double cols) {
     if (auto * tx = changes()) tx->scroll(node_, scroll);
     scroll_sent_ = scroll;
   }
+}
+
+void SurfacePlane::setScrollGlide(const ScrollGlide & glide, int rows, double cols) {
+  if (!glides()) return;
+  const auto [view_rows, view_cols] = getDim();
+  const int extra = std::max(0, rows - view_rows - 1);
+  if (!overscan_ || extra != extra_rows_) {
+    const bool overscan = std::exchange(overscan_, true);
+    const int extra_before = std::exchange(extra_rows_, extra);
+    try {
+      resize(view_rows, view_cols);
+    } catch (...) {
+      overscan_ = overscan;
+      extra_rows_ = extra_before;
+      throw;
+    }
+  }
+  scroll_rows_ = 0;
+  scroll_cols_ = std::clamp(cols, 0.0, 0.999);
+  scene::Scroll scroll{0, scroll_cols_, glide};
+  if (!(scroll == scroll_sent_) && node_) {
+    if (auto * tx = changes()) tx->scroll(node_, scroll);
+    scroll_sent_ = scroll;
+  }
+}
+
+std::optional<std::vector<ShownScroll>> SurfacePlane::shownScrolls() const {
+  const auto & frames = root().shown_scrolls_;
+  if (!frames || !scroll_sent_.glide || !node_) return std::nullopt;
+  std::vector<ShownScroll> shown;
+  for (const auto & frame : *frames) {
+    const auto found = std::find_if(frame->begin(), frame->end(), [&](const ShownScroll & s) { return s.plane == node_.id(); });
+    if (found == frame->end()) return std::vector<ShownScroll>{};
+    shown.push_back(*found);
+  }
+  return shown;
 }
 
 void SurfacePlane::moveToTop() {
@@ -355,7 +393,7 @@ void SurfacePlane::retireSlots(SurfaceScene & scene) {
 void SurfacePlane::refresh() {
   SurfacePlane & top = root();
   top.flushScene();
-  if (top.presenter_) top.presenter_->present(top.scene_->owner(), *top.target_);
+  if (top.presenter_) top.presenter_->present(top.scene_->owner(), *top.target_, uiNow());
 }
 
 bool SurfacePlane::pixelSize(int & height, int & width) const {

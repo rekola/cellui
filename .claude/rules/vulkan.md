@@ -41,7 +41,7 @@ See `plans/vulkan-hdr-output.md` for the remaining display checks.
   change of the focus on X11. Any other SDL video driver, or an X11 surface that had to share SDL's connection, is looked at
   every 8 ms.
 - The Vulkan render worker (`Backend::Frames`) is on by default where eligible. `CELLUI_VULKAN_WORKER=0` opts out;
-  `1` enables it, and `force` also tries NVIDIA's own driver. Scrolling and hardware acceptance remain open. SDL and the window stay the
+  `1` enables it, and `force` also tries NVIDIA's own driver. It scrolls lists by itself (`planes.md`); hardware acceptance remains open. Input carries the display server's time, which that needs. SDL and the window stay the
   application's thread's, everything of the device is the worker's from `beginFrames()` to `endFrames()`, and `Host` is written
   in those two parts. Between them go values, the last of each kind: `WindowState` one way, the output, the text cursor's place
   and the pointer shapes the other. The frames' part never calls SDL.

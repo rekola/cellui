@@ -17,8 +17,10 @@ class FrameSource;
 class Presenter {
  public:
   virtual ~Presenter() = default;
-  // Composes the scene into `target`, or hands out the last frame again when nothing was applied since.
-  virtual void present(scene::FrameSource & scene, CellBuffer & target) = 0;
+  // Composes the scene as it is at `now` into `target`, or hands out the last frame again when nothing was applied since.
+  virtual void present(scene::FrameSource & scene, CellBuffer & target, Glide::TimePoint now) = 0;
+  // The frame composed last shows something on its way: one for a later time is another.
+  bool moving() const { return moving_; }
   // The frame composed last, besides its cells.
   FrameState & frame() { return frame_; }
   // The next present() composes whatever was applied (for a caller that has written over the cells it was given).
@@ -31,6 +33,7 @@ class Presenter {
  protected:
   FrameState frame_;
   uint64_t sequence_ = 0;
+  bool moving_ = false;
   size_t composes_ = 0, reuses_ = 0;
 };
 

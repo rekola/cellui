@@ -113,6 +113,11 @@ class Plane {
   // (icons, text, line widths; hairlines stay one pixel). A terminal
   // reports no DPI, so its backend guesses from the cell size.
   virtual double displayScale() const { return 1.0; }
+  // Whether the display moves a plane and its band by itself (setScrollGlide(), Band::row_glide): the frames are not made on this thread.
+  virtual bool glides() const { return false; }
+  // Where the plane may have been on the screen when the event being handled was made, more than one where that is not
+  // known better. Unset: as it was drawn last. Empty: it was not there.
+  virtual std::optional<std::vector<ShownScroll>> shownScrolls() const { return std::nullopt; }
   // Whether setScrollOffset() shifts a plane here.
   virtual bool smoothScroll() const { return false; }
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
@@ -363,6 +368,9 @@ class Plane {
   // it shows, for the content to shift into view. Images in such a plane
   // are not shifted. Default no-op.
   virtual void setScrollOffset(double rows, double cols) { (void)rows; (void)cols; }
+  // Where glides(): scrolls the plane by whole rows and parts of them for as long as the movement goes on. The plane holds `rows` rows
+  // of cells, more than it shows. PlaneScroll does this for a list.
+  virtual void setScrollGlide(const ScrollGlide & glide, int rows, double cols) { (void)glide; (void)rows; (void)cols; }
   // A translucent band over the plane (see Band), where the display scrolls
   // smoothly; it stays until cleared. Default no-op.
   virtual void setBand(const Band & band) { (void)band; }

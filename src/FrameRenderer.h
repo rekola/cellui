@@ -7,6 +7,7 @@
 #include <cellui/Backend.h>
 #include <cellui/StageStats.h>
 
+#include <chrono>
 #include <memory>
 #include <optional>
 
@@ -39,6 +40,9 @@ class FrameRenderer {
  private:
   void show(int64_t frame_time_us, TimePoint begun, const FeatureStageCapture & stages);
   CursorRequest cursor(const FrameNotes * notes);
+  // The time a frame started at `start` is for: on the grid of the display's refreshes, which the start is late for by
+  // whatever held the thread, so that what moves goes as far from each frame to the next.
+  TimePoint timeFor(TimePoint start, std::chrono::steady_clock::duration refresh);
 
   scene::FrameSource scene_;
   Backend & backend_;
@@ -47,6 +51,7 @@ class FrameRenderer {
   CellBuffer cells_{0, 0};
   uint64_t generation_ = 0;
   bool forced_ = true;
+  std::optional<TimePoint> shown_for_;  // the time the last frame was for
   std::optional<SelectionTint> tint_;  // while something is selected
   std::optional<TimePoint> committed_;
 };

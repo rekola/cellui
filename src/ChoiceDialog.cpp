@@ -32,6 +32,7 @@ void ChoiceDialog::open(string title, vector<string> labels, int current) {
   list_.reset(static_cast<int>(labels_.size()), std::max(0, current));
   pressing_ = false;
   fresh_ = true;
+  scroll_.rowsChanged();
 }
 
 bool ChoiceDialog::animating() const {
@@ -94,15 +95,19 @@ void ChoiceDialog::show(Plane & parent, int screen_rows, int screen_cols) {
   if (fresh_) {
     list_.snap();
     cursor_y_ = target;
+    cursor_glide_ = Glide::rest(target);
     fresh_ = false;
     last_tick_ = parent.uiNow();
   }
   auto now = parent.uiNow();
   double seconds = std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
   last_tick_ = now;
-  list_.tick(seconds);
+  scroll_.advance(parent, list_.axis(), seconds);
   if (!list_.smooth()) {
     cursor_y_ = target;
+  } else if (list_.axis().timed()) {
+    if (cursor_glide_.to != target) cursor_glide_ = {cursor_y_, target, now};
+    cursor_y_ = cursor_glide_.at(now);
   } else {
     cursor_y_ += (target - cursor_y_) * (1.0 - std::exp(-seconds / ScrollAxis::kSettleSeconds));
     if (std::abs(target - cursor_y_) < ScrollAxis::kSnap) cursor_y_ = target;
@@ -129,11 +134,10 @@ void ChoiceDialog::show(Plane & parent, int screen_rows, int screen_cols) {
   }
   list_plane_->move(y_ + kTopRows, x_);
   list_plane_->resize(rows, width_ - 1);
-  list_plane_->setScrollOffset(list_.fraction(), 0);
+  const auto drawn = scroll_.place(*list_plane_, list_.axis());
   list_plane_->erase();
-  int drawn = rows + (list_.smooth() ? 1 : 0);
-  for (int i = 0; i < drawn; i++) {
-    int index = list_.firstShown() + i;
+  for (int i = 0; i < drawn.count; i++) {
+    int index = drawn.first + i;
     // The entry the button is held down on is drawn pressed.
     bool pressed = index == list_.pressed();
     if (pressed) set_on(*list_plane_, strong, styles.row_pressed_bg_color);
@@ -146,15 +150,20 @@ void ChoiceDialog::show(Plane & parent, int screen_rows, int screen_cols) {
     list_plane_->putText(i, 3, inner - 4, labels_[static_cast<size_t>(index)], TextStyle{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT});
   }
   // The cursor is not drawn while a scroll of the wheel has left the selection out of view.
-  if (target >= 0 && target <= rows - 1) list_plane_->setBand(Band{ cursor_y_, 1.0, 0.0, static_cast<double>(width_ - 1), cursor_bg, 0.45f });
-  else list_plane_->clearBand();
+  if (target >= 0 && target <= rows - 1) {
+    Band band{ cursor_y_, 1.0, 0.0, static_cast<double>(width_ - 1), cursor_bg, 0.45f };
+    if (list_plane_->glides() && list_.smooth()) band.row_glide = cursor_glide_;
+    list_plane_->setBand(band);
+  } else {
+    list_plane_->clearBand();
+  }
   list_plane_->moveToTop();
 }
 
 int ChoiceDialog::indexAt(int y, int x) const {
   int row = y - y_ - kTopRows, col = x - x_;
   if (row < 0 || row >= visibleRows() || col < 0 || col >= width_) return -1;
-  int index = list_.indexAt(row);
+  int index = list_plane_ ? scroll_.indexAt(*list_plane_, list_.axis(), row).value_or(-1) : list_.indexAt(row);
   return index >= 0 && index < list_.count() ? index : -1;
 }
 
@@ -175,6 +184,7 @@ ChoiceDialog::press(int y, int x) {
     started_on_entry_ = started_outside_ = false;
     return Result::NONE;
   }
+  if (list_plane_) scroll_.pressAt(*list_plane_, list_.axis(), y - y_ - kTopRows);
   int index = indexAt(y, x);
   started_on_entry_ = index >= 0;
   started_outside_ = !inBox(y, x);

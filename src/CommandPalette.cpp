@@ -72,6 +72,7 @@ void CommandPalette::refilter() {
   shown_.clear();
   for (auto & s : scored) shown_.push_back({s.entry, std::move(s.positions)});
   list_.reset(static_cast<int>(shown_.size()), 0);
+  scroll_.rowsChanged();
 }
 
 const PaletteEntry * CommandPalette::chosen() const {
@@ -151,7 +152,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   }
   list_plane_->move(y_, x_);
   list_plane_->resize(visibleRows(), width_ - 1);
-  list_plane_->setScrollOffset(list_.fraction(), 0);
+  const auto drawn = scroll_.place(*list_plane_, list_.axis());
   list_plane_->erase();
   Plane & body = *list_plane_;
   // Over the glass panel the unselected rows have no background of their own; the selected and pressed rows are opaque.
@@ -170,9 +171,8 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
   int name_room = inner - 1 - (binding_col > 0 ? binding_col + 2 : 0);
   const TextStyle name_style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::LEFT};
   const TextStyle binding_style{TextFont::PROPORTIONAL, TextOverflow::ELLIPSIS, kPlainFace, TextAlign::RIGHT};
-  int drawn = visibleRows() + (list_.smooth() ? 1 : 0);
-  for (int i = 0; i < drawn && list_.firstShown() + i < count; i++) {
-    int index = list_.firstShown() + i;
+  for (int i = 0; i < drawn.count && drawn.first + i < count; i++) {
+    int index = drawn.first + i;
     bool selected = index == list_.selected();
     bool pressed = index == list_.pressed();
     auto & row = shown_[static_cast<size_t>(index)];
@@ -237,7 +237,7 @@ void CommandPalette::show(Plane & parent, int screen_rows, int screen_cols) {
 int CommandPalette::indexAt(int y, int x) {
   int row = y - y_, col = x - x_;
   list_.firstVisible(visibleRows());
-  int index = list_.indexAt(row);
+  int index = list_plane_ ? scroll_.indexAt(*list_plane_, list_.axis(), row).value_or(-1) : list_.indexAt(row);
   bool on_list = row >= 0 && row < visibleRows() && col >= 0 && col < width_;
   return on_list && index < static_cast<int>(shown_.size()) ? index : -1;
 }
@@ -257,6 +257,7 @@ CommandPalette::Result CommandPalette::press(int y, int x) {
     started_on_command_ = started_outside_ = false;
     return Result::NONE;
   }
+  if (list_plane_) scroll_.pressAt(*list_plane_, list_.axis(), y - y_);
   int index = indexAt(y, x);
   started_on_command_ = index >= 0;
   started_outside_ = !inPanel(y, x);
