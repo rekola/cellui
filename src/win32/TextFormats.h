@@ -2,6 +2,7 @@
 
 #include <cellui/TextMeasure.h>
 
+#include "ApplicationFontCollections.h"
 #include "WindowState.h"
 
 #include <map>
@@ -22,13 +23,18 @@ class TextFormats {
   IDWriteFactory * factory() const { return factory_.get(); }
   // Made on first use; nullptr where it cannot be.
   IDWriteTextFormat * format(TextFont font, int weight, bool italic);
-  // `text` in one line, in a box of these pixels.
+  // The size of the formats in pixels.
+  float size() const { return fontPixels(points_, dpi_); }
+  // The application's fonts over the characters of `layout`, made of `text`. True when any.
+  bool applyApplicationFonts(IDWriteTextLayout & layout, const std::wstring & text) const { return application_fonts_.apply(layout, text); }
+  // `text` in one line, in a box of these pixels, the application's fonts on their characters.
   bool layout(const std::string & text, IDWriteTextFormat * format, float width, float height, Com<IDWriteTextLayout> & layout) const;
   // How wide a layout's text is set, whatever its box: what the margin and the alignment go by.
   static double width(IDWriteTextLayout & layout);
 
  private:
   Com<IDWriteFactory> factory_;
+  ApplicationFontCollections application_fonts_;
   std::string font_;
   double points_;
   UINT dpi_;

@@ -3,6 +3,7 @@
 #include "scene/LinearPixel.h"
 
 #include "NativeContext.h"
+#include "FontSpans.h"
 #include <cellui/StageStats.h>
 #include <cellui/Image.h>
 
@@ -90,12 +91,21 @@ Picture replayCanvas(const Graphics & drawing, std::span<const graphics::Command
       ctx.textBaseline = text.baseline == graphics::TextBaseline::MIDDLE ? canvas::TextBaseline::MIDDLE : canvas::TextBaseline::ALPHABETIC;
       ctx.textAlign = text.align == graphics::TextAlign::CENTER ? canvas::TextAlign::CENTER : canvas::TextAlign::LEFT;
       double x = px(text.x);
+      const bool mixed = usesApplicationFont(text.text);
+      const std::vector<FontSpan> spans = mixed ? fontSpans(text.text, [](uint32_t) { return std::string(); }) : std::vector<FontSpan>();
       if (text.clampedAnchor) {
-        const double advance = ctx.measureText(text.text).width;
+        const double advance = mixed ? spansAdvance(ctx, spans) : ctx.measureText(text.text).width;
         if (!std::isfinite(advance) || advance < 0) continue;
         x = std::clamp(x - *text.clampedAnchor * advance, 0.0, std::max(0.0, static_cast<double>(w) - advance));
       }
-      ctx.fillText(text.text, x, px(text.y));
+      if (mixed) {
+        // A clamped anchor has set x at the text's left already.
+        if (text.align == graphics::TextAlign::CENTER) x -= spansAdvance(ctx, spans) / 2.0;
+        ctx.textAlign = canvas::TextAlign::LEFT;
+        fillSpans(ctx, spans, x, px(text.y));
+      } else {
+        ctx.fillText(text.text, x, px(text.y));
+      }
     } else if (const auto * path_command = std::get_if<graphics::DrawPath>(&command)) {
       const auto & path = *path_command;
       const bool stroke = path.strokeWidth.has_value();

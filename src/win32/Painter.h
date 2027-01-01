@@ -70,6 +70,7 @@ class Painter {
                  const CellRange * only = nullptr);
   // A proportional-text run in the box of `cols` cells at (x, y).
   void drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg);
+  bool drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & format, float x, float y, float room);
   // A blend laid over a region: the target has no blend modes, so what is
   // below is drawn again there with every colour blended (blendRegion()).
   struct Tint {

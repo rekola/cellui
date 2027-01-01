@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <string>
+#include <utility>
 
 namespace cellui::win32 {
 
@@ -16,6 +17,11 @@ class Com {
   Com() = default;
   Com(const Com &) = delete;
   Com & operator=(const Com &) = delete;
+  Com(Com && other) noexcept : p_(std::exchange(other.p_, nullptr)) { }
+  Com & operator=(Com && other) noexcept {
+    std::swap(p_, other.p_);
+    return *this;
+  }
   ~Com() { reset(); }
   void reset() {
     if (p_) p_->Release();

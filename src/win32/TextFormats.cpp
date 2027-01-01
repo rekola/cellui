@@ -7,7 +7,9 @@
 
 namespace cellui::win32 {
 
-TextFormats::TextFormats(const std::string & font, double points, UINT dpi) : font_(font), points_(points), dpi_(dpi) { createTextFactory(factory_); }
+TextFormats::TextFormats(const std::string & font, double points, UINT dpi) : font_(font), points_(points), dpi_(dpi) {
+  if (createTextFactory(factory_)) application_fonts_.load(*factory_.get());
+}
 
 void TextFormats::setDpi(UINT dpi) {
   if (dpi != std::exchange(dpi_, dpi)) formats_.clear();
@@ -28,7 +30,9 @@ IDWriteTextFormat * TextFormats::format(TextFont font, int weight, bool italic) 
 
 bool TextFormats::layout(const std::string & text, IDWriteTextFormat * format, float width, float height, Com<IDWriteTextLayout> & layout) const {
   const std::wstring wide = widen(text);
-  return SUCCEEDED(factory_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format, width, height, layout.put()));
+  if (FAILED(factory_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format, width, height, layout.put()))) return false;
+  applyApplicationFonts(*layout.get(), wide);
+  return true;
 }
 
 double TextFormats::width(IDWriteTextLayout & layout) {

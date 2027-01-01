@@ -136,10 +136,45 @@ void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, c
   DWRITE_TEXT_METRICS metrics;
   float top = 0;
   if (SUCCEEDED(layout->GetMetrics(&metrics))) top = std::max(0.0f, (h - metrics.height) / 2.0f);
+  // An application's font has its own line box; the run stays on the baseline of its format's font.
+  Com<IDWriteTextLayout> own;
+  if (!applicationFonts().empty() && SUCCEEDED(text_->factory()->CreateTextLayout(L"M", 1, format, w, h, own.put()))) {
+    DWRITE_TEXT_METRICS own_metrics;
+    DWRITE_LINE_METRICS own_line{}, line{};
+    UINT32 lines = 0;
+    if (SUCCEEDED(own->GetMetrics(&own_metrics)) && SUCCEEDED(own->GetLineMetrics(&own_line, 1, &lines)) &&
+        SUCCEEDED(layout->GetLineMetrics(&line, 1, &lines)))
+      top = std::max(0.0f, (h - own_metrics.height) / 2.0f) + own_line.baseline - line.baseline;
+  }
   brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
   rt_->PushAxisAlignedClip(D2D1::RectF(x + left, y, x + left + width, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
   rt_->DrawTextLayout(D2D1::Point2F(x + left, y + top), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   rt_->PopAxisAlignedClip();
+}
+
+// A cell's character that an application's font draws: centred in its cells, or shrunk to them, on the cells' baseline.
+// False, having drawn nothing, for any other.
+bool Painter::drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & format, float x, float y, float room) {
+  if (applicationFonts().empty()) return false;
+  Com<IDWriteTextLayout> layout;
+  if (FAILED(text_->factory()->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), &format, room, static_cast<float>(cell_h), layout.put())) ||
+      !text_->applyApplicationFonts(*layout.get(), text))
+    return false;
+  float size = text_->size();
+  DWRITE_TEXT_METRICS metrics;
+  if (SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.width > room) {
+    size *= room / metrics.width;
+    layout->SetFontSize(size, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(text.size()) });
+  }
+  layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+  DWRITE_LINE_METRICS line{};
+  UINT32 lines = 0;
+  layout->GetLineMetrics(&line, 1, &lines);
+  const uint32_t cp = text.size() > 1 && text[0] >= 0xD800 && text[0] < 0xDC00 ? 0x10000u + ((text[0] - 0xD800u) << 10) + (text[1] - 0xDC00u)
+                                                                             : static_cast<uint32_t>(text[0]);
+  rt_->DrawTextLayout(D2D1::Point2F(x, y + state_.cell.baseline - line.baseline - applicationFontRaise(cp) * size), layout.get(), brush.get(),
+                      D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+  return true;
 }
 
 void Painter::drawCells(const CellBuffer & cells, bool transparent, int origin_row, int origin_col, double shift_x, double shift_y, const CellRange * only) {
@@ -207,8 +242,9 @@ void Painter::drawCells(const CellBuffer & cells, bool transparent, int origin_r
           brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
           D2D1_RECT_F box = D2D1::RectF(x, y, x + (wide ? 2 * w : w), y + h);
           rt_->PushAxisAlignedClip(box, D2D1_ANTIALIAS_MODE_ALIASED);
-          rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, D2D1::RectF(x, y, x + 4 * w, y + 2 * h), brush.get(),
-                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+          if (!drawBorrowedGlyph(text, *format, x, y, wide ? 2 * w : w))
+            rt_->DrawText(text.c_str(), static_cast<UINT32>(text.size()), format, D2D1::RectF(x, y, x + 4 * w, y + 2 * h), brush.get(),
+                          D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
           rt_->PopAxisAlignedClip();
         }
       }

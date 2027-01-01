@@ -12,6 +12,7 @@
 #include <cellui/gtk/GlibEventLoop.h>
 #include "X11CapsLock.h"
 #include "TextMargin.h"
+#include "FontSpans.h"
 
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
@@ -37,6 +38,43 @@
 namespace cellui::gtk {
 
 namespace {
+
+// Names an application's font over the characters of `text` it is for.
+void addApplicationFonts(PangoAttrList * attrs, const std::string & text, double em) {
+  size_t from = 0;
+  for (const FontSpan & span : fontSpans(text, [](uint32_t) { return std::string(); })) {
+    const size_t to = from + span.text.size();
+    if (!span.family.empty()) {
+      PangoAttribute * family = pango_attr_family_new(span.family.c_str());
+      family->start_index = static_cast<guint>(from);
+      family->end_index = static_cast<guint>(to);
+      pango_attr_list_insert(attrs, family);
+      if (span.raise != 0) {
+        PangoAttribute * rise = pango_attr_rise_new(static_cast<int>(std::lround(span.raise * em * PANGO_SCALE)));
+        rise->start_index = static_cast<guint>(from);
+        rise->end_index = static_cast<guint>(to);
+        pango_attr_list_insert(attrs, rise);
+      }
+    }
+    from = to;
+  }
+}
+
+// The em of a font in pixels.
+double emOf(const PangoFontDescription * font) {
+  const double size = static_cast<double>(pango_font_description_get_size(font)) / PANGO_SCALE;
+  return pango_font_description_get_size_is_absolute(font) ? size : size * 96.0 / 72.0;
+}
+
+// The same on a layout that has no other attributes.
+void addApplicationFonts(PangoLayout * layout, const std::string & text, const PangoFontDescription * font) {
+  if (!usesApplicationFont(text)) return;
+  PangoAttrList * attrs = pango_attr_list_new();
+  addApplicationFonts(attrs, text, emOf(font));
+  pango_layout_set_attributes(layout, attrs);
+  pango_attr_list_unref(attrs);
+}
+
 
 using Clock = std::chrono::steady_clock;
 
@@ -1019,6 +1057,8 @@ GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, c
   PangoLayout * layout = pango_layout_new(text_context);
   pango_layout_set_font_description(layout, cellFont(style));
   pango_layout_set_text(layout, text.c_str(), -1);
+  const bool own_font = usesApplicationFont(text);
+  if (own_font) addApplicationFonts(layout, text, cellFont(style));
   PangoRectangle ink, logical;
   pango_layout_get_extents(layout, &ink, &logical);
   const float w = static_cast<float>(logical.width) / PANGO_SCALE, h = static_cast<float>(logical.height) / PANGO_SCALE;
@@ -1030,6 +1070,12 @@ GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, c
   const double baseline = static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE;
   // A line of the cell font itself sits on the cells' baseline; a fallback font's is centred.
   if (logical.height == font_line_height && scale == 1.0f) top = static_cast<float>(cell_baseline - baseline);
+  // An application's font too: its line may be far taller than the cells', and its glyphs narrower.
+  float left = 0.0f;
+  if (own_font) {
+    top = static_cast<float>(cell_baseline - baseline * scale);
+    left = std::max(0.0f, (room - w * scale) / 2.0f);
+  }
   const double above = baseline - static_cast<double>(ink.y) / PANGO_SCALE;
   const double below = static_cast<double>(ink.y + ink.height) / PANGO_SCALE - baseline;
   const bool joins = scale == 1.0f && above >= font_ascent - 0.05 && below >= font_descent - 0.05;
@@ -1054,7 +1100,7 @@ GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, c
       part(room - 1.0f, 0.0f, 1.0f, h_px, 2.0f, 0.0f);
     }
   } else {
-    graphene_point_t at = GRAPHENE_POINT_INIT(0.0f, top);
+    graphene_point_t at = GRAPHENE_POINT_INIT(left, top);
     gtk_snapshot_translate(snap, &at);
     if (scale < 1.0f) gtk_snapshot_scale(snap, scale, scale);
     gtk_snapshot_append_layout(snap, layout, &color);
@@ -1473,8 +1519,9 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   pango_layout_set_font_description(layout, font);
   pango_font_description_free(font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
-  if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty()) {
+  if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty() || usesApplicationFont(run.text)) {
     PangoAttrList * attrs = pango_attr_list_new();
+    addApplicationFonts(attrs, run.text, emOf(proportional));
     if (run.underline) pango_attr_list_insert(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
     // The emphasised parts, by byte, bold and in their colour.
     auto mark = [&](PangoAttribute * attribute, int from, int to) {
@@ -2299,6 +2346,7 @@ std::string Window::Impl::runPiece(const TextRun & run, int box_cols, int from, 
   PangoLayout * layout = gtk_widget_create_pango_layout(view, run.text.c_str());
   pango_layout_set_font_description(layout, font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
+  addApplicationFonts(layout, run.text, proportional);
   int text_w = 0, text_h = 0;
   pango_layout_get_pixel_size(layout, &text_w, &text_h);
   const TextRoom room = textRoom(static_cast<double>(box_cols) * cell_w, text_w, run.align, textMargin(display_info.display_scale));
@@ -2820,6 +2868,7 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   PangoLayout * layout = gtk_widget_create_pango_layout(i.view, text.c_str());
   pango_layout_set_font_description(layout, font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
+  addApplicationFonts(layout, text, i.proportional);
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
   g_object_unref(layout);

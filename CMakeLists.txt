@@ -135,11 +135,22 @@ if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui_scene PUBLIC Threads::Threads)
 endif()
-add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp)
+add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp
+  src/ApplicationFonts.cpp)
 add_library(cellui::compositor ALIAS cellui_compositor)
 target_link_libraries(cellui_compositor PUBLIC cellui_scene PRIVATE canvas)
 target_include_directories(cellui_compositor SYSTEM PRIVATE ${canvas_SOURCE_DIR}/include)
 target_include_directories(cellui_compositor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/scene)
+# An application's font files are registered with the platform's font library; fontconfig also finds the font for a
+# character the one asked for lacks (Core Text falls back by itself).
+if(APPLE)
+  target_link_libraries(cellui_compositor PRIVATE "-framework CoreText" "-framework CoreFoundation" "-framework CoreGraphics")
+elseif(NOT WIN32)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(CELLUI_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+  pkg_check_modules(CELLUI_FREETYPE REQUIRED IMPORTED_TARGET freetype2)
+  target_link_libraries(cellui_compositor PRIVATE PkgConfig::CELLUI_FONTCONFIG PkgConfig::CELLUI_FREETYPE)
+endif()
 
 # UI-thread widget and surface code that can run against the real scene alone.
 add_library(cellui_widgets STATIC
@@ -452,7 +463,8 @@ endif()
 # it is part of Windows, so there is nothing to find.
 if(WIN32)
   target_sources(cellui PRIVATE src/win32/Win32EventLoop.cpp src/win32/Win32Util.cpp src/win32/Window.cpp src/win32/WindowState.cpp
-                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp)
+                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp
+                 src/win32/ApplicationFontCollections.cpp)
   target_link_libraries(cellui PRIVATE user32 gdi32 d2d1 dwrite dwmapi ole32 uuid)
   target_compile_definitions(cellui PUBLIC CELLUI_HAS_WIN32)
 endif()
@@ -466,10 +478,7 @@ if(NOT WIN32)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
 endif()
 if(NOT WIN32 AND NOT APPLE)
-  # Text in a font the one asked for lacks is found with fontconfig (Core
-  # Text falls back by itself).
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(CELLUI_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+  # FontFallback.h.
   target_link_libraries(cellui PRIVATE PkgConfig::CELLUI_FONTCONFIG)
   if(TARGET cellui_vulkan)
     target_link_libraries(cellui_vulkan PRIVATE PkgConfig::CELLUI_FONTCONFIG)
@@ -694,7 +703,7 @@ if(NOT WIN32)
     tests/SparklineTests.cpp
   tests/CanvasThreadsTests.cpp
   tests/LatencyStatsTests.cpp
-  tests/StageStatsTests.cpp tests/DialTests.cpp)
+  tests/StageStatsTests.cpp tests/DialTests.cpp tests/ApplicationFontTests.cpp)
 endif()
 if(WIN32)
   target_sources(cellui_tests PRIVATE tests/Win32LoopTests.cpp)
