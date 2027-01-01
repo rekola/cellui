@@ -90,6 +90,7 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 #elif defined(CELLUI_HAS_WIN32)
       win32::WindowOptions window_options;
       window_options.title = options.title;
+      window_options.may_use_worker = true;
       auto window = win32::Window::open(window_options, error);
 #else
       if (error) *error = "this build has no window backend";

@@ -8,6 +8,7 @@
 //                             The charts are pictures where the terminal
 //                             shows them.
 //   cellui_gallery --gtk      the same in a GTK window (when built with it)
+//   cellui_gallery --win32    the same in a Win32 window (on Windows)
 //   cellui_gallery --vulkan   the same in the Vulkan backend's window (when built with it)
 #include <cellui/Backend.h>
 #include <cellui/term/CellCharts.h>
@@ -15,6 +16,9 @@
 #include <cellui/Gallery.h>
 #ifdef CELLUI_HAS_GTK
 #include <cellui/gtk/Window.h>
+#endif
+#ifdef CELLUI_HAS_WIN32
+#include <cellui/win32/Window.h>
 #endif
 #ifdef CELLUI_VULKAN_BACKEND
 #include <cellui/vulkan/Open.h>
@@ -162,7 +166,7 @@ int live() {
 }
 #endif
 
-#if defined(CELLUI_HAS_GTK) || defined(CELLUI_VULKAN_BACKEND)
+#if defined(CELLUI_HAS_GTK) || defined(CELLUI_HAS_WIN32) || defined(CELLUI_VULKAN_BACKEND)
 int liveWindow(cellui::Backend * window, const char * what) {
   Page page(window->display(), window->createCharts());
   int page_rows = page.gallery->rows();
@@ -230,6 +234,18 @@ int liveVulkan() {
 }
 #endif
 
+#ifdef CELLUI_HAS_WIN32
+int liveWin32() {
+  std::string error;
+  auto window = cellui::win32::Window::open({}, &error);
+  if (!window) {
+    std::fprintf(stderr, "cellui_gallery: %s\n", error.c_str());
+    return 1;
+  }
+  return liveWindow(window.get(), "Win32 window");
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -242,16 +258,22 @@ int main(int argc, char ** argv) {
 #ifdef CELLUI_HAS_GTK
     else if (std::strcmp(argv[i], "--gtk") == 0) window = true;
 #endif
+#ifdef CELLUI_HAS_WIN32
+    else if (std::strcmp(argv[i], "--win32") == 0) window = true;
+#endif
 #ifdef CELLUI_VULKAN_BACKEND
     else if (std::strcmp(argv[i], "--vulkan") == 0) vulkan = true;
 #endif
     else {
-      std::fprintf(stderr, "usage: %s [--plain | --live | --gtk | --vulkan]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s [--plain | --live | --gtk | --win32 | --vulkan]\n", argv[0]);
       return 2;
     }
   }
 #ifdef CELLUI_HAS_GTK
   if (window) return liveGtk();
+#endif
+#ifdef CELLUI_HAS_WIN32
+  if (window) return liveWin32();
 #endif
 #ifdef CELLUI_VULKAN_BACKEND
   if (vulkan) return liveVulkan();

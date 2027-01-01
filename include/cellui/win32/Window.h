@@ -2,6 +2,8 @@
 
 #include <cellui/Backend.h>
 
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -14,6 +16,9 @@ struct WindowOptions {
   // The font that sets the cell size, and its size in points.
   std::string font = "Consolas";
   double font_points = 11;
+  // The caller runs a render worker where framesOnWorker() says so, as Application does. CELLUI_WIN32_WORKER=0 keeps
+  // the frames on the application's thread all the same.
+  bool may_use_worker = false;
 };
 
 // The Windows backend: a Win32 window whose client area shows the composed
@@ -22,8 +27,9 @@ struct WindowOptions {
 // wheel and paste messages into BackendEvents. Per-monitor DPI aware: sizes
 // are pixels and display().display_scale follows the monitor.
 //
-// Single-threaded: everything belongs to the thread that opened the window,
-// which runs eventLoop().
+// The window has a thread of its own, which turns its messages into events: while the person drags its edge or has its menu
+// open, when Windows holds that thread, the application and its frames go on. The object itself belongs to the thread that
+// opened it, which runs eventLoop(), and with a worker its frames to that.
 class Window : public Backend {
  public:
   // Opens a window; nullptr (with *error set) when Windows or Direct2D
@@ -51,13 +57,24 @@ class Window : public Backend {
 
   void present(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::vector<ImagePlacement> & images = {},
                const FrameInfo * info = nullptr) override;
+  bool lastFrameShown() const override;
+  bool framesApart() const override;
+  bool framesOnWorker() const override;
+  void beginFrames(EventLoop & loop) override;
+  void endFrames() override;
+  void leaveBehind() override;
   void redraw() override;
   void setClipboardText(const std::string & text) override;
   bool setFullscreen(bool on) override;
   bool fullscreen() const override;
 
-  // The window (an HWND), for tests and for dialogs owned by it.
+  // The window (an HWND), for tests and for dialogs owned by it. Its messages are another thread's.
   void * nativeHandle() const;
+
+  // For tests. `in_paint` is called on the frames' thread before each drawing; set it before there are frames.
+  void setInPaint(std::function<void()> in_paint);
+  size_t paintCount() const;
+  MouseCursor shownCursor() const;
 
   // The window's state, private to the implementation.
   struct Impl;
