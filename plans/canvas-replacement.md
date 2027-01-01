@@ -276,6 +276,14 @@ cellui's author (2026), so there is no third party to credit.
 **Done** (x86-64, `-O2`): 233 ns for a colour outside sRGB, from 521; at most one 8-bit level from canvas; against a
 brute-force edge in double, 1.5e-5 at worst where bisection is 2.5e-5.
 
+### C2: the Linux trial
+
+`tools/text_trial/` (`-DCELLUI_TEXT_TRIALS=ON`) builds one program per candidate behind one interface: shape and measure
+a line, draw it at a fractional position into a buffer of premultiplied RGBA. It is a probe, not the provider, and the
+library does not link it. It runs trial 1's cases on each candidate and reports, per case: missing glyphs, colour,
+cluster and visual order, advances that agree between a measuring thread and a drawing thread, and coverage that agrees
+between threads; and per candidate its shared libraries and adapter lines. It does not choose: the results go here.
+
 ### Order relative to other plans
 
 1. **Render-thread steps 4/5 — already split `TextMeasure` from presentation.** Keep that public
