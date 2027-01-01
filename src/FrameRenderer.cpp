@@ -7,7 +7,7 @@
 namespace cellui {
 
 FrameRenderer::FrameRenderer(scene::FrameSource scene, Backend & backend, std::shared_ptr<FrameFeedback> feedback)
-  : scene_(std::move(scene)), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter()) {}
+  : scene_(std::move(scene)), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter(backend.createCellGraphicsRenderer())) {}
 
 bool FrameRenderer::render(int64_t frame_time_us, const Step * step) {
   if (!forced_ && !presenter_->moving() && scene_.sequence() == presenter_->sequence() && backend_.lastFrameShown()) return false;

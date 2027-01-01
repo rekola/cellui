@@ -1,7 +1,6 @@
 #include <cellui/Charts.h>
 
-#include "HeatmapGrid.h"
-
+#include "ChartLabelInk.h"
 #include <cellui/HeatmapImage.h>
 #include <cellui/Picture.h>
 #include <cellui/StyleProvider.h>
@@ -17,50 +16,7 @@
 
 namespace cellui {
 
-using namespace heatmap_grid;
-
 namespace {
-
-// The heatmap as a sample grid and an overlay, recorded for the renderer.
-class PixelHeatmapChart : public HeatmapChart {
-public:
-  PixelHeatmapChart(Plane & parent, int grid_cols, int grid_rows)
-    : HeatmapChart(parent, grid_cols, grid_rows) { }
-
-  void setGrid(const std::vector<float> & brightness, const std::vector<float> & saturation) override {
-    brightness_ = brightness;
-    saturation_ = saturation;
-  }
-
-  void setMarkers(std::vector<Marker> markers) override {
-    markers_ = std::move(markers);
-  }
-
-  void setLabels(std::vector<Label> labels) override {
-    labels_ = std::move(labels);
-  }
-
-  void commit() override {
-    if (brightness_.empty()) return;
-
-    int px_h = 0, px_w = 0;
-    if (!getPlane().pixelSize(px_h, px_w)) return;
-
-    unsigned pxy = static_cast<unsigned>(px_h), pxx = static_cast<unsigned>(px_w);
-    unsigned celldimy = std::max(1u, pxy / static_cast<unsigned>(std::max(1, getDim().first)));
-
-    // Labels are drawn into the image itself: text in the plane's cells would
-    // be hidden under the bitmap. Small, unobtrusive marks: a bit over half
-    // the cell's height.
-    getPlane().drawGraphicsAt(0, 0, heatmap_image::record(brightness_, saturation_, gridCols(), gridRows(), markers_, labels_, pxx, pxy,
-                                                         getPlane().getStyles(), static_cast<float>(celldimy) * 0.6f));
-  }
-
-private:
-  std::vector<float> brightness_, saturation_;
-  std::vector<Marker> markers_;
-  std::vector<Label> labels_;
-};
 
 class PixelCharts : public Charts {
  public:
@@ -69,7 +25,7 @@ class PixelCharts : public Charts {
     return rows * (plane.cellPixelSize(h, w) && h > 0 ? h : 1);
   }
   std::shared_ptr<HeatmapChart> heatmap(Plane & parent, int grid_cols, int grid_rows) const override {
-    return std::make_shared<PixelHeatmapChart>(parent, grid_cols, grid_rows);
+    return std::make_shared<HeatmapChart>(parent, grid_cols, grid_rows);
   }
   void drawSparkline(Plane & plane, int row, int col, int rows, const std::vector<SparklineReading> & readings, const SparklineLook & look,
                      int clip_top, int clip_bottom, uint64_t id) const override {

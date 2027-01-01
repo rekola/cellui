@@ -77,6 +77,7 @@ class TerminalSession : public Backend {
   const Capabilities & capabilities() const { return caps_; }
   const DisplayInfo & display() const override { return caps_.display; }
   std::unique_ptr<Charts> createCharts() const override;
+  CellGraphicsRenderer createCellGraphicsRenderer() const override;
   int rows() const override { return rows_; }
   int cols() const override { return cols_; }
 

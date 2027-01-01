@@ -17,6 +17,11 @@ bool CellSlotWriter::publish(std::shared_ptr<const scene::CellGrid> grid) {
   return publisher_.publish(scene::Content(std::move(grid)));
 }
 
+bool CellSlotWriter::publish(std::shared_ptr<const Graphics> recording) {
+  if (!recording) return false;
+  return publisher_.publish(scene::GraphicsContent{std::move(recording)});
+}
+
 CellSlot::CellSlot(Plane & plane, int row, int col, int rows, int cols, FrameRequester frame) {
   SlotLink link;
   if (plane.attachCellSlot(row, col, rows, cols, std::move(frame), link)) attach(std::move(link), {row, col}, {rows, cols});

@@ -1,5 +1,6 @@
 #include "scene/GraphicsRasterizer.h"
 #include "scene/PlainTraceRasterizer.h"
+#include "scene/LinearPixel.h"
 
 #include "NativeContext.h"
 #include <cellui/StageStats.h>
@@ -130,35 +131,9 @@ Picture replayCanvas(const Graphics & drawing, std::span<const graphics::Command
 // transitional Canvas cannot draw floats. The scratch pixels are premultiplied
 // linear Rec.2020. A Canvas batch contributes coverage and ink over them;
 // the result is mapped to the display format only after all layers are drawn.
-using Pixel = std::array<float, 4>;
-
-Pixel linearPixel(const Picture & picture, size_t index) {
-  if (picture.isHdr()) {
-    const float * p = picture.hdr.data() + index * 4;
-    const float a = std::isfinite(p[3]) ? std::clamp(p[3], 0.0f, 1.0f) : 0.0f;
-    if (a == 0) return {};
-    auto light = [&](float v) {
-      const float value = v * picture.hdr_scale * a;
-      return std::isfinite(value) ? std::max(0.0f, value) : 0.0f;
-    };
-    return {light(p[0]), light(p[1]), light(p[2]), a};
-  }
-  const uint32_t p = picture.pixels[index];
-  const float a = static_cast<float>(p >> 24) / 255.0f;
-  if (a == 0) return {};
-  const Color c(static_cast<int>(p & 255), static_cast<int>((p >> 8) & 255), static_cast<int>((p >> 16) & 255));
-  return {c.r() * a, c.g() * a, c.b() * a, a};
-}
-
-void over(float * out, const Pixel & src, float coverage = 1.0f) {
-  const float alpha = src[3] * coverage;
-  if (alpha <= 0) return;
-  if (alpha >= 1.0f) {
-    std::copy(src.begin(), src.end(), out);
-    return;
-  }
-  for (size_t c = 0; c < 4; ++c) out[c] = src[c] * coverage + out[c] * (1.0f - alpha);
-}
+using graphics::Pixel;
+using graphics::linearPixel;
+using graphics::over;
 
 // A small, unchanged overlay (e.g. labels on changing sample pixels) need
 // not allocate or read back another full-sized Canvas surface. Keep at most
@@ -389,6 +364,13 @@ Picture rasterizeImages(const Graphics & drawing, bool hdr) {
 }
 
 }  // namespace
+
+std::optional<CellBuffer> renderGraphicsCells(const CellGraphicsRenderer & renderer, const Graphics & drawing, int cell_width, int cell_height,
+                                              const Color & background, std::optional<OptionalFeature> feature) {
+  StageTimer update(feature);
+  StageTimer timer(Stage::PICTURE_RENDER);
+  return renderer(drawing, cell_width, cell_height, background);
+}
 
 Picture rasterizeGraphics(const Graphics & drawing, bool hdr, std::optional<OptionalFeature> feature) {
   StageTimer update(feature);

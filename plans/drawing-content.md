@@ -87,6 +87,15 @@ not an enlarged bitmap. The common CPU renderer samples and composites it in lin
 HDR, in command order. No image readback, file decoding or native image handles in the recorder. Measure text on the
 application thread through the shared text metrics contract below; a width-anchored, clamped overlay label can instead
 defer placement and measurement to the renderer.
+Terminals without pictures may replay the same recording directly as cells. For the heatmap, the terminal
+samples the source image over its sextants (quadrants when sextants are unavailable), quantizes each cell to
+two displayed colours, and places the ordinary text glyphs over the area. A label's background is the mean
+of the displayed samples it covers, before the two-colour quantization; ink and background are blended in
+linear light. A wide glyph necessarily uses one background for its full width. Only the terminal renderer
+knows these glyphs. Other cell painters retain their existing paths until their own migration needs this.
+A recording without physical pixel metrics uses a nominal 8x16 cell extent; the terminal chooses its own
+subcell resolution independently. No full-size bitmap or Canvas is needed to draw the heatmap in cells.
+
 For each new drawing operation identify the painter that needs it and how it fits the small common CPU fill/stroke/text
 path. Do not design new operations for a hypothetical GPU implementation.
 
@@ -377,7 +386,8 @@ large-changing-picture case for the approved CPU renderer's default-switch trial
    remaining panel controls and the dial, curves and traces.
    Move embedded text with the geometry using the same adapter. Preserve the specialised direct trace renderer
    behind the scene API, and measure the large changing trace case. Heatmaps record a sample-resolution image and ordinary marker/text
-   commands; enlarge and composite it on the worker, preserving HDR beneath labels. Their labels use the common text
+   commands; enlarge and composite it on the worker, preserving HDR beneath labels. The terminal without pictures
+   replays that same recording as subcell blocks with native text over the average background. Their labels use the common text
    provider when it replaces Canvas. Include synth's picture-producing clients in the
    migration, keeping producer sampling and slot lifetime/quality rules intact. Include stocks' chart and meter
    clients; its icon loader passes encoded files to TableIcon in C1b. Unchanged PNGs can go straight
@@ -413,7 +423,7 @@ geometry or text. The topology/layout follow-up stays independent.
 
 ## Done when
 
-- Graphical geometry painters publish immutable Graphics; pixel-only content stays Pixels, mixed drawings can contain source pixels, and cell fallbacks stay cells.
+- Graphical geometry painters publish immutable Graphics; pixel-only content stays Pixels, mixed drawings can contain source pixels, and cell fallbacks stay cells (the heatmap uses backend replay of the same Graphics recording).
   No Graphics API or scene type depends on canvas; drawing commands never create hit regions. The worker-side
   canvas adapter and existing picture formats are
   sufficient for this migration; the later FP16 renderer and dedicated text provider have separate acceptance criteria.

@@ -44,7 +44,8 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
 }
 
 SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display, Glide::TimePoint now) {
-  if (display_.hdr != display.hdr || display_.style != display.style) graphics_cache_.clear();
+  if (display_.hdr != display.hdr || display_.style != display.style || display_.cell_height != display.cell_height ||
+      display_.cell_width != display.cell_width || display_.default_bg != display.default_bg) graphics_cache_.clear();
   std::erase_if(graphics_cache_, [](const auto & entry) { return entry.first.recording.expired(); });
   for (auto & [recording, cached] : graphics_cache_) cached.used = false;
   display_ = display;
@@ -80,6 +81,14 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     } else {
       static const std::vector<TextRun> none;
       view.texts = &none;
+      // A CellSlot can publish Graphics just as it publishes a cell grid.
+      // The selected backend's renderer produces the cells here, before
+      // the usual scene clipping and composition.
+      if (info.shown && info.effects.writer && cell_renderer_) {
+        if (const auto * graphics = std::get_if<GraphicsContent>(&info.content); graphics && graphics->recording) {
+          if (auto rendered = graphicsCells(*graphics)) view.grid = rendered.get();
+        }
+      }
     }
   }
   for (auto & [id, view] : views) {
@@ -333,7 +342,7 @@ static CellBuffer setAside(CellBuffer & out) {
 
 std::shared_ptr<const Image> SceneCompositor::graphicsImage(const GraphicsContent & content) {
   const GraphicsKey key{content.recording, content.optional_feature};
-  if (auto it = graphics_cache_.find(key); it != graphics_cache_.end()) {
+  if (auto it = graphics_cache_.find(key); it != graphics_cache_.end() && it->second.image) {
     it->second.used = true;
     return it->second.image;
   }
@@ -348,8 +357,29 @@ std::shared_ptr<const Image> SceneCompositor::graphicsImage(const GraphicsConten
   image->hdr_peak = picture.hdr_peak;
   image->version = nextImageVersion();
   image->optional_feature = content.optional_feature;
-  graphics_cache_.emplace(key, CachedGraphics{image, true});
+  auto & cached = graphics_cache_[key];
+  cached.image = image;
+  cached.used = true;
   return image;
+}
+
+// A backend cell representation is cached by the same recording identity
+// as its raster picture. The cache is reset when the cell metrics change.
+std::shared_ptr<const CellGrid> SceneCompositor::graphicsCells(const GraphicsContent & content) {
+  if (!cell_renderer_) return {};
+  const GraphicsKey key{content.recording, content.optional_feature};
+  if (auto it = graphics_cache_.find(key); it != graphics_cache_.end() && it->second.grid) {
+    it->second.used = true;
+    return it->second.grid;
+  }
+  const int w = display_.cell_width > 0 ? display_.cell_width : graphics::kReferenceCellWidth;
+  const int h = display_.cell_height > 0 ? display_.cell_height : graphics::kReferenceCellHeight;
+  auto cells = renderGraphicsCells(cell_renderer_, *content.recording, w, h, display_.default_bg, content.optional_feature);
+  if (!cells) return {};
+  auto & cached = graphics_cache_[key];
+  cached.grid = CellGrid::make(*cells);
+  cached.used = true;
+  return cached.grid;
 }
 
 // Keep reusable pictures (such as the on/off states of lamps) while someone
@@ -362,8 +392,11 @@ void SceneCompositor::pruneGraphicsCache() {
   size_t bytes = 0, count = 0;
   for (const auto & [recording, cached] : graphics_cache_) {
     if (cached.used) continue;
-    const auto & image = *cached.image;
-    bytes += image.pixels.size() * sizeof(uint32_t) + image.hdr.size() * sizeof(float);
+    if (cached.image) bytes += cached.image->pixels.size() * sizeof(uint32_t) + cached.image->hdr.size() * sizeof(float);
+    if (cached.grid) {
+      bytes += cached.grid->cells().size() * sizeof(CellBuffer::Cell);
+      for (const auto & cell : cached.grid->cells()) bytes += cell.text.size();
+    }
     ++count;
   }
   if (bytes > kInactiveGraphicsBytes || count > kInactiveGraphicsCount)
@@ -649,6 +682,40 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         marked.lift_shadow = out.at(r, c).lift_shadow;
         out.put(r, c, marked);
         coverBorders(r, c);
+      }
+    }
+  }
+  // A display without picture pixels may instead replay Graphics as cells.
+  // They occupy the same plane position and clip as a picture, on top of
+  // its cells and underneath its children. The compositor knows nothing
+  // about the block glyphs or how the backend samples the image.
+  if (cell_renderer_ && (cell_h <= 0 || cell_w <= 0)) {
+    for (const View * pic : view.pictures) {
+      if (!pic->info->shown || !pic->info->effects.picture) continue;
+      const auto * graphics = std::get_if<GraphicsContent>(&pic->info->content);
+      if (!graphics || !graphics->recording) continue;
+      const auto & place = *pic->info->effects.picture;
+      const int top = row + pic->info->position.row - view.first, left = col + pic->info->position.col;
+      const int r0 = std::max(row_lo, top), c0 = std::max(col_lo, left);
+      const int r1 = std::min(row_hi, top + pic->info->size.rows), c1 = std::min(col_hi, left + pic->info->size.cols);
+      const int from = fromFirst(place.clip_top, view.first), to = fromFirst(place.clip_bottom, view.first);
+      const int clip0 = from == INT_MIN ? r0 : std::max(r0, row + from);
+      const int clip1 = to == INT_MAX ? r1 : std::min(r1, row + to);
+      if (clip0 >= clip1 || c0 >= c1) continue;
+      const auto grid = graphicsCells(*graphics);
+      if (!grid) continue;
+      const int right = std::min(c1, left + grid->cols()), bottom = std::min(clip1, top + grid->rows());
+      for (int r = clip0; r < bottom; ++r) {
+        for (int c = c0; c < right; ++c) {
+          CellBuffer::Cell cell = grid->at(r - top, c - left);
+          if (CellBuffer::isBlank(cell) || (cell.continuation && c == c0) ||
+              (c + 1 == right && c + 1 - left < grid->cols() && grid->at(r - top, c + 1 - left).continuation)) continue;
+          cell.lift = out.at(r, c).lift;
+          cell.lift_joined = out.at(r, c).lift_joined;
+          cell.lift_shadow = out.at(r, c).lift_shadow;
+          out.put(r, c, cell);
+          coverBorders(r, c);
+        }
       }
     }
   }

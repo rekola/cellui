@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cellui {
@@ -42,18 +43,24 @@ class HeatmapChart : public Widget {
   // el_bin*kAzimuthBins+az_bin indexing, el_bin 0 = the lowest elevation
   // band), both already fully computed by the caller and clamped to [0,1]
   // - hue is fixed, owned by the renderer, not passed in.
-  virtual void setGrid(const std::vector<float> & brightness, const std::vector<float> & saturation) = 0;
-  virtual void setMarkers(std::vector<Marker> markers) = 0;
+  void setGrid(const std::vector<float> & brightness, const std::vector<float> & saturation) {
+    brightness_ = brightness;
+    saturation_ = saturation;
+  }
+  void setMarkers(std::vector<Marker> markers) { markers_ = std::move(markers); }
   // What is written over the grid, if anything: the owner decides, the
   // renderer only draws it (kept until set again).
-  virtual void setLabels(std::vector<Label> labels) = 0;
-  virtual void commit() { }
+  void setLabels(std::vector<Label> labels) { labels_ = std::move(labels); }
+  void commit();
 
   int gridCols() const { return grid_cols_; }
   int gridRows() const { return grid_rows_; }
 
  private:
   int grid_cols_, grid_rows_;
+  std::vector<float> brightness_, saturation_;
+  std::vector<Marker> markers_;
+  std::vector<Label> labels_;
 };
 
 // Fixed hue every HeatmapChart renderer paints with - the hue of the

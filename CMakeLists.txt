@@ -232,6 +232,7 @@ add_library(cellui STATIC
   src/TooltipService.cpp
   src/Charts.cpp
   src/term/CellCharts.cpp
+  src/term/CellGraphics.cpp
   src/LineChart.cpp
   src/term/SubcellGlyphs.cpp
   src/term/BackdropEmulation.cpp
@@ -441,7 +442,7 @@ endif()
 # Apple platforms or its GDI+ one on Windows. The cell rasterizer (the GTK
 # window's, the terminal's backdrops) is not built on Windows, whose window
 # draws cells itself.
-target_sources(cellui PRIVATE src/AtlasSheet.cpp src/GlyphSheet.cpp src/TextRunRasterizer.cpp src/TextRunSheet.cpp src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/LatencyStats.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
+target_sources(cellui PRIVATE src/AtlasSheet.cpp src/GlyphSheet.cpp src/TextRunRasterizer.cpp src/TextRunSheet.cpp src/Charset.cpp src/Dial.cpp src/DialImage.cpp src/Gauge.cpp src/ControlDrawing.cpp src/ControlSkin.cpp src/CurveView.cpp src/Fader.cpp src/Knob.cpp src/LevelBar.cpp src/PolarPad.cpp src/RangeBar.cpp src/SegmentedControl.cpp src/Stepper.cpp src/ToggleControl.cpp src/ValueControl.cpp src/ValueScale.cpp src/HeatmapImage.cpp src/HeatmapChart.cpp src/LatencyStats.cpp src/PixelCharts.cpp src/Lamp.cpp src/HdrSplit.cpp src/HdrBloom.cpp src/SparklineImage.cpp src/TraceImage.cpp src/WaveformImage.cpp)
 if(NOT WIN32)
   target_sources(cellui PRIVATE src/CanvasRasterizer.cpp)
   target_compile_definitions(cellui PRIVATE CELLUI_CANVAS_RASTERIZER)
@@ -653,6 +654,7 @@ add_executable(cellui_tests
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
   tests/GraphicsImageTests.cpp
+  tests/TerminalGraphicsTests.cpp
   tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp
   tests/MeterTests.cpp

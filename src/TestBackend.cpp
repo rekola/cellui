@@ -1,4 +1,5 @@
 #include <cellui/term/CellCharts.h>
+#include <cellui/term/CellGraphics.h>
 #include <cellui/TestBackend.h>
 
 #include <cellui/Utf8.h>
@@ -11,6 +12,8 @@ std::unique_ptr<Charts> TestBackend::createCharts() const {
   if (display_.pictures) return pixelCharts();
   return term::terminalCharts(false, false);
 }
+
+CellGraphicsRenderer TestBackend::createCellGraphicsRenderer() const { return term::cellGraphicsRenderer(false); }
 
 TestBackend::TestBackend(int rows, int cols, DisplayInfo display)
   : display_(std::move(display)), rows_(rows), cols_(cols), frame_(rows, cols) {

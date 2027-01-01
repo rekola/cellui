@@ -17,6 +17,7 @@ uint64_t nextPresentationSource() {
 // Composes on the UI thread: the compositor, the last frame, and what taking a frame means for the slots.
 class PresentationHost : public Presenter {
  public:
+  explicit PresentationHost(CellGraphicsRenderer cells) : compositor_(std::move(cells)) {}
   void present(scene::FrameSource & owner, CellBuffer & target, Glide::TimePoint now) override {
     // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
     // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
@@ -77,7 +78,7 @@ class PresentationHost : public Presenter {
 
 }  // namespace
 
-std::unique_ptr<Presenter> makePresenter() { return std::make_unique<PresentationHost>(); }
+std::unique_ptr<Presenter> makePresenter(CellGraphicsRenderer cells) { return std::make_unique<PresentationHost>(std::move(cells)); }
 
 SurfacePlane::SurfacePlane(CellBuffer & target, const StyleProvider & styles, std::shared_ptr<void> app_context)
   : SurfacePlane(target, std::make_shared<UiContext>(std::move(app_context)), styles) {}
