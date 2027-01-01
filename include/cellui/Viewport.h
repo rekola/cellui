@@ -58,6 +58,7 @@ class ScrollAxis {
   // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth, eased or not: it follows a
   // hand. Its offset is the nearest cell, where tick() takes it once it is let go; not eased, it rests where it is. Returns how far it moved: the caller keeps the rest for the next move.
   double dragBy(double delta) {
+    if (!animating()) moving_ = false;
     const double before = shown_;
     shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
     if (!unbounded_) shown_ = std::clamp(shown_, 0.0, static_cast<double>(maxOffset()));
@@ -114,10 +115,13 @@ class ScrollAxis {
   bool animating() const { return eased_ && shown_ != static_cast<double>(offset_); }
   // Moves the view toward the offset by `seconds` of the animation: it
   // closes the distance exponentially, so it starts fast and settles, with a
-  // time constant of kSettleSeconds.
+  // time constant of kSettleSeconds. The first tick of a movement counts for a frame at most: the seconds a caller has
+  // are since its last frame, and the view may have rested for most of them.
   void tick(double seconds) {
     if (!animating()) return;
     double distance = offset_ - shown_;
+    if (!moving_) seconds = std::min(seconds, kFirstTickSeconds);
+    moving_ = true;
     shown_ += distance * (1.0 - std::exp(-std::max(0.0, seconds) / kSettleSeconds));
     if (std::abs(offset_ - shown_) < kSnap) shown_ = offset_;
   }
@@ -135,9 +139,12 @@ class ScrollAxis {
  private:
   // One that is not eased and stays at its offset stays where a drag left it.
   void moveTo(int offset) {
+    if (!animating()) moving_ = false;
     if (!eased_ && offset != offset_) shown_ = offset;
     offset_ = offset;
   }
+  static constexpr double kFirstTickSeconds = 1.0 / 60;
+  bool moving_ = false;  // the movement has had its first tick
   int inside(int offset) const { return unbounded_ ? offset : std::clamp(offset, 0, maxOffset()); }
 
   int offset_ = 0;
