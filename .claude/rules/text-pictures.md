@@ -8,6 +8,9 @@ paths:
   - "src/{Color,Utf8,Markdown,Tooltip,TooltipService,Charts,PixelCharts,ImageScale,CanvasRasterizer,Dial,LineChart,Gauge}.cpp"
   - "src/NativeContext.*"
   - "src/text/*"
+  - "src/raster/*"
+  - "src/CoveragePainter.*"
+  - "tests/{PathRasterizer,CoverageGraphics}Tests.cpp"
   - "tests/TextProviderTests.cpp"
   - "src/term/CellCharts.cpp"
   - "tests/{Color,Theme,Tooltip*,Hdr*,Heatmap*,Sparkline,CanvasRasterizer,Dial}Tests.cpp"
@@ -69,6 +72,7 @@ same. The terminal's cells cannot have it.
 - `drawSharedImageFitted()` is for a picture with proportions of its own (icons, logos): the display scales it, and the caller
   knows nothing of cell pixels or the display's scale.
 
+- `CELLUI_RASTER=cellui` draws recordings without canvas (`src/raster/`, `src/CoveragePainter.cpp`).
 - `graphics::Context` records canvas-style drawing calls as immutable owned values. `drawGraphicsAt()` publishes
   the recording, and only the compositor rasterises it; drawing does not create hit regions. Add operations
   and state only when a migrated painter needs them.

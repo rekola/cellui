@@ -212,12 +212,17 @@ colour entries, GPU primitives, a new picture protocol, topology/layout or prese
 duplicating the scene compositor. Pixel-only content (decoded photographs and raw pixel slots) remains Pixels. Mixed heatmap drawings keep the sample grid as pixels inside Graphics, scaled/composited by the shared renderer and overlaid with ordinary rectangles and text. Existing backdrop/bloom/terminal encoding and the specialised trace renderer
 stay; reuse their colour/coverage code instead of making them draw through the general path.
 
-### The first step of the rasteriser
+### The rasteriser
 
-`src/raster/PathRasterizer.h`, in a library of its own (`cellui_raster`) that `cellui` does not link yet. A pixel row is
-sampled in 8 or 16 bands, cut also at horizontal edges, with exact coverage across. Overlapping contours are a true
-union, so a stroke is a quad for each segment and a polygon for each corner. Coordinates are not snapped: a painter that
-wants a sharp hairline puts it on a pixel's centre.
+`src/raster/PathRasterizer.h`: a pixel row is sampled in 8 or 16 bands, cut also at horizontal edges, with exact
+coverage across. Overlapping contours are a true union, so a stroke is a quad for each segment and a polygon for each
+corner. Flattened arcs bound the area of the true ones. Coordinates are not snapped: a painter that wants a sharp
+hairline puts it on a pixel's centre.
+
+`src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied
+linear light; `CELLUI_RASTER=cellui` in the environment has `rasterizeGraphics()` use it. Text without a provider for it
+(Windows, macOS, an application's font) is still canvas'. It is not the default: a sample of rings, lines, a gradient
+and text took 1.0 ms where canvas took 0.3, past the speed gate of trial 6.
 
 ## Canvas is the reference until the switch
 

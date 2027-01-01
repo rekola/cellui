@@ -50,12 +50,20 @@ void Path::arc(double x, double y, double radius, double from, double to, bool a
   const double widest = 2.0 * std::acos(std::max(0.0, 1.0 - kFlatness / radius));
   const int steps = static_cast<int>(std::clamp(std::ceil(sweep / widest), 1.0, 4096.0));
   const double step = (anticlockwise ? -sweep : sweep) / steps;
-  for (int i = 0; i <= steps; i++) {
-    const double a = from + step * i;
-    const double px = x + radius * std::cos(a), py = y + radius * std::sin(a);
-    if (i == 0 && !open_) moveTo(px, py);
-    else lineTo(px, py);
-  }
+  // Points on the circle would put every chord inside it. This far out, a chord bounds the same area as its arc.
+  const double out = radius * (1.0 + (1.0 - std::cos(step / 2.0)) * 2.0 / 3.0);
+  auto point = [&](double a) {
+    const double px = x + out * std::cos(a), py = y + out * std::sin(a);
+    if (open_) lineTo(px, py);
+    else moveTo(px, py);
+  };
+  // A very short chord at either end runs along the tangent there, so a stroke's end is square to the curve.
+  const double end = std::copysign(std::min(1e-3 / radius, std::fabs(step) / 4.0), step);
+  point(from);
+  if (steps > 0 && sweep > 0) point(from + end);
+  for (int i = 1; i < steps; i++) point(from + step * i);
+  if (sweep > 0) point(from + step * steps - end);
+  point(from + step * steps);
 }
 
 void Path::close() {

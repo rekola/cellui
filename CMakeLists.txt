@@ -135,7 +135,7 @@ if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui_scene PUBLIC Threads::Threads)
 endif()
-add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp
+add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/CoveragePainter.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp
   src/ApplicationFonts.cpp)
 add_library(cellui::compositor ALIAS cellui_compositor)
 target_link_libraries(cellui_compositor PUBLIC cellui_scene PRIVATE canvas)
@@ -203,9 +203,16 @@ if(UNIX AND NOT APPLE)
   endif()
 endif()
 
-# The geometry rasteriser that is to replace canvas' (plans/canvas-replacement.md). Not linked into cellui yet.
-add_library(cellui_raster STATIC EXCLUDE_FROM_ALL src/raster/PathRasterizer.cpp)
+# The geometry rasteriser that is to replace canvas' (plans/canvas-replacement.md), and with the text provider what
+# draws Graphics recordings where CELLUI_RASTER=cellui asks for it.
+add_library(cellui_raster STATIC src/raster/PathRasterizer.cpp)
 target_compile_features(cellui_raster PUBLIC cxx_std_20)
+target_link_libraries(cellui_compositor PRIVATE cellui_raster)
+target_include_directories(cellui_compositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(TARGET cellui_text)
+  target_link_libraries(cellui_compositor PRIVATE cellui_text)
+  target_compile_definitions(cellui_compositor PRIVATE CELLUI_TEXT_PROVIDER)
+endif()
 
 add_library(cellui_testing STATIC EXCLUDE_FROM_ALL src/testing/Driver.cpp)
 add_library(cellui::testing ALIAS cellui_testing)
@@ -700,6 +707,7 @@ add_executable(cellui_tests
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
   tests/GraphicsImageTests.cpp
+  tests/CoverageGraphicsTests.cpp
   tests/TerminalGraphicsTests.cpp
   tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp

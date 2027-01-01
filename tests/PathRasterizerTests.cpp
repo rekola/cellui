@@ -98,8 +98,8 @@ TEST(raster_circles_have_their_area_small_ones_too) {
     for (const double off : {0.0, 0.37}) {
       Path p;
       p.arc(32 + off, 32 + off, r, 0, 2 * kPi);
-      // The flattening takes at most its bound off the whole way round.
-      CHECK_NEAR(area(filled(p)), kPi * r * r, 2 * kPi * r * kFlatness + 0.02);
+      // A flattened circle bounds the circle's area, not less by what its chords cut off.
+      CHECK_NEAR(area(filled(p)), kPi * r * r, 0.002 * kPi * r * r + 0.01);
     }
 }
 
@@ -126,6 +126,17 @@ TEST(raster_agrees_with_counting_points) {
   std::vector<Point> points;
   for (int i = 0; i < 6; i++) points.push_back({at(random), at(random)});
   CHECK(worstAgainstPoints(strokeOutline(polygon(points), 1.7), 16) < 0.04);
+}
+
+TEST(raster_stroked_circle_meets_itself_without_a_notch) {
+  Path p;
+  p.arc(16, 16, 8, 0, 2 * kPi);
+  const Mask m = stroked(p, 4);
+  for (int x = 22; x < 25; x++) {
+    CHECK_NEAR(m.at(x, 15), m.at(x, 16), 1e-3);
+    CHECK(m.at(x, 16) > 0.999f);
+  }
+  CHECK_NEAR(area(m), 2 * kPi * 8 * 4, 1.0);
 }
 
 TEST(raster_stroke_of_a_line_is_its_rectangle) {
