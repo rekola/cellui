@@ -7,6 +7,8 @@ paths:
   - "src/Hdr*.cpp"
   - "src/{Color,Utf8,Markdown,Tooltip,TooltipService,Charts,PixelCharts,ImageScale,CanvasRasterizer,Dial,LineChart,Gauge}.cpp"
   - "src/NativeContext.*"
+  - "src/text/*"
+  - "tests/TextProviderTests.cpp"
   - "src/term/CellCharts.cpp"
   - "tests/{Color,Theme,Tooltip*,Hdr*,Heatmap*,Sparkline,CanvasRasterizer,Dial}Tests.cpp"
 ---
@@ -24,6 +26,8 @@ paths:
 
 ## Text
 
+- `src/text/TextProvider.h` is to replace what follows of canvas' text (`plans/canvas-replacement.md`). It is built and
+  tested as `cellui_text`, and `cellui` does not link it yet.
 - `Plane::putText(y, x, cols, text, TextStyle)` gives text a box of cells and lets the display lay it out: a `TextRun` in the
   system's proportional font where `DisplayInfo::proportional_text`, else cells. Overflow and alignment are the style's.
 - Proportional text set left or right keeps 2 logical pixels from that edge (`TextMargin.h`), as a font of cells has its
