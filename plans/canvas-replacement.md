@@ -136,6 +136,13 @@ its own (`cellui_text`) that `cellui` does not link yet. Nothing switches over i
 - fontconfig's configuration is loaded once and shared; each provider has its own FreeType library and faces.
 - The library is built where FreeType, HarfBuzz, FriBidi and fontconfig are found. They become required at the switch.
 
+### Comparing the provider with canvas before the switch
+
+`tools/text_compare/` sets the same strings with `TextRunRasterizer` (canvas) and with the provider, placed by canvas'
+rule (the baseline at `h/2 + (ascent - descent)/2`, the same size and margin), at cells of several sizes. It reports the
+difference in width, in where the ink of each side of the line lands, and in where an ellipsis cuts, and writes both
+as one picture. The tolerance is this plan's: anchor and baseline within 0.5 px, and every other difference explained.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics
