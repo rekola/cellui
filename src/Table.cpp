@@ -53,6 +53,12 @@ void Table::init() {
     if (e.button != 1) return Handled::no;
     if (beginThumbDrag(e.row, e.col)) return Handled::yes;
     int heading = -1, position = -1;
+    const int line = localCell(e.row, e.col).first - 1;
+    // A press on rows that are moving, or moved as it was made, stops them and does nothing else.
+    if (body_ && line >= 0 && line / row_height_ < visibleRows() && !scroll_.pressAt(*body_, rows_, line / row_height_)) {
+      render();
+      return Handled::yes;
+    }
     hitAt(e.row, e.col, heading, position);
     pressing_ = true;
     press_on_heading_ = heading >= 0;
@@ -282,9 +288,11 @@ void Table::hitAt(int screen_row, int screen_col, int & heading, int & position)
     return;
   }
   // The row under the middle of the cell, as the view moves.
-  int at = rows_.indexAt((y - 1) / row_height_);
+  const int at = positionAt((y - 1) / row_height_).value_or(-1);
   if ((y - 1) / row_height_ < visibleRows() && at >= 0 && at < static_cast<int>(order_.size())) position = at;
 }
+
+std::optional<int> Table::positionAt(int line) const { return body_ ? scroll_.indexAt(*body_, rows_, line) : rows_.indexAt(line); }
 
 Table::CellHit Table::cellAt(int screen_row, int screen_col) const {
   auto [py, px] = screenPosition();
@@ -298,7 +306,7 @@ Table::CellHit Table::cellAt(int screen_row, int screen_col) const {
   if (y == 0) return {-1, column};
   const int line = (y - 1) / row_height_;
   if (line >= visibleRows()) return {};
-  const int at = rows_.indexAt(line);
+  const int at = positionAt(line).value_or(-1);
   if (at < 0 || at >= static_cast<int>(order_.size())) return {};
   return {order_[static_cast<size_t>(at)], column};
 }
@@ -360,8 +368,8 @@ int Table::dragPosition(int screen_row, bool scroll) {
     }
     return std::min(count - 1, rows_.offset() + visibleRows() - 1);
   }
-  int at = rows_.indexAt((y - 1) / row_height_);
-  return std::clamp(at, 0, count - 1);
+  const auto at = positionAt((y - 1) / row_height_);
+  return at ? std::clamp(*at, 0, count - 1) : -1;
 }
 
 void Table::setPressed(int heading, int position) {
@@ -537,7 +545,7 @@ bool Table::animating() const { return rows_.animating(); }
 
 bool Table::tick(double seconds) {
   if (!rows_.animating()) return false;
-  rows_.tick(seconds);
+  if (body_) scroll_.advance(*body_, rows_, seconds);
   render();
   return rows_.animating();
 }
@@ -566,13 +574,16 @@ void Table::render() {
   }
   getPlane().placeChild(*body_, 1, 0);
   body_->resize(view * row_height_, l.scrollbar_x < 0 ? cols : std::max(0, cols - 1));
-  body_->setScrollOffset(smooth ? rows_.fraction() : 0.0, 0.0);
+  const auto drawn = scroll_.place(*body_, rows_, 0, count, [this](int position) {
+    const int row = order_[static_cast<size_t>(position)];
+    return model_->rowKey(row).value_or(static_cast<uint64_t>(row));
+  });
   body_->erase();
   swapPlane(body_);  // the drawing helpers now draw on the rows' plane; body_ holds the table's own
   setFgColor(styles.window_fg_color);
   setBgColor(styles.window_bg_color);
-  const int first = rows_.firstShown(), drawn = view + (smooth ? 1 : 0);
-  for (int i = 0; i < drawn && first + i < count; i++) drawRow(l, styles, first + i, i * row_height_);
+  drawn_rows_ = drawn.count * row_height_;
+  for (int i = 0; i < drawn.count && drawn.first + i < count; i++) drawRow(l, styles, drawn.first + i, i * row_height_);
   swapPlane(body_);
   setFgColor(styles.window_fg_color);
   setBgColor(styles.window_bg_color);
@@ -684,7 +695,7 @@ void Table::drawRow(const Layout & l, const StyleProvider & styles, int position
       const double span = std::clamp(model_->traceSpan(model_row, col), 0.0, 1.0);
       const int width = l.width[c];
       const int shown = span >= 1.0 ? width : std::clamp(static_cast<int>(std::lround(span * width)), 1, width);
-      charts_.drawTrace(getPlane(), y, l.x[c] + (width - shown), row_height_, shown, model_->trace(model_row, col), look, 0, getDim().first + 1, id);
+      charts_.drawTrace(getPlane(), y, l.x[c] + (width - shown), row_height_, shown, model_->trace(model_row, col), look, 0, drawn_rows_, id);
       setBgColor(bg);
     } else {
       setBgColor(cell_bg);
@@ -718,7 +729,7 @@ void Table::drawIcon(int y, int x, int width, const std::shared_ptr<const TableI
     return pixels;
   };
   getPlane().drawSharedImageFitted(y, x, row_height_, width, ImageKey{inverted ? "icon-inverted" : "icon", icon->id}, icon->width, icon->height, render, 0,
-                                   getDim().first + 1, inverted ? nullptr : icon->png);
+                                   drawn_rows_, inverted ? nullptr : icon->png);
 }
 
 void Table::drawScrollbar(const Layout & l, const StyleProvider & styles) {

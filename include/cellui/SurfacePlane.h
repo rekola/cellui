@@ -147,6 +147,14 @@ class SurfacePlane : public Plane {
     style_.lift_shadow = casts_shadow;
   }
   void setScrollOffset(double rows, double cols) override;
+  void setScrollGlide(const ScrollGlide & glide, int rows, double cols) override;
+  // Whether what composes the frames does it on its own time (root only).
+  void setGlides(bool on) { glides_ = on; }
+  bool glides() const override { return root().glides_ && root().smooth_scroll_; }
+  // The scrolls of the frames an event may belong to, while it is handled (root only).
+  using ShownScrolls = std::vector<std::shared_ptr<const std::vector<ShownScroll>>>;
+  void setShownScrolls(std::optional<ShownScrolls> scrolls) { shown_scrolls_ = std::move(scrolls); }
+  std::optional<std::vector<ShownScroll>> shownScrolls() const override;
   // Over a plane the display scrolls by parts of a cell it is drawn by the
   // display; otherwise it is laid over the composed cells, on whole ones.
   void setBand(const Band & band) override {
@@ -361,6 +369,9 @@ class SurfacePlane : public Plane {
   float blend_alpha_ = 1.0f;
   bool blended() const { return blend_ != BlendMode::NORMAL || blend_alpha_ < 1.0f; }
   bool overscan_ = false;
+  int extra_rows_ = 0;  // the rows of cells past the overscan's
+  bool glides_ = false;  // root only
+  std::optional<ShownScrolls> shown_scrolls_;  // root only
   bool visible_ = true;
   // What the node's effects are now, from the plane's fields; written to the node when a setter changes it.
   scene::Effects effectsNow() const;

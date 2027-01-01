@@ -1,6 +1,6 @@
 # A render thread
 
-**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 and real-screen acceptance tests remain open; the default is an early-development decision, not a claim that those tests have passed. Go on with step 7.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
+**Approved, all steps, in the order given and each subject to its acceptance tests. Steps 1–5 are in place, and step 6 is built: the Vulkan window can make its frames on the render worker. It now does so by default on eligible Vulkan windows (`CELLUI_VULKAN_WORKER=0` opts out). Step 7 is built for the lists ([as built](#scrolling-on-the-worker-as-built-in-step-7)); real-screen acceptance tests remain open, and the default is an early-development decision, not a claim that those tests have passed.** The GTK backend is being removed and is not part of it ([gtk-removal.md](gtk-removal.md)). What it needs of the event loop and of waiting for SDL is a change of its own, [#321](https://github.com/rekola/cellui/pull/321). Split out of
 [views-outputs-seats-proposal.md](views-outputs-seats-proposal.md), so that it can be built alone: it needs one output, one seat and
 no panes. It is based on reading the sources at cellui `9066998`, of SDL 3.4.2, Mesa 26.0.3 and libxcb 1.17, and on the small programs under [Tried](#tried).
 
@@ -430,7 +430,7 @@ mixed state in between is not a goal.
 | # | Step | Mostly in |
 |---|---|---|
 | 6 | **Vulkan**. First, with a hardware driver of Mesa and with NVIDIA's: the second X connection, and the application's wait on Wayland while the driver is stalled (see [Acceptance](#acceptance)). **Built, on by default where eligible; hardware acceptance open** | `vulkan/` |
-| 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
+| 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event**. **Built for lists; what is left is [below](#scrolling-on-the-worker-as-built-in-step-7)** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal** | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
 | 10 | **Win32** | `win32/` |
@@ -445,7 +445,7 @@ What holds on every backend: the halves share the scene and what comes back, and
 
 Left to step 7: a widget that compares a click with its own place does so with the place it has now. A `Button` that moved between the press and its handling takes the press and then activates nothing, as the pointer is no longer over it on release: safe, but not what was aimed at.
 
-Not in it: a hidden window does not pause the animations yet. The Vulkan worker makes no frame for a hidden window on Wayland, but the application still draws. That goes with step 7, which decides what the application's clock is for.
+Not in it: a hidden window does not pause the animations yet. The Vulkan worker makes no frame for a hidden window on Wayland, but the application still draws. It is left of step 7.
 
 ### The worker, as built in step 5
 
@@ -476,9 +476,31 @@ One program on one machine (llvmpipe, 60 Hz, 8 s each), a descriptor of its own 
 
 As many frames were shown either way: 58 a second, and 9 when held.
 
-Left to do: step 7; runs on real screens, Intel's first; NVIDIA's own driver; and the even scroll against today's figure. Both ways remain in one build and can be compared on any machine with `CELLUI_VULKAN_WORKER=0`.
+Left to do: runs on real screens, Intel's first; NVIDIA's own driver; and the even scroll against today's figure. Both ways remain in one build and can be compared on any machine with `CELLUI_VULKAN_WORKER=0`.
 
 `backend()`'s own accessors for what the worker has are not for a program any more.
+
+### Scrolling on the worker, as built in step 7
+
+- **The position is a function of the time.** A commit holds from, to and start (`ScrollGlide`), and both sides work the position out. As the easing is exponential, a movement begun anew from where it is goes on as if it had not been. So the worker has nothing to report for a key
+  or a drag to start from. The one case in which the two would differ, an application busy for longer than the rows last, is settled by the same rule on both sides: the view waits at the last row there is.
+- **The margin** is the view's height, or 8 rows if that is more, in the direction of the movement. A page is one drawing. The application draws the next rows when half of it is left.
+- `Table`, the choice dialog, the palette, `ScrollBody`, `TreeView` and `CardView` use it through `PlaneScroll`, and the cursor bands that ease go the same way. The scrollbar's thumb stays the application's.
+- **Frames are for times on the grid of refreshes**, and not for when the thread woke up.
+- **The record of frames was needed.** With the stamp at collection alone, the test named a wrong row for 16 of the events made during one scroll. With the record it names the right one or none. An event that came within two refreshes of a frame belongs to both, and where they differ nothing is activated.
+- A `Table` finds a row that was sorted elsewhere, or had others put before it, by its key. The other lists take a change of their rows as doubt.
+
+Even scroll, a list on the test backend at 60 Hz (no renderer and no display, so this is the arrangement alone), handlers of random length every 23 ms:
+
+| Handlers, mean | One thread: deviation, refreshes without a frame | Worker |
+|---|---|---|
+| none | 0.4 %, 0 of 114 | 0.9 %, 0 of 197 |
+| 5 ms | 11.5 %, 2 of 100 | 1.5 %, 0 of 197 |
+| 12 ms | 11.7 %, 21 of 106 | 3.6 %, 0 of 197 |
+
+The mean of *d* was 1.01 to 1.05 here, as the timer that stands for the display is a little slow, so this is no acceptance: that wants a real display.
+
+Left of step 7: sideways scrolling and `Graph`; fading, for which no plane of cellui's has a use yet; animations that pause while the window is hidden; and a `Button` that moves between the press and its handling.
 
 **Why easing moved.** With step 6 alone the measure for an even scroll below is not met in the model: it has 21 % where one thread has 14 %, and 59 % where it has 47 %. Steps 6 and 7 still go one after the other. The Vulkan worker is on by default during early development; its scroll and clicks still need to be measured as in [Acceptance](#acceptance) and [Tests](#tests). The terminal gains from 7 as well: its frames are irregular by nature.
 

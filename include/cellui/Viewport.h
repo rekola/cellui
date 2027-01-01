@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <cellui/Glide.h>
+
 // Which part of a larger content a widget shows, and the rules every
 // scrolling widget shares: the offset stays inside the content, the wheel
 // moves the view and not the cursor (Shift: sideways) and leaves it
@@ -116,13 +118,44 @@ class ScrollAxis {
   // closes the distance exponentially, so it starts fast and settles, with a
   // time constant of kSettleSeconds.
   void tick(double seconds) {
-    if (!animating()) return;
+    if (timed_ || !animating()) return;
     double distance = offset_ - shown_;
     shown_ += distance * (1.0 - std::exp(-std::max(0.0, seconds) / kSettleSeconds));
     if (std::abs(offset_ - shown_) < kSnap) shown_ = offset_;
   }
-  static constexpr double kSettleSeconds = 0.06;
-  static constexpr double kSnap = 0.02;
+  static constexpr double kSettleSeconds = Glide::kSettleSeconds;
+  static constexpr double kSnap = Glide::kSnap;
+
+  // Where the display moves the view by itself, the position follows from the time and not from tick(): see PlaneScroll.
+  void setTimed(bool timed) {
+    if (timed == timed_) return;
+    timed_ = timed;
+    glide_ = Glide::rest(shown_);
+    followed_ = shown_;
+  }
+  bool timed() const { return timed_; }
+  const Glide & glide() const { return glide_; }
+  // Brings shown() up to date and begins the movement to an offset set since; not timed, it is tick().
+  void advance(Glide::TimePoint now, double seconds) {
+    if (!timed_) {
+      tick(seconds);
+      return;
+    }
+    if (shown_ == followed_) {  // nothing has put it elsewhere since
+      shown_ = glide_.at(now);
+      // The display went no further than it had rows for, if this took long.
+      if (now - advanced_ > kLate) shown_ = std::clamp(shown_, std::min(first_, shown_from_), std::max(last_, shown_from_));
+    }
+    const double end = eased_ ? offset_ : shown_;
+    if (end != glide_.to || shown_ != glide_.at(now)) glide_ = {shown_, end, now};
+    followed_ = shown_from_ = shown_;
+    advanced_ = now;
+  }
+  // The positions the display can show without another drawing.
+  void setReach(double first, double last) {
+    first_ = first;
+    last_ = last;
+  }
 
   // The index of the cell shown `cell` cells from the top of the view: the
   // one under the middle of that cell, which is what a click is on while the
@@ -146,6 +179,13 @@ class ScrollAxis {
   double shown_ = 0;
   bool smooth_ = false, eased_ = false;
   bool unbounded_ = false;
+
+  static constexpr std::chrono::milliseconds kLate{100};
+  bool timed_ = false;
+  Glide glide_;
+  double followed_ = 0, shown_from_ = 0;
+  double first_ = 0, last_ = 0;
+  Glide::TimePoint advanced_{};
 };
 
 // Two dimensions, with the detached state the wheel sets.

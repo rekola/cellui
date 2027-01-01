@@ -200,6 +200,7 @@ add_library(cellui STATIC
   
   src/ChoiceDialog.cpp
   src/ChoiceModal.cpp
+  src/PlaneScroll.cpp
   src/ScrollBody.cpp
   src/TreeView.cpp
   src/Cards.cpp
@@ -616,6 +617,7 @@ add_executable(cellui_tests
   tests/FrameGateTests.cpp
   tests/FramesApartTests.cpp
   tests/RenderWorkerTests.cpp
+  tests/WorkerScrollTests.cpp
   tests/ImageEncoderTests.cpp
   tests/PictureSettleTests.cpp
   tests/GalleryTests.cpp

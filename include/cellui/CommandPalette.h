@@ -5,6 +5,7 @@
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Semantics.h>
 
 #include <memory>
@@ -125,6 +126,7 @@ class CommandPalette : public SemanticDialog {
   std::string note_;
   std::vector<Shown> shown_;
   ChoiceList list_;
+  PlaneScroll scroll_;
   // The left button is down: on a command, or outside the panel.
   bool onScrollbar(int row, int col) const;
   bool pressing_ = false, started_on_command_ = false, started_outside_ = false;

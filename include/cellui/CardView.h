@@ -3,6 +3,7 @@
 #include <cellui/Card.h>
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Scrollbar.h>
 #include <cellui/Signal.h>
 #include <cellui/StyleProvider.h>
@@ -87,6 +88,8 @@ class CardView {
   // The card at a screen position, if there is one (not a heading, a gap or the scrollbar).
   std::optional<CardPos> cardAt(int screen_y, int screen_x) const;
   // The card held down by the pointer, drawn pressed.
+  // A press that cardAt() finds no card for, as the view was moving under it: it stops.
+  void stopAt(int screen_y);
   void setPressed(std::optional<CardPos> pos);
   std::optional<CardPos> pressed() const { return pressed_; }
   // The release over a card: the cursor goes there and it says `activated`.
@@ -142,6 +145,7 @@ class CardView {
   ScrollbarDrag drag_;
   CardPos cursor_;
   std::optional<CardPos> pressed_;
+  PlaneScroll scroll_;
   std::chrono::steady_clock::time_point last_tick_{};  // set by the first render
 
   // What the last draw showed.

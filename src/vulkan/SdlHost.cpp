@@ -576,7 +576,12 @@ struct SdlHost::Impl {
   bool repaint = false;
   std::atomic<size_t> presented = 0;
   Faults faults;
-  void push(BackendEvent e) { queue.push_back(std::move(e)); }
+  // When the event being translated was made, by the display server's clock where it has one.
+  std::chrono::steady_clock::time_point event_time;
+  void push(BackendEvent e) {
+    e.input.withTimestamp(event_time);
+    queue.push_back(std::move(e));
+  }
 };
 
 WindowState SdlHost::Impl::windowState() const {
@@ -1475,8 +1480,12 @@ std::vector<BackendEvent> SdlHost::poll() {
   std::vector<SDL_Event> raw;
   SDL_Event event;
   while (SDL_PollEvent(&event)) raw.push_back(event);
+  const auto now = std::chrono::steady_clock::now();
+  const Uint64 ticks = SDL_GetTicksNS();
   for (size_t i = 0; i < raw.size(); i++) {
     const SDL_Event & e = raw[i];
+    const Uint64 at = e.common.timestamp;
+    impl_->event_time = at && at < ticks ? now - std::chrono::nanoseconds(ticks - at) : now;
     if (e.type == SDL_EVENT_KEY_DOWN && impl_->makesText(e.key)) {
       // The text of a key comes right behind it.
       const bool followed = i + 1 < raw.size() && raw[i + 1].type == SDL_EVENT_TEXT_INPUT;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cellui/ChoiceList.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Widget.h>
 
 #include <chrono>
@@ -80,8 +81,10 @@ class ChoiceDialog {
   std::unique_ptr<Plane> list_plane_;
   // The cursor's row in the list: a whole number except while it eases.
   double cursor_y_ = 0;
+  Glide cursor_glide_;  // the same where the display moves the band by itself
   bool fresh_ = true;
   std::chrono::steady_clock::time_point last_tick_;
+  PlaneScroll scroll_;
   std::string title_;
   std::vector<std::string> labels_;
   int current_ = -1;
