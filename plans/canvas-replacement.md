@@ -257,6 +257,22 @@ points; new private implementation file names are illustrative.
 | C6. Cross-repo default rollout and reference retirement | Before retiring the last reference adapters, compare synth meter/scope/rack/graph/heatmap and stocks chart, table-icon and meter views before/after on relevant backends and verify direct trace, colour, labels and producer cancellation/latest-version behavior; same latency and memory gates. Failure leaves the call site on the tested transitional adapter, not a broken pin. | During drawing-content steps 1–3, migrate synth image painters used by `src/ui/MeterSlotSink.cpp`, `SpectrumSlotSink.cpp`, `WaveformSlotSink.cpp`, `HeatmapSlotSink.cpp` and any other actual direct consumers. Preserve producer sampling, slot generation/close/pause and plain-trace/heatmap fast paths; pixel-only data remain Pixels, geometry-bearing slots publish immutable Graphics via the existing slot publication contract extended only if needed. For heatmaps the recording owns the sample-resolution image, followed by marker and label operations, not a list of rectangles for the grid. The cell-only terminal also consumes that recording, with subcell sampling and native glyphs rather than Canvas text. Migrate text placement and coverage to the provider without changing clients. Include stocks chart/card and meter painters through their cellui widgets and migrate any direct geometry consumers before C5; keep their downloaded icons as Pixels (C1b), not Graphics. Finish all client changes and check synth/stocks CMake and CI dependencies with the new public API before C5. In C6 change only renderer routing/defaults and dependency pins. By this step, all consumers use the new renderer/provider or direct pixel paths; the last remaining reference wrappers (including `*_image::renderPicture()` if still used) delegate to the new renderer, never canvas in application code. |
 | C7. Delete canvas (last) | Repeat the acceptance fixtures with all defaults switched and build from clean source with no canvas target, headers or checkout, on every platform and in all three repos. A remaining consumer, unresolved fixture or failing build blocks deletion. | Remove from all three repositories as detailed below; stocks C1b must already be merged. Verify both apps against the no-canvas cellui tree before merging it; update the synth pin after the candidate passes. Update stocks CI packages and dependency notices in the coordinated rollout. Keep numerical/reference fixture tests, not the canvas comparison code or dependency. |
 
+### C1: the gamut edge as a cubic
+
+cellui maps colours to sRGB itself, giving what canvas gives, in its own formulation. canvas' `ColorSpace.cpp` is by
+cellui's author (2026), so there is no third party to credit.
+
+- At a fixed OKLab lightness and hue, each cube-root LMS value is linear in the chroma scale `t`, so each linear RGB
+  channel is a cubic in `t`. The gamut edge is the first channel to reach 0: build the cubics once from matrices kept as
+  `constexpr` data and solve them with a bracketed Newton iteration, in place of 20 bisection steps that each convert
+  OKLab to RGB. A channel can dip below 0 and come back (blue hues), so the cubic's turning points split the range
+  first, and the crossing found is the first. `Color::linear()` and the sRGB mapping share it.
+- The tone map is written as `1 - (1 - c / peak) / peak`, which is the same curve.
+- No custom literals: nothing here has a unit for one to name.
+- The result is no longer bisection's, so the 2e-6 of the table above does not apply to colours whose chroma is reduced. They must
+  stay within one 8-bit level of canvas, and the solver's edge must be no less exact than bisection's. Keep it only if
+  measurably faster.
+
 ### Order relative to other plans
 
 1. **Render-thread steps 4/5 — already split `TextMeasure` from presentation.** Keep that public
