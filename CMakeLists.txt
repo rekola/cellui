@@ -131,8 +131,6 @@ add_library(cellui_scene STATIC
 add_library(cellui::scene ALIAS cellui_scene)
 target_compile_features(cellui_scene PUBLIC cxx_std_20)
 target_include_directories(cellui_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_include_directories(cellui_scene SYSTEM PRIVATE ${canvas_SOURCE_DIR}/include)
-target_link_libraries(cellui_scene PRIVATE canvas)
 if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui_scene PUBLIC Threads::Threads)

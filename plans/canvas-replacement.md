@@ -1,6 +1,6 @@
 # Replacing canvas
 
-**Approved.** Remove canvas from cellui, synth and stocks. There will be one small, cellui-owned CPU geometry
+**Approved. C1 is done** (`Color.cpp` maps without canvas; `ColorTests.cpp` keeps canvas as the reference until C7). Remove canvas from cellui, synth and stocks. There will be one small, cellui-owned CPU geometry
 renderer on Linux, Windows and macOS, for the Vulkan window, the 2D fallback and picture terminals.
 Completed HDR Graphics pictures are linear Rec.2020 RGBA16F; ordinary SDR pictures remain RGBA8.
 The backends consume the same pictures at the same extent and scale. Vulkan still uploads and
@@ -272,6 +272,9 @@ cellui's author (2026), so there is no third party to credit.
 - The result is no longer bisection's, so the 2e-6 of the table above does not apply to colours whose chroma is reduced. They must
   stay within one 8-bit level of canvas, and the solver's edge must be no less exact than bisection's. Keep it only if
   measurably faster.
+
+**Done** (x86-64, `-O2`): 233 ns for a colour outside sRGB, from 521; at most one 8-bit level from canvas; against a
+brute-force edge in double, 1.5e-5 at worst where bisection is 2.5e-5.
 
 ### Order relative to other plans
 
