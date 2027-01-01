@@ -498,6 +498,8 @@ Even scroll, a list on the test backend at 60 Hz (no renderer and no display, so
 | 5 ms | 11.5 %, 2 of 100 | 1.5 %, 0 of 197 |
 | 12 ms | 11.7 %, 21 of 106 | 3.6 %, 0 of 197 |
 
+The first frame of each scroll is not in these figures, which favours one thread: after a rest its first step counts up to 0.1 s of the rest as time that passed, so a scroll by 9 rows began with a jump of 7. That is older than this step, and stays as it is wherever there is no worker.
+
 The mean of *d* was 1.01 to 1.05 here, as the timer that stands for the display is a little slow, so this is no acceptance: that wants a real display.
 
 Left of step 7: sideways scrolling and `Graph`; fading, for which no plane of cellui's has a use yet; animations that pause while the window is hidden; and a `Button` that moves between the press and its handling.
