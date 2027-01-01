@@ -236,7 +236,7 @@ bool CardView::keyDown(const KeyDown & e) {
 bool CardView::wheel(const Wheel & e) {
   viewport_.setExtent(content_rows_, 0, area_rows_, 0);
   const int direction = e.dy > 0 ? -1 : 1;
-  viewport_.wheel(direction, false, wheel_acceleration_.step(kWheelRows, plane_->uiNow()));
+  viewport_.wheel(direction, false, wheel_acceleration_.step(kWheelRows, e, plane_->uiNow()));
   dirty_ = true;
   return true;
 }

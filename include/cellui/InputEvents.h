@@ -97,6 +97,8 @@ struct Wheel {
   int row = 0, col = 0;
   int dx = 0, dy = 0;
   Modifiers mods;
+  // When the display got it (unset: now). An application that was busy takes several at once, which are no quicker for that.
+  std::chrono::steady_clock::time_point timestamp{};
 };
 
 // The pointer came onto a widget (outermost first) or left it (deepest
