@@ -153,13 +153,15 @@ TEST(terminal_graphics_picture_placement_clips_and_caches_with_the_other_cells) 
   CHECK(CellBuffer::isBlank(frame.cells.at(2, 7)) && CellBuffer::isBlank(frame.cells.at(3, 3)));
   auto next = compositor.compose(state.nodes, state.display);
   CHECK(renders == 1 && next.cells.at(2, 3) == frame.cells.at(2, 3));
-  // Scrolled by a row, the picture and its clip move up with the plane's cells.
+  // Scrolled by a row and a column, the picture and its clip move with the plane's cells.
   for (auto & node : state.nodes) {
-    if (node.size.rows == 3 && node.size.cols == 5) node.scroll.glide = ScrollGlide{Glide::rest(1), 0, 1};
+    if (node.size.rows != 3 || node.size.cols != 5) continue;
+    node.scroll.glide = ScrollGlide{{Glide::rest(1), 0, 0, 1}, {Glide::rest(1), 0, 0, 1}};
   }
   auto scrolled = compositor.compose(state.nodes, state.display);
-  CHECK(nearColor(scrolled.cells.at(1, 3).bg, Color(200, 30, 10)));
-  CHECK(CellBuffer::isBlank(scrolled.cells.at(2, 3)));
+  CHECK(nearColor(scrolled.cells.at(1, 2).bg, Color(200, 30, 10)));
+  CHECK(nearColor(scrolled.cells.at(1, 5).bg, Color(200, 30, 10)));
+  CHECK(CellBuffer::isBlank(scrolled.cells.at(1, 6)) && CellBuffer::isBlank(scrolled.cells.at(2, 2)));
 }
 
 TEST(terminal_graphics_cell_slot_is_rendered_and_consumed_by_the_presenter) {
