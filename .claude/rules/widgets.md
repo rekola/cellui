@@ -80,6 +80,7 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
 - An icon column draws one shared picture per id and takes no room where the display has no pictures.
 - `cell_hovered` says the cell under a resting pointer once per change ({-1, -1} for none). `Tooltip` is the panel to show
   for it, holding any `TooltipContent`; its owner hides it.
+- The wheel, a new selection and a new cursor are drawn once, at the next frame (at once in no widget tree); the rest at once.
 - `tick()` moves its rows under the heading on their own plane and asks for the next frame while they move.
 
 ## `Graph`

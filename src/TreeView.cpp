@@ -314,7 +314,7 @@ bool TreeView::wheel(const Wheel & e) {
   else if (e.mods.shift)
     viewport_.cols.scrollBy(direction * kColumnScrollStep);
   else
-    viewport_.rows.scrollBy(direction * wheel_acceleration_.step(kWheelRows, plane_->uiNow()));
+    viewport_.rows.scrollBy(direction * wheel_acceleration_.step(kWheelRows, e, plane_->uiNow()));
   return true;
 }
 

@@ -2,9 +2,11 @@
 #include <cellui/term/ImageEncoder.h>
 #include "TestFramework.h"
 
+#include <cellui/Application.h>
 #include <cellui/SurfacePlane.h>
 #include <cellui/Table.h>
 #include <cellui/TagBar.h>
+#include <cellui/TestBackend.h>
 
 #include <charconv>
 
@@ -1089,4 +1091,50 @@ TEST(scrollbar_is_a_picture_where_the_display_shows_them_and_its_thumb_moves_by_
   // 80 pixels of travel over 195 rows.
   CHECK(top_of_thumb(0) == 0 && top_of_thumb(195) == 80);
   CHECK(top_of_thumb(10) == 4);
+}
+
+namespace {
+// Counts how often its rows are drawn.
+struct CountedRows : TableModel {
+  mutable int asked = 0;
+  int rowCount() const override { return 1000; }
+  std::string text(int r, int) const override {
+    asked++;
+    return "row " + std::to_string(r) + ".";
+  }
+};
+}  // namespace
+
+TEST(table_draws_the_steps_that_waited_once_and_goes_as_far_as_they_say) {
+  auto made = std::make_unique<test::TestBackend>(12, 30);
+  test::TestBackend & screen = *made;
+  auto app = Application::adopt(std::move(made));
+  const auto charts = screen.createCharts();
+  Table table(ChildOf(app->screen()), *charts);
+  table.setColumns({{"Name", 20, Align::LEFT, true, false}});
+  table.resize(12, 30);
+  const auto rows = std::make_shared<CountedRows>();
+  table.setModel(rows);
+  app->input().setFocus(&table);
+  app->settle();
+  const auto handled = [&] {
+    rows->asked = 0;
+    app->settle();
+    return rows->asked;
+  };
+  screen.pushKey(Key::Down);
+  const int once = handled();
+  CHECK(once > 0);
+  for (int i = 0; i < 50; i++) screen.pushKey(Key::Down, 0, Input::Kind::REPEAT);
+  CHECK(handled() <= once);
+  CHECK(table.selectedRow() == 50);
+  CHECK(screen.frame().toPlainText().find("row 50.") != std::string::npos);
+  // Notches turned slowly while the application was busy.
+  const int from = table.firstVisiblePosition();
+  for (int i = 20; i > 0; i--) {
+    Input notch(Key::Button5, 5, 5, false, false, false, false, Input::Kind::PRESS);
+    screen.push(BackendEvent::makeInput(notch.withTimestamp(std::chrono::steady_clock::now() - i * std::chrono::milliseconds(300))));
+  }
+  CHECK(handled() <= once);
+  CHECK(table.firstVisiblePosition() == from + 20);
 }
