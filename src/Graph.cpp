@@ -90,7 +90,7 @@ void Graph::init() {
       return Handled::yes;
     }
     const int dx = e.mods.shift ? e.dx - e.dy : e.dx, dy = e.mods.shift ? 0 : e.dy;
-    const int step = wheel_acceleration_.step(1, uiNow());
+    const int step = wheel_acceleration_.step(1, e, uiNow());
     fitted_ = false;
     followStyles();
     viewport_.rows.scrollBy(-dy * step * kWheelRows);

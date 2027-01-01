@@ -265,7 +265,7 @@ class InputDispatcher {
       }
       if (button <= 7 && kind != Input::Kind::RELEASE) {
         // Wheel: 4 up, 5 down, 6 left, 7 right.
-        Wheel wheel{ x, y, row, col, button == 7 ? 1 : button == 6 ? -1 : 0, button == 4 ? 1 : button == 5 ? -1 : 0, mods };
+        Wheel wheel{ x, y, row, col, button == 7 ? 1 : button == 6 ? -1 : 0, button == 4 ? 1 : button == 5 ? -1 : 0, mods, input.getTimestamp() };
         return this->wheel(wheel);
       }
       return Handled::no;

@@ -223,7 +223,8 @@ class Table : public Widget {
   // listener that shows what is under the pointer asks `cellAt()` again.
   Signal<int, int> cell_hovered;
 
-  // Draws the table; every change above does it already.
+  // Draws the table; every change above does it already. The wheel and a new selection or cursor wait for the next frame, so that
+  // many steps taken at once are drawn once.
   void render();
   // Shows or hides the table, its rows with it: the rows are on a plane made from the table's, which in a flat tree is not under it, so hiding
   // the table's own plane alone would leave them (and the pointer's hits) where they are.
@@ -310,6 +311,8 @@ class Table : public Widget {
   int drawn_first_ = 0;  // the row on the first line of the rows' plane
   bool shown_ = true;
   bool focused_ = false;
+  bool draw_due_ = false;  // at the next frame
+  void drawLater();
   // While the left button is held: the heading or the row it is over (-1 for none) is drawn pressed, and moves with the
   // pointer, among the headings if the button went down on one, among the rows if on a row. A release acts on it.
   int pressed_heading_ = -1, pressed_position_ = -1;
