@@ -96,7 +96,7 @@ std::vector<BackendEvent> Backend::poll() {
       events.push_back(BackendEvent::makeFullscreen(on));
     }
   }
-  for (BackendEvent & event : events) event.generation = shown_generation_.load();
+  for (BackendEvent & event : events) if (!event.generation) event.generation = shown_generation_.load();
   return events;
 }
 

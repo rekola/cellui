@@ -118,6 +118,7 @@ std::unique_ptr<Backend> openOne(BackendKind kind, const ApplicationOptions & op
 #ifndef _WIN32
       term::SessionOptions session_options;
       if (options.dither) session_options.dither = *options.dither;
+      session_options.may_use_worker = true;
       auto session = term::TerminalSession::open(session_options, error);
       if (session) light = session->capabilities().appearance == term::Appearance::LIGHT;
       return session;
@@ -924,7 +925,7 @@ void Application::updateApartLink() {
   link.quality_level = std::max(link.quality_level, own.quality_level);
   link.quality_available |= own.quality_available;
   link.revision += own.revision + apart_->stall_changes;
-  link.stalled = apart_->stalled.has_value();
+  link.stalled |= apart_->stalled.has_value();
   const auto theirs = cadence.autonomousInterval(), ours = own.cadence.autonomousInterval();
   if (theirs && ours && cadence.refresh_hz && *ours > *theirs) link.cadence = own.cadence;
   apart_->link = std::move(link);

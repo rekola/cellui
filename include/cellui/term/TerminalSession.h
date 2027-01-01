@@ -1,32 +1,29 @@
 #pragma once
 
-#include <unordered_map>
-
 #include <cellui/Backend.h>
-#include <cellui/CellBuffer.h>
 #include <cellui/PollEventLoop.h>
-#include <cellui/StageStats.h>
-#include <cellui/term/BackdropEmulation.h>
 #include <cellui/term/Capabilities.h>
-#include <cellui/term/FrameEncoder.h>
 #include <cellui/term/FramePacer.h>
 #include <cellui/term/ImageEncoder.h>
 #include <cellui/term/InputParser.h>
-#include <cellui/term/OutputQueue.h>
-#include <cellui/term/PictureSettle.h>
+#include <cellui/term/KittyImages.h>
 
-#include <array>
 #include <chrono>
-#include <cstdio>
 #include <deque>
-#include <map>
+#include <functional>
 #include <memory>
-#include <cellui/HdrBloom.h>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace cellui::term {
+
+class TerminalInput;
+class TerminalOutput;
+struct InputRead;
+struct OutputNews;
+struct PointerModes;
 
 struct SessionOptions {
   // The terminal to use; -1 opens /dev/tty, leaving standard input and
@@ -49,16 +46,24 @@ struct SessionOptions {
   // How the link is classified (LinkStatus.h).
   QualityClassifierConfig link;
   QualityThresholds link_thresholds;
+  // The caller runs a render worker where framesOnWorker() says so, as Application does. CELLUI_TERMINAL_WORKER=0 keeps
+  // everything on the caller's thread.
+  bool may_use_worker = false;
+  // For a test: called as a frame is presented, on the thread that makes it.
+  std::function<void()> in_present;
 };
 
 // A full-screen session on a POSIX terminal: the terminal put into the
 // mode the UI needs, start-up negotiation, frames written, input read, and
 // everything put back on close, on exit, or when the process dies of a
-// signal. Single-threaded: one thread calls everything except wake().
+// signal.
 //
-// The session is a source of its eventLoop(): what the terminal sends, a
-// signal or wake(), output it has room for again, and the deadlines of the
-// parser and the pacer.
+// Without a worker one thread calls everything except wake(), and the session is a
+// source of its eventLoop(): what the terminal sends, a signal or wake(), output it has
+// room for again, and the deadlines of the parser and the pacer. With one, the worker has
+// all that is written (TerminalOutput) and a thread of the session's all that is read
+// (TerminalInput): a key goes to the application while a picture is encoded, and a reply
+// has the time it came however busy the application is.
 class TerminalSession : public Backend {
  public:
   using TimePoint = InputParser::TimePoint;
@@ -86,18 +91,25 @@ class TerminalSession : public Backend {
   // Frames are paced to the link: the handler is called when the pacer lets a
   // frame start, with the monotonic clock in microseconds. Without a handler
   // present() sends at once and nothing is paced.
-  void requestFrame() override { pacer_.requestFrame(); }
+  void requestFrame() override;
   void setFrameHandler(FrameHandler handler) override;
 
   // What the pacer has learned of the link, and the bandwidth it sends by (bytes
   // a second; 0 until known).
-  double estimatedBytesPerSec() const { return pacer_.estimatedBytesPerSec(); }
+  double estimatedBytesPerSec() const;
   PacerStats pacerStats() const;
 
-  // The link's class and description, from what the pacer has learned (see updateLink()).
-  LinkStatus linkStatus() const override { return link_.status(); }
-  void setLinkHandler(LinkHandler handler) override { link_.setHandler(std::move(handler)); }
-  void setQualityPin(std::optional<QualityLevel> pin) override { link_.pinQuality(pin); }
+  // The link's class and description, from what the pacer has learned.
+  LinkStatus linkStatus() const override;
+  void setLinkHandler(LinkHandler handler) override;
+  void setQualityPin(std::optional<QualityLevel> pin) override;
+  std::chrono::steady_clock::duration framePace() const override;
+
+  bool framesApart() const override { return on_worker_; }
+  bool framesOnWorker() const override { return on_worker_; }
+  void beginFrames(EventLoop & loop) override;
+  void endFrames() override;
+  void leaveBehind() override;
 
   // The same events as the terminal sent them, queries' replies aside.
   std::vector<TermEvent> pollTerm();
@@ -108,18 +120,18 @@ class TerminalSession : public Backend {
                const FrameInfo * info = nullptr) override;
   // The next present() redraws the whole screen (after the screen may have
   // been disturbed, Emacs's C-l).
-  void redraw() override { encoder_.invalidate(); }
+  void redraw() override;
   // Only when the session was opened with the mouse (SessionOptions::mouse).
   void setNativeSelection(bool on) override;
   // OSC 52: the terminal puts the text on its clipboard if it lets programs.
   void setClipboardText(const std::string & text) override;
   void setPointerDetail(bool hover, bool shapes) override;
   // Queues raw bytes and writes what the terminal takes now; the rest goes
-  // as it can (never blocks).
+  // as it can (never blocks). The thread that makes the frames.
   void write(const std::string & bytes);
 
   // The pointer's shape the last frame asked for over the cell it is in.
-  MouseCursor mouseCursor() const { return shown_cursor_; }
+  MouseCursor mouseCursor() const;
 
   // Has the session look at its terminal again; any thread may call it, and
   // so may a signal handler.
@@ -139,132 +151,47 @@ class TerminalSession : public Backend {
   std::vector<BackendEvent> readEvents() override;
 
  private:
-  TerminalSession() = default;
-  // The parser's deadline, and the moment the pacer lets the next frame start.
-  std::optional<TimePoint> nextDeadline() const;
+  class OutputSource;
+  struct Read {
+    TermEvent event;
+    uint64_t generation;  // of the frame shown when it was read
+  };
+  TerminalSession();
   bool start(SessionOptions & options, std::string * error);
   void negotiate(const Environment & env);
-  void enterModes();
-  void readSize();
+  void makeRestoration();
+  // Hands what was read to the two sides it is for.
+  void deliver(InputRead && read);
+  void tell(OutputNews && news);
+  void tellModes();
+  void takeNews();
+  bool hasEvents() const;
+  std::deque<Read> takeEvents();
+  bool follow(const TermEvent & e);
 
   PollEventLoop loop_;
-  Connection frames_hook_;
   int fd_ = -1;
   bool own_fd_ = false;
-  int wake_read_ = -1, wake_write_ = -1;
   bool open_ = false;
-  bool handlers_ = false;
-  bool line_signals_ = false;
+  bool on_worker_ = false;
+  std::function<void()> in_present_;
   bool mouse_ = true;
-  bool mouse_reporting_ = true;
-  bool hover_reported_ = true, shapes_followed_ = true;
-  std::string mouseOn() const { return hover_reported_ ? "\x1b[?1003;1006h" : "\x1b[?1002;1006h"; }
-  // Mouse positions are asked for in pixels (mode 1016): the terminal can,
-  // the cell size is known and the mouse is reported to the application.
-  bool pixel_mouse_on_ = false;
-  bool wantPixelMouse() const {
-    return mouse_ && mouse_reporting_ && caps_.pixel_mouse && caps_.display.cell_px_height > 0 && caps_.display.cell_px_width > 0;
-  }
-  // Brings mode 1016 and the parser in line with wantPixelMouse().
-  void updatePixelMouse();
-  Dither::Method dither_ = Dither::Method::ORDERED;
-  // The image encoder's profile for the capabilities, with the session's
-  // dithering.
-  ImageEncoder::Profile imageProfile() const;
+  // The application's own: what it was told of the display, and what it asked of the pointer.
   int rows_ = 24, cols_ = 80;
   bool size_known_ = false;
   Capabilities caps_;
-  InputParser parser_;
-  FrameEncoder encoder_;
-  // Every kitty id the session transmits, from every image feature; deleted when the terminal is restored.
-  std::shared_ptr<KittyImageRegistry> kitty_ids_ = std::make_shared<KittyImageRegistry>();
-  ImageEncoder images_;
-  // Float pictures flattened (flattenHdr(): 8-bit pixels, or encoded floats for Sixel), by the placement's key, with what each was made from so a
-  // changed picture is recomputed only where it changed. Kept while a frame shows the picture.
-  struct Flattened {
-    HdrFlattenState state;
-    std::shared_ptr<const Image> flat;
-    uint64_t version = ~0ull;
-    bool used = false;
-  };
-  std::unordered_map<uint64_t, Flattened> flattened_;
-  std::vector<ImagePlacement> flattenPictures(const std::vector<ImagePlacement> & images, bool backdrop);
-  // What a terminal makes of a backdrop (it cannot blur one).
-  BackdropEmulation backdrops_;
-  std::string setup_;
+  std::unique_ptr<PointerModes> modes_;
   std::string restore_;
-  std::deque<TermEvent> pending_;
-  // The areas of the last frame that asked for a pointer shape, the cell the
-  // pointer is in, and the shape the terminal was told to show.
-  std::vector<CursorArea> cursor_areas_;
-  int pointer_row_ = -1, pointer_col_ = -1;
-  MouseCursor shown_cursor_ = MouseCursor::DEFAULT;
-  void updateMouseCursor();
-  void logPacerFrame(std::chrono::steady_clock::time_point at);
-  std::FILE * pacer_log_ = nullptr;  // SYNTH_PACER_LOG: one line per acknowledged frame
-  std::chrono::steady_clock::time_point pacer_log_start_{};
-  bool ended_ = false;
 
-  // Output: everything goes through the queue, which never blocks. A frame is
-  // followed by a fence (a cursor position query) whose reply acknowledges it.
-  OutputQueue out_;
-  struct Mark {
-    uint64_t end;  // the queue position after the frame (or the fence in front of it)
-    FrameBytes size;
-    bool lead;     // the fence in front of a frame, not the frame
-    size_t lead_bytes = 0;
-  };
-  std::deque<Mark> marks_;
-  FramePacer pacer_{false};
-  PacerConfig pacer_config_;
-  FrameHandler frame_handler_;
-  bool pacing_ = false;
-  bool in_frame_ = false;
-  bool frame_presented_ = false;
-  size_t late_replies_ = 0;
-  size_t kitty_errors_ = 0;
-  std::string last_kitty_error_;
-  // The latest frame presented outside the pacer's turn, sent when it allows.
-  struct Held {
-    CellBuffer frame{0, 0};
-    CursorRequest cursor;
-    std::vector<ImagePlacement> images;
-    std::vector<BackdropLayer> layers;
-    std::vector<CellBorder> borders;
-  };
-  std::optional<Held> held_;
-  // Sixel pictures are hidden while they move (see PictureSettle); the frame they were hidden from is kept
-  // to be shown again when they are due back.
-  PictureSettle settle_;
-  std::optional<Held> settle_held_;
-  // SYNTH_LINK_STATS=<file>: a line a second of what the link carried (see logLinkStats()).
-  FILE * link_log_ = nullptr;
-  std::chrono::steady_clock::time_point link_log_last_{};
-  FrameBytes link_log_mark_;
-  size_t link_log_frames_ = 0;
-  std::map<std::string, ImageEncoder::PictureStat> link_log_pictures_;
-  // The stage totals and the thread's CPU time at the last line, for the line's differences.
-  std::array<int64_t, kStageCount> link_log_stages_{};
-  int64_t link_log_cpu_ = 0;
-  void logLinkStats(std::chrono::steady_clock::time_point now);
-  // Once a second: the class, from the bandwidth estimate, but only on a second the link held frames back
-  // (otherwise the estimate says what the application sent, not what the link carries) and not in
-  // the first seconds, while the estimate is still a lower bound.
-  void updateLink(std::chrono::steady_clock::time_point now);
-  LinkMonitor link_;
-  QualityThresholds link_thresholds_;
-  std::chrono::steady_clock::time_point link_opened_{}, link_last_pump_{}, link_last_update_{};
-  double link_blocked_seconds_ = 0;
-  bool link_was_blocked_ = false;  // at the last turn: the link held the next frame back
-  size_t link_stalls_seen_ = 0;
-  std::chrono::steady_clock::time_point link_stalled_at_{};
-  void writeBlocking(const std::string & bytes);
-  void flushOutput();
-  void drainOutput(std::chrono::milliseconds limit);
-  void pumpFrame();
-  void sendFrame(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images,
-                 const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders);
-  std::string fenceBytes();
+  std::shared_ptr<KittyImageRegistry> kitty_ids_ = std::make_shared<KittyImageRegistry>();
+  std::unique_ptr<TerminalInput> input_;
+  std::unique_ptr<TerminalOutput> output_;
+  Connection frames_hook_, output_source_;
+
+  mutable std::mutex mutex_;
+  std::deque<Read> events_;            // for the application
+  std::unique_ptr<OutputNews> news_;   // for the output
+  EventLoop * frames_loop_ = nullptr;  // the worker's, while it makes frames
 };
 
 }  // namespace cellui::term

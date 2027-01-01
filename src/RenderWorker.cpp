@@ -104,6 +104,17 @@ void RenderWorker::main(const std::shared_ptr<State> & state) {
     });
     s.backend.beginFrames(s.loop);
     LinkStatus told = s.backend.linkStatus();
+    // After the backend's turn and before the wait, which may be a long one.
+    auto tell_link = s.loop.onFrame([&] {
+      LinkStatus link = s.backend.linkStatus();
+      if (link == told) return;
+      told = link;
+      {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.link = std::move(link);
+      }
+      s.tell();
+    });
     for (;;) {
       std::array<std::optional<BackendRequest>, std::variant_size_v<BackendRequest>> requests;
       bool urgent = false, autonomous = false;
@@ -120,15 +131,8 @@ void RenderWorker::main(const std::shared_ptr<State> & state) {
       if (urgent) s.backend.requestFrame();
       else if (autonomous) s.backend.requestAutonomousFrame();
       s.loop.iterate(true);
-      if (LinkStatus link = s.backend.linkStatus(); link != told) {
-        told = link;
-        {
-          std::lock_guard<std::mutex> lock(s.mutex);
-          s.link = std::move(link);
-        }
-        s.tell();
-      }
     }
+    tell_link.disconnect();
     s.backend.endFrames();
     s.backend.setFrameHandler({});
   }

@@ -31,6 +31,8 @@ Colours use linear Rec.2020 internally. Backends map colours to the display's ca
 
 The Vulkan window normally draws and presents its frames on a thread of cellui's own, keeping GPU and display waits off the application thread. A program needs no change for it. Set `CELLUI_VULKAN_WORKER=0` to compare with the single-threaded path (`1` explicitly enables the worker). The worker is enabled early in development; scrolling and hardware validation remain open. NVIDIA's own driver is excluded unless the value is `force`, and windows without a suitable display connection cannot use the worker.
 
+The terminal backend does the same: one thread of cellui's own encodes and writes the frames, and another reads what the terminal sends. A terminal that stops reading, or a large picture, then holds up neither the application nor its keys. `CELLUI_TERMINAL_WORKER=0` keeps everything on the application thread.
+
 ## Dumb terminals
 
 Set `TERM=dumb` and select the terminal backend to use the line-oriented command prompt. Applications expose their operations through named commands, allowing the same actions to be invoked without a full-screen interface. For example, synth supports `TERM=dumb synth song.xml --ui terminal`.

@@ -21,6 +21,7 @@ struct FrameReport {
   uint64_t generation = 0;
   std::chrono::steady_clock::time_point time;  // when the backend let it start
   std::chrono::steady_clock::duration refresh{};  // the display's period, zero where it has none
+  std::chrono::steady_clock::duration pace{};  // Backend::framePace()
 };
 
 // What comes back from the side that makes frames: the last report, the last text to select from, and where the widgets were in each frame, for as long as
