@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <thread>
 
 using namespace trial;
@@ -80,14 +81,16 @@ int main(int argc, char ** argv) {
     Drawn whole = run(*p, c.text, 13, 10.0), quarter = run(*p, c.text, 13, 10.25);
     std::string order;
     for (int k : whole.line.clusters) order += std::to_string(k) + " ";
-    std::printf("%-16s %8.2f %7d %6.0f %7s %9.3f %8s  %s\n", c.name, whole.line.advance, whole.line.missing, ink(whole.image),
-                coloured(whole.image) ? "yes" : "no", centre(quarter.image) - centre(whole.image), same ? "agree" : "DIFFER",
-                order.c_str());
+    std::fputs(std::format("{:<16} {:8.2f} {:7} {:6.0f} {:>7} {:9.3f} {:>8}  {}\n", c.name, whole.line.advance,
+                           whole.line.missing, ink(whole.image), coloured(whole.image) ? "yes" : "no",
+                           centre(quarter.image) - centre(whole.image), same ? "agree" : "DIFFER", order)
+                   .c_str(),
+               stdout);
   }
   // Kerning, and where the fallback line's width comes from: a line against its parts set one by one.
   auto q = makeProvider();
   for (const char * text : {"AV", "A", "V", " ", "x", "\u16A0", "\u2801", "\U0001D538"})
-    std::printf("  [%s] %.2f", text, q->shape(text, 13).advance);
+    std::fputs(std::format("  [{}] {:.2f}", text, q->shape(text, 13).advance).c_str(), stdout);
   std::printf("\n");
   // The pictures, for a look: one PPM of all cases at 26px, on black.
   if (argc > 1) {
