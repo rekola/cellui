@@ -549,6 +549,8 @@ struct SdlHost::Impl {
   void setSize(int pixel_w, int pixel_h);
   double displayHz() const;
   void translate(const SDL_Event & event);
+  void tellVisible();
+  bool told_visible = true;
   // `text` is the character text input made of the press, 0 where the keymap has to say.
   void key(const SDL_KeyboardEvent & e, int text = 0);
   // A key that may type a character (not a shortcut), which text input then reports as text too.
@@ -820,16 +822,30 @@ void SdlHost::Impl::wheel(const SDL_MouseWheelEvent & e) {
   for (long n = take(scroll_x); n != 0; n += n > 0 ? -1 : 1) emit(n > 0 ? Key::Button7 : Key::Button6);
 }
 
+void SdlHost::Impl::tellVisible() {
+  const bool seen_now = !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+  if (std::exchange(told_visible, seen_now) != seen_now) push(BackendEvent::makeVisible(seen_now));
+}
+
 void SdlHost::Impl::translate(const SDL_Event & event) {
   switch (event.type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: push(BackendEvent::makeClose()); break;
-    case SDL_EVENT_WINDOW_EXPOSED: news.any = news.repaint = true; break;
+    case SDL_EVENT_WINDOW_EXPOSED:
+      news.any = news.repaint = true;
+      tellVisible();
+      break;
+    case SDL_EVENT_WINDOW_HIDDEN:
+    case SDL_EVENT_WINDOW_OCCLUDED: tellVisible(); break;
     case SDL_EVENT_WINDOW_RESTORED:
-    case SDL_EVENT_WINDOW_SHOWN: news.any = news.recheck_output = news.repaint = true; break;
+    case SDL_EVENT_WINDOW_SHOWN:
+      news.any = news.recheck_output = news.repaint = true;
+      tellVisible();
+      break;
     case SDL_EVENT_WINDOW_MINIMIZED:
       news.any = news.recheck_output = true;
       news.repaint = false;
+      tellVisible();
       break;
     case SDL_EVENT_WINDOW_HDR_STATE_CHANGED:
       if (event.window.windowID == SDL_GetWindowID(window)) news.any = news.recheck_output = true;

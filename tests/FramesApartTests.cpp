@@ -1,6 +1,7 @@
 #include "TestFramework.h"
 
 #include "FrameFeedback.h"
+#include "StallingBackend.h"
 #include "StepPacer.h"
 
 #include <cellui/Application.h>
@@ -126,6 +127,50 @@ TEST(areas_are_kept_by_generation_and_only_where_they_changed) {
   for (uint64_t g = 4; g < 4 + 2 * FrameFeedback::kEntries; g++) feedback.begin(g, g % 2 ? a : b, {}, {});
   CHECK(feedback.entries() == FrameFeedback::kEntries);
   CHECK(!feedback.areasOf(3));
+}
+
+TEST(what_moves_waits_while_the_window_cannot_be_seen) {
+  for (const bool apart : {false, true}) {
+    std::unique_ptr<test::TestBackend> owned;
+    if (apart) owned = std::make_unique<test::StallingBackend>(6, 40);
+    else owned = std::make_unique<test::TestBackend>(6, 40);
+    auto * backend = owned.get();
+    auto app = Application::adopt(std::move(owned));
+    int steps = 0;
+    bool by_invalidation = false;
+    auto moves = app->frame_started.connect([&](double) {
+      steps++;
+      if (by_invalidation) app->widgets().post(Invalidated{});
+      else if (steps % 2) app->requestFrame();
+      else app->requestAutonomousFrame();
+    });
+    const auto run = [&](milliseconds time) {
+      const int before = steps;
+      for (const auto end = steady_clock::now() + time; steady_clock::now() < end; std::this_thread::sleep_for(milliseconds(1))) app->step();
+      return steps - before;
+    };
+    app->requestFrame();
+    CHECK(run(milliseconds(200)) > 2);
+    for (const bool invalidation : {false, true}) {
+      by_invalidation = invalidation;
+      run(milliseconds(50));
+      backend->push(BackendEvent::makeVisible(false));
+      run(milliseconds(50));  // what was asked for before
+      CHECK(run(milliseconds(200)) == 0);
+      // News is drawn all the same, once.
+      app->requestFrame();
+      CHECK(run(milliseconds(100)) == 1);
+      backend->push(BackendEvent::makeVisible(true));
+      CHECK(run(milliseconds(200)) > 2);
+    }
+    // Nothing that waited: seeing the window again makes no frame.
+    moves.disconnect();
+    run(milliseconds(50));
+    auto counts = app->frame_started.connect([&](double) { steps++; });
+    backend->push(BackendEvent::makeVisible(false));
+    backend->push(BackendEvent::makeVisible(true));
+    CHECK(run(milliseconds(100)) == 0);
+  }
 }
 
 TEST(what_was_on_the_screen_at_a_time_is_every_frame_it_may_have_been) {

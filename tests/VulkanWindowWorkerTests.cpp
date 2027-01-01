@@ -339,3 +339,33 @@ TEST(sdl_window_worker_scrolls_a_list_while_the_application_is_busy) {
   if (made) CHECK(*made < before + 100ms && *made > before - 100ms);
   w.app->setInputHook({});
 }
+
+// Whether it was hidden, or minimised where the window system can do that (a compositor may take seconds to say so).
+TEST(sdl_window_that_cannot_be_seen_pauses_what_moves) {
+  WorkerWindow w;
+  if (!w || !w.ready()) return;
+  int steps = 0;
+  auto moves = w.app->frame_started.connect([&](double) {
+    steps++;
+    w.app->requestAutonomousFrame();
+  });
+  const auto made = [&](std::chrono::milliseconds time) {
+    const int before = steps;
+    w.run(time);
+    return steps - before;
+  };
+  w.app->requestFrame();
+  CHECK(made(500ms) > 5);
+  CHECK(SDL_HideWindow(w.window()));
+  w.run(300ms);
+  CHECK(made(500ms) == 0);
+  CHECK(SDL_ShowWindow(w.window()));
+  w.run(300ms);
+  CHECK(made(500ms) > 5);
+
+  if (std::string(SDL_GetCurrentVideoDriver()) != "wayland") return;  // X11 minimises by its window manager
+  CHECK(SDL_MinimizeWindow(w.window()));
+  const auto end = Clock::now() + 6s;
+  while (made(300ms) > 0 && Clock::now() < end) { }
+  CHECK(made(500ms) == 0);
+}

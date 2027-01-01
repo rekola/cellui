@@ -354,7 +354,8 @@ class Application {
   // Asks for a frame; call after changing anything outside an input handler
   // (data that arrived). It is shown if something on the screen changed.
   void requestFrame();
-  // An animation, meter, scope or other optional update. Does not bypass
+  // An animation, meter, scope or other optional update. While the window cannot be seen it waits, as does what a frame
+  // asks for to go on with, and one frame is made for them all once it can. Does not bypass
   // the backend's selected cadence; a pending explicit frame includes it.
   void requestAutonomousFrame();
   // An autonomous update from any thread (e.g. a thread drawing an image slot): coalesced, and the frame is asked
@@ -471,6 +472,8 @@ class Application {
   std::string theme_name_;
   std::optional<int64_t> last_frame_us_;
   bool rendering_frame_ = false;
+  bool unseen_ = false, paused_ = false;  // the window cannot be seen; something that moves waits for it
+  bool pausedWhileUnseen();
   bool motion_change_pending_ = false;
   // What has the input, and so where composed text is shown: what cursorRequest() asks for the cursor.
   struct Composing {

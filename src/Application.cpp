@@ -407,7 +407,8 @@ Application::Application(std::unique_ptr<Backend> backend, std::vector<std::stri
     if (event.type == BackendEvent::Type::INPUT) latency.emplace(event.input.getTimestamp());
     handle(event);
     // These say nothing that a frame shows, unless a handler asks for one.
-    if (event.type != BackendEvent::Type::LINK && event.type != BackendEvent::Type::FULLSCREEN && event.type != BackendEvent::Type::FAILURE) requestFrame();
+    if (event.type != BackendEvent::Type::LINK && event.type != BackendEvent::Type::FULLSCREEN && event.type != BackendEvent::Type::FAILURE &&
+        event.type != BackendEvent::Type::VISIBLE) requestFrame();
   });
   deadlines_ = backend_->eventLoop().add(std::make_shared<Deadlines>(*this));
   inbox_ = std::make_unique<ThreadInbox>(backend_->eventLoop(), own_root_widget_);
@@ -878,13 +879,21 @@ bool Application::setFullscreen(bool on) {
   return true;
 }
 
+// What is asked for in a frame is the next one of something that moves.
+bool Application::pausedWhileUnseen() {
+  if (unseen_) paused_ = true;
+  return unseen_;
+}
+
 void Application::requestFrame() {
+  if (rendering_frame_ && pausedWhileUnseen()) return;
   if (LatencyStats::enabled() && !frame_asked_) frame_asked_ = LatencyStats::Clock::now();
   if (apart_) apart_->pacer.request();
   else backend_->requestFrame();
 }
 
 void Application::requestAutonomousFrame() {
+  if (pausedWhileUnseen()) return;
   if (apart_) apart_->pacer.requestAutonomous();
   else backend_->requestAutonomousFrame();
 }
@@ -1149,6 +1158,10 @@ void Application::handle(const BackendEvent & event) {
     case BackendEvent::Type::FAILURE:
       std::fprintf(stderr, "%s: %s%s\n", app_name_.empty() ? "cellui" : app_name_.c_str(), event.text.c_str(), event.fatal ? " (giving up)" : "");
       if (event.fatal) quit(1);
+      break;
+    case BackendEvent::Type::VISIBLE:
+      unseen_ = !event.visible;
+      if (!unseen_ && std::exchange(paused_, false)) requestAutonomousFrame();
       break;
     case BackendEvent::Type::FOCUS:
       styles_->window_focused = event.focused;
