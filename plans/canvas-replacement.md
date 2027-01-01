@@ -284,6 +284,26 @@ library does not link it. It runs trial 1's cases on each candidate and reports,
 cluster and visual order, advances that agree between a measuring thread and a drawing thread, and coverage that agrees
 between threads; and per candidate its shared libraries and adapter lines. It does not choose: the results go here.
 
+**Results** (Ubuntu 24.04 x86-64; Pango 1.52.1, HarfBuzz 8.3.0, FreeType 2.13, FriBidi 1.0.13, fontconfig 2.15.0, cairo
+1.18.0; Noto Color Emoji, which is a bitmap font):
+
+| | PangoFT2 | PangoCairo | FreeType + HarfBuzz + fontconfig + FriBidi |
+|---|---|---|---|
+| Latin, CJK, combining, Arabic, Hebrew, fallback | drawn, none missing | drawn, none missing | drawn, none missing |
+| Colour emoji | **fails**: no colour, bitmaps at their own size | drawn | drawn |
+| Measured and drawn on two threads | agree | agree | agree |
+| Ink moved by a 0.25 px shift (text, not emoji) | 0 to 0.41 | 0.24 to 0.27 | 0.23 to 0.27 |
+| Adapter lines | 110, shared with PangoCairo | 110 | 253 |
+| Shared libraries of the probe, C++ runtime included | 30 | 43 | 20 |
+
+- PangoFT2 does not pass: colour emoji would need a second drawing route beside it. Turning hinting off through its
+  font map did not change its uneven placement.
+- The direct stack sets the fallback line 5 px narrower than Pango and the Arabic and Hebrew lines 0.5 px: the spaces
+  beside a fallback run come from different fonts. Which is wanted is a choice to make.
+- The direct probe leaves out what a provider needs: ascent, descent and ink bounds, carets and selection, emphasis,
+  variation selectors, COLR fonts, emoji outside U+1F000 to U+1FAFF, and script extensions. Its 253 lines will grow.
+- Not tried: trial 1 on Windows and macOS, a stalled renderer, ThreadSanitizer.
+
 ### Order relative to other plans
 
 1. **Render-thread steps 4/5 — already split `TextMeasure` from presentation.** Keep that public
