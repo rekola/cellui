@@ -12,6 +12,7 @@
 #include <cellui/TreeView.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -58,13 +59,35 @@ class ScrollRecorder : public test::StallingBackend {
   };
   using StallingBackend::StallingBackend;
   void present(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images, const FrameInfo * info) override {
-    StallingBackend::present(frame, cursor, images, info);
-    Frame shown{steady_clock::now(), static_cast<double>(numberIn(frame, 1)), 0};
+    Frame shown{{}, static_cast<double>(numberIn(frame, 1)), 0};
     for (const BackdropLayer & layer : info->backdrops) {
-      if (layer.scroll) shown = {shown.at, numberIn(layer.scroll->cells, 0) + layer.scroll->shift_rows, static_cast<size_t>(layer.scroll->cells.rows())};
+      if (layer.scroll) shown = {{}, numberIn(layer.scroll->cells, 0) + layer.scroll->shift_rows, static_cast<size_t>(layer.scroll->cells.rows())};
     }
+    bool stop = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop = hold_when_moved_ && !frames_.empty() && std::abs(shown.top - frames_.back().top) >= 1;
+      if (stop) hold_when_moved_ = false;
+    }
+    if (stop) {
+      hold();
+      held_moved_ = true;
+    }
+    StallingBackend::present(frame, cursor, images, info);
+    shown.at = steady_clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
     frames_.push_back(shown);
+  }
+  // Holds the first frame that shows other rows than the one before it: a press made then may be on either, however long
+  // the machine takes to get to it.
+  void holdWhenMoved() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    hold_when_moved_ = true;
+  }
+  bool waitHeldMoved() const {
+    const auto end = steady_clock::now() + seconds(10);
+    while (!held_moved_ && steady_clock::now() < end) std::this_thread::sleep_for(milliseconds(1));
+    return held_moved_;
   }
   std::vector<Frame> recorded() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -74,6 +97,8 @@ class ScrollRecorder : public test::StallingBackend {
  private:
   std::mutex mutex_;
   std::vector<Frame> frames_;
+  bool hold_when_moved_ = false;
+  std::atomic<bool> held_moved_{false};
 };
 
 class Rows : public TableModel {
@@ -231,19 +256,15 @@ TEST(a_press_on_moving_rows_stops_them_and_activates_nothing) {
   int clicks = 0;
   auto connection = f.table->cell_clicked.connect([&](int, int) { clicks++; });
   f.run(milliseconds(60));
-  int target = 0;
-  // A machine that sleeps through the movement gets another.
-  for (int attempt = 0; attempt < 20; attempt++) {
-    f.wheelDown(8);
-    target = f.table->firstVisiblePosition();
-    std::this_thread::sleep_for(milliseconds(25));
-    const double top = f.backend->recorded().back().top;
-    if (top > 0 && target - top > 4) break;
-  }
+  f.backend->holdWhenMoved();
+  f.wheelDown(8);
+  const int target = f.table->firstVisiblePosition();
+  CHECK(f.backend->waitHeldMoved());
   f.send(mouse(Key::Button1, Input::Kind::PRESS, 5), steady_clock::now());
   f.send(mouse(Key::Button1, Input::Kind::RELEASE, 5), steady_clock::now());
   CHECK(clicks == 0 && f.table->selectedRow() == -1);
   CHECK(f.table->firstVisiblePosition() < target);
+  f.backend->release();
   f.run(milliseconds(500));
   CHECK(f.backend->recorded().back().top == f.table->firstVisiblePosition());
   f.send(mouse(Key::Button1, Input::Kind::PRESS, 5), steady_clock::now());
