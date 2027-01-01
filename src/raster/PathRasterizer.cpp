@@ -1,0 +1,270 @@
+#include "PathRasterizer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <numbers>
+
+namespace cellui::raster {
+
+namespace {
+
+constexpr double kTurn = 2.0 * std::numbers::pi;
+
+// A pixel row is sampled in even bands, cut also where a horizontal edge lies: that edge is then exact, and a slope
+// very nearly so. A row whose edges are all steep needs fewer.
+constexpr int kBands = 16, kSteepBands = 8;
+bool finite(double a, double b) { return std::isfinite(a) && std::isfinite(b); }
+
+}  // namespace
+
+void Path::moveTo(double x, double y) {
+  if (!finite(x, y)) return;
+  contours_.push_back({{{x, y}}, false});
+  open_ = true;
+}
+
+void Path::lineTo(double x, double y) {
+  if (!finite(x, y)) return;
+  if (!open_) {
+    // After close(), a line starts where the closed contour did.
+    if (contours_.empty()) return moveTo(x, y);
+    const Point start = contours_.back().points.front();
+    contours_.push_back({{start}, false});
+    open_ = true;
+  }
+  contours_.back().points.push_back({x, y});
+}
+
+void Path::arc(double x, double y, double radius, double from, double to, bool anticlockwise) {
+  if (!finite(x, y) || !finite(from, to) || !std::isfinite(radius) || !(radius > 0)) return;
+  double sweep = anticlockwise ? from - to : to - from;
+  if (sweep >= kTurn) {
+    sweep = kTurn;
+  } else {
+    sweep = std::fmod(sweep, kTurn);
+    if (sweep < 0) sweep += kTurn;
+  }
+  // A chord of angle a is radius * (1 - cos(a / 2)) from its arc.
+  const double widest = 2.0 * std::acos(std::max(0.0, 1.0 - kFlatness / radius));
+  const int steps = static_cast<int>(std::clamp(std::ceil(sweep / widest), 1.0, 4096.0));
+  const double step = (anticlockwise ? -sweep : sweep) / steps;
+  for (int i = 0; i <= steps; i++) {
+    const double a = from + step * i;
+    const double px = x + radius * std::cos(a), py = y + radius * std::sin(a);
+    if (i == 0 && !open_) moveTo(px, py);
+    else lineTo(px, py);
+  }
+}
+
+void Path::close() {
+  if (!open_) return;
+  contours_.back().closed = true;
+  open_ = false;
+}
+
+namespace {
+
+// Adds a polygon, turned so that its area is positive: overlapping ones then wind the same way.
+void add(std::vector<Contour> & out, std::vector<Point> points) {
+  double area = 0;
+  for (size_t i = 0; i < points.size(); i++) {
+    const Point & a = points[i];
+    const Point & b = points[(i + 1) % points.size()];
+    area += a.x * b.y - b.x * a.y;
+  }
+  if (area == 0) return;
+  if (area < 0) std::reverse(points.begin(), points.end());
+  out.push_back({std::move(points), true});
+}
+
+struct Segment {
+  Point from, to;
+  double dx, dy;  // of length 1
+};
+
+// The wedge a corner leaves open on its outer side.
+void join(std::vector<Contour> & out, const Segment & a, const Segment & b, double half, double miter_limit) {
+  const double turn = a.dx * b.dy - a.dy * b.dx;
+  const double side = turn > 0 ? -half : half;
+  const Point p = b.from;
+  const Point first{p.x - a.dy * side, p.y + a.dx * side}, last{p.x - b.dy * side, p.y + b.dx * side};
+  const double along = 1.0 + a.dx * b.dx + a.dy * b.dy;  // 2 cos^2 of half the turn
+  if (along > 0 && std::sqrt(2.0 / along) <= miter_limit) {
+    const Point tip{p.x + (-a.dy - b.dy) * side / along, p.y + (a.dx + b.dx) * side / along};
+    add(out, {p, first, tip, last});
+  } else {
+    add(out, {p, first, last});
+  }
+}
+
+}  // namespace
+
+std::vector<Contour> strokeOutline(const Path & path, double width, double miter_limit) {
+  std::vector<Contour> out;
+  if (!std::isfinite(width) || !(width > 0)) return out;
+  const double half = width / 2.0;
+  std::vector<Segment> segments;
+  for (const Contour & c : path.contours()) {
+    segments.clear();
+    auto take = [&](const Point & from, const Point & to) {
+      const double length = std::hypot(to.x - from.x, to.y - from.y);
+      if (length > 1e-9) segments.push_back({from, to, (to.x - from.x) / length, (to.y - from.y) / length});
+    };
+    for (size_t i = 1; i < c.points.size(); i++) take(c.points[i - 1], c.points[i]);
+    if (c.closed) take(c.points.back(), c.points.front());
+    for (size_t i = 0; i < segments.size(); i++) {
+      const Segment & s = segments[i];
+      const double nx = -s.dy * half, ny = s.dx * half;
+      add(out, {{s.from.x + nx, s.from.y + ny}, {s.to.x + nx, s.to.y + ny}, {s.to.x - nx, s.to.y - ny}, {s.from.x - nx, s.from.y - ny}});
+      if (i + 1 < segments.size()) join(out, s, segments[i + 1], half, miter_limit);
+    }
+    if (c.closed && segments.size() > 1) join(out, segments.back(), segments.front(), half, miter_limit);
+  }
+  return out;
+}
+
+float Mask::at(int x, int y) const {
+  if (x < left || y < top || x >= left + width || y >= top + height) return 0;
+  return coverage[static_cast<size_t>(y - top) * static_cast<size_t>(width) + static_cast<size_t>(x - left)];
+}
+
+namespace {
+
+// An edge that is not horizontal, from its upper end to its lower.
+struct Edge {
+  double top, bottom;
+  double x;      // at the top
+  double slope;  // of x over y
+  int winding;
+};
+
+// An edge of the row being sampled, with where it crosses the latest sample line (or ends, short of it).
+struct Crossing {
+  double x;
+  const Edge * edge;
+};
+
+double xAt(const Edge & e, double y) { return e.x + (std::clamp(y, e.top, e.bottom) - e.top) * e.slope; }
+
+bool leftOf(const Crossing & a, const Crossing & b) { return a.x < b.x; }
+
+// The order changes little from one sample line to the next, so it is repaired and not made again.
+void repair(std::vector<Crossing> & list) {
+  for (size_t i = 1; i < list.size(); i++) {
+    const Crossing c = list[i];
+    size_t j = i;
+    for (; j > 0 && c.x < list[j - 1].x; j--) list[j] = list[j - 1];
+    list[j] = c;
+  }
+}
+
+// Coverage of [from, to) of a row, times `weight`: parts of a pixel into `part`, whole pixels as steps into `whole`.
+void span(std::vector<double> & part, std::vector<double> & whole, double from, double to, double weight) {
+  const double end = static_cast<double>(part.size());
+  from = std::clamp(from, 0.0, end);
+  to = std::clamp(to, 0.0, end);
+  if (!(to > from)) return;
+  const auto first = static_cast<size_t>(from), last = static_cast<size_t>(to);
+  if (first == last) {
+    part[first] += (to - from) * weight;
+    return;
+  }
+  part[first] += (static_cast<double>(first + 1) - from) * weight;
+  whole[first + 1] += weight;
+  whole[last] -= weight;
+  if (last < part.size()) part[last] += (to - static_cast<double>(last)) * weight;
+}
+
+}  // namespace
+
+Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
+  Mask mask;
+  if (width <= 0 || height <= 0) return mask;
+  std::vector<Edge> edges;
+  std::vector<double> level;  // where horizontal edges lie
+  constexpr double kFar = std::numeric_limits<double>::infinity();
+  double min_x = kFar, max_x = -kFar, min_y = kFar, max_y = -kFar;
+  for (const Contour & c : contours) {
+    for (size_t i = 0; i < c.points.size(); i++) {
+      Point a = c.points[i], b = c.points[(i + 1) % c.points.size()];
+      min_x = std::min(min_x, a.x), max_x = std::max(max_x, a.x);
+      min_y = std::min(min_y, a.y), max_y = std::max(max_y, a.y);
+      if (a.y == b.y) {
+        level.push_back(a.y);
+        continue;
+      }
+      const int winding = a.y < b.y ? 1 : -1;
+      if (winding < 0) std::swap(a, b);
+      if (b.y <= 0 || a.y >= height) continue;
+      edges.push_back({a.y, b.y, a.x, (b.x - a.x) / (b.y - a.y), winding});
+    }
+  }
+  if (edges.empty()) return mask;
+  auto bound = [](double v, int limit) { return static_cast<int>(std::clamp(v, 0.0, static_cast<double>(limit))); };
+  mask.left = bound(std::floor(min_x), width);
+  mask.top = bound(std::floor(min_y), height);
+  mask.width = bound(std::ceil(max_x), width) - mask.left;
+  mask.height = bound(std::ceil(max_y), height) - mask.top;
+  if (mask.width <= 0 || mask.height <= 0) return Mask{};
+  mask.coverage.assign(static_cast<size_t>(mask.width) * static_cast<size_t>(mask.height), 0.0f);
+
+  std::sort(edges.begin(), edges.end(), [](const Edge & a, const Edge & b) { return a.top < b.top; });
+  std::sort(level.begin(), level.end());
+  level.erase(std::unique(level.begin(), level.end()), level.end());
+  auto flat = level.cbegin();
+  std::vector<Crossing> active;  // from left to right
+  size_t next = 0;
+  std::vector<double> part(static_cast<size_t>(mask.width)), whole(part.size() + 1), cuts;
+  for (int row = 0; row < mask.height; row++) {
+    const double y0 = mask.top + row, y1 = y0 + 1.0;
+    std::erase_if(active, [&](const Crossing & c) { return c.edge->bottom <= y0; });
+    const auto kept = static_cast<std::ptrdiff_t>(active.size());
+    for (; next < edges.size() && edges[next].top < y1; next++)
+      if (edges[next].bottom > y0) active.push_back({xAt(edges[next], y0), &edges[next]});
+    if (active.empty()) continue;
+    std::sort(active.begin() + kept, active.end(), leftOf);
+    std::inplace_merge(active.begin(), active.begin() + kept, active.end(), leftOf);
+
+    cuts.clear();
+    int bands = kSteepBands;
+    for (const Crossing & c : active) {
+      if (std::fabs(c.edge->slope) > 0.25) bands = kBands;
+    }
+    while (flat != level.cend() && *flat <= y0) ++flat;
+    // Many of them in one row (a long flat polyline) are closer together than the bands can tell.
+    for (auto at = flat; at != level.cend() && *at < y1 && cuts.size() < 64; ++at) cuts.push_back(*at);
+    for (int i = 0; i <= bands; i++) cuts.push_back(y0 + static_cast<double>(i) / bands);
+    std::sort(cuts.begin(), cuts.end());
+
+    std::fill(part.begin(), part.end(), 0.0);
+    std::fill(whole.begin(), whole.end(), 0.0);
+    for (size_t band = 0; band + 1 < cuts.size(); band++) {
+      const double tall = cuts[band + 1] - cuts[band];
+      if (!(tall > 0)) continue;
+      const double y = cuts[band] + tall / 2.0;
+      for (Crossing & c : active) c.x = xAt(*c.edge, y);
+      repair(active);
+      int winding = 0;
+      double start = 0;
+      for (const Crossing & c : active) {
+        if (c.edge->top > y || c.edge->bottom <= y) continue;
+        const bool was_inside = winding != 0;
+        winding += c.edge->winding;
+        if (!was_inside && winding != 0) start = c.x;
+        else if (was_inside && winding == 0) span(part, whole, start - mask.left, c.x - mask.left, tall);
+      }
+    }
+
+    float * out = mask.coverage.data() + static_cast<size_t>(row) * static_cast<size_t>(mask.width);
+    double running = 0;
+    for (size_t x = 0; x < part.size(); x++) {
+      running += whole[x];
+      out[x] = static_cast<float>(std::clamp(running + part[x], 0.0, 1.0));
+    }
+  }
+  return mask;
+}
+
+}  // namespace cellui::raster

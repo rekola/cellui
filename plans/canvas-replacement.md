@@ -212,6 +212,13 @@ colour entries, GPU primitives, a new picture protocol, topology/layout or prese
 duplicating the scene compositor. Pixel-only content (decoded photographs and raw pixel slots) remains Pixels. Mixed heatmap drawings keep the sample grid as pixels inside Graphics, scaled/composited by the shared renderer and overlaid with ordinary rectangles and text. Existing backdrop/bloom/terminal encoding and the specialised trace renderer
 stay; reuse their colour/coverage code instead of making them draw through the general path.
 
+### The first step of the rasteriser
+
+`src/raster/PathRasterizer.h`, in a library of its own (`cellui_raster`) that `cellui` does not link yet. A pixel row is
+sampled in 8 or 16 bands, cut also at horizontal edges, with exact coverage across. Overlapping contours are a true
+union, so a stroke is a quad for each segment and a polygon for each corner. Coordinates are not snapped: a painter that
+wants a sharp hairline puts it on a pixel's centre.
+
 ## Canvas is the reference until the switch
 
 **Not for geometry.** canvas does not set out to follow the HTML canvas rules, its backends differ among themselves,
