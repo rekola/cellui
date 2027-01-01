@@ -695,7 +695,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       const auto * graphics = std::get_if<GraphicsContent>(&pic->info->content);
       if (!graphics || !graphics->recording) continue;
       const auto & place = *pic->info->effects.picture;
-      const int top = row + pic->info->position.row - view.first, left = col + pic->info->position.col;
+      const int top = row + pic->info->position.row - view.first, left = col + pic->info->position.col - view.first_col;
       const int r0 = std::max(row_lo, top), c0 = std::max(col_lo, left);
       const int r1 = std::min(row_hi, top + pic->info->size.rows), c1 = std::min(col_hi, left + pic->info->size.cols);
       const int from = fromFirst(place.clip_top, view.first), to = fromFirst(place.clip_bottom, view.first);
