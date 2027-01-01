@@ -5,6 +5,7 @@
 #include "StepPacer.h"
 
 #include <cellui/Application.h>
+#include <cellui/Button.h>
 #include <cellui/TestBackend.h>
 
 #include <algorithm>
@@ -201,6 +202,51 @@ TEST(what_was_on_the_screen_at_a_time_is_every_frame_it_may_have_been) {
   // And what is forgotten is not guessed.
   for (uint64_t g = 4; g < 4 + FrameFeedback::kEntries; g++) frame(g, static_cast<double>(g), 6000 + static_cast<int>(g), 6000 + static_cast<int>(g));
   CHECK(feedback.at(t(50)).scrolls.empty() && !feedback.at(t(50)).areas);
+}
+
+// It moves between the press and the release, and the release is made before a frame has shown that.
+TEST(a_button_that_moved_is_clicked_by_a_release_where_it_was) {
+  auto owned = std::make_unique<test::TestBackend>(6, 40);
+  test::TestBackend * backend = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  Button button{ChildOf(app->screen()), "Press"};
+  button.move(1, 2);
+  int clicks = 0;
+  auto clicked = button.clicked.connect([&] { clicks++; });
+  app->setInputHook([&](const Input & in) {
+    if (in.getId() != 'x') return false;
+    button.move(4, 20);
+    app->present();
+    return true;
+  });
+  app->settle();
+  const auto click = [&](bool held, int row, int col) {
+    if (held) backend->pushMouse(1, 4, Key::Button1);
+    backend->pushKey('x');
+    backend->pushMouse(row, col, Key::Button1, 0, Input::Kind::RELEASE);
+    app->settle();
+  };
+  click(true, 1, 4);
+  CHECK(clicks == 1);
+  // Let go beside it, where it is now: the person did not see it there.
+  button.move(1, 2);
+  app->present();
+  app->settle();
+  click(true, 4, 22);
+  CHECK(clicks == 1);
+  // Shown there, it is clicked there.
+  backend->pushMouse(4, 22, Key::Button1);
+  backend->pushMouse(4, 22, Key::Button1, 0, Input::Kind::RELEASE);
+  app->settle();
+  CHECK(clicks == 2);
+  // And by a drag that left it and came back.
+  backend->pushMouse(4, 22, Key::Button1);
+  backend->pushMotion(1, 4);
+  app->settle();
+  CHECK(!button.pressed());
+  backend->pushMouse(4, 22, Key::Button1, 0, Input::Kind::RELEASE);
+  app->settle();
+  CHECK(clicks == 2);
 }
 
 TEST(a_press_goes_to_what_was_on_the_screen_when_it_was_made) {

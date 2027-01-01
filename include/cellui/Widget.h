@@ -380,6 +380,13 @@ class Widget {
     const auto [row, col] = screenPosition();
     return {screen_row - row, screen_col - col};
   }
+  // Whether the pointer was on this widget when it was let go or moved, for a control that took the press.
+  template <class E> bool pointerOver(const E & event) const {
+    if (event.over) return *event.over;
+    const auto [row, col] = localCell(event.row, event.col);
+    const auto [rows, cols] = getDim();
+    return row >= 0 && row < rows && col >= 0 && col < cols;
+  }
   // The screen cell its text cursor is on while what is typed goes into it, none while it takes no text. The
   // application asks the focused widget each frame (CursorRequest::takes_text): a widget that edits text says it here
   // and has nothing to clear when it loses the focus, is hidden or goes.

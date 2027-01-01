@@ -26,7 +26,7 @@ void Button::init() {
   // The pointer is grabbed from press to release: moving off it shows it released, moving back presses it again.
   handle<MouseMove>([this](const MouseMove & e, EventContext &) {
     if (!(e.buttons & 1)) return Handled::no;
-    const bool over = inside(e.row, e.col);
+    const bool over = pointerOver(e);
     if (over != pressed_) {
       pressed_ = over;
       semanticsChanged(SemanticChange::State);
@@ -39,7 +39,7 @@ void Button::init() {
     pressed_ = false;
     semanticsChanged(SemanticChange::State);
     render();
-    if (inside(e.row, e.col)) activate();
+    if (pointerOver(e)) activate();
     return Handled::yes;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) {
@@ -111,12 +111,6 @@ void Button::setFace(ButtonFace face) {
   semanticsChanged(SemanticChange::Properties);
   fit();
   render();
-}
-
-bool Button::inside(int screen_row, int screen_col) const {
-  auto [py, px] = screenPosition();
-  auto [rows, cols] = getDim();
-  return screen_row >= py && screen_row < py + rows && screen_col >= px && screen_col < px + cols;
 }
 
 void Button::render() {

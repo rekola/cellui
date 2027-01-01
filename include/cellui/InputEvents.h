@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <string>
 
 namespace cellui {
@@ -72,11 +73,14 @@ struct MouseDown {
 };
 
 // buttons: the held ones, bit n-1 for button n; 0 for plain hover.
+// over: whether the pointer was on the widget this was sent to, or on one in it, by what was on the screen then. The widget may
+// have moved since, so a control that acts when it is let go asks this and not its own place. Unset in an event no dispatcher sent.
 struct MouseMove {
   float x = 0, y = 0;
   int row = 0, col = 0;
   unsigned buttons = 0;
   Modifiers mods;
+  std::optional<bool> over = std::nullopt;
 };
 
 struct MouseUp {
@@ -84,6 +88,7 @@ struct MouseUp {
   int row = 0, col = 0;
   int button = 1;
   Modifiers mods;
+  std::optional<bool> over = std::nullopt;
 };
 
 // dy > 0 is up (content moves down), dx > 0 is right, in steps of one notch.

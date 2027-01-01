@@ -193,10 +193,11 @@ class InputDispatcher {
   Handled mouseMove(const MouseMove & event) {
     if (drag_) return dragMove(event);
     if (after_drag_) return Handled::yes;
-    Ref to = grab_;
-    if (!to.get()) to.set(hitTest(event.row, event.col));
+    Ref hit;
+    hit.set(hitTest(event.row, event.col));
+    Ref to = grab_.get() ? grab_ : hit;
     updateHover(to.get(), event.row, event.col);
-    Handled handled = route(to.get(), event);
+    Handled handled = route(to.get(), aimed(event, hit, to));
     // The move that started a session is its first one.
     if (drag_) return dragMove(event);
     return handled;
@@ -221,7 +222,7 @@ class InputDispatcher {
     Ref to = grab_.get() ? grab_ : hit;
     pressed_ &= ~bit(event.button);
     if (pressed_ == 0) grab_.set(nullptr);
-    Handled handled = route(to.get(), event);
+    Handled handled = route(to.get(), aimed(event, hit, to));
     if (pressed_ == 0) updateHover(hit.get(), event.row, event.col);
     return handled;
   }
@@ -320,6 +321,15 @@ class InputDispatcher {
   void setRootHandlers(Widget & root, std::vector<Connection> handlers) {
     if (auto * scope = scopeFor(&root)) scope->host_handlers = std::move(handlers);
   }
+  // The event with whether what was hit is what it goes to, or in it.
+  template <class E> static E aimed(E event, const Ref & hit, const Ref & to) {
+    const Widget * target = to.get();
+    const Widget * at = hit.get();
+    while (at && at != target) at = at->parent();
+    event.over = target && at;
+    return event;
+  }
+
   template <class E> Handled route(Widget * widget, const E & event) {
     Widget * modal = modalRoot();
     Widget * to = inTree(widget) && (!modal || &widget->root() == modal) ? widget : (modal ? modal : root_);
