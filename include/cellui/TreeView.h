@@ -2,6 +2,7 @@
 
 #include <cellui/InputEvents.h>
 #include <cellui/Plane.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/Signal.h>
 #include <cellui/StyleProvider.h>
 #include <cellui/Viewport.h>
@@ -113,6 +114,8 @@ class TreeView {
   // The row held down by the pointer, drawn pressed; -1 for none.
   int pressed() const { return pressed_; }
   void setPressed(int index);
+  // A press that rowAt() finds no row for, as the rows were moving under it: they stop.
+  void stopAt(int screen_y);
   // The release over a row: the cursor goes there, and a heading opens or closes.
   void click(int index);
 
@@ -152,6 +155,8 @@ class TreeView {
   int cursor_ = -1;
   int pressed_ = -1;
   double cursor_y_ = 0;  // the cursor's row in the view, a whole number except while it eases
+  Glide cursor_glide_;   // the same where the display moves it by itself
+  PlaneScroll scroll_;
   bool snap_cursor_ = false;
   std::chrono::steady_clock::time_point last_tick_ = std::chrono::steady_clock::now();
   bool was_idle_ = true;  // nothing moved at the last render, so the time since is not time spent moving
@@ -160,7 +165,7 @@ class TreeView {
   bool dirty_ = true;
   double drawn_rows_shown_ = -1, drawn_cols_shown_ = -1, drawn_cursor_y_ = -1;
   bool drawn_focused_ = false;
-  int drawn_first_row_ = 0, drawn_first_col_ = 0;
+  int drawn_first_col_ = 0;
 };
 
 }  // namespace cellui

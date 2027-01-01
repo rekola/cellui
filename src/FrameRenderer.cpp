@@ -10,7 +10,7 @@ FrameRenderer::FrameRenderer(scene::FrameSource scene, Backend & backend, std::s
   : scene_(std::move(scene)), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter(backend.createCellGraphicsRenderer())) {}
 
 bool FrameRenderer::render(int64_t frame_time_us, const Step * step) {
-  if (!forced_ && scene_.sequence() == presenter_->sequence() && backend_.lastFrameShown()) return false;
+  if (!forced_ && !presenter_->moving() && scene_.sequence() == presenter_->sequence() && backend_.lastFrameShown()) return false;
   forced_ = false;
   if (step) {
     show(frame_time_us, step->begun, step->stages);
@@ -19,16 +19,33 @@ bool FrameRenderer::render(int64_t frame_time_us, const Step * step) {
     FeatureStageCapture stages;
     show(frame_time_us, begun, stages);
   }
+  if (presenter_->moving()) backend_.requestAutonomousFrame();
   return true;
 }
 
+FrameRenderer::TimePoint FrameRenderer::timeFor(TimePoint start, std::chrono::steady_clock::duration refresh) {
+  TimePoint time = start;
+  if (shown_for_ && refresh > refresh.zero() && start > *shown_for_) {
+    const auto refreshes = (start - *shown_for_ + refresh / 2) / refresh;
+    const TimePoint expected = *shown_for_ + refresh * refreshes;
+    // The grid follows the starts slowly. After a pause there is nothing to be even with.
+    if (refreshes >= 1 && refreshes <= 3) time = expected + (start - expected) / 4;
+  }
+  shown_for_ = time;
+  return time;
+}
+
 void FrameRenderer::show(int64_t frame_time_us, TimePoint begun, const FeatureStageCapture & stages) {
-  presenter_->present(scene_, cells_);
+  const TimePoint start(std::chrono::duration_cast<TimePoint::duration>(std::chrono::microseconds(frame_time_us)));
+  std::chrono::steady_clock::duration refresh{};
+  if (const auto hz = backend_.linkStatus().cadence.refresh_hz)
+    refresh = std::chrono::duration_cast<TimePoint::duration>(std::chrono::duration<double>(1.0 / *hz));
+  presenter_->present(scene_, cells_, timeFor(start, refresh));
   FrameState & frame = presenter_->frame();
   const FrameNotes * notes = frame.notes_.get();
   const CursorRequest cursor = this->cursor(notes);
   generation_++;
-  feedback_->setAreas(generation_, frame.takeHitAreas());
+  feedback_->begin(generation_, frame.takeHitAreas(), frame.takeScrolls(), begun);
   FrameInfo info;
   info.backdrops = frame.takeBackdropLayers();
   info.elevations = frame.takeElevations();
@@ -57,10 +74,9 @@ void FrameRenderer::show(int64_t frame_time_us, TimePoint begun, const FeatureSt
   if (const auto at = std::exchange(committed_, std::nullopt)) LatencyStats::addSince(Latency::RENDER, *at);
   FrameReport report;
   report.generation = generation_;
-  report.time = TimePoint(std::chrono::duration_cast<TimePoint::duration>(std::chrono::microseconds(frame_time_us)));
-  if (const auto hz = backend_.linkStatus().cadence.refresh_hz)
-    report.refresh = std::chrono::duration_cast<TimePoint::duration>(std::chrono::duration<double>(1.0 / *hz));
-  feedback_->shown(report);
+  report.time = start;
+  report.refresh = refresh;
+  feedback_->shown(report, std::chrono::steady_clock::now());
   backend_.setShownGeneration(generation_);
 }
 

@@ -17,7 +17,7 @@ void ScrollBody::layout(Plane & screen, Plane & box, int box_row, int box_col, i
     last_tick_ = now;
     fresh_ = false;
   }
-  axis_.tick(std::min(0.1, std::chrono::duration<double>(now - last_tick_).count()));
+  scroll_.advance(screen, axis_, std::min(0.1, std::chrono::duration<double>(now - last_tick_).count()));
   last_tick_ = now;
 
   // The scrollbar rides the box's last column, beside the lines.
@@ -38,7 +38,7 @@ void ScrollBody::layout(Plane & screen, Plane & box, int box_row, int box_col, i
   }
   plane_->move(box_row + top, box_col);
   plane_->resize(rows, cols);
-  plane_->setScrollOffset(axis_.fraction(), 0);
+  drawn_ = scroll_.place(*plane_, axis_);
   plane_->erase();
   plane_->setInkOverGlass(foreground, background);
   for (int i = 0; i < drawnRows(); i++) plane_->putstr(i, 0, std::string(static_cast<size_t>(cols), ' '));

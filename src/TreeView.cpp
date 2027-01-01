@@ -39,6 +39,7 @@ void TreeView::setClosedByDefault(std::set<std::string> paths) {
 void TreeView::applyOpen() {
   closed_.assign(rows_.size(), false);
   shown_.clear();
+  scroll_.rowsChanged();
   int hidden_below = -1;
   for (size_t i = 0; i < rows_.size(); i++) {
     if (hidden_below >= 0 && rows_[i].level > hidden_below) continue;
@@ -144,11 +145,19 @@ void TreeView::tickCursor(double seconds) {
   // A cursor outside the view (the wheel scrolled it away) is not shown; it joins the view from the nearer edge.
   if (target < 0 || target > last) {
     cursor_y_ = std::clamp(target, -1.0, last + 1.0);
+    cursor_glide_ = Glide::rest(cursor_y_);
     return;
   }
   if (!viewport_.rows.smooth() || snap_cursor_) {
     snap_cursor_ = false;
     cursor_y_ = target;
+    cursor_glide_ = Glide::rest(target);
+    return;
+  }
+  if (viewport_.rows.timed()) {
+    const auto now = plane_->uiNow();
+    if (cursor_glide_.to != target || cursor_y_ < 0 || cursor_y_ > last) cursor_glide_ = {std::clamp(cursor_y_, 0.0, last), target, now};
+    cursor_y_ = cursor_glide_.at(now);
     return;
   }
   cursor_y_ += (target - cursor_y_) * (1.0 - std::exp(-std::max(0.0, seconds) / ScrollAxis::kSettleSeconds));
@@ -169,7 +178,8 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   syncViewport();
   auto now = plane_->uiNow();
   auto seconds = was_idle_ ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - last_tick_).count());
-  viewport_.tick(seconds);
+  scroll_.advance(*plane_, viewport_.rows, seconds);
+  viewport_.cols.tick(seconds);
   tickCursor(seconds);
   last_tick_ = now;
   was_idle_ = !animating();
@@ -182,7 +192,6 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   dirty_ = false;
   drawn_rows_shown_ = viewport_.rows.shown();
   drawn_cols_shown_ = viewport_.cols.shown();
-  drawn_first_row_ = viewport_.rows.firstShown();
   drawn_first_col_ = viewport_.cols.firstShown();
   drawn_focused_ = focused;
   drawn_cursor_y_ = cursor_y_;
@@ -190,11 +199,10 @@ bool TreeView::render(const StyleProvider & styles, bool focused) {
   parent_.placeChild(*plane_, area_y_, area_x_);
   // One column more than fits too, for the plane to shift into view.
   plane_->resize(area_rows_, area_cols_ + (viewport_.cols.smooth() ? 1 : 0));
-  // One row more than fits, for the plane to shift into view.
-  plane_->setScrollOffset(viewport_.rows.fraction(), viewport_.cols.fraction());
+  // With the rows that come into view as it moves.
+  const auto drawn = scroll_.place(*plane_, viewport_.rows, viewport_.cols.fraction());
   plane_->erase();
-  int drawn = area_rows_ + (viewport_.rows.smooth() ? 1 : 0);
-  for (int i = 0; i < drawn; i++) drawRow(styles, i, i + drawn_first_row_);
+  for (int i = 0; i < drawn.count; i++) drawRow(styles, i, i + drawn.first);
   drawCursor(styles, focused);
   return true;
 }
@@ -244,8 +252,9 @@ void TreeView::drawCursor(const StyleProvider & styles, bool focused) {
   }
   // A translucent band over the rows, so the row shows through; it moves by parts of a row independently of the
   // content.
-  plane_->setBand(Band{cursor_y_, 1.0, 0.0, static_cast<double>(area_cols_), styles.highlight_bg_color, 0.45f, BlendMode::NORMAL,
-                       styles.theme.elevation.card});
+  Band band{cursor_y_, 1.0, 0.0, static_cast<double>(area_cols_), styles.highlight_bg_color, 0.45f, BlendMode::NORMAL, styles.theme.elevation.card};
+  if (viewport_.rows.timed() && viewport_.rows.smooth()) band.row_glide = cursor_glide_;
+  plane_->setBand(band);
 }
 
 void TreeView::first() {
@@ -313,9 +322,11 @@ int TreeView::rowAt(int screen_y, int screen_x) const {
   const auto [top, left] = parent_.screenPosition();
   auto y = screen_y - top - area_y_, x = screen_x - left - area_x_;
   if (y < 0 || y >= area_rows_ || x < 0 || x >= area_cols_) return -1;
-  auto index = viewport_.rows.indexAt(y);
+  const int index = scroll_.indexAt(*plane_, viewport_.rows, y).value_or(-1);
   return index >= 0 && index < count() ? index : -1;
 }
+
+void TreeView::stopAt(int screen_y) { scroll_.pressAt(*plane_, viewport_.rows, screen_y - parent_.screenPosition().first - area_y_); }
 
 void TreeView::setPressed(int index) {
   index = index >= 0 && index < count() ? index : -1;

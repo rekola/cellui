@@ -7,6 +7,7 @@
 #include "SdlHost.h"
 
 #include <cellui/Application.h>
+#include <cellui/PlaneScroll.h>
 #include <cellui/vulkan/Open.h>
 
 #include <SDL3/SDL.h>
@@ -288,4 +289,53 @@ TEST(sdl_worker_that_never_comes_back_leaves_no_window_on_the_screen) {
   w.app.reset();
   CHECK(hidden);
   w.gate = std::make_shared<test::Gate>();  // the thread stays where it is until the process ends
+}
+
+// The rows go on moving while the application does something else, and a click that waited for it has the time it was made.
+TEST(sdl_window_worker_scrolls_a_list_while_the_application_is_busy) {
+  WorkerWindow w;
+  if (!w || !w.ready()) return;
+  ScrollAxis axis;
+  PlaneScroll scroll;
+  auto list = w.app->root().createChild();
+  list->resize(10, 20);
+  const auto draw = [&] {
+    axis.setSmooth(list->smoothScroll());
+    axis.setExtent(200, 10);
+    scroll.advance(*list, axis, 0);
+    const auto drawn = scroll.place(*list, axis);
+    list->erase();
+    for (int i = 0; i < drawn.count; i++) list->putstr(i, 0, "row " + std::to_string(drawn.first + i));
+    w.app->present();
+  };
+  CHECK(list->glides());
+  draw();
+  w.run(300ms);
+  const auto still = w.host->presentCount();
+  axis.scrollTo(8);
+  draw();
+  std::this_thread::sleep_for(600ms);
+  const auto moved = w.host->presentCount();
+  CHECK(moved > still + 5);
+  std::this_thread::sleep_for(200ms);
+  CHECK(w.host->presentCount() == moved);
+
+  std::optional<Clock::time_point> made;
+  w.app->setInputHook([&](const Input & in) {
+    if (in.getId() == Key::Button1 && in.getKind() == Input::Kind::PRESS) made = in.getTimestamp();
+    return false;
+  });
+  SDL_Event press{};
+  press.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  press.button.windowID = SDL_GetWindowID(w.window());
+  press.button.button = SDL_BUTTON_LEFT;
+  press.button.down = true;
+  press.button.x = press.button.y = 20;
+  press.button.timestamp = SDL_GetTicksNS();
+  const auto before = Clock::now();
+  CHECK(SDL_PushEvent(&press));
+  std::this_thread::sleep_for(300ms);
+  CHECK(w.turnUntil([&] { return made.has_value(); }));
+  if (made) CHECK(*made < before + 100ms && *made > before - 100ms);
+  w.app->setInputHook({});
 }

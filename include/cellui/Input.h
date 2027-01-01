@@ -227,6 +227,10 @@ class Input {
   bool hasMeta() const { return meta_; }
   Kind getKind() const { return kind_; }
   std::chrono::steady_clock::time_point getTimestamp() const { return timestamp_; }
+  Input & withTimestamp(std::chrono::steady_clock::time_point timestamp) {
+    timestamp_ = timestamp;
+    return *this;
+  }
   
 
  private:

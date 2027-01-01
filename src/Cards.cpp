@@ -29,6 +29,7 @@ void Cards::init() {
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
     on_bar_ = view_.press(e.row, e.col);
+    if (!on_bar_) view_.stopAt(e.row);
     if (!on_bar_) view_.setPressed(view_.cardAt(e.row, e.col));
     render();
     return Handled::yes;

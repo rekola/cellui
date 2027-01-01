@@ -18,19 +18,20 @@ uint64_t nextPresentationSource() {
 class PresentationHost : public Presenter {
  public:
   explicit PresentationHost(CellGraphicsRenderer cells) : compositor_(std::move(cells)) {}
-  void present(scene::FrameSource & owner, CellBuffer & target) override {
+  void present(scene::FrameSource & owner, CellBuffer & target, Glide::TimePoint now) override {
     // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
     // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
-    const bool reuse = have_last_ && owner.sequence() == sequence_ && target.rows() == rows_ && target.cols() == cols_;
+    const bool reuse = have_last_ && !moving_ && owner.sequence() == sequence_ && target.rows() == rows_ && target.cols() == cols_;
     if (!reuse) {
       scene::SceneState state = owner.state();
       if (!source_ || style_ != state.display.style) {
         source_ = nextPresentationSource();
         style_ = state.display.style;
       }
-      scene::SceneFrame frame = compositor_.compose(state.nodes, state.display);
+      scene::SceneFrame frame = compositor_.compose(state.nodes, state.display, now);
       takeSlots(owner, state.nodes, frame);
       target = std::move(frame.cells);
+      moving_ = frame.moving;
       last_ = std::move(frame);  // the cells in it are gone: they are the target's
       frame_.notes_ = std::move(state.notes);
       sequence_ = state.sequence;  // what a writer published meanwhile is for the next
@@ -48,6 +49,7 @@ class PresentationHost : public Presenter {
     frame_.mouse_cursors_ = last_.mouse_cursors;
     frame_.borders_ = last_.borders;
     frame_.hit_areas_ = last_.hits;
+    frame_.scrolls_ = last_.scrolls;
     frame_.caret_ = last_.caret;
   }
   void forgetFrame() override { have_last_ = false; }

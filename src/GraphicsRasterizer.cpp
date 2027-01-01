@@ -365,6 +365,13 @@ Picture rasterizeImages(const Graphics & drawing, bool hdr) {
 
 }  // namespace
 
+std::optional<CellBuffer> renderGraphicsCells(const CellGraphicsRenderer & renderer, const Graphics & drawing, int cell_width, int cell_height,
+                                              const Color & background, std::optional<OptionalFeature> feature) {
+  StageTimer update(feature);
+  StageTimer timer(Stage::PICTURE_RENDER);
+  return renderer(drawing, cell_width, cell_height, background);
+}
+
 Picture rasterizeGraphics(const Graphics & drawing, bool hdr, std::optional<OptionalFeature> feature) {
   StageTimer update(feature);
   StageTimer timer(Stage::PICTURE_RENDER);

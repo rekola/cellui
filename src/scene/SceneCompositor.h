@@ -27,6 +27,8 @@ struct SceneFrame {
   std::vector<CursorArea> mouse_cursors;
   std::vector<CellBorder> borders;
   std::vector<Hit> hits;
+  std::vector<ShownScroll> scrolls;
+  bool moving = false;  // a later frame of the same scene is another
   std::optional<Caret> caret;  // topmost visible, in display cells
   std::vector<ImagePlacement> placements;
   std::vector<uint64_t> covered;  // the keys of pictures an active backdrop lies over, sorted
@@ -38,16 +40,25 @@ struct SceneFrame {
 class SceneCompositor {
  public:
   explicit SceneCompositor(CellGraphicsRenderer cells = {}) : cell_renderer_(std::move(cells)) {}
-  SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display);
+  // `now` is the time the frame is for: what moves is where it is by then.
+  SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display, Glide::TimePoint now = {});
 
  private:
   struct View {
     const NodeInfo * info = nullptr;
     const CellGrid * grid = nullptr;  // its cells, as the node's content holds them
     const std::vector<TextRun> * texts = nullptr;
-    int rows() const { return grid ? grid->rows() : 0; }
+    // Scrolled by whole rows, a view is the part of its grid from `first` on, and a row more than it shows.
+    int first = 0;
+    bool glides = false;
+    double shift_rows = 0, shift_cols = 0;
+    std::optional<Band> band;
+    int rows() const {
+      if (!grid) return 0;
+      return glides ? std::clamp(grid->rows() - first, 0, info->size.rows + 1) : grid->rows();
+    }
     int cols() const { return grid ? grid->cols() : 0; }
-    const CellBuffer::Cell & at(int row, int col) const { return grid->at(row, col); }
+    const CellBuffer::Cell & at(int row, int col) const { return grid->at(first + row, col); }
     // As many of its cells from (row, col) as there are, up to `up_to_rows` x `up_to_cols`.
     CellBuffer part(int row, int col, int up_to_rows, int up_to_cols) const {
       CellBuffer out(std::min(rows() - row, up_to_rows), std::min(cols() - col, up_to_cols));

@@ -1,6 +1,5 @@
 #include "SceneCompositor.h"
 #include "GraphicsRasterizer.h"
-#include <cellui/StageStats.h>
 
 #include <algorithm>
 #include <array>
@@ -15,8 +14,6 @@ namespace cellui::scene {
 
 namespace {
 
-const Band * bandOf_(const NodeInfo & n) { return n.effects.bands.empty() ? nullptr : &n.effects.bands.front(); }
-
 // Half and half, in linear light.
 Color average(const Color & a, const Color & b) { return a.mix(b, 0.5f); }
 
@@ -27,6 +24,9 @@ Color contrasting(const Color & fg, const Color & bg) {
   return extreme.mix(fg, 0.25f);
 }
 
+// A row of a picture's clip counted from the first one shown; the ends of the range mean none.
+int fromFirst(int row, int first) { return row == INT_MIN || row == INT_MAX ? row : row - first; }
+
 }  // namespace
 
 int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mark, int row, int col) {
@@ -36,14 +36,14 @@ int SceneCompositor::frameRun(const View & view, std::vector<int> & map, int mar
   if (mapped == 0) {
     frame_.text_runs.push_back((*view.texts)[static_cast<size_t>(mark - 1)]);
     auto & run = frame_.text_runs.back();
-    run.box_row += row;
+    run.box_row += row - view.first;
     run.box_col += col;
     mapped = static_cast<int>(frame_.text_runs.size());
   }
   return mapped;
 }
 
-SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display) {
+SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const Display & display, Glide::TimePoint now) {
   if (display_.hdr != display.hdr || display_.style != display.style || display_.cell_height != display.cell_height ||
       display_.cell_width != display.cell_width || display_.default_bg != display.default_bg) graphics_cache_.clear();
   std::erase_if(graphics_cache_, [](const auto & entry) { return entry.first.recording.expired(); });
@@ -60,6 +60,18 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   for (const NodeInfo & info : nodes) {
     View & view = views[info.id];
     view.info = &info;
+    view.shift_rows = info.scroll.rows;
+    view.shift_cols = info.scroll.cols;
+    if (info.scroll.glide) {
+      const double at = info.scroll.glide->at(now) - info.scroll.glide->first;
+      view.glides = true;
+      view.first = static_cast<int>(std::floor(at));
+      view.shift_rows = at - view.first;
+    }
+    if (!info.effects.bands.empty()) {
+      view.band = info.effects.bands.front();
+      if (view.band->row_glide) view.band->row = view.band->row_glide->at(now);
+    }
     if (const auto * grid = std::get_if<std::shared_ptr<const CellGrid>>(&info.content); grid && *grid) {
       view.grid = grid->get();
       view.texts = &(*grid)->runs();
@@ -92,6 +104,11 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   collect(views.at(root->id), paints, 0, 0, 0, 0, target.rows(), target.cols(), 0.0f);
   // The slots on a view that is composed: the frame takes what they hold.
   for (const Paint & p : paints) {
+    if (const auto & glide = p.view->info->scroll.glide) {
+      frame_.scrolls.push_back({p.view->info->id, glide->at(now), glide->revision});
+      frame_.moving |= glide->moving(now);
+    }
+    if (p.view->band && p.view->band->row_glide) frame_.moving |= p.view->band->row != p.view->band->row_glide->to;
     const Effects & effects = p.view->info->effects;
     if (effects.writer && effects.writer_key != 0) frame_.slots.push_back(effects.writer_key);
     for (const View * pic : p.view->pictures) {
@@ -108,7 +125,8 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
     int r0 = std::max(p.clip_row, p.row), r1 = std::min(p.clip_row + p.clip_rows, p.row + rows);
     int c0 = std::max(p.clip_col, p.col), c1 = std::min(p.clip_col + p.clip_cols, p.col + cols);
     bool inside = r0 < r1 && c0 < c1;
-    if (const auto & caret = p.view->info->caret; caret && inside) {
+    if (auto caret = p.view->info->caret; caret && inside) {
+      caret->row -= p.view->first;
       // Check in local coordinates before translating, including ancestor clipping.
       if (caret->row >= r0 - p.row && caret->row < r1 - p.row &&
           caret->col >= c0 - p.col && caret->col < c1 - p.col) {
@@ -352,9 +370,7 @@ std::shared_ptr<const CellGrid> SceneCompositor::graphicsCells(const GraphicsCon
   }
   const int w = display_.cell_width > 0 ? display_.cell_width : graphics::kReferenceCellWidth;
   const int h = display_.cell_height > 0 ? display_.cell_height : graphics::kReferenceCellHeight;
-  StageTimer update(content.optional_feature);
-  StageTimer timer(Stage::PICTURE_RENDER);
-  auto cells = cell_renderer_(*content.recording, w, h, display_.default_bg);
+  auto cells = renderGraphicsCells(cell_renderer_, *content.recording, w, h, display_.default_bg, content.optional_feature);
   if (!cells) return {};
   auto & cached = graphics_cache_[key];
   cached.grid = CellGrid::make(*cells);
@@ -402,10 +418,10 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       // Only rasterise if the placement intersects the visible rectangle.
       // Keep one extra cell at the far edge for fractional scrolling.
       const auto at = pic->info->position;
-      const int64_t r = at.row, c = at.col;
-      const int64_t bottom = std::min<int64_t>(r + std::min((graphics->recording->height() - 1) / display_.cell_height + 1, place.max_rows), place.clip_bottom);
+      const int64_t r = at.row - view.first, c = at.col;
+      const int64_t bottom = std::min<int64_t>(r + std::min((graphics->recording->height() - 1) / display_.cell_height + 1, place.max_rows), fromFirst(place.clip_bottom, view.first));
       const int64_t right = c + std::min((graphics->recording->width() - 1) / display_.cell_width + 1, place.max_cols);
-      const int64_t top = std::max<int64_t>(r, place.clip_top);
+      const int64_t top = std::max<int64_t>(r, fromFirst(place.clip_top, view.first));
       if (std::max<int64_t>({top, 0, int64_t(clip_row) - row}) <
           std::min<int64_t>({bottom, std::min(view.rows(), view.info->size.rows), int64_t(clip_row) + clip_rows - row + 1}) &&
           std::max<int64_t>({c, 0, int64_t(clip_col) - col}) <
@@ -414,7 +430,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       if (image && shared.valid()) shared.id = image->version;
     }
     if (!image) continue;
-    shown_images.push_back(Shown{ pic->info->position.row, pic->info->position.col, image, place.key, shared, place.clip_top, place.clip_bottom, place.max_rows, place.max_cols });
+    shown_images.push_back(Shown{ pic->info->position.row - view.first, pic->info->position.col, image, place.key, shared, fromFirst(place.clip_top, view.first), fromFirst(place.clip_bottom, view.first), place.max_rows, place.max_cols });
   }
   // The view's own rectangle, inside the clip.
   int view_rows = std::min(view.rows(), view.info->size.rows), view_cols = std::min(view.cols(), view.info->size.cols);
@@ -422,7 +438,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   int col_lo = std::max(clip_col, col), col_hi = std::min(clip_col + clip_cols, col + view_cols);
   // A view shifted by a fraction of a cell is the display's to draw: what is
   // composed below it is set aside, with the view's cells, as a layer.
-  if ((view.info->scroll.rows > 0 || view.info->scroll.cols > 0 || ((bandOf_(*view.info) || blended(view.info->effects)) && display_.smooth_scroll)) && row_lo < row_hi && col_lo < col_hi) {
+  if ((view.shift_rows > 0 || view.shift_cols > 0 || ((view.band || blended(view.info->effects)) && display_.smooth_scroll)) && row_lo < row_hi && col_lo < col_hi) {
     // The layer is what the parent's edges leave of the view: from its cell (cut_rows, cut_cols), which is at (row_lo, col_lo).
     const int cut_rows = row_lo - row, cut_cols = col_lo - col, shown_rows = row_hi - row_lo, shown_cols = col_hi - col_lo;
     ScrollContent content;
@@ -486,16 +502,16 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     }
     // Its raised cells cast shadows, shifted with it: whole outlines, and the part of the screen that shows them.
     if (std::any_of(view.grid->cells().begin(), view.grid->cells().end(), [](const CellBuffer::Cell & cell) { return cell.lift > 0.0f; })) {
-      collectLifts(view.part(0, 0, view.rows(), view.cols()), frame_.layers.size(), row, col, height, view.info->scroll.rows, view.info->scroll.cols,
+      collectLifts(view.part(0, 0, view.rows(), view.cols()), frame_.layers.size(), row, col, height, view.shift_rows, view.shift_cols,
                    std::array<int, 4>{ row_lo, col_lo, shown_rows, shown_cols });
     }
     content.row = row_lo;
     content.col = col_lo;
     content.rows = shown_rows;
     content.cols = shown_cols;
-    content.shift_rows = view.info->scroll.rows;
-    content.shift_cols = view.info->scroll.cols;
-    if (const Band * band = bandOf_(*view.info)) content.band = *band;
+    content.shift_rows = view.shift_rows;
+    content.shift_cols = view.shift_cols;
+    if (view.band) content.band = *view.band;
     content.elevation = height;
     content.blend = view.info->effects.blend;
     content.blend_alpha = view.info->effects.blend_alpha;
@@ -608,8 +624,8 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   }
   // A band the display cannot draw by parts of a cell is laid over the whole
   // cells it reaches: their colours blended, text included.
-  if (bandOf_(*view.info) && !display_.smooth_scroll) {
-    const Band & band = *bandOf_(*view.info);
+  if (view.band && !display_.smooth_scroll) {
+    const Band & band = *view.band;
     int band_r0 = row + static_cast<int>(std::lround(band.row)), band_r1 = row + static_cast<int>(std::lround(band.row + band.rows));
     int band_c0 = col + static_cast<int>(std::lround(band.col)), band_c1 = col + static_cast<int>(std::lround(band.col + band.cols));
     for (int r = std::max(row_lo, band_r0); r < std::min(row_hi, band_r1) && band.alpha > 0.0f; r++) {
@@ -675,11 +691,12 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       const auto * graphics = std::get_if<GraphicsContent>(&pic->info->content);
       if (!graphics || !graphics->recording) continue;
       const auto & place = *pic->info->effects.picture;
-      const int top = row + pic->info->position.row, left = col + pic->info->position.col;
+      const int top = row + pic->info->position.row - view.first, left = col + pic->info->position.col;
       const int r0 = std::max(row_lo, top), c0 = std::max(col_lo, left);
       const int r1 = std::min(row_hi, top + pic->info->size.rows), c1 = std::min(col_hi, left + pic->info->size.cols);
-      const int clip0 = place.clip_top == INT_MIN ? r0 : std::max(r0, row + place.clip_top);
-      const int clip1 = place.clip_bottom == INT_MAX ? r1 : std::min(r1, row + place.clip_bottom);
+      const int from = fromFirst(place.clip_top, view.first), to = fromFirst(place.clip_bottom, view.first);
+      const int clip0 = from == INT_MIN ? r0 : std::max(r0, row + from);
+      const int clip1 = to == INT_MAX ? r1 : std::min(r1, row + to);
       if (clip0 >= clip1 || c0 >= c1) continue;
       const auto grid = graphicsCells(*graphics);
       if (!grid) continue;
