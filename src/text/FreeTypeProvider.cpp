@@ -180,7 +180,7 @@ class FreeTypeProvider final : public TextProvider {
   // fontconfig's order of faces for a family, weight and slant.
   const FcFontSet * chain(const std::string & family, int weight, bool italic);
   // The face of a chain for one grapheme: the first, the asked-for one, where none has it.
-  static int pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n);
+  static int pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n, bool colour_wanted);
   static Face faceOf(const FcFontSet & fonts, int i, int weight, bool italic);
   Open & open(const Face & face);
   // Sets the size; returns what the face's pixels are multiplied by: 1, or what brings a bitmap font's strike to it.
@@ -208,12 +208,14 @@ const FcFontSet * FreeTypeProvider::chain(const std::string & family, int weight
   return it->second;
 }
 
-int FreeTypeProvider::pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n) {
-  for (int pass = wantsColour(code, n) ? 0 : 1; pass < 2; pass++)
+int FreeTypeProvider::pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n, bool colour_wanted) {
+  // Looked at first: faces with colour for an emoji, faces without for a caller that takes a mask. Then all of them.
+  const bool with_colour = colour_wanted && wantsColour(code, n);
+  for (int pass = with_colour || !colour_wanted ? 0 : 1; pass < 2; pass++)
     for (int i = 0; i < fonts.nfont; i++) {
       FcBool colour = FcFalse;
       FcPatternGetBool(fonts.fonts[i], FC_COLOR, 0, &colour);
-      if (pass == 0 && !colour) continue;
+      if (pass == 0 && (colour == FcTrue) != with_colour) continue;
       FcCharSet * set = nullptr;
       if (FcPatternGetCharSet(fonts.fonts[i], FC_CHARSET, 0, &set) != FcResultMatch) continue;
       bool all = true;
@@ -331,7 +333,7 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
       if (code.bytes[from] >= s.from && code.bytes[from] < s.to) weight = s.weight, italic = s.italic, group = s.group;
     const FcFontSet * fonts = chain(font.family, weight, italic);
     if (!fonts || fonts->nfont == 0) return line;
-    const Face face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from), weight, italic);
+    const Face face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from, font.colour), weight, italic);
     const auto known = std::find(line.faces.begin(), line.faces.end(), face);
     const auto index = static_cast<size_t>(known - line.faces.begin());
     if (known == line.faces.end()) line.faces.push_back(face);

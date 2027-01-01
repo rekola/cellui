@@ -6,8 +6,14 @@
 
 #include <canvas/Context.h>
 
+#ifdef CELLUI_TEXT_PROVIDER
+#include "text/TextProvider.h"
+#endif
+
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 
 namespace cellui {
 
@@ -19,6 +25,20 @@ struct TextRunRasterizer::Faces {
   int margin = 0;  // of proportional text (textMargin())
   float mono_size = 0;
   std::unique_ptr<canvas::Context> probe;
+#ifdef CELLUI_TEXT_PROVIDER
+  std::unique_ptr<text::TextProvider> provider;  // null: canvas sets proportional text too
+
+  text::Shaped shape(const std::string & s, int weight, bool italic, const std::vector<text::Span> & parts = {}) const {
+    text::Font font;
+    font.family = proportional;
+    font.pixels = static_cast<double>(sizeOf(TextFont::PROPORTIONAL));
+    font.weight = weight;
+    font.italic = italic;
+    font.colour = false;
+    return provider->shape(s, font, parts);
+  }
+  bool drawProvided(const TextRun & run, int w, int h, std::vector<uint8_t> & plain, std::vector<uint8_t> & strong) const;
+#endif
   // A character the family lacks is drawn in the installed font that has it.
   mutable FontFallback proportional_fallback, monospace_fallback;
 
@@ -95,27 +115,131 @@ bool coverageOf(canvas::Context & ctx, int w, int h, std::vector<uint8_t> & out)
 
 }  // namespace
 
-TextRunRasterizer::TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, int cell_h) : faces_(std::move(faces)), cell_w_(cell_w), cell_h_(cell_h) { }
+#ifdef CELLUI_TEXT_PROVIDER
+
+namespace {
+
+// The groups the parts of a run are drawn by.
+constexpr int kPlain = 1, kStrong = 2;
+
+// The run's text cut wherever an emphasised or an italic part begins or ends.
+std::vector<text::Span> partsOf(const TextRun & run, const std::string & s) {
+  auto clamped = [&](int byte) { return std::min(static_cast<size_t>(std::max(byte, 0)), s.size()); };
+  std::vector<size_t> cuts = {0, s.size()};
+  for (const auto * ranges : {&run.emphasis, &run.italic_ranges}) {
+    for (const auto & [from, to] : *ranges) {
+      cuts.push_back(clamped(from));
+      cuts.push_back(clamped(to));
+    }
+  }
+  std::sort(cuts.begin(), cuts.end());
+  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+  auto within = [&](const std::vector<std::pair<int, int>> & ranges, size_t at) {
+    return std::any_of(ranges.begin(), ranges.end(), [&](const auto & r) { return at >= clamped(r.first) && at < clamped(r.second); });
+  };
+  std::vector<text::Span> parts;
+  for (size_t i = 0; i + 1 < cuts.size(); i++) {
+    const bool emphasised = within(run.emphasis, cuts[i]);
+    parts.push_back({cuts[i], cuts[i + 1], emphasised && run.emphasis_bold ? std::max(run.weight, 700) : run.weight,
+                     run.italic || within(run.italic_ranges, cuts[i]), emphasised ? kStrong : kPlain});
+  }
+  return parts;
+}
+
+// Lays coverage into a mask of w x h, within [left, right) across.
+void lay(const text::Coverage & c, std::vector<uint8_t> & out, int w, int h, double left, double right) {
+  for (int y = std::max(0, -c.top); y < c.height && c.top + y < h; y++)
+    for (int x = std::max(0, -c.left); x < c.width && c.left + x < w; x++) {
+      const int to = c.left + x;
+      const double inside = std::clamp(std::min<double>(to + 1, right) - std::max<double>(to, left), 0.0, 1.0);
+      const auto from = static_cast<size_t>(y * c.width + x);
+      const int value = std::max<int>(c.mask[from], c.colour.empty() ? 0 : c.colour[from * 4 + 3]);
+      out[static_cast<size_t>((c.top + y) * w + to)] = static_cast<uint8_t>(std::lround(value * inside));
+    }
+}
+
+}  // namespace
+
+bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, int w, int h, std::vector<uint8_t> & plain,
+                                            std::vector<uint8_t> & strong) const {
+  auto set = [&](const std::string & s) { return shape(s, run.weight, run.italic, partsOf(run, s)); };
+  text::Shaped line = set(run.text);
+  const TextRoom fit = textRoom(w, line.advance, run.align, margin);
+  if (run.overflow == TextOverflow::ELLIPSIS && line.advance > fit.width) {
+    std::vector<size_t> starts;  // of the graphemes: where it may be cut
+    for (const text::Cluster & c : line.clusters) starts.insert(starts.end(), c.graphemes.begin(), c.graphemes.end());
+    do {
+      const size_t end = starts.empty() ? 0 : starts.back();
+      if (!starts.empty()) starts.pop_back();
+      line = set(run.text.substr(0, end) + "\xE2\x80\xA6");
+      if (end == 0) break;
+    } while (line.advance > fit.width);
+  }
+
+  const double slack = std::max(0.0, fit.width - line.advance);
+  const double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  const double baseline = h / 2.0 + (line.ascent - line.descent) / 2.0;
+  const double right = fit.left + fit.width;
+  plain.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
+  strong.assign(plain.size(), 0);
+  lay(provider->draw(line, pen, baseline, kPlain), plain, w, h, fit.left, right);
+  lay(provider->draw(line, pen, baseline, kStrong), strong, w, h, fit.left, right);
+
+  if (run.underline && line.advance > 0.0) {
+    const double top = h / 2.0 + static_cast<double>(sizeOf(run.font)) * 0.45;
+    const double bottom = top + std::max(1.0, cell_h / 14.0);
+    const double from = std::max<double>(pen, fit.left), to = std::min(pen + line.advance, right);
+    for (int y = std::max(0, static_cast<int>(top)); y < h && y < bottom; y++)
+      for (int x = std::max(0, static_cast<int>(from)); x < w && x < to; x++) {
+        const double covered = (std::min<double>(y + 1, bottom) - std::max<double>(y, top)) *
+                               (std::min<double>(x + 1, to) - std::max<double>(x, from));
+        const long value = std::lround(std::clamp(covered, 0.0, 1.0) * 255.0);
+        uint8_t & pixel = plain[static_cast<size_t>(y * w + x)];
+        pixel = static_cast<uint8_t>(value + pixel * (255 - value) / 255);
+      }
+  }
+  return true;
+}
+
+#endif
+
+TextRunRasterizer::TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, int cell_h) :faces_(std::move(faces)), cell_w_(cell_w), cell_h_(cell_h) { }
 TextRunRasterizer::~TextRunRasterizer() = default;
 
 std::unique_ptr<TextRunRasterizer> TextRunRasterizer::create(int cell_w, int cell_h, const std::string & proportional_family,
-                                                             const std::string & monospace_family, double scale) {
+                                                             const std::string & monospace_family, double scale, TextEngine engine) {
   if (cell_w <= 0 || cell_h <= 0) return nullptr;
   auto faces = std::make_unique<Faces>(proportional_family, monospace_family, cell_w, cell_h);
   if (!faces->probe) return nullptr;
   faces->margin = textMargin(scale);
+#ifdef CELLUI_TEXT_PROVIDER
+  const char * asked = std::getenv("CELLUI_TEXT");
+  if (engine == TextEngine::SYSTEM && !(asked && std::string_view(asked) == "canvas")) {
+    // The font configuration is read once for the process.
+    static const std::shared_ptr<const text::FontSetup> fonts = text::loadFontSetup();
+    faces->provider = text::makeTextProvider(fonts);
+  }
+#else
+  (void)engine;
+#endif
   return std::unique_ptr<TextRunRasterizer>(new TextRunRasterizer(std::move(faces), cell_w, cell_h));
 }
 
 int TextRunRasterizer::margin() const { return faces_->margin; }
 
 double TextRunRasterizer::width(const std::string & text, int weight, bool italic, TextFont font) {
+#ifdef CELLUI_TEXT_PROVIDER
+  if (faces_->provider && font == TextFont::PROPORTIONAL) return faces_->shape(text, weight, italic).advance;
+#endif
   return faces_->advance(*faces_->probe, text, font, weight, italic);
 }
 
 bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text_coverage, std::vector<uint8_t> & emphasis_coverage) {
   const int w = cols * cell_w_, h = rows * cell_h_;
   if (w <= 0 || h <= 0) return false;
+#ifdef CELLUI_TEXT_PROVIDER
+  if (faces_->provider && run.font == TextFont::PROPORTIONAL) return faces_->drawProvided(run, w, h, text_coverage, emphasis_coverage);
+#endif
   // The text is cut where the box ends, or at an ellipsis.
   std::string text = run.text;
   const Faces & d = *faces_;

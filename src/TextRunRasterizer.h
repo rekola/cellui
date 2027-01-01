@@ -1,8 +1,9 @@
 #pragma once
 
-// Sets and draws text in a font of the system's, through canvas: in the proportional family at a size that fits a row of
-// cells, or in the monospace one at the size the cells use. Measuring and drawing are the same code, so they agree. An
-// object is used by one thread at a time; two threads have one each.
+// Sets and draws text in a font of the system's: in the proportional family at a size that fits a row of cells, or in the
+// monospace one at the size the cells use. Proportional text is set by the text provider where it is built (text/), the
+// rest through canvas. Measuring and drawing are the same code, so they agree. An object is used by one thread at a time;
+// two threads have one each.
 
 #include <cellui/PlaneInfo.h>
 #include <cellui/TextMeasure.h>
@@ -14,11 +15,14 @@
 
 namespace cellui {
 
+// SYSTEM is the text provider where it is built and the environment does not say CELLUI_TEXT=canvas.
+enum class TextEngine { SYSTEM, CANVAS };
+
 class TextRunRasterizer {
  public:
   // Null without a canvas backend to draw with. `scale` is the display's, pixels to a logical one.
   static std::unique_ptr<TextRunRasterizer> create(int cell_w, int cell_h, const std::string & proportional_family, const std::string & monospace_family,
-                                                   double scale = 1.0);
+                                                   double scale = 1.0, TextEngine engine = TextEngine::SYSTEM);
   ~TextRunRasterizer();
 
   int cellWidth() const { return cell_w_; }

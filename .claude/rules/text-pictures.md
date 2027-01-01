@@ -26,8 +26,8 @@ paths:
 
 ## Text
 
-- `src/text/TextProvider.h` is to replace what follows of canvas' text (`plans/canvas-replacement.md`). It is built and
-  tested as `cellui_text`, and `cellui` does not link it yet.
+- `src/text/TextProvider.h` replaces canvas' text a step at a time (`plans/canvas-replacement.md`). On Linux it sets the
+  proportional runs; cells and monospace runs are canvas'. `CELLUI_TEXT=canvas` brings canvas back.
 - `Plane::putText(y, x, cols, text, TextStyle)` gives text a box of cells and lets the display lay it out: a `TextRun` in the
   system's proportional font where `DisplayInfo::proportional_text`, else cells. Overflow and alignment are the style's.
 - Proportional text set left or right keeps 2 logical pixels from that edge (`TextMargin.h`), as a font of cells has its

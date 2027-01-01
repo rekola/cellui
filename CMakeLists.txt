@@ -174,8 +174,8 @@ target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
 
 # The opt-in test driver (cellui/testing/Driver.h): the real application on a synthetic display, found and operated by
 # role and name. Not part of the library an application ships.
-# The text provider that is to replace canvas' text (plans/canvas-replacement.md). Not linked into cellui yet, so it is
-# built where its libraries are and required of nobody.
+# The text provider that replaces canvas' text (plans/canvas-replacement.md): built where its libraries are, and required
+# with the Vulkan window, which shows what it sets.
 if(UNIX AND NOT APPLE)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
@@ -471,6 +471,13 @@ if(NOT WIN32 AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(CELLUI_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
   target_link_libraries(cellui PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+  if(TARGET cellui_text)
+    target_link_libraries(cellui PRIVATE cellui_text)
+    target_compile_definitions(cellui PRIVATE CELLUI_TEXT_PROVIDER)
+  elseif(TARGET cellui_vulkan)
+    message(FATAL_ERROR "cellui's Vulkan window sets text with FreeType, HarfBuzz, FriBidi and fontconfig: install "
+                        "libfreetype-dev, libharfbuzz-dev, libfribidi-dev and libfontconfig1-dev, or their equivalents")
+  endif()
   if(TARGET cellui_vulkan)
     target_link_libraries(cellui_vulkan PRIVATE PkgConfig::CELLUI_FONTCONFIG)
     if(TARGET cellui_vulkan_tests)
@@ -689,6 +696,9 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
+if(TARGET cellui_text)
+  target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER)
+endif()
 if(NOT WIN32)
   target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/TerminalWorkerTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp

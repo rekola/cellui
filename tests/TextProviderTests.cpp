@@ -155,3 +155,11 @@ TEST(text_provider_gives_two_threads_the_same_line) {
   // A line shaped by one provider is drawn by another.
   CHECK(makeTextProvider(setup())->draw(a, 3.25, 20).mask == ca.mask);
 }
+
+TEST(text_provider_keeps_to_faces_without_colour_when_asked) {
+  Font font = dejavu();
+  font.colour = false;
+  auto p = makeTextProvider(setup());
+  const Coverage c = p->draw(p->shape("\xF0\x9F\x98\x80", font), 0, 30);  // U+1F600, which DejaVu Sans has
+  CHECK(c.colour.empty() && ink(c) > 0);
+}
