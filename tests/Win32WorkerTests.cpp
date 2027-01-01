@@ -230,23 +230,29 @@ TEST(win32_places_of_the_pointer_do_not_pile_up_and_a_press_is_kept) {
   WorkerWindow w;
   if (!w) return;
   CHECK(w.ready());
-  std::vector<Input> seen;
-  w.app->setInputHook([&](const Input & in) {
-    seen.push_back(in);
-    return true;
-  });
+  w.window->poll();
   // While the application does something else.
   for (int i = 0; i < 50; i++) SendMessageW(w.hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20 + i, 30));
   SendMessageW(w.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(69, 30));
   for (int i = 0; i < 50; i++) SendMessageW(w.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(70 + i, 30));
   SendMessageW(w.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(119, 30));
-  w.app->settle();
-  // Other places can come from the pointer of the desktop itself.
-  size_t buttons = 0;
-  for (const Input & in : seen) buttons += in.getId() == Key::Button1;
-  CHECK(buttons == 3);  // the press, the last place of the drag, the release
-  CHECK(seen.size() < 12);
-  w.app->setInputHook({});
+  // Windows may say in between that the pointer has left, as the desktop's own is elsewhere. Places that follow each other
+  // directly are one.
+  int presses = 0, releases = 0;
+  bool after_move = false;
+  for (const BackendEvent & e : w.window->poll()) {
+    const bool input = e.type == BackendEvent::Type::INPUT;
+    const bool button = input && e.input.getId() == Key::Button1;
+    const bool release = button && e.input.getKind() == Input::Kind::RELEASE;
+    const bool press = button && !release && presses == 0;
+    const bool move = input && !press && !release;
+    CHECK(!(move && after_move));
+    presses += press;
+    releases += release;
+    after_move = move;
+  }
+  CHECK(presses == 1);
+  CHECK(releases == 1);
 }
 
 TEST(win32_text_copied_just_before_the_end_is_on_the_clipboard) {
@@ -311,7 +317,11 @@ TEST(win32_display_with_another_scale_gives_the_application_another_cell) {
   const int cell = w.app->display().cell_px_width;
   const UINT dpi = static_cast<UINT>(w.app->display().display_scale * 96) * 2;
   const size_t before = w.window->paintCount();
-  SendMessageW(w.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), 0);
+  // With the place Windows suggests, without which it does not pass the message on to another thread.
+  RECT place;
+  GetWindowRect(w.hwnd, &place);
+  place.right += 200;
+  SendMessageW(w.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&place));
   CHECK(w.turnUntil([&] { return w.app->display().cell_px_width > cell && w.window->paintCount() > before; }));
   CHECK(w.app->cols() == w.window->cols());
 }

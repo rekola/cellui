@@ -7,7 +7,7 @@ The UI stays cell-based across backends. A backend changes **how** cells, pictur
 | Dumb terminal / teleprinter | Line-oriented command prompt | Named commands without cursor-addressed screen rendering. |
 | Terminal | Text and ANSI escapes; optional image protocols | Wide terminal compatibility, colour fallback, optional Kitty/iTerm2/Sixel pictures. Key release and pointer precision depend on the emulator. |
 | GTK | Custom `GtkWidget`, GTK scene graph and Pango | Native window management, text shaping, image textures, blur and shadows; caches changed text/background bands. Not a tree of native GTK controls. |
-| Win32 | Custom Windows window | Opened and given synthetic input under Wine; behaviour on a real desktop, IME and native controls are not yet established. |
+| Win32 | Custom Windows window | Opened and given synthetic input in CI and under Wine; behaviour with a person at it, IME and native controls are not yet established. |
 | macOS | Partial platform implementation | Availability depends on the supported platform components. |
 | Vulkan | GPU renderer with Linux SDL3 host | GPU pipelines for text, pictures, blending, scrolling, shadows, blur and bloom; requires hardware Vulkan by default. Current window output is SDR. |
 | Test | No window or terminal | Deterministic input/frame inspection in tests. |

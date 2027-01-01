@@ -51,5 +51,7 @@ jobs:
         run: ccache -s
 
       - name: Test
-        # cellui_win32_tests is reported skipped where the runner gives it no window.
+        # The runner can open windows, so cellui_win32_tests must not be skipped.
+        env:
+          CELLUI_REQUIRE_DISPLAY: 1
         run: ctest --test-dir build --output-on-failure

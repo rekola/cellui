@@ -39,7 +39,7 @@ Direct2D and DirectWrite, built on Windows only.
 
 - CI builds natively on `windows-2022` with MSYS2 UCRT64 (MinGW-w64 GCC, not MSVC) and runs ctest. `Win32LoopTests` runs there.
 - `cellui_win32_tests` opens real windows, with and without the worker, and feeds them messages; where no window can be made it
-  is reported skipped. They pass under Wine 9 with a MinGW cross-build, on Xvfb and without `LD_PRELOAD`.
+  is reported skipped, but in CI, whose runner can, that is a failure (`CELLUI_REQUIRE_DISPLAY`). They also run under Wine 9 with a MinGW cross-build, on Xvfb and without `LD_PRELOAD`.
 - Those tests assert on events and handles, never on pixels. Blending, blur, shadows, pictures and proportional
   text are untested; `cellui_gallery --win32` shows them.
 - The pacing, dumb-platform and pty tests are POSIX only.

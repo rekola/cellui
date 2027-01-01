@@ -433,7 +433,7 @@ mixed state in between is not a goal.
 | 7 | **Scrolling and fading on the render worker** (was step 9), **with hit-testing by the time of an event**. **Built for lists; what is left is [below](#scrolling-on-the-worker-as-built-in-step-7)** | `scene/`, `Viewport` and what else eases, `InputDispatcher.*` |
 | 8 | **Terminal**. **Built, on by default** ([below](#the-terminal-on-the-worker-as-built-in-step-8)) | `term/` |
 | 9 | **2D on SDL**, once its trials are passed and it is built (steps B1 and B2 of the removal) | the SDL host, the 2D renderer |
-| 10 | **Win32**. **Built, on by default, before step 9; tried under Wine only** ([below](#win32-on-the-worker-as-built-in-step-10)) | `win32/` |
+| 10 | **Win32**. **Built, on by default, before step 9; tried in CI and under Wine, by nobody at a real screen** ([below](#win32-on-the-worker-as-built-in-step-10)) | `win32/` |
 
 ### One thread, as after step 4
 
@@ -551,7 +551,7 @@ A handler that is to run every 7 ms and presents a frame each time, for 4 s, und
 | Nothing added, at rest | 2.0, 3.2 ms | 3.0, 5.0 ms | 572, 225 |
 | Nothing added, moved | 0.9, 1.6 ms | 3.0, 13.4 ms | 572, 226 |
 
-**Open**: a real Windows desktop: how the edge looks while it is dragged, as the worker's picture can be a size behind, and what presenting costs.
+**Open**: a person at a real Windows screen: how the edge looks while it is dragged, as the worker's picture can be a size behind, and what presenting costs.
 
 ## Acceptance
 
