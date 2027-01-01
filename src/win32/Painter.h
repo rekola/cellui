@@ -2,6 +2,7 @@
 
 #include <cellui/Backend.h>
 
+#include "ApplicationFontCollections.h"
 #include "WindowState.h"
 
 #include <d2d1.h>
@@ -41,6 +42,7 @@ class Painter {
 
   Com<ID2D1Factory> d2d;
   Com<IDWriteFactory> dwrite;
+  ApplicationFontCollections application_fonts_;
   Com<ID2D1HwndRenderTarget> target;
   Com<IDWriteTextFormat> formats[4];  // by bold | italic << 1
   Com<IDWriteTextFormat> proportional[4];  // the same in the system UI font
@@ -77,6 +79,7 @@ class Painter {
   // A proportional-text run in the box of `cols` cells at (x, y).
   IDWriteTextFormat * textFormat(bool prop, int weight, bool italic);
   void drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg);
+  bool drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & format, float x, float y, float room);
   // A blend laid over a region: the target has no blend modes, so what is
   // below is drawn again there with every colour blended (blendRegion()).
   struct Tint {

@@ -41,6 +41,10 @@ paths:
 - `utf8` does grapheme-aware width, truncation and padding, keeping flags and emoji ZWJ sequences whole. `markdown` is the info
   dialogs' tiny subset.
 
+An application's own font file (`ApplicationFonts.h`) is applied by each path that picks fonts: canvas text is cut into
+spans (`FontSpans.h`), Pango gets a family attribute, DirectWrite a private collection. A new path that draws text needs the
+same. The terminal's cells cannot have it.
+
 ## The pointer and tooltips
 
 - The pointer's shape is a plane attribute (`setMouseCursor()`); the backend shows the last requesting plane under it. A popup

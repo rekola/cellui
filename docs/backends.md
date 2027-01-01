@@ -44,3 +44,11 @@ Set `TERM=dumb` and select the terminal backend to use the line-oriented command
 Choose according to where users will interact: terminal for remote, low-bandwidth or text-first operation; GTK or Win32 for native window integration; Vulkan when you want independent GPU rendering and effects. Capability flags in `DisplayInfo` tell the application which features are actually present. Keep the same interactions available even when pictures or effects are absent.
 
 See [terminals.md](terminals.md) for verified terminal behaviour and configuration.
+
+## Fonts an application ships
+
+`addApplicationFont(path, characters)`, called before the `Application` is made, has cellui draw the named characters
+with that font file, ahead of installed fonts: for symbols few systems have, or that should look the same everywhere. It
+works where cellui draws the text: the window backends and the pictures it paints. A terminal draws its own cells with
+the terminal's font, so the user has to have a font with those characters there. Text in pictures on Windows does not use
+it yet.

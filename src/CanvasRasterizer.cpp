@@ -5,6 +5,7 @@
 #include "NativeContext.h"
 
 #include "FontFallback.h"
+#include "FontSpans.h"
 
 #include <algorithm>
 #include <cmath>
@@ -215,6 +216,24 @@ class CanvasRasterizer : public CellRasterizer {
             const double thickness = std::max(1.0, cell_h / 14.0);
             const int wide = std::max(1, utf8::displayWidth(cell.text));
             ctx.fillRect((c - col) * cell_w, (r - row) * cell_h + cell_h - 2.0 * thickness, wide * cell_w, thickness);
+          }
+          if (const std::string * own = applicationFontFamily(firstCodepoint(cell.text))) {
+            // Centred in its cells, or shrunk to them, and on the cell font's baseline.
+            const double baseline = (r - row) * cell_h + cell_h / 2.0 + middleToBaseline(ctx);
+            const float size = ctx.font.size;
+            const double room = std::max(1, utf8::displayWidth(cell.text)) * cell_w;
+            ctx.font.family = *own;
+            double advance = textAdvance(ctx, cell.text);
+            if (advance > room) {
+              ctx.font.size = static_cast<float>(size * room / advance);
+              advance = room;
+            }
+            ctx.textBaseline = canvas::TextBaseline::ALPHABETIC;
+            ctx.fillText(cell.text, (c - col) * cell_w + (room - advance) / 2.0, baseline);
+            ctx.textBaseline = canvas::TextBaseline::MIDDLE;
+            ctx.font.family = family_;
+            ctx.font.size = size;
+            continue;
           }
           const std::string & other = fonts_.familyFor(firstCodepoint(cell.text));
           if (!other.empty()) {

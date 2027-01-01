@@ -359,7 +359,8 @@ GTK window, DirectWrite in the Win32 one). The provider, when written, takes the
 
 `cellui/ApplicationFonts.h`: `addApplicationFont(path, ranges)`, called before the `Application` is made. From then on
 the font draws the characters of `ranges` that it has, **ahead of the font the text asks for** and of installed fonts.
-It draws nothing else.
+For any other
+character it is merely one more installed font.
 
 The ranges are what makes it win. As a mere fallback it would be asked only where the text's own font lacks a character:
 ♭♮♯ would come from whatever the monospace font is, and the others from whichever installed font fontconfig ranks first
