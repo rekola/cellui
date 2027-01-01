@@ -24,7 +24,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ccache cmake pkg-config libutf8proc-dev \
-            libcairo2-dev libfontconfig1-dev libgtk-4-dev xvfb xdotool
+            libcairo2-dev libfontconfig1-dev libfreetype-dev libharfbuzz-dev libfribidi-dev fonts-dejavu-core \
+            fonts-noto-color-emoji libgtk-4-dev xvfb xdotool
 
       - name: Configure
         run: cmake -B build

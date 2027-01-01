@@ -185,6 +185,24 @@ target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
 
 # The opt-in test driver (cellui/testing/Driver.h): the real application on a synthetic display, found and operated by
 # role and name. Not part of the library an application ships.
+# The text provider that is to replace canvas' text (plans/canvas-replacement.md). Not linked into cellui yet, so it is
+# built where its libraries are and required of nobody.
+if(UNIX AND NOT APPLE)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(CELLUI_TEXT QUIET IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
+  endif()
+  if(CELLUI_TEXT_FOUND)
+    add_library(cellui_text STATIC EXCLUDE_FROM_ALL src/text/FreeTypeProvider.cpp src/text/Shaped.cpp)
+    add_library(cellui::text ALIAS cellui_text)
+    target_compile_features(cellui_text PUBLIC cxx_std_20)
+    target_include_directories(cellui_text PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(cellui_text PRIVATE PkgConfig::CELLUI_TEXT utf8proc)
+  else()
+    message(STATUS "cellui text provider: not built (FreeType, HarfBuzz, FriBidi or fontconfig not found)")
+  endif()
+endif()
+
 add_library(cellui_testing STATIC EXCLUDE_FROM_ALL src/testing/Driver.cpp)
 add_library(cellui::testing ALIAS cellui_testing)
 target_link_libraries(cellui_testing PUBLIC cellui)
@@ -445,7 +463,7 @@ endif()
 # it is part of Windows, so there is nothing to find.
 if(WIN32)
   target_sources(cellui PRIVATE src/win32/Win32EventLoop.cpp src/win32/Win32Util.cpp src/win32/Window.cpp src/win32/WindowState.cpp
-                 src/win32/WindowThread.cpp src/win32/Painter.cpp
+                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp
                  src/win32/ApplicationFontCollections.cpp)
   target_link_libraries(cellui PRIVATE user32 gdi32 d2d1 dwrite dwmapi ole32 uuid)
   target_compile_definitions(cellui PUBLIC CELLUI_HAS_WIN32)
@@ -579,6 +597,12 @@ add_executable(cellui_scene_tests tests/test_main.cpp tests/SceneTests.cpp)
 target_link_libraries(cellui_scene_tests PRIVATE cellui::scene)
 set_target_properties(cellui_scene_tests PROPERTIES CXX_STANDARD 17)
 add_test(NAME cellui_scene_tests COMMAND cellui_scene_tests)
+if(TARGET cellui_text)
+  add_executable(cellui_text_tests tests/test_main.cpp tests/TextProviderTests.cpp)
+  target_include_directories(cellui_text_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(cellui_text_tests PRIVATE cellui_text)
+  add_test(NAME cellui_text_tests COMMAND cellui_text_tests)
+endif()
 add_executable(cellui_compositor_tests tests/test_main.cpp tests/SceneCompositorTests.cpp tests/SceneFuzzTests.cpp)
 target_include_directories(cellui_compositor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(cellui_compositor_tests PRIVATE cellui::compositor)
@@ -693,7 +717,8 @@ target_compile_definitions(cellui_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT
 add_test(NAME cellui_tests COMMAND cellui_tests)
 if(WIN32)
   # The window tests need a desktop; ctest reports them skipped where there is none.
-  add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp tests/Win32WorkerTests.cpp)
+  add_executable(cellui_win32_tests tests/test_main.cpp tests/Win32WindowTests.cpp tests/Win32WorkerTests.cpp
+                 tests/Win32TextTests.cpp)
   target_link_libraries(cellui_win32_tests PRIVATE cellui)
   target_include_directories(cellui_win32_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_test(NAME cellui_win32_tests COMMAND cellui_win32_tests)

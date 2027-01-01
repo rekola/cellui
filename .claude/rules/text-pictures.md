@@ -7,6 +7,8 @@ paths:
   - "src/Hdr*.cpp"
   - "src/{Color,Utf8,Markdown,Tooltip,TooltipService,Charts,PixelCharts,ImageScale,CanvasRasterizer,Dial,LineChart,Gauge}.cpp"
   - "src/NativeContext.*"
+  - "src/text/*"
+  - "tests/TextProviderTests.cpp"
   - "src/term/CellCharts.cpp"
   - "tests/{Color,Theme,Tooltip*,Hdr*,Heatmap*,Sparkline,CanvasRasterizer,Dial}Tests.cpp"
 ---
@@ -24,6 +26,8 @@ paths:
 
 ## Text
 
+- `src/text/TextProvider.h` is to replace what follows of canvas' text (`plans/canvas-replacement.md`). It is built and
+  tested as `cellui_text`, and `cellui` does not link it yet.
 - `Plane::putText(y, x, cols, text, TextStyle)` gives text a box of cells and lets the display lay it out: a `TextRun` in the
   system's proportional font where `DisplayInfo::proportional_text`, else cells. Overflow and alignment are the style's.
 - Proportional text set left or right keeps 2 logical pixels from that edge (`TextMargin.h`), as a font of cells has its
@@ -31,7 +35,7 @@ paths:
 - The application never measures text by counting cells: `Plane::textWidth(text, face)` is how wide the display makes it, in
   cells and not whole ones. A dialog that wraps its text uses it. The answer is a `TextMeasure`'s, which the backend makes
   (`makeTextMeasure()`) and the application keeps until the next `DISPLAY` event: it has fonts of its own, so measuring never
-  waits for what draws. `TextRunRasterizer` is the one place text is set, for measuring and for drawing.
+  waits for what draws. `TextRunRasterizer` is the one place text is set, for measuring and for drawing; on Win32 it is `TextFormats`.
 - Weight (100 to 900) and slant are a `TextFace` given to `putstr()`/`putText()`, not plane state. The terminal writes bold
   from 600.
 - `TextFace::zoom` is how much larger the text is drawn, up to what the display allows; a terminal ignores it. Text written in

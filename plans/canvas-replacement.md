@@ -121,6 +121,21 @@ References for implementation: [Pango and its dependencies](https://github.com/G
 [DirectWrite colour glyphs](https://learn.microsoft.com/en-us/windows/win32/directwrite/color-fonts),
 [Core Text](https://developer.apple.com/documentation/CoreText).
 
+### The Linux provider's first step
+
+`src/text/TextProvider.h` is the contract, private; `FreeTypeProvider.cpp` the Linux implementation, in a library of
+its own (`cellui_text`) that `cellui` does not link yet. Nothing switches over in this step.
+
+- One line of UTF-8 in, with spans of another weight or slant. Out: glyphs in visual order with their faces by file and
+  index, so that any thread's provider can draw them; clusters for carets and hit testing; advance, ascent, descent and
+  ink bounds.
+- Coverage is a grey mask and, only where a colour glyph is, a premultiplied sRGB image beside it. A span's group can be
+  drawn alone, which is how emphasis gets a mask of its own.
+- Fallback is by grapheme cluster: the first face of fontconfig's order with all of it. A cluster of emoji presentation
+  (wide pictograph, flag or U+FE0F) looks at colour faces first. A space stays in the asked-for face.
+- fontconfig's configuration is loaded once and shared; each provider has its own FreeType library and faces.
+- The library is built where FreeType, HarfBuzz, FriBidi and fontconfig are found. They become required at the switch.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics
@@ -390,7 +405,8 @@ distribution's package. FreeSerif (GPL-3+ with a font exception) and Unifont (GP
 symbols too, but their terms would come with the file.
 
 The direct text stack is chosen but not written, so this is built on today's paths (canvas, `FontFallback`, Pango in the
-GTK window, DirectWrite in the Win32 one). The provider, when written, takes the same registry as an input.
+GTK window, DirectWrite in the Win32 one). The provider takes the same registry as an input when it is switched to: it
+loads a fontconfig configuration of its own, so it has to add the registry's files to that.
 
 ### Interface
 
