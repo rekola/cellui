@@ -76,6 +76,7 @@ void FrameRenderer::show(int64_t frame_time_us, TimePoint begun, const FeatureSt
   report.generation = generation_;
   report.time = start;
   report.refresh = refresh;
+  report.pace = backend_.framePace();
   feedback_->shown(report, std::chrono::steady_clock::now());
   backend_.setShownGeneration(generation_);
 }

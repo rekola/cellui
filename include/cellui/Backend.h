@@ -108,6 +108,9 @@ class Backend {
   virtual void leaveBehind() { }
   // The number of the frame shown last, for the events collected from now on (BackendEvent::generation). Any thread.
   void setShownGeneration(uint64_t generation) { shown_generation_.store(generation); }
+  // How far apart the way to the display keeps frames like the last, where linkStatus().cadence does not say it: an animation
+  // that draws more often does so for nothing. Zero where there is nothing to say.
+  virtual std::chrono::steady_clock::duration framePace() const { return {}; }
   // The next frame is drawn in full.
   virtual void redraw() = 0;
 
@@ -170,6 +173,8 @@ class Backend {
  protected:
   // Every event the display has now, without blocking. A DISPLAY event is given its values by poll().
   virtual std::vector<BackendEvent> readEvents() = 0;
+  // For a backend that stamps an event itself (BackendEvent::generation), on the thread that collects it.
+  uint64_t shownGeneration() const { return shown_generation_.load(); }
   // An event of the backend's own (a failure), which poll() gives before the display's and which wakes the loop. Any thread.
   void report(BackendEvent event);
   // How the backend takes part in the loop's wait: prepare(), check() and cancel() of its EventSource. checkWait() may do

@@ -159,12 +159,16 @@ class FramePacer {
   // `queue_empty`: whether the output queue has drained; while it has not, a
   // frame cannot start and only the stall deadline counts.
   std::optional<TimePoint> deadline(bool queue_empty = true) const;
+  // The least time between the last frame's start and the next one's.
+  Clock::duration gap() const { return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(gapSeconds())); }
   // A frame is starting: the request is taken.
   // `now` is when the frame starts being made; the next one may start S/B
   // after it, whatever the time the bytes take to go (on a full link that
   // time is already the S/B).
   void onFrameStart(TimePoint now);
 
+  // The frame that was started had nothing to send: only the floor between frames holds the next one.
+  void onFrameEmpty() { last_empty_ = pending_start_; }
   // The fence in front of a frame has been written / the frame with the fence behind it has (every
   // byte accepted by the descriptor). `lead_bytes` are those of `size` that make the lead fence.
   void onLeadSent(TimePoint t_sent);
@@ -202,6 +206,7 @@ class FramePacer {
   // Whether what is in flight leaves room for another frame.
   bool windowAllows() const;
   bool wouldProbe() const { return bandwidth_ > 0 && frames_since_probe_ >= config_.probe_every; }
+  double gapSeconds() const;
   std::optional<TimePoint> gapEnd() const;
   void backOff();
   void giveUp();
@@ -212,6 +217,7 @@ class FramePacer {
   bool starting_probe_ = false;  // the frame now starting is a probe frame
 
   double bandwidth_ = 0;
+  bool timed_ = false;  // whether the estimate comes from a frame that took long enough to time
   // The terminal's response delay: lead fence to reply, each with when it was read.
   std::deque<std::pair<TimePoint, double>> delays_;
   double delayUs() const;  // the minimum over the window, 0 until known
@@ -235,6 +241,7 @@ class FramePacer {
 
   std::optional<TimePoint> last_start_;    // when the last frame that sent anything started
   TimePoint pending_start_{};
+  std::optional<TimePoint> last_empty_;    // when the last one that sent nothing did
   std::optional<TimePoint> last_sent_;     // when its last byte went
   size_t last_sent_bytes_ = 0;
   bool last_sent_probing_ = false;

@@ -4,7 +4,7 @@ paths:
   - "src/term/**"
   - "include/cellui/LinkStatus.h"
   - "src/LinkStatus.cpp"
-  - "tests/{BackdropEmulation,Deflate,Discovery,FrameEncoder,FramePacer,GlyphMeter,ImageEncoder,InputParser,KittyImages,LinkStatus,PictureSettle,SubcellGlyphs,TerminalSession}Tests.cpp"
+  - "tests/{BackdropEmulation,Deflate,Discovery,FrameEncoder,FramePacer,GlyphMeter,ImageEncoder,InputParser,KittyImages,LinkStatus,PictureSettle,SubcellGlyphs,TerminalSession,TerminalWorker}Tests.cpp"
   - "tools/{pacing,e2e}/**"
   - "tools/{pacing_probe,sixel_bench,deflate_bench}.cpp"
 ---
@@ -16,7 +16,9 @@ paths:
 
 ## Pieces
 
-- `TerminalSession`: the tty, modes, signals and restoration.
+- `TerminalSession`: opens and closes the tty, and hands what was read to the two sides it is for.
+- `TerminalOutput`: everything that is written. `TerminalInput`: everything that is read. `Restoration`: the signal handlers, and
+  every `write()` to the tty.
 - `InputParser`: keys, mouse, paste, focus and query replies, with a short grace for split sequences.
 - `Discovery`: start-up queries with a deadline. True colour is also found by setting a 24-bit background and reading it back
   with DECRQSS; the scale is guessed from the cell size; light or dark, from the default colours, picks the theme.
@@ -27,6 +29,16 @@ paths:
 - The pointer's shape is set with OSC 22, which is why the terminal is asked for any-motion mouse reports.
 - `CellCharts.h`, `SubcellGlyphs.h`, `GlyphMeter.h`: charts in glyphs. Sparklines use octants (only with `CELLUI_OCTANTS=1`),
   else sextants, else braille.
+
+## Threads
+
+- In an `Application` the render worker has `TerminalOutput` and a thread of the session's has `TerminalInput`. Without a worker
+  (`CELLUI_TERMINAL_WORKER=0`, or a program that uses a session by itself) the caller's thread has both, by the same path.
+- What crosses does so as values under one mutex: events to the application, with the generation shown and the time they were
+  read, and `OutputNews` to the output, the last of each kind. `caps_.display` exists on each side, and each follows a new cell size.
+- Nothing but a frame and what belongs to it is appended while the queue holds bytes (`writeNews()`), so a stalled terminal piles
+  nothing up. One that took nothing for a second is `LinkStatus::stalled`.
+- Every write goes through `restoration::write()`: a handler's restoration waits for the one under way, and none follows it.
 
 ## Pictures (`ImageEncoder`)
 
@@ -74,19 +86,21 @@ A terminal cannot blur, so cells are averaged with glyphs faded out, or with pic
 
 ## Pacing (`FramePacer`)
 
-- The application calls `requestFrame()` and renders in the handler, when the pacer lets a frame start. Writes go through a
-  non-blocking `OutputQueue`, and nothing is encoded while it holds bytes.
+- `requestFrame()` is answered by the frame handler, when the pacer lets a frame start. Writes go through a non-blocking
+  `OutputQueue`, and nothing is encoded while it holds bytes.
 - Each frame is led and ended by a fence, `ESC[?6n`, whose replies acknowledge it. The time between them is the terminal taking
   in that frame alone: a bandwidth sample B when at least 10 ms, else only a lower bound. The lead fence's own delay is the
   response delay D, kept over 5 s. A terminal that answers no cursor query gets a fixed 4 fps.
 - Only a saturation-grade sample (bytes in flight at least 0.75 B*D and `PacerConfig::grade_floor_bytes`, which is capped so a
   slow link keeps working) can lower the estimate; an application-limited one can only raise it.
 - `QualityClassifier` turns bandwidth into a `QualityLevel` with hysteresis: 2 s down, 15 s up, a 1.5x margin.
+- `Backend::framePace()` goes back with each frame, so an application's animations draw no faster than frames can be sent or encoded.
+  A step for input does not wait for it.
 
 ## Tools
 
-- ctest `cellui_pacing_harness` (`tools/pacing/run_assertions.py`) runs `cellui_pacing_probe` on a shaped pty
-  (`ptylink.py`). `--pacer-log FILE` writes a line per frame. `tools/pacing/real_terminals.py` runs an application in VTE,
+- ctest `cellui_pacing_harness` (`tools/pacing/run_assertions.py`) runs `cellui_pacing_probe` on a shaped pty (`ptylink.py`),
+  and `cellui_pacing_harness_worker` some of its checks with the frames on a thread of their own. `--pacer-log FILE` writes a line per frame. `tools/pacing/real_terminals.py` runs an application in VTE,
   gnome-terminal, kitty and xterm on a virtual display.
 - `tools/e2e/ptyscreen.py` runs a program under a pty and reads its screen through `pyte`, answering the start-up queries. It
   claims no kitty keyboard or pictures. Applications' own end-to-end scripts use it; ctest `cellui_ptyscreen` checks its replies.

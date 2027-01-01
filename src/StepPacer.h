@@ -19,6 +19,8 @@ class StepPacer {
   using TimePoint = Clock::time_point;
   using Duration = Clock::duration;
   static constexpr Duration kDefaultRefresh = CadenceBudget::kDefaultFallback;
+  // A report may be the last for a while, so a slow one holds steps back by no more than this.
+  static constexpr Duration kLongestPace = std::chrono::milliseconds(250);
 
   void request() { demand_.request(); }
   void requestAutonomous() { demand_.requestAutonomous(); }
@@ -30,6 +32,7 @@ class StepPacer {
     if (report.generation == 0) return;
     refresh_ = report.refresh > Duration{} ? report.refresh : kDefaultRefresh;
     phase_ = report.time - refresh_ / 2;
+    pace_ = std::min(report.pace, kLongestPace);
   }
 
   std::optional<TimePoint> due() const {
@@ -59,7 +62,7 @@ class StepPacer {
   }
 
  private:
-  Duration interval() const { return std::max(interval_.value_or(refresh_), Duration(1)); }
+  Duration interval() const { return std::max({interval_.value_or(refresh_), pace_, Duration(1)}); }
   // The first time on the grid of the last report that is a step after the last. Half an interval of slack, as each report
   // moves the grid a little.
   TimePoint nextSlot() const {
@@ -74,6 +77,7 @@ class StepPacer {
 
   FrameDemand demand_;
   Duration refresh_ = kDefaultRefresh;
+  Duration pace_{};
   std::optional<Duration> interval_;
   std::optional<TimePoint> phase_, begun_, slot_, drawn_;
   TimePoint started_, ended_;

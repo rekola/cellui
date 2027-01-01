@@ -253,7 +253,8 @@ if(NOT CELLUI_REVISION)
 endif()
 set_source_files_properties(src/Version.cpp PROPERTIES COMPILE_DEFINITIONS "CELLUI_REVISION=\"${CELLUI_REVISION}\"")
 if(NOT WIN32)
-  target_sources(cellui PRIVATE src/LineBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/TerminalSession.cpp)
+  target_sources(cellui PRIVATE src/LineBackend.cpp src/PollEventLoop.cpp src/term/OutputQueue.cpp src/term/Restoration.cpp
+                 src/term/TerminalInput.cpp src/term/TerminalOutput.cpp src/term/TerminalSession.cpp)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui PUBLIC Threads::Threads)
   if(APPLE)
@@ -535,6 +536,11 @@ if(NOT WIN32)
   if(Python3_Interpreter_FOUND)
     add_test(NAME cellui_pacing_harness
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/pacing/run_assertions.py $<TARGET_FILE:cellui_pacing_probe>)
+    # The checks that depend on when a reply is read, with the frames on a thread of their own.
+    add_test(NAME cellui_pacing_harness_worker
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/pacing/run_assertions.py $<TARGET_FILE:cellui_pacing_probe>
+              --only=1 --only=3 --only=7 --only=10 --probe-arg=--worker --probe-arg=1)
+    set_tests_properties(cellui_pacing_harness_worker PROPERTIES TIMEOUT 200 RUN_SERIAL TRUE)
     add_test(NAME cellui_dumb_platform
       COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/dumb/run_assertions.py $<TARGET_FILE:cellui_dumb_probe>)
     set_tests_properties(cellui_dumb_platform PROPERTIES TIMEOUT 120)
@@ -659,7 +665,7 @@ add_executable(cellui_tests
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
 if(NOT WIN32)
-  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
+  target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/TerminalWorkerTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp
   tests/CanvasThreadsTests.cpp
   tests/LatencyStatsTests.cpp

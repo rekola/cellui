@@ -23,11 +23,11 @@ class OutputQueue {
   uint64_t queued() const { return queued_; }
   uint64_t accepted() const { return queued_ - pending(); }
 
-  // Writes what the descriptor takes now, with the termination signals
-  // blocked so a restoration never lands inside what is half written.
+  // Writes what the descriptor takes now; a signal's restoration of the terminal
+  // never lands inside one write, and nothing is written after it.
   // False when the descriptor failed for good (the terminal is gone).
   bool flush(int fd);
-  // Gives up what has not been written.
+  // Gives up what has not been written, which may leave a sequence cut in two.
   void discard() {
     queued_ -= pending();
     buffer_.clear();
