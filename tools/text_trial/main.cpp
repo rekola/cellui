@@ -21,6 +21,9 @@ const Case kCases[] = {
   {"arabic-mixed", "abc \u0645\u0631\u062D\u0628\u0627 123 def"},
   {"hebrew-mixed", "\u05E9\u05DC\u05D5\u05DD 42 ok"},
   {"fallback", "x \u16A0 \u2801 \U0001D538 y"},
+  // synth's note names: sharps, flats, its arrows and the one-glyph accidentals with arrows and quarter tones.
+  {"accidentals", "C\u266F\u2191 D\u266D\u2193 E\u266E \U0001D12A\U0001D12B"},
+  {"arrowed-glyphs", "\U0001D12C\U0001D12D\U0001D12E\U0001D12F\U0001D130\U0001D131\U0001D132\U0001D133"},
 };
 
 struct Drawn { Line line; Image image{1600, 96}; };
