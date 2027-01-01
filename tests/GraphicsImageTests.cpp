@@ -153,3 +153,61 @@ TEST(graphics_heatmap_widget_publishes_one_recording_and_reuses_unchanged_conten
   root.refresh();
   CHECK(root.images().size() == 1 && root.images().front().image != old);
 }
+
+TEST(graphics_opaque_nearest_image_fast_path_matches_general_compositor) {
+  auto record = [](bool force_general) {
+    Picture pixels;
+    pixels.width = 3;
+    pixels.height = 2;
+    pixels.hdr = {2, 0, 0, 1, 0, 1, 0, 1, 0, 0, 3, 1,
+                  1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1};
+    pixels.hdr_scale = 1.5f;
+    graphics::Context ctx(17, 7);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(std::move(pixels), 0, 0, 17, 7);
+    ctx.fillStyle = graphics::Ink{Color(255, 255, 255), 0.4f};
+    ctx.fillRect(2.5, 1, 6, 3);
+    if (force_general) {
+      // An entirely transparent final image changes nothing, but requires
+      // the general command-order compositor.
+      Picture transparent;
+      transparent.width = transparent.height = 1;
+      transparent.pixels = {0};
+      ctx.drawImage(std::move(transparent), 0, 0, 17, 7);
+    }
+    return std::move(ctx).finish();
+  };
+  const auto fast = record(false), general = record(true);
+  for (bool hdr : {false, true}) CHECK(rasterizeGraphics(*fast, hdr) == rasterizeGraphics(*general, hdr));
+}
+
+TEST(graphics_image_cached_overlay_respects_geometry_ink_and_new_background) {
+  auto record = [](unsigned width, double scale, Color ink, uint32_t background, bool dense = false) {
+    Picture image = twoPixels(background, background);
+    graphics::Context ctx(width, 16, scale);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(std::move(image), 0, 0, width / scale, 16 / scale);
+    ctx.fillStyle = graphics::Ink{ink, 0.5f};
+    ctx.fillRect(1, 1, dense ? width / scale : 3, dense ? 16 / scale : 4);
+    return std::move(ctx).finish();
+  };
+  const uint32_t black = Image::pack(0, 0, 0), red = Image::pack(255, 0, 0);
+  for (bool hdr : {false, true}) {
+    // Change the underlying pixels without changing the overlay; a cached
+    // layer must never include the previous background.
+    auto a = rasterizeGraphics(*record(16, 1, Color(255, 255, 255), black), hdr);
+    auto b = rasterizeGraphics(*record(16, 1, Color(255, 255, 255), red), hdr);
+    CHECK(a != b);
+    // Different geometry, scale and ink all invalidate the overlay.
+    rasterizeGraphics(*record(18, 2, Color(0, 255, 0), black), hdr);
+    CHECK(rasterizeGraphics(*record(16, 1, Color(255, 255, 255), red), hdr) == b);
+    CHECK(rasterizeGraphics(*record(16, 2, Color(255, 255, 255), red), hdr) != b);
+    CHECK(rasterizeGraphics(*record(16, 1, Color(0, 255, 0), red), hdr) != b);
+    // A dense layer exceeds the sparse cache's budget. It must still draw
+    // in full and not leave a partial entry that could be reused.
+    auto dense = record(1024, 1, Color(255, 255, 255), black, true);
+    auto first = rasterizeGraphics(*dense, hdr);
+    CHECK(first == rasterizeGraphics(*dense, hdr));
+    CHECK(rasterizeGraphics(*record(16, 1, Color(255, 255, 255), black), hdr) == a);
+  }
+}
