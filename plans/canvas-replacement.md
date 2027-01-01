@@ -304,6 +304,9 @@ between threads; and per candidate its shared libraries and adapter lines. It do
   variation selectors, COLR fonts, emoji outside U+1F000 to U+1FAFF, and script extensions. Its 253 lines will grow.
 - Not tried: trial 1 on Windows and macOS, a stalled renderer, ThreadSanitizer.
 
+**Decided: the direct stack** (FreeType, HarfBuzz, fontconfig, FriBidi). It draws every case, and synth's accidentals,
+without GLib or Cairo. The provider itself is still to be written.
+
 ### Order relative to other plans
 
 1. **Render-thread steps 4/5 — already split `TextMeasure` from presentation.** Keep that public
@@ -374,3 +377,18 @@ The work is done when no production or test target in cellui, synth or stocks fe
 canvas, directly or transitively; geometry is the common deterministic CPU path on
 all platforms, HDR Graphics pictures are half-floats, text comes from the chosen platform providers
 with matching local measurement, and the per-painter acceptance gates have been met.
+
+## Last: a fallback font shipped with synth (research)
+
+synth's note names use musical symbols (U+1D12A to U+1D133) that few fonts have, and a machine without one shows tofu.
+Research shipping a font with synth, after the provider is in. Nothing is chosen yet.
+
+- **Noto Music** is the first to look at: OFL-1.1, about 80 KB. It has the accidentals but not the arrows U+2191 and
+  U+2193, which came from the main font in the trial.
+- **License.** OFL-1.1 lets a font be bundled and embedded with software under another license (synth is MIT): ship its
+  copyright notice and license text, do not sell the font by itself, and do not give a modified or subset copy a reserved
+  name. FreeSerif (GPL-3+ with a font exception) and Unifont (GPL-2+ as Ubuntu packages it) also have the symbols, but
+  their terms would come with the file: avoid them unless nothing else serves.
+- To settle: a file synth registers with fontconfig (and with DirectWrite and Core Text) or a dependency on the
+  distribution's package; the whole font or a subset; how it looks beside the main font and in a fixed-width cell.
+

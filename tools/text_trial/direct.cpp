@@ -68,7 +68,7 @@ class Direct final : public Provider {
     fribidi_get_bidi_types(code.data(), count, types.data());
     fribidi_get_bracket_types(code.data(), count, types.data(), brackets.data());
     FriBidiParType base = FRIBIDI_PAR_ON;
-    fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), count, &base, levels.data());
+    (void)!fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), count, &base, levels.data());
 
     // A script for every code point: common and inherited ones take their neighbour's.
     hb_unicode_funcs_t * unicode = hb_unicode_funcs_get_default();
