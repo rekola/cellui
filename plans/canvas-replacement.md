@@ -276,6 +276,37 @@ cellui's author (2026), so there is no third party to credit.
 **Done** (x86-64, `-O2`): 233 ns for a colour outside sRGB, from 521; at most one 8-bit level from canvas; against a
 brute-force edge in double, 1.5e-5 at worst where bisection is 2.5e-5.
 
+### C2: the Linux trial
+
+`tools/text_trial/` (`-DCELLUI_TEXT_TRIALS=ON`) builds one program per candidate behind one interface: shape and measure
+a line, draw it at a fractional position into a buffer of premultiplied RGBA. It is a probe, not the provider, and the
+library does not link it. It runs trial 1's cases on each candidate and reports, per case: missing glyphs, colour,
+cluster and visual order, advances that agree between a measuring thread and a drawing thread, and coverage that agrees
+between threads; and per candidate its shared libraries and adapter lines. It does not choose: the results go here.
+
+**Results** (Ubuntu 24.04 x86-64; Pango 1.52.1, HarfBuzz 8.3.0, FreeType 2.13, FriBidi 1.0.13, fontconfig 2.15.0, cairo
+1.18.0; Noto Color Emoji, which is a bitmap font):
+
+| | PangoFT2 | PangoCairo | FreeType + HarfBuzz + fontconfig + FriBidi |
+|---|---|---|---|
+| Latin, CJK, combining, Arabic, Hebrew, fallback | drawn, none missing | drawn, none missing | drawn, none missing |
+| Colour emoji | **fails**: no colour, bitmaps at their own size | drawn | drawn |
+| Measured and drawn on two threads | agree | agree | agree |
+| Ink moved by a 0.25 px shift (text, not emoji) | 0 to 0.41 | 0.24 to 0.27 | 0.23 to 0.27 |
+| Adapter lines | 110, shared with PangoCairo | 110 | 253 |
+| Shared libraries of the probe, C++ runtime included | 30 | 43 | 20 |
+
+- PangoFT2 does not pass: colour emoji would need a second drawing route beside it. Turning hinting off through its
+  font map did not change its uneven placement.
+- The direct stack sets the fallback line 5 px narrower than Pango and the Arabic and Hebrew lines 0.5 px: the spaces
+  beside a fallback run come from different fonts. Which is wanted is a choice to make.
+- The direct probe leaves out what a provider needs: ascent, descent and ink bounds, carets and selection, emphasis,
+  variation selectors, COLR fonts, emoji outside U+1F000 to U+1FAFF, and script extensions. Its 253 lines will grow.
+- Not tried: trial 1 on Windows and macOS, a stalled renderer, ThreadSanitizer.
+
+**Decided: the direct stack** (FreeType, HarfBuzz, fontconfig, FriBidi). It draws every case, and synth's accidentals,
+without GLib or Cairo. The provider itself is still to be written.
+
 ### Order relative to other plans
 
 1. **Render-thread steps 4/5 — already split `TextMeasure` from presentation.** Keep that public
@@ -346,3 +377,18 @@ The work is done when no production or test target in cellui, synth or stocks fe
 canvas, directly or transitively; geometry is the common deterministic CPU path on
 all platforms, HDR Graphics pictures are half-floats, text comes from the chosen platform providers
 with matching local measurement, and the per-painter acceptance gates have been met.
+
+## Last: a fallback font shipped with synth (research)
+
+synth's note names use musical symbols (U+1D12A to U+1D133) that few fonts have, and a machine without one shows tofu.
+Research shipping a font with synth, after the provider is in. Nothing is chosen yet.
+
+- **Noto Music** is the first to look at: OFL-1.1, about 80 KB. It has the accidentals but not the arrows U+2191 and
+  U+2193, which came from the main font in the trial.
+- **License.** OFL-1.1 lets a font be bundled and embedded with software under another license (synth is MIT): ship its
+  copyright notice and license text, do not sell the font by itself, and do not give a modified or subset copy a reserved
+  name. FreeSerif (GPL-3+ with a font exception) and Unifont (GPL-2+ as Ubuntu packages it) also have the symbols, but
+  their terms would come with the file: avoid them unless nothing else serves.
+- To settle: a file synth registers with fontconfig (and with DirectWrite and Core Text) or a dependency on the
+  distribution's package; the whole font or a subset; how it looks beside the main font and in a fixed-width cell.
+
