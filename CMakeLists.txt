@@ -148,7 +148,8 @@ if(APPLE)
 elseif(NOT WIN32)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(CELLUI_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
-  target_link_libraries(cellui_compositor PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+  pkg_check_modules(CELLUI_FREETYPE REQUIRED IMPORTED_TARGET freetype2)
+  target_link_libraries(cellui_compositor PRIVATE PkgConfig::CELLUI_FONTCONFIG PkgConfig::CELLUI_FREETYPE)
 endif()
 
 # UI-thread widget and surface code that can run against the real scene alone.

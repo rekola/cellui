@@ -40,7 +40,7 @@ namespace cellui::gtk {
 namespace {
 
 // Names an application's font over the characters of `text` it is for.
-void addApplicationFonts(PangoAttrList * attrs, const std::string & text) {
+void addApplicationFonts(PangoAttrList * attrs, const std::string & text, double em) {
   size_t from = 0;
   for (const FontSpan & span : fontSpans(text, [](uint32_t) { return std::string(); })) {
     const size_t to = from + span.text.size();
@@ -49,16 +49,28 @@ void addApplicationFonts(PangoAttrList * attrs, const std::string & text) {
       family->start_index = static_cast<guint>(from);
       family->end_index = static_cast<guint>(to);
       pango_attr_list_insert(attrs, family);
+      if (span.raise != 0) {
+        PangoAttribute * rise = pango_attr_rise_new(static_cast<int>(std::lround(span.raise * em * PANGO_SCALE)));
+        rise->start_index = static_cast<guint>(from);
+        rise->end_index = static_cast<guint>(to);
+        pango_attr_list_insert(attrs, rise);
+      }
     }
     from = to;
   }
 }
 
+// The em of a font in pixels.
+double emOf(const PangoFontDescription * font) {
+  const double size = static_cast<double>(pango_font_description_get_size(font)) / PANGO_SCALE;
+  return pango_font_description_get_size_is_absolute(font) ? size : size * 96.0 / 72.0;
+}
+
 // The same on a layout that has no other attributes.
-void addApplicationFonts(PangoLayout * layout, const std::string & text) {
+void addApplicationFonts(PangoLayout * layout, const std::string & text, const PangoFontDescription * font) {
   if (!usesApplicationFont(text)) return;
   PangoAttrList * attrs = pango_attr_list_new();
-  addApplicationFonts(attrs, text);
+  addApplicationFonts(attrs, text, emOf(font));
   pango_layout_set_attributes(layout, attrs);
   pango_attr_list_unref(attrs);
 }
@@ -1046,7 +1058,7 @@ GskRenderNode * Window::Impl::layoutGlyph(const std::string & text, int style, c
   pango_layout_set_font_description(layout, cellFont(style));
   pango_layout_set_text(layout, text.c_str(), -1);
   const bool own_font = usesApplicationFont(text);
-  if (own_font) addApplicationFonts(layout, text);
+  if (own_font) addApplicationFonts(layout, text, cellFont(style));
   PangoRectangle ink, logical;
   pango_layout_get_extents(layout, &ink, &logical);
   const float w = static_cast<float>(logical.width) / PANGO_SCALE, h = static_cast<float>(logical.height) / PANGO_SCALE;
@@ -1509,7 +1521,7 @@ GskRenderNode * Window::Impl::runNode(const TextRun & run, int box_rows, int box
   pango_layout_set_single_paragraph_mode(layout, TRUE);
   if (run.underline || !run.emphasis.empty() || !run.italic_ranges.empty() || usesApplicationFont(run.text)) {
     PangoAttrList * attrs = pango_attr_list_new();
-    addApplicationFonts(attrs, run.text);
+    addApplicationFonts(attrs, run.text, emOf(proportional));
     if (run.underline) pango_attr_list_insert(attrs, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
     // The emphasised parts, by byte, bold and in their colour.
     auto mark = [&](PangoAttribute * attribute, int from, int to) {
@@ -2334,7 +2346,7 @@ std::string Window::Impl::runPiece(const TextRun & run, int box_cols, int from, 
   PangoLayout * layout = gtk_widget_create_pango_layout(view, run.text.c_str());
   pango_layout_set_font_description(layout, font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
-  addApplicationFonts(layout, run.text);
+  addApplicationFonts(layout, run.text, proportional);
   int text_w = 0, text_h = 0;
   pango_layout_get_pixel_size(layout, &text_w, &text_h);
   const TextRoom room = textRoom(static_cast<double>(box_cols) * cell_w, text_w, run.align, textMargin(display_info.display_scale));
@@ -2856,7 +2868,7 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   PangoLayout * layout = gtk_widget_create_pango_layout(i.view, text.c_str());
   pango_layout_set_font_description(layout, font);
   pango_layout_set_single_paragraph_mode(layout, TRUE);
-  addApplicationFonts(layout, text);
+  addApplicationFonts(layout, text, i.proportional);
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
   g_object_unref(layout);

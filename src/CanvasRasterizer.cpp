@@ -229,7 +229,7 @@ class CanvasRasterizer : public CellRasterizer {
               advance = room;
             }
             ctx.textBaseline = canvas::TextBaseline::ALPHABETIC;
-            ctx.fillText(cell.text, (c - col) * cell_w + (room - advance) / 2.0, baseline);
+            ctx.fillText(cell.text, (c - col) * cell_w + (room - advance) / 2.0, baseline - applicationFontRaise(firstCodepoint(cell.text)) * ctx.font.size);
             ctx.textBaseline = canvas::TextBaseline::MIDDLE;
             ctx.font.family = family_;
             ctx.font.size = size;

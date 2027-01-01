@@ -16,6 +16,7 @@ namespace cellui {
 // A stretch of text that one family draws; empty for the font asked for.
 struct FontSpan {
   std::string text, family;
+  float raise = 0;  // above the baseline, in em
 };
 
 // The code point at `at` and the byte after its last.
@@ -35,7 +36,8 @@ std::vector<FontSpan> fontSpans(const std::string & text, Otherwise otherwise) {
     const auto [cp, end] = codepointAt(text, at);
     const std::string * own = applicationFontFamily(cp);
     const std::string & family = own ? *own : otherwise(cp);
-    if (out.empty() || out.back().family != family) out.push_back({"", family});
+    const float raise = own ? applicationFontRaise(cp) : 0.0f;
+    if (out.empty() || out.back().family != family || out.back().raise != raise) out.push_back({"", family, raise});
     out.back().text.append(text, at, end - at);
     at = end;
   }
@@ -88,7 +90,7 @@ inline double fillSpans(canvas::Context & ctx, const std::vector<FontSpan> & spa
   ctx.textBaseline = canvas::TextBaseline::ALPHABETIC;
   for (const FontSpan & span : spans) {
     ctx.font.family = span.family.empty() ? own : span.family;
-    ctx.fillText(span.text, x, y);
+    ctx.fillText(span.text, x, y - span.raise * static_cast<float>(ctx.font.size));
     x += textAdvance(ctx, span.text);
   }
   ctx.font.family = own;

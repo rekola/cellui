@@ -47,8 +47,11 @@ See [terminals.md](terminals.md) for verified terminal behaviour and configurati
 
 ## Fonts an application ships
 
-`addApplicationFont(path, characters)`, called before the `Application` is made, has cellui draw the named characters
+`addApplicationFont(path, characters, placement)`, called before the `Application` is made, has cellui draw the named characters
 with that font file, ahead of installed fonts: for symbols few systems have, or that should look the same everywhere. It
 works where cellui draws the text: the window backends and the pictures it paints. A terminal draws its own cells with
 the terminal's font, so the user has to have a font with those characters there. Text in pictures on Windows does not use
 it yet.
+
+`GlyphPlacement::CENTERED` centres each glyph on the middle of the capitals beside it, for symbol fonts that place their
+glyphs for another use (a music font does on a staff). On Windows it does not reach proportional text runs.

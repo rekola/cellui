@@ -202,7 +202,10 @@ bool Painter::drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & f
   DWRITE_LINE_METRICS line{};
   UINT32 lines = 0;
   layout->GetLineMetrics(&line, 1, &lines);
-  rt_->DrawTextLayout(D2D1::Point2F(x, y + state_.cell.baseline - line.baseline), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+  const float raise = applicationFontRaise(text.size() > 1 && text[0] >= 0xD800 && text[0] < 0xDC00
+                                                 ? 0x10000u + ((text[0] - 0xD800u) << 10) + (text[1] - 0xDC00u)
+                                                 : static_cast<uint32_t>(text[0]));
+  rt_->DrawTextLayout(D2D1::Point2F(x, y + state_.cell.baseline - line.baseline - raise * font_size), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   return true;
 }
 

@@ -357,7 +357,7 @@ GTK window, DirectWrite in the Win32 one). The provider, when written, takes the
 
 ### Interface
 
-`cellui/ApplicationFonts.h`: `addApplicationFont(path, ranges)`, called before the `Application` is made. From then on
+`cellui/ApplicationFonts.h`: `addApplicationFont(path, ranges, placement)`, called before the `Application` is made. From then on
 the font draws the characters of `ranges` that it has, **ahead of the font the text asks for** and of installed fonts.
 For any other
 character it is merely one more installed font.
@@ -372,6 +372,12 @@ font with other coverage from taking over letters. Arrows are in no range and st
 Such a font's line box is not the text's (Noto Music's is 1.79 em), so its glyphs are placed **on the baseline of the
 font asked for**, never centred on their own metrics. The same size in em is used. In a cell, a glyph narrower than the
 cell is centred and a wider one is shrunk to it; in a run it keeps its own advance.
+
+A music font puts its accidentals where a staff wants them: on the text's baseline Noto Music's ♯ spans -0.25 to
+0.51 em, where capitals span 0 to 0.73. Seen in a screenshot, they hang low. The placement `CENTERED` raises each glyph
+so that the middle of its ink is the middle of the capitals (0.36 em), which puts ♭ ♮ ♯ and 𝄫 from about the baseline
+to the capitals' top and 𝄪 in the middle, as a text font has them. On Windows this holds in cells, not in proportional
+runs.
 
 ### Where it applies
 

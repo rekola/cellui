@@ -67,6 +67,16 @@ TEST(application_font_glyph_stands_centred_on_the_cell_fonts_baseline) {
   CHECK(std::abs((mark.left - 20) - (39 - mark.right)) <= 2);
 }
 
+TEST(application_font_centred_glyph_stands_at_the_middle_of_the_capitals) {
+  CHECK(addApplicationFont(CELLUI_TEST_DIR "/fixtures/test_marks.ttf", {{0xE002, 0xE002}}, GlyphPlacement::CENTERED));
+  auto rasterizer = canvasRasterizer();
+  const Ink letter = inkOfCell(*rasterizer, "H", 40, 20), low = inkOfCell(*rasterizer, "\xee\x80\x82", 40, 20);
+  CHECK(low.count > 10);
+  // The box stands on the baseline in the font; centred it is off it, its middle at the capital's.
+  CHECK(low.bottom < letter.bottom - 4);
+  CHECK(std::abs((low.top + low.bottom) - (letter.top + letter.bottom)) <= 3);
+}
+
 TEST(application_font_keeps_its_advance_in_a_run) {
   CHECK(addMarks());
   auto rasterizer = TextRunRasterizer::create(20, 40, "sans-serif", "monospace", 1.0);
