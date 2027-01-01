@@ -182,7 +182,7 @@ TEST(graphics_opaque_nearest_image_fast_path_matches_general_compositor) {
 }
 
 TEST(graphics_image_cached_overlay_respects_geometry_ink_and_new_background) {
-  auto record = [](int width, double scale, Color ink, uint32_t background, bool dense = false) {
+  auto record = [](unsigned width, double scale, Color ink, uint32_t background, bool dense = false) {
     Picture image = twoPixels(background, background);
     graphics::Context ctx(width, 16, scale);
     ctx.imageSmoothingEnabled = false;
