@@ -136,6 +136,25 @@ its own (`cellui_text`) that `cellui` does not link yet. Nothing switches over i
 - fontconfig's configuration is loaded once and shared; each provider has its own FreeType library and faces.
 - The library is built where FreeType, HarfBuzz, FriBidi and fontconfig are found. They become required at the switch.
 
+### Comparing the provider with canvas before the switch
+
+`tools/text_compare/` sets the same strings with `TextRunRasterizer` (canvas) and with the provider, placed by canvas'
+rule (the baseline at `h/2 + (ascent - descent)/2`, the same size and margin), at cells of several sizes. It reports the
+difference in width, in where the ink of each side of the line lands, and in where an ellipsis cuts, and writes both
+as one picture. The tolerance is this plan's: anchor and baseline within 0.5 px, and every other difference explained.
+
+Found on x86-64 Linux (`sans-serif` was Inter), 120 lines of three styles at four cell sizes:
+
+- canvas' width is that of the ink, not of the advance: a space at either end counts nothing, and canvas does not
+  kern. `draw` moves its pen by that width between the pieces of a run, so the space before an emphasised word all
+  but goes (a 9 px gap is 3 px).
+- Widths differ by up to 8 % on Latin text (most on kerned pairs) and 33 % with fallback faces, so most lines cut
+  for an ellipsis elsewhere. The 0.5 px tolerance cannot hold for width or right-hand edges; these are deliberate.
+- canvas neither orders right-to-left text nor joins Arabic.
+- Baselines: of 60 lines in one Latin face, 52 agree and the rest are 1 px off. canvas centres each fallback stretch
+  by that face's own metrics, so those move within a line; the provider keeps one baseline. Putting the provider's
+  baseline on a whole pixel agrees less often, so it stays fractional.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics
