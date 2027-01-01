@@ -254,8 +254,9 @@ class Table : public Widget {
   void hitAt(int screen_row, int screen_col, int & heading, int & position) const;
   void setPressed(int heading, int position);
   // Dragging the scrollbar's thumb (the pointer is grabbed from the press to the release).
-  bool beginThumbDrag(int screen_row, int screen_col);
-  void dragThumb(int screen_row);
+  bool beginThumbDrag(int screen_row, int screen_col, float pointer_y);
+  double trackPosition(int screen_row, float pointer_y) const;
+  void dragThumb(int screen_row, float pointer_y);
   // The row a drag that began on a row is over, by the pointer's screen row alone: above the rows (the heading
   // included) the first one in view, below them the last, and with `scroll` the view moves one row that way, so a
   // drag past an edge reaches the rows beyond it. -1 when there are no rows.

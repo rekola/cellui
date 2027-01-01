@@ -1009,3 +1009,54 @@ TEST(table_a_new_model_clears_the_selection_and_says_so) {
   f.table.setModel(std::make_shared<Quotes>());
   CHECK(f.table.selectedRow() == -1 && heard == std::vector<int>{-1});
 }
+
+TEST(table_a_dragged_thumb_rests_the_rows_between_two_where_the_pointer_says_so) {
+  Fixture f;
+  f.root.setSmoothScroll(true);
+  for (int i = 0; i < 40; i++) f.model->rows.push_back({"row", "1.00", {1, 2}});
+  f.table.modelChanged();
+  f.root.refresh();
+  // 5 rows of 44 beside a track of 5 cells: the thumb is one cell, and a cell of travel is 9.75 rows.
+  f.press(2, 29);
+  f.table.post(MouseMove{29, 2.25f, 2, 29, 1u, {}});
+  const double at = f.table.scrollPosition();
+  CHECK(at > 2.0 && at < 3.0 && at != std::floor(at));
+  CHECK(!f.table.animating());
+  f.table.post(MouseUp{29, 2.25f, 2, 29, 1, {}});
+  CHECK(f.table.scrollPosition() == at && !f.table.animating());
+}
+
+TEST(scrollbar_thumb_stands_between_cells_in_block_characters) {
+  StyleProvider styles;
+  CellBuffer buffer{5, 1};
+  SurfacePlane root{buffer, styles};
+  auto column = [&](double shown) {
+    // A thumb of 1.25 cells in a track of 5.
+    drawScrollbar(root, 0, 0, 5, 20, 5, shown, Color(0, 0, 0), Color(80, 80, 80), Color(200, 200, 200));
+    root.refresh();
+    std::string cells;
+    for (int y = 0; y < 5; y++) cells += buffer.at(y, 0).text;
+    return cells;
+  };
+  CHECK(column(0) == "█▆│││");    // from the top, a quarter into the second cell
+  CHECK(column(1) == "▆▄│││");    // a quarter cell down
+  CHECK(column(15) == "│││▂█");   // at the end
+}
+
+TEST(scrollbar_is_a_picture_where_the_display_shows_them_and_its_thumb_moves_by_pixels) {
+  StyleProvider styles;
+  auto top_of_thumb = [&](double shown) {
+    SurfacePlane root(5, 2, styles);
+    root.setCellPixelSize(20, 10);
+    drawScrollbar(root, 0, 0, 5, 200, 5, shown, Color(0, 0, 0), Color(80, 80, 80), Color(200, 200, 200));
+    root.refresh();
+    for (const auto & node : root.sceneOwner().describe()) {
+      const auto * drawing = std::get_if<scene::GraphicsContent>(&node.content);
+      if (drawing && drawing->recording) return std::get<graphics::FillRect>(drawing->recording->commands().back()).y;
+    }
+    return -1.0;
+  };
+  // 80 pixels of travel over 195 rows.
+  CHECK(top_of_thumb(0) == 0 && top_of_thumb(195) == 80);
+  CHECK(top_of_thumb(10) == 4);
+}

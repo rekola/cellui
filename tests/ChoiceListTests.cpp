@@ -107,11 +107,11 @@ TEST(choice_list_thumb_is_unset_while_everything_fits_and_follows_the_window_oth
   list.reset(20, 0);
   list.firstVisible(5);
   auto top = list.thumb(5, 5);
-  CHECK(top && top->top == 0 && top->size == 1);
+  CHECK(top && top->top == 0 && top->size == 1.25);  // 5 of 20 rows of a 5-cell track
   list.end();
   list.firstVisible(5);
   auto bottom = list.thumb(5, 5);
-  CHECK(bottom && bottom->top == 4);
+  CHECK(bottom && bottom->top + bottom->size == 5);
 }
 
 TEST(choicelist_dragging_the_thumb_scrolls_without_moving_the_selection) {

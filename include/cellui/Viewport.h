@@ -49,16 +49,20 @@ class ScrollAxis {
 
   void scrollTo(int offset) { moveTo(inside(offset)); }
   void scrollBy(int delta) { scrollTo(offset_ + delta); }
-  // To the offset with no easing, though the view is smooth: what follows the pointer (a dragged scrollbar) must
-  // not lag behind it.
-  void jumpTo(int offset) {
-    offset_ = inside(offset);
-    shown_ = offset_;
+  // To a position with no easing, though the view is smooth: what follows the pointer (a dragged scrollbar) must
+  // not lag behind it. A smooth view rests between two cells where it is put there, its offset the nearer one, until
+  // something else moves it; one that is not goes to that cell.
+  void jumpTo(double position) {
+    shown_ = unbounded_ ? position : std::clamp(position, 0.0, static_cast<double>(maxOffset()));
+    if (!smooth_) shown_ = std::round(shown_);
+    offset_ = static_cast<int>(std::lround(shown_));
+    resting_ = true;
   }
   // The view moves with the content that is dragged by `delta` cells, by parts of one where it is smooth, eased or not: it follows a
   // hand. Its offset is the nearest cell, where tick() takes it once it is let go; not eased, it rests where it is. Returns how far it moved: the caller keeps the rest for the next move.
   double dragBy(double delta) {
     const double before = shown_;
+    resting_ = false;
     shown_ = smooth_ ? shown_ + delta : std::round(shown_ + delta);
     if (!unbounded_) shown_ = std::clamp(shown_, 0.0, static_cast<double>(maxOffset()));
     offset_ = static_cast<int>(std::lround(shown_));
@@ -111,7 +115,7 @@ class ScrollAxis {
   double shown() const { return shown_; }
   int firstShown() const { return static_cast<int>(std::floor(shown_)); }
   double fraction() const { return shown_ - std::floor(shown_); }
-  bool animating() const { return eased_ && shown_ != static_cast<double>(offset_); }
+  bool animating() const { return eased_ && !resting_ && shown_ != static_cast<double>(offset_); }
   // Moves the view toward the offset by `seconds` of the animation: it
   // closes the distance exponentially, so it starts fast and settles, with a
   // time constant of kSettleSeconds.
@@ -135,8 +139,9 @@ class ScrollAxis {
  private:
   // One that is not eased and stays at its offset stays where a drag left it.
   void moveTo(int offset) {
-    if (!eased_ && offset != offset_) shown_ = offset;
+    if (!eased_ && (offset != offset_ || resting_)) shown_ = offset;
     offset_ = offset;
+    resting_ = false;
   }
   int inside(int offset) const { return unbounded_ ? offset : std::clamp(offset, 0, maxOffset()); }
 
@@ -146,6 +151,7 @@ class ScrollAxis {
   double shown_ = 0;
   bool smooth_ = false, eased_ = false;
   bool unbounded_ = false;
+  bool resting_ = false;  // put between cells by jumpTo()
 };
 
 // Two dimensions, with the detached state the wheel sets.

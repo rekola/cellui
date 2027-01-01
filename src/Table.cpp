@@ -51,7 +51,7 @@ void Table::init() {
   });
   handle<MouseDown>([this](const MouseDown & e, EventContext &) {
     if (e.button != 1) return Handled::no;
-    if (beginThumbDrag(e.row, e.col)) return Handled::yes;
+    if (beginThumbDrag(e.row, e.col, e.y)) return Handled::yes;
     int heading = -1, position = -1;
     hitAt(e.row, e.col, heading, position);
     pressing_ = true;
@@ -66,7 +66,7 @@ void Table::init() {
     if (!e.buttons && !thumb_drag_.active()) hoverAt(e.row, e.col);
     else hoverAt(-1, -1);  // a drag is not a rest on a cell
     if (thumb_drag_.active()) {
-      if (e.buttons & 1) dragThumb(e.row);
+      if (e.buttons & 1) dragThumb(e.row, e.y);
       return Handled::yes;
     }
     if (!pressing_ || !(e.buttons & 1)) return Handled::no;
@@ -86,7 +86,7 @@ void Table::init() {
   });
   handle<MouseUp>([this](const MouseUp & e, EventContext &) {
     if (e.button == 1 && thumb_drag_.active()) {
-      dragThumb(e.row);
+      dragThumb(e.row, e.y);
       thumb_drag_.end();
       return Handled::yes;
     }
@@ -317,13 +317,13 @@ void Table::hoverAt(int screen_row, int screen_col) {
 }
 
 // A press on the scrollbar's column below the heading takes the thumb (or jumps it to the pointer).
-bool Table::beginThumbDrag(int screen_row, int screen_col) {
+bool Table::beginThumbDrag(int screen_row, int screen_col, float pointer_y) {
   auto [py, px] = screenPosition();
   int y = screen_row - py, x = screen_col - px;
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   if (!scrollable() || x != getDim().second - 1 || y < 1 || y > track) return false;
   rows_.setExtent(count, visibleRows());
-  auto jump = thumb_drag_.begin(track, count, visibleRows(), rows_.shown(), y - 1);
+  auto jump = thumb_drag_.begin(track, count, visibleRows(), rows_.shown(), trackPosition(screen_row, pointer_y));
   if (!thumb_drag_.active()) return false;
   if (jump) {
     rows_.jumpTo(*jump);
@@ -332,13 +332,27 @@ bool Table::beginThumbDrag(int screen_row, int screen_col) {
   return true;
 }
 
-void Table::dragThumb(int screen_row) {
+// How far down the scrollbar's track the pointer is, with the part of a cell where the display says it.
+double Table::trackPosition(int screen_row, float pointer_y) const {
+  return localCell(screen_row, 0).first - 1 + (static_cast<double>(pointer_y) - screen_row);
+}
+
+void Table::dragThumb(int screen_row, float pointer_y) {
   const int track = std::max(0, getDim().first - 1), count = static_cast<int>(order_.size());
   rows_.setExtent(count, visibleRows());
   const double before = rows_.shown();
-  rows_.jumpTo(thumb_drag_.offset(track, count, visibleRows(), localCell(screen_row, 0).first - 1));
-  // The pointer is reported far more finely than the thumb moves, and a redraw that shows the same rows only delays the next.
-  if (rows_.shown() != before) render();
+  const int first = rows_.firstShown();
+  rows_.jumpTo(thumb_drag_.position(track, count, visibleRows(), trackPosition(screen_row, pointer_y)));
+  // The pointer may be reported more finely than anything here moves, and a redraw that shows the same only delays the next.
+  if (rows_.shown() == before) return;
+  // Within the same rows only their plane and the thumb move.
+  if (rows_.smooth() && body_ && rows_.firstShown() == first) {
+    body_->setScrollOffset(rows_.fraction(), 0.0);
+    drawScrollbar(layout(), getPlane().getStyles());
+    invalidate();
+  } else {
+    render();
+  }
 }
 
 int Table::dragPosition(int screen_row, bool scroll) {
