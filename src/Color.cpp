@@ -1,14 +1,12 @@
 #include <cellui/Color.h>
 
-
-#include <canvas/ColorSpace.h>
-
 #include <charconv>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cellui {
@@ -165,49 +163,131 @@ void toOklab(const float rgb[3], float lab[3]) {
   lab[2] = 0.0259040371f * l_ + 0.7827717662f * m_ - 0.8086757660f * s_;
 }
 
+// OKLab back to linear Rec.709, as data: the cube roots of cone light are L plus these weights of (a, b), and linear
+// light is this matrix of their cubes.
+constexpr float kLabToCone[3][2] = {{0.3963377774f, 0.2158037573f}, {-0.1055613458f, -0.0638541728f}, {-0.0894841775f, -1.2914855480f}};
+constexpr Mat kConeToLinear709 = {{4.0767416621f, -3.3077115913f, 0.2309699292f, -1.2684380046f, 2.6097574011f, -0.3413193965f,
+                                   -0.0041960863f, -0.7034186147f, 1.7076147010f}};
+constexpr Mat kIdentity = {{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f}};
+
 void fromOklab(const float lab[3], float rgb[3]) {
-  float l_ = lab[0] + 0.3963377774f * lab[1] + 0.2158037573f * lab[2];
-  float m_ = lab[0] - 0.1055613458f * lab[1] - 0.0638541728f * lab[2];
-  float s_ = lab[0] - 0.0894841775f * lab[1] - 1.2914855480f * lab[2];
-  float l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  rgb[0] = 4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s;
-  rgb[1] = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s;
-  rgb[2] = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s;
+  float cube[3];
+  for (int j = 0; j < 3; j++) {
+    const float root = lab[0] + kLabToCone[j][0] * lab[1] + kLabToCone[j][1] * lab[2];
+    cube[j] = root * root * root;
+  }
+  apply(kConeToLinear709, cube, rgb);
 }
 
 constexpr float kGamutSlack = 1e-4f;
 
+// One channel of a colour as its chroma is scaled by t, at a fixed OKLab lightness and hue: each cube root of cone light
+// is linear in t, so the channel is a cubic.
+struct Cubic {
+  double c0, c1, c2, c3;
+  double at(double t) const { return ((c3 * t + c2) * t + c1) * t + c0; }
+  double slope(double t) const { return (3.0 * c3 * t + 2.0 * c2) * t + c1; }
+
+  // Where it first goes below 0 in [0, end], or `end` if it does not; above 0 at 0. The turning points, roots of the
+  // slope, cut the range into monotonic stretches: a channel can dip under and come back (blue hues do), which its value
+  // at `end` does not tell.
+  double firstEdge(double end) const {
+    double turn[2] = {end, end};
+    const double a = 3.0 * c3, b = 2.0 * c2, disc = b * b - 4.0 * a * c1;
+    if (disc > 0.0) {
+      // The form that does not subtract nearly equal numbers, and holds for a = 0.
+      const double q = -0.5 * (b + std::copysign(std::sqrt(disc), b));
+      if (a != 0.0) turn[0] = q / a;
+      if (q != 0.0) turn[1] = c1 / q;
+    }
+    if (turn[1] < turn[0]) std::swap(turn[0], turn[1]);
+    double from = 0.0;
+    for (const double to : {turn[0], turn[1], end}) {
+      if (!(to > from && to <= end)) continue;
+      if (at(to) < 0.0) return root(from, to);
+      from = to;
+    }
+    return end;
+  }
+
+  // Where it reaches 0 between `lo`, where it is not below, and `hi`, where it is: Newton's method, halving instead
+  // whenever a step would leave the bracket.
+  double root(double lo, double hi) const {
+    double t = hi;
+    for (int i = 0; i < 48; i++) {
+      const double value = at(t);
+      if (value >= 0.0) lo = t;
+      else hi = t;
+      double next = t - value / slope(t);
+      if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+      const bool settled = std::fabs(next - t) < 1e-9;
+      t = next;
+      if (settled) break;
+    }
+    return t;
+  }
+};
+
 // Pulls linear 709 `v` into the gamut `target` describes (all of the target's
 // components at least 0): chroma reduced at the colour's own OKLab lightness
-// and hue. (What a display with 709 primaries shows of a colour is canvas'
-// linearRec2020ToSrgb(), which toSrgb8() uses.)
+// and hue, to where the first channel of the target reaches 0.
 void reduceChroma(float v[3], const Mat & target) {
-  auto minOf = [&](const float c709[3]) {
-    float t[3];
-    apply(target, c709, t);
-    return std::min(t[0], std::min(t[1], t[2]));
-  };
-  if (minOf(v) >= -kGamutSlack * 0.1f) return;
+  float inTarget[3];
+  apply(target, v, inTarget);
+  if (std::min({inTarget[0], inTarget[1], inTarget[2]}) >= -kGamutSlack * 0.1f) return;
   float lab[3];
   toOklab(v, lab);
   if (!(lab[0] > 0.0f)) {
     v[0] = v[1] = v[2] = 0.0f;
     return;
   }
-  float lo = 0.0f, hi = 1.0f;
-  for (int i = 0; i < 20; i++) {
-    float mid = 0.5f * (lo + hi);
-    float scaled[3] = {lab[0], lab[1] * mid, lab[2] * mid}, rgb[3];
-    fromOklab(scaled, rgb);
-    if (minOf(rgb) >= 0.0f) lo = mid;
-    else hi = mid;
+  const double light = lab[0];
+  double tilt[3];  // how each cube root moves with t
+  for (int j = 0; j < 3; j++) tilt[j] = kLabToCone[j][0] * lab[1] + kLabToCone[j][1] * lab[2];
+  double edge = 1.0;
+  for (int i = 0; i < 3; i++) {
+    Cubic channel{0.0, 0.0, 0.0, 0.0};
+    for (int j = 0; j < 3; j++) {
+      double weight = 0.0;
+      for (int k = 0; k < 3; k++) weight += static_cast<double>(target.m[i * 3 + k]) * kConeToLinear709.m[k * 3 + j];
+      channel.c0 += weight * light * light * light;
+      channel.c1 += 3.0 * weight * light * light * tilt[j];
+      channel.c2 += 3.0 * weight * light * tilt[j] * tilt[j];
+      channel.c3 += weight * tilt[j] * tilt[j] * tilt[j];
+    }
+    edge = channel.firstEdge(edge);
   }
-  float scaled[3] = {lab[0], lab[1] * lo, lab[2] * lo};
+  const float kept = static_cast<float>(edge);
+  const float scaled[3] = {lab[0], lab[1] * kept, lab[2] * kept};
   fromOklab(scaled, v);
   for (int i = 0; i < 3; i++) v[i] = std::fmax(0.0f, v[i]);
 }
 
 inline float finite(float x) { return std::isfinite(x) ? x : 0.0f; }
+
+// What an sRGB display shows of a colour outside its gamut or past white, as encoded components in 0..1. An 8-bit canvas
+// surface maps its colours by the same rule, and the two must agree while one is used (ColorTests.cpp).
+std::array<float, 3> mapToSrgb(float r, float g, float b) {
+  float in[3] = {finite(r), finite(g), finite(b)};
+  // Near the top of float's range the conversion and OKLab overflow. Such a colour is far past where it has turned white,
+  // so its size can be brought down with its proportions.
+  constexpr float kHuge = 1e30f;
+  const float size = std::max({std::fabs(in[0]), std::fabs(in[1]), std::fabs(in[2])});
+  if (size > kHuge)
+    for (float & c : in) c *= kHuge / size;
+  float v[3];
+  apply(tables().m2020to709, in, v);
+  reduceChroma(v, kIdentity);
+  // Light past white turns toward it: what a channel lacks of 1, once the brightest is scaled to 1, shrinks by the
+  // same factor again (Khronos PBR Neutral with its knee at 1, so SDR white stays white).
+  const float peak = std::max({v[0], v[1], v[2]});
+  if (peak > 1.0f)
+    for (float & c : v) c = 1.0f - (1.0f - c / peak) / peak;
+  std::array<float, 3> out;
+  // 1 is answered as itself: the curve gives a hair under it, and white must be 255.
+  for (size_t i = 0; i < 3; i++) out[i] = v[i] >= 1.0f ? 1.0f : srgbEncode(std::fmax(v[i], 0.0f));
+  return out;
+}
 
 }  // namespace
 
@@ -332,11 +412,10 @@ std::array<uint8_t, 3> Color::toSrgb8() const {
   // colour to map: the slack keeps pure colours exact.
   if (std::fmin(v[0], std::fmin(v[1], v[2])) >= -kGamutSlack * 0.1f && std::fmax(v[0], std::fmax(v[1], v[2])) <= 1.0f + kGamutSlack * 0.1f)
     return {linearToSrgb8(v[0]), linearToSrgb8(v[1]), linearToSrgb8(v[2])};
-  // Outside the gamut or past white is canvas' to map: the same mapping an 8-bit canvas
-  // surface applies to a colour it is given, so a picture and a cell agree.
-  canvas::Color mapped = canvas::linearRec2020ToSrgb(canvas::Color(finite(r_), finite(g_), finite(b_), 1.0f));
-  auto level = [](float encoded) { return static_cast<uint8_t>(std::lround(std::clamp(encoded, 0.0f, 1.0f) * 255.0f)); };
-  return {level(mapped.red), level(mapped.green), level(mapped.blue)};
+  // Outside the gamut or past white.
+  const std::array<float, 3> mapped = mapToSrgb(r_, g_, b_);
+  auto level = [](float encoded) { return static_cast<uint8_t>(std::lround(encoded * 255.0f)); };
+  return {level(mapped[0]), level(mapped[1]), level(mapped[2])};
 }
 
 namespace {
@@ -373,8 +452,7 @@ std::array<float, 3> Color::toSrgbFloat() const {
   if (std::fmin(v[0], std::fmin(v[1], v[2])) >= -kGamutSlack * 0.1f && std::fmax(v[0], std::fmax(v[1], v[2])) <= 1.0f + kGamutSlack * 0.1f) {
     return {encodeFast(v[0]), encodeFast(v[1]), encodeFast(v[2])};
   }
-  canvas::Color mapped = canvas::linearRec2020ToSrgb(canvas::Color(finite(r_), finite(g_), finite(b_), 1.0f));
-  return {std::clamp(mapped.red, 0.0f, 1.0f), std::clamp(mapped.green, 0.0f, 1.0f), std::clamp(mapped.blue, 0.0f, 1.0f)};
+  return mapToSrgb(r_, g_, b_);
 }
 
 float Color::shownLightness() const {

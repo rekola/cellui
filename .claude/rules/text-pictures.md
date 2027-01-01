@@ -17,7 +17,8 @@ paths:
 
 - Linear Rec.2020 light as floats: 1.0 is SDR white, above it HDR, never negative.
 - An sRGB display takes `toSrgb8()`. A colour in gamut and at or under white is encoded through tables; anything else is
-  canvas' `linearRec2020ToSrgb()`, the mapping an 8-bit canvas surface applies too, so cells and pictures agree.
+  mapped by chroma reduction and a tone map (`Color.cpp`). An 8-bit canvas surface still maps with canvas' own code, and
+  the two stay within a level of each other, or cells and pictures disagree (`ColorTests.cpp`).
 - `mix()` is in linear light (the compositor, backdrops); `blend()` is a widget's tween in encoded sRGB, where the theme was
   tuned.
 

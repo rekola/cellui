@@ -4,7 +4,12 @@
 #include <cellui/StyleProvider.h>
 #include <cellui/ToneMap.h>
 
+#include <canvas/ColorSpace.h>
+
 #include <clocale>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -224,4 +229,62 @@ TEST(tone_map_with_the_khronos_parameters_is_khronos_neutral) {
   float dim[3] = { 0.5f, 0.3f, 0.1f };
   neutralToneMap(dim, 0.76f, 0.15f);
   CHECK(dim[0] == 0.5f && dim[1] == 0.3f && dim[2] == 0.1f);
+}
+
+// The mapping of colours outside sRGB or past white. The expected values were taken from canvas' linearRec2020ToSrgb()
+// (at 8d747ce), which cuts chroma by bisection: the
+// solver here agrees to within an 8-bit level.
+TEST(color_maps_gamut_and_range_as_recorded) {
+  struct Case { float in[3]; float out[3]; };
+  const Case cases[] = {
+    {{1.0f, 0.0f, 0.0f}, {1.0f, 0.514541268f, 0.537630022f}},
+    {{0.0f, 1.0f, 0.0f}, {1.42467024e-05f, 0.930431128f, 0.49546355f}},
+    {{0.0f, 0.0f, 1.0f}, {5.7756904e-07f, 0.321069628f, 0.516946495f}},
+    {{0.0f, 1.0f, 1.0f}, {1.71345473e-05f, 0.946032107f, 0.909887254f}},
+    {{0.5f, 0.0199999996f, 0.0199999996f}, {0.85447371f, 4.81307495e-07f, 0.190400869f}},
+    {{0.200000003f, 0.600000024f, 0.100000001f}, {5.96821292e-06f, 0.821004033f, 0.288753927f}},
+    {{1.5f, 1.5f, 1.5f}, {0.99999994f, 0.99999994f, 1.0f}},
+    {{2.0f, 0.5f, 0.100000001f}, {1.0f, 0.856233776f, 0.838766515f}},
+    {{4.0f, 4.0f, 0.0f}, {1.0f, 0.996258914f, 0.885908365f}},
+    {{16.0f, 2.0f, 8.0f}, {1.0f, 0.982219756f, 0.988230646f}},
+    {{1000.0f, 1000.0f, 1000.0f}, {1.0f, 1.0f, 1.0f}},
+    {{0.00200000009f, 0.0f, 0.0f}, {0.0334605761f, 8.17846768e-09f, 0.000987498206f}},
+    {{0.0f, 9.99999975e-05f, 0.0f}, {5.75782921e-10f, 0.00109688181f, 0.000271147204f}},
+    {{9.99999997e-07f, 9.99999997e-07f, 0.00200000009f}, {7.33241912e-09f, 0.00218269764f, 0.00602609245f}},
+    // The blue bend: red dips below zero on the way to full chroma and is back above it there.
+    {{0.0560863f, 0.0f, 1.27232f}, {1.15514e-06f, 0.246883f, 0.976728f}},
+    {{1.00000002e+20f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
+    {{1.00000002e+20f, 9.99999998e+18f, 9.99999984e+17f}, {1.0f, 1.0f, 1.0f}},
+  };
+  for (const Case & c : cases) {
+    auto v = Color::linear(c.in[0], c.in[1], c.in[2]).toSrgbFloat();
+    for (size_t i = 0; i < 3; i++) CHECK(std::fabs(v[i] - c.out[i]) <= 1.0f / 255.0f);
+  }
+}
+
+// Cells are mapped here and pictures on an 8-bit canvas surface by canvas: the two agree. This goes with canvas.
+TEST(color_mapping_agrees_with_canvas) {
+  const float levels[] = {0.0f, 1e-7f, 1e-4f, 0.002f, 0.02f, 0.18f, 0.5f, 0.999f, 1.0f, 1.001f, 2.0f, 8.0f, 100.0f, 1e6f, 1e20f};
+  for (float r : levels)
+    for (float g : levels)
+      for (float b : levels) {
+        const Color c = Color::linear(r, g, b);
+        const canvas::Color want = canvas::linearRec2020ToSrgb(canvas::Color(r, g, b, 1.0f));
+        const float expected[3] = {want.red, want.green, want.blue};
+        auto got = c.toSrgbFloat();
+        auto got8 = c.toSrgb8();
+        for (size_t i = 0; i < 3; i++) {
+          CHECK(std::fabs(got[i] - expected[i]) <= 1.0f / 255.0f);
+          CHECK(std::abs(got8[i] - static_cast<int>(std::lround(expected[i] * 255.0f))) <= 1);
+        }
+      }
+}
+
+// The top of float's range stays a colour: white, or for one primary alone its pale core.
+TEST(color_mapping_holds_at_the_largest_floats) {
+  const float top = std::numeric_limits<float>::max();
+  for (const Color & c : {Color::linear(top, top, top), Color::linear(top, 0, 0), Color::linear(0, top, 0), Color::linear(0, 0, top)}) {
+    for (float v : c.toSrgbFloat()) CHECK(std::fabs(v - 1.0f) <= 2e-6f);
+    for (int v : c.toSrgb8()) CHECK(v == 255);
+  }
 }

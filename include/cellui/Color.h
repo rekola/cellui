@@ -81,8 +81,8 @@ class Color {
   // (chroma reduced at constant OKLCH hue and lightness), the range brought to
   // 0..1 (a colour above 1 is scaled down, keeping its hue), and encoded with
   // the sRGB transfer. A colour inside sRGB with every component at most 1
-  // comes back exactly. The mapping is canvas' linearRec2020ToSrgb(), the same
-  // one an 8-bit canvas surface applies, so a picture and a cell agree.
+  // comes back exactly. An 8-bit canvas surface maps its colours the same way,
+  // so a picture and a cell agree.
   std::array<uint8_t, 3> toSrgb8() const;
   // The same mapping as encoded floats, 0..1, not rounded: what a picture is dithered from before it is
   // quantised to 8 bits (HdrBloom.h). Rounded to the nearest level it is toSrgb8(), to within one level
