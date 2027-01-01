@@ -4,6 +4,7 @@
 #include <cellui/BackendRequest.h>
 #include <cellui/BackendState.h>
 #include <cellui/CellBuffer.h>
+#include <cellui/scene/CellGraphicsRenderer.h>
 #include <cellui/DisplayInfo.h>
 #include <cellui/EventLoop.h>
 #include <cellui/Image.h>
@@ -49,6 +50,8 @@ class Backend {
   // Create a renderer owned by the caller (the default is graphical). Separate instances may be used on
   // a worker thread with private planes; never share a mutable renderer across threads.
   virtual std::unique_ptr<Charts> createCharts() const;
+  // Only backends with a cell Graphics representation provide this.
+  virtual CellGraphicsRenderer createCellGraphicsRenderer() const { return {}; }
   virtual int rows() const = 0;
   virtual int cols() const = 0;
 

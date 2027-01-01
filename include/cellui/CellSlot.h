@@ -27,6 +27,9 @@ class CellSlotWriter {
   std::shared_ptr<const WriterSnapshot> snapshot() const;
   // Shows `grid` in place of the last one and asks for a frame. False when closed, not allowed or paused.
   bool publish(std::shared_ptr<const scene::CellGrid> grid);
+  // A backend-owned cell Graphics representation, instead of prepainting
+  // a private cell plane on the producer thread.
+  bool publish(std::shared_ptr<const Graphics> recording);
 
  private:
   friend class CellSlot;

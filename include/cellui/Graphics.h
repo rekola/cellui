@@ -18,6 +18,10 @@ namespace cellui {
 
 namespace graphics {
 
+// A logical cell has a reference extent when a display has no picture
+// pixels. This is a coordinate convention, not a terminal glyph resolution.
+inline constexpr int kReferenceCellWidth = 8, kReferenceCellHeight = 16;
+
 // The recording context takes linear Rec.2020 colours, including HDR, with
 // straight alpha. A cellui Color can be assigned directly to fillStyle.
 struct Ink {

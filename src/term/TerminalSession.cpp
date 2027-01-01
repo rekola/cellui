@@ -1,5 +1,6 @@
 #include "PngPixels.h"
 #include <cellui/term/CellCharts.h>
+#include <cellui/term/CellGraphics.h>
 #include <cellui/term/TerminalSession.h>
 
 #include <cellui/HdrBloom.h>
@@ -26,6 +27,7 @@
 namespace cellui::term {
 
 std::unique_ptr<Charts> TerminalSession::createCharts() const { return terminalCharts(caps_.sextants, caps_.octants); }
+CellGraphicsRenderer TerminalSession::createCellGraphicsRenderer() const { return cellGraphicsRenderer(caps_.sextants); }
 
 namespace {
 

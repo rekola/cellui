@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FrameState.h"
+#include <cellui/scene/CellGraphicsRenderer.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,6 @@ class Presenter {
 };
 
 // The one there is (PresentationHost.cpp).
-std::unique_ptr<Presenter> makePresenter();
+std::unique_ptr<Presenter> makePresenter(CellGraphicsRenderer cells = {});
 
 }  // namespace cellui

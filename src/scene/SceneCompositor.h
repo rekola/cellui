@@ -5,6 +5,7 @@
 #include <cellui/CellBuffer.h>
 #include <cellui/scene/VisualTypes.h>
 #include <cellui/scene/Scene.h>
+#include <cellui/scene/CellGraphicsRenderer.h>
 
 #include <algorithm>
 #include <array>
@@ -36,6 +37,7 @@ struct SceneFrame {
 // nothing to them. Planes of one height are drawn in the order of their nodes' `order`, then creation order.
 class SceneCompositor {
  public:
+  explicit SceneCompositor(CellGraphicsRenderer cells = {}) : cell_renderer_(std::move(cells)) {}
   SceneFrame compose(const std::vector<NodeInfo> & nodes, const Display & display);
 
  private:
@@ -86,9 +88,12 @@ class SceneCompositor {
   using HatchKey = std::array<int64_t, 12>;
   std::map<HatchKey, std::shared_ptr<const Image>> hatch_images_, hatch_used_;
   std::shared_ptr<const Image> graphicsImage(const GraphicsContent & content);
+  std::shared_ptr<const CellGrid> graphicsCells(const GraphicsContent & content);
+  CellGraphicsRenderer cell_renderer_;
   void pruneGraphicsCache();
   struct CachedGraphics {
     std::shared_ptr<const Image> image;
+    std::shared_ptr<const CellGrid> grid;
     bool used = false;
   };
   struct GraphicsKey {
