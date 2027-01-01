@@ -231,9 +231,15 @@ TEST(a_press_on_moving_rows_stops_them_and_activates_nothing) {
   int clicks = 0;
   auto connection = f.table->cell_clicked.connect([&](int, int) { clicks++; });
   f.run(milliseconds(60));
-  f.wheelDown(8);
-  const int target = f.table->firstVisiblePosition();
-  std::this_thread::sleep_for(milliseconds(25));
+  int target = 0;
+  // A machine that sleeps through the movement gets another.
+  for (int attempt = 0; attempt < 20; attempt++) {
+    f.wheelDown(8);
+    target = f.table->firstVisiblePosition();
+    std::this_thread::sleep_for(milliseconds(25));
+    const double top = f.backend->recorded().back().top;
+    if (top > 0 && target - top > 4) break;
+  }
   f.send(mouse(Key::Button1, Input::Kind::PRESS, 5), steady_clock::now());
   f.send(mouse(Key::Button1, Input::Kind::RELEASE, 5), steady_clock::now());
   CHECK(clicks == 0 && f.table->selectedRow() == -1);
