@@ -1043,11 +1043,11 @@ TEST(scrollbar_thumb_stands_between_cells_in_block_characters) {
   CHECK(column(0) == "█▀│││");
   CHECK(column(15) == "│││▄█");
   root.setCellBlocks(CellBlocks::QUADRANTS);
-  CHECK(column(0) == "▌▘│││");
+  CHECK(column(0) == "▐▝│││");
   root.setCellBlocks(CellBlocks::SEXTANTS);
-  CHECK(column(0) == "▌🬀│││");
-  CHECK(column(4.0 / 3) == "🬓🬄│││");  // a third of a cell down
-  CHECK(column(15) == "│││🬏▌");
+  CHECK(column(0) == "▐🬁│││");
+  CHECK(column(4.0 / 3) == "🬦🬉│││");  // a third of a cell down
+  CHECK(column(15) == "│││🬞▐");
 }
 
 // Whole rows and a pointer known finely: the thumb goes where the pointer is, not where the row would put it.

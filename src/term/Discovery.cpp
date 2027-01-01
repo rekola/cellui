@@ -139,6 +139,7 @@ std::string Discovery::queries() const {
   if (!env_.linux_console) q += "\x1b]10;?\x1b\\\x1b]11;?\x1b\\";  // default colours
   q += "\x1b[?u";                 // kitty keyboard flags (answered only where supported)
   q += "\x1b[?2026$p";            // synchronized output
+  q += "\x1b[?1016$p";            // mouse positions in pixels
   q += "\x1b[?1;3;1024S";         // ask for 1024 Sixel colour registers
   if (!env_.windows && !insideTmux(env_)) q += "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";  // kitty graphics
   q += "\x1b[?2;1;0S\x1b[?1;1;0S";  // Sixel geometry and registers
