@@ -155,6 +155,17 @@ Found on x86-64 Linux (`sans-serif` was Inter), 120 lines of three styles at fou
   by that face's own metrics, so those move within a line; the provider keeps one baseline. Putting the provider's
   baseline on a whole pixel agrees less often, so it stays fractional.
 
+### The switch: proportional runs first
+
+`TextRunRasterizer` sets proportional text with the provider, for measuring and drawing alike. `CELLUI_TEXT=canvas`
+in the environment brings canvas back while the two are being compared in programs. Monospace runs stay with canvas:
+they have to line up with the cells, which move with the glyph sheets. Windows and macOS are unchanged.
+
+- Sizes, margins, the middle baseline and the underline are as before.
+- A run is shaped as one line, its emphasised and italic parts as spans, so an ellipsis is placed by the run's own width.
+- A run is a coverage mask, so the provider is asked for faces without colour first.
+- The four libraries are required where the Vulkan window is built, which is what shows these runs.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics
