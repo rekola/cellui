@@ -71,18 +71,18 @@ float * pixelAt(const LinearTarget & target, int x, int y) {
   return target.pixels + (static_cast<size_t>(y) * static_cast<size_t>(target.width) + static_cast<size_t>(x)) * 4;
 }
 
-void lay(const raster::Mask & mask, const Shade & shade, const LinearTarget & target) {
+// `shade` through the outline's coverage, over what the target holds.
+void lay(const std::vector<raster::Contour> & outline, const Shade & shade, const LinearTarget & target) {
   const bool opaque = shade.solid() && shade.colour()[3] >= 1.0f;
-  for (int y = 0; y < mask.height; y++) {
-    const float * coverage = mask.coverage.data() + static_cast<size_t>(y) * static_cast<size_t>(mask.width);
-    float * out = pixelAt(target, mask.left, mask.top + y);
-    for (int x = 0; x < mask.width; x++, out += 4) {
+  raster::rasterize(outline, target.width, target.height, [&](int y, int left, int count, const float * coverage) {
+    float * out = pixelAt(target, left, y);
+    for (int x = 0; x < count; x++, out += 4) {
       const float c = coverage[x];
       if (c <= 0) continue;
       if (opaque && c >= 1.0f) std::copy_n(shade.colour().data(), 4, out);
-      else over(out, shade.solid() ? shade.colour() : shade.at(mask.left + x, mask.top + y), c);
+      else over(out, shade.solid() ? shade.colour() : shade.at(left + x, y), c);
     }
-  }
+  });
 }
 
 // A rectangle's coverage is the product of what each axis covers, so it needs no mask, and an opaque one is a fill.
@@ -124,11 +124,19 @@ void paintPath(const DrawPath & d, double scale, const LinearTarget & target) {
       path.arc(a->x * scale, a->y * scale, a->radius * scale, a->from, a->to, a->anticlockwise);
     else path.close();
   }
+  if (d.erase) {
+    raster::rasterize(path.contours(), target.width, target.height, [&](int y, int left, int count, const float * coverage) {
+      float * out = pixelAt(target, left, y);
+      for (int x = 0; x < count; x++, out += 4) {
+        const float keep = 1.0f - std::clamp(coverage[x], 0.0f, 1.0f);
+        for (int k = 0; k < 4; k++) out[k] *= keep;
+      }
+    });
+    return;
+  }
   const Shade shade(d.paint, scale);
-  if (d.strokeWidth)
-    lay(raster::rasterize(raster::strokeOutline(path, *d.strokeWidth * scale), target.width, target.height), shade, target);
-  else
-    lay(raster::rasterize(path.contours(), target.width, target.height), shade, target);
+  if (d.strokeWidth) lay(raster::strokeOutline(path, *d.strokeWidth * scale), shade, target);
+  else lay(path.contours(), shade, target);
 }
 
 #ifdef CELLUI_TEXT_PROVIDER

@@ -6,6 +6,7 @@
 // Pixel (i, j) covers [i, i + 1) x [j, j + 1), and nothing is snapped: a line one pixel wide is sharp when centred on
 // k + 0.5, and half of two rows when centred on k.
 
+#include <functional>
 #include <vector>
 
 namespace cellui::raster {
@@ -51,8 +52,15 @@ struct Mask {
   float at(int x, int y) const;  // in the target's pixels; 0 outside
 };
 
-// The union of what the contours wind around a non-zero number of times, within a target of width x height. The mask is
-// no larger than the contours' bounds.
+// A stretch of a row's coverage: pixels [left, left + count) of row y, 0 to 1 each, valid during the call.
+using Row = std::function<void(int y, int left, int count, const float * coverage)>;
+
+// The union of what the contours wind around a non-zero number of times, within a target of width x height, a row at a
+// time from the top. A row's stretch runs from the first pixel the contours' edges touch in it to the last, and rows
+// without any are left out: a long slanted line costs by its length, not by the box round it.
+void rasterize(const std::vector<Contour> & contours, int width, int height, const Row & row);
+
+// The same, collected. The mask is no larger than the contours' bounds.
 Mask rasterize(const std::vector<Contour> & contours, int width, int height);
 
 }  // namespace cellui::raster

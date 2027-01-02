@@ -129,7 +129,12 @@ Picture replayCanvas(const Graphics & drawing, std::span<const graphics::Command
           ctx.closePath();
         }
       }
-      if (stroke) {
+      if (path.erase) {
+        ctx.save();
+        ctx.clip();
+        ctx.clearRect(0, 0, w, h);
+        ctx.restore();
+      } else if (stroke) {
         ctx.lineWidth = width;
         ctx.stroke();
       } else {

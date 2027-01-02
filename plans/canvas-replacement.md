@@ -233,11 +233,19 @@ stay; reuse their colour/coverage code instead of making them draw through the g
 covered exactly by summing signed areas along each row. Others are sampled in 8 or 16 bands of a row, cut also at
 horizontal edges, which makes overlaps a true union. A stroke is one outline where its corners allow, and otherwise a
 quad for each segment and a polygon for each corner. Flattened arcs bound the area of the true ones. Coordinates are
-not snapped: a painter that wants a sharp hairline puts it on a pixel's centre.
+not snapped: a painter that wants a sharp hairline puts it on a pixel's centre. Coverage goes to the painter
+a row at a time, each row only as far as edges reach in it, so that a long slanted line costs by its length and not by
+the box round it.
 
 `src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied linear
 light. It is what `rasterizeGraphics()` does; `CELLUI_RASTER=canvas` in the environment has canvas draw them instead.
 Text on Windows and macOS, which have no provider yet, is still canvas'.
+
+A graph is a recording too, with `erase()` for the holes round its nodes in a glass picture. Against canvas' own drawing
+of it (x86-64, `-O3`), pictures of 30 nodes at 800x480, 200 at 1600x900 and 1000 at 1920x1080 take about as long: 3,
+36 and 150 to 165 ms.
+`Charts` still publishes it as a picture: published as a recording, a graph that the display moves was missing the tile
+coming into view (`graph_moved_by_the_display_is_as_when_each_step_is_drawn`).
 
 ## Canvas is the reference until the switch
 

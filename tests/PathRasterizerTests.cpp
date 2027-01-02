@@ -230,3 +230,39 @@ TEST(raster_takes_what_is_not_a_shape) {
   CHECK_NEAR(area(filled(rectangle(-1e12, -1e12, 2e12, 2e12), 8, 8)), 64.0, 1e-4);
   CHECK(strokeOutline(rectangle(1, 1, 5, 5), 0).empty());
 }
+
+TEST(raster_a_slanted_lines_rows_are_as_short_as_the_line_is_wide) {
+  // Both ways of covering: one line, and two that cross.
+  Path line, cross;
+  line.moveTo(3, 5);
+  line.lineTo(190, 143);
+  cross.moveTo(3, 5);
+  cross.lineTo(190, 143);
+  cross.moveTo(190, 5);
+  cross.lineTo(3, 143);
+  for (const Path * path : {&line, &cross}) {
+    const auto outline = strokeOutline(*path, 2.0);
+    int rows = 0, widest = 0;
+    rasterize(outline, 200, 150, [&](int, int left, int count, const float *) {
+      rows++;
+      CHECK(left >= 0 && left + count <= 200);
+      if (path == &line) widest = std::max(widest, count);
+    });
+    CHECK(rows >= 138);
+    CHECK(widest <= 8);
+  }
+}
+
+// Past the target's right edge a shape is cut off: its rows are covered to that edge.
+TEST(raster_a_shape_over_the_right_edge_is_covered_up_to_it) {
+  Path box;
+  box.moveTo(5, 2);
+  box.lineTo(30, 2);
+  box.lineTo(30, 6);
+  box.lineTo(5, 6);
+  box.close();
+  const Mask m = rasterize(box.contours(), 10, 10);
+  CHECK(m.at(4, 3) == 0);
+  CHECK(m.at(5, 3) == 1);
+  CHECK(m.at(9, 3) == 1);
+}

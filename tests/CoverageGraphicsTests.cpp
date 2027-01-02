@@ -167,3 +167,16 @@ TEST(coverage_graphics_paints_an_applications_font_without_canvas) {
   CHECK(std::any_of(pixels.begin(), pixels.end(), [](float v) { return v > 0.5f; }));
 }
 #endif
+
+TEST(coverage_graphics_erases_what_was_drawn_before) {
+  graphics::Context ctx(16, 16);
+  ctx.fillStyle = graphics::Ink{kWhite};
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.beginPath().moveTo(4, 4).lineTo(12.5, 4).lineTo(12.5, 12).lineTo(4, 12).closePath().erase();
+  ctx.fillRect(6, 6, 2, 2);
+  const Picture p = draw(std::move(ctx));
+  CHECK(channel(p, 2, 2, 3) == 1);
+  CHECK(channel(p, 10, 10, 3) == 0);
+  CHECK_NEAR(channel(p, 12, 10, 3), 0.5f, 1e-5);  // half of the pixel's coverage taken
+  CHECK(channel(p, 6, 6, 3) == 1);                // what comes after is drawn as ever
+}
