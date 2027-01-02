@@ -170,6 +170,20 @@ on whole pixels across as well; proportional text is not.
 - A run is a coverage mask, so the provider is asked for faces without colour first.
 - The four libraries are required where the Vulkan window is built, which is what shows these runs.
 
+### The Windows provider's first step
+
+`DirectWriteProvider.cpp` implements the same contract in `cellui_text` on Windows. Nothing draws with it yet: canvas
+still sets the text there.
+
+- A line is one `IDWriteTextLayout`, read back through a renderer of its own: DirectWrite picks the faces, orders and
+  shapes. Clusters come from its cluster maps, joined where they cut a grapheme.
+- A glyph is covered by a glyph run analysis: grey antialiasing, hinted up and down only, the baseline on a whole pixel,
+  the fraction across kept. A colour glyph is its layers, composed here.
+- Where there are spans, standard ligatures are off, so that no glyph is of two groups.
+- `Face::colour` carries `Font::colour` to `draw`, as one face has both forms.
+- Tested by CI on Windows. Under Wine, whose DirectWrite is a partial one, the emboldening, hinting, fraction, bounds,
+  trailing-space and application-font cases fail.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics

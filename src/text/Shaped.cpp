@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 
 namespace cellui::text {
@@ -42,6 +43,17 @@ size_t Shaped::byteAt(double x) const {
     offer(edge(c, c.graphemes.size()), c.to);
   }
   return best;
+}
+
+std::shared_ptr<const FontSetup> sharedFontSetup() {
+  static const std::shared_ptr<const FontSetup> fonts = loadFontSetup();
+  return fonts;
+}
+
+std::unique_ptr<TextProvider> switchedTextProvider() {
+  const char * asked = std::getenv("CELLUI_TEXT");
+  if (asked && std::string_view(asked) == "canvas") return nullptr;
+  return makeTextProvider(sharedFontSetup());
 }
 
 }  // namespace cellui::text

@@ -1,5 +1,5 @@
-// The text provider, on the installed fonts: DejaVu Sans for what every machine that builds this has; a case that needs
-// a colour emoji font says that it was not run where there is none.
+// The text provider, on the installed fonts: one sans that every machine that builds this has (DejaVu Sans, on Windows
+// Arial); a case that needs a colour emoji font says that it was not run where there is none.
 #include "TestFramework.h"
 
 #include "text/TextProvider.h"
@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <numeric>
 #include <string>
 #include <thread>
@@ -21,9 +22,15 @@ std::shared_ptr<const FontSetup> setup() {
   return s;
 }
 
+#ifdef _WIN32
+constexpr const char * kSans = "Arial";
+#else
+constexpr const char * kSans = "DejaVu Sans";
+#endif
+
 Font dejavu(double pixels = 20) {
   Font f;
-  f.family = "DejaVu Sans";
+  f.family = kSans;
   f.pixels = pixels;
   return f;
 }
@@ -170,12 +177,14 @@ TEST(text_provider_takes_the_applications_font_for_its_characters) {
   CHECK(cellui::addApplicationFont(marks, {{0xE000, 0xE000}}));
   CHECK(cellui::addApplicationFont(marks, {{0xE002, 0xE002}}, cellui::GlyphPlacement::CENTERED));
   const Shaped line = shaped("a\xee\x80\x80");  // U+E000
-  CHECK(line.missing == 0 && line.faces.size() == 2 && line.faces.back().file == marks);
+  CHECK(line.missing == 0 && line.faces.size() == 2 && std::filesystem::equivalent(line.faces.back().file, marks));
   // The line keeps the asked-for font's height, not the application font's tall one.
   CHECK(line.ascent == shaped("a").ascent && line.descent == shaped("a").descent);
+#ifndef _WIN32  // the placement of an application's glyphs is the Windows window's own (ApplicationFontRegistry.h)
   // U+E002 is a low box on the baseline in its font; centred, it is off it.
   const Shaped low = shaped("\xee\x80\x82");
   CHECK(low.glyphs.size() == 1 && low.glyphs[0].y < 0 && low.ink.bottom < 0);
+#endif
 }
 
 TEST(text_provider_puts_the_baseline_on_a_whole_pixel) {
@@ -192,7 +201,7 @@ TEST(text_provider_hints_horizontal_bars_onto_pixels) {
   const auto provider = makeTextProvider(sharedFontSetup());
   for (int pixels = 12; pixels <= 24; pixels++) {
     Font font;
-    font.family = "DejaVu Sans";
+    font.family = kSans;
     font.pixels = pixels;
     const Coverage c = provider->draw(provider->shape("-", font), 2, 30);
     CHECK(!c.mask.empty() && *std::max_element(c.mask.begin(), c.mask.end()) >= 250);

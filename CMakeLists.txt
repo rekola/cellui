@@ -203,6 +203,15 @@ if(UNIX AND NOT APPLE)
     message(STATUS "cellui text provider: not built (FreeType, HarfBuzz, FriBidi or fontconfig not found)")
   endif()
 endif()
+# On Windows it is DirectWrite's. Nothing draws with it yet: canvas still sets the text there.
+if(WIN32)
+  add_library(cellui_text STATIC EXCLUDE_FROM_ALL src/text/DirectWriteProvider.cpp src/text/Shaped.cpp
+              src/win32/ApplicationFontCollections.cpp src/win32/Win32Util.cpp)
+  add_library(cellui::text ALIAS cellui_text)
+  target_compile_features(cellui_text PUBLIC cxx_std_20)
+  target_include_directories(cellui_text PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(cellui_text PRIVATE utf8proc cellui_compositor dwrite)
+endif()
 
 # The geometry rasteriser that is to replace canvas' (plans/canvas-replacement.md), and with the text provider what
 # draws Graphics recordings where CELLUI_RASTER=cellui asks for it.
@@ -210,7 +219,7 @@ add_library(cellui_raster STATIC src/raster/PathRasterizer.cpp)
 target_compile_features(cellui_raster PUBLIC cxx_std_20)
 target_link_libraries(cellui_compositor PRIVATE cellui_raster)
 target_include_directories(cellui_compositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-if(TARGET cellui_text)
+if(TARGET cellui_text AND NOT WIN32)
   target_link_libraries(cellui_compositor PRIVATE cellui_text)
   target_compile_definitions(cellui_compositor PRIVATE CELLUI_TEXT_PROVIDER)
 endif()
@@ -725,7 +734,7 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
-if(TARGET cellui_text)
+if(TARGET cellui_text AND NOT WIN32)
   target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 endif()
 if(NOT WIN32)
