@@ -661,12 +661,22 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   f.app->commands().define("quit", "Quit", [&] { quits++; });
   f.app->keymap().bind("C-s", Command{"save"});
   f.app->keymap().bind("C-x C-c", Command{"quit"});
+  auto clock = std::make_shared<ManualClock>();
+  f.app->setClock(clock);
   press(*f.app, 's', kModCtrl);
   CHECK(saves == 1);
   press(*f.app, 'x', kModCtrl);
+  press(*f.app, 'c', kModCtrl);
+  CHECK(quits == 1 && said.empty());  // typed without a pause: the prefix is not echoed
+  press(*f.app, 'x', kModCtrl);
+  clock->advance(std::chrono::milliseconds(999));
+  f.app->settle();
+  CHECK(said.empty());
+  clock->advance(std::chrono::milliseconds(1));
+  f.app->settle();
   CHECK(!said.empty() && said.back() == "C-x-");
   press(*f.app, 'c', kModCtrl);
-  CHECK(quits == 1);
+  CHECK(quits == 2 && said.back().empty());
   press(*f.app, 'x', kModCtrl);
   press(*f.app, 's', kModCtrl);  // C-x C-s is not bound: the prefix takes it, nothing runs
   CHECK(saves == 1 && said.back() == "C-x C-s is undefined");
@@ -675,7 +685,7 @@ TEST(application_runs_commands_by_their_keys_and_prefixes_take_the_next_key) {
   press(*f.app, 'x', kModCtrl);
   press(*f.app, Key::LeftShift, kModShift);
   press(*f.app, 'c', kModCtrl);
-  CHECK(quits == 2);
+  CHECK(quits == 3);
 }
 
 TEST(application_gives_a_key_to_the_focused_widget_before_the_keymap) {
@@ -933,7 +943,6 @@ TEST(application_keymap_where_the_program_offers_it_runs_ahead_of_the_focused_wi
   std::vector<std::string> said;
   auto m = f.app->message.connect([&](std::string s) { said.push_back(std::move(s)); });
   press(*f.app, 'x', kModCtrl);
-  CHECK(!said.empty() && said.back() == "C-x-");
   layer_open = false;
   press(*f.app, 'c', kModCtrl);
   CHECK(ran.back() == "key quit" && widget_keys == 0);
