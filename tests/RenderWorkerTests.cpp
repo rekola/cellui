@@ -75,6 +75,16 @@ TEST(a_worker_makes_the_frames_on_a_thread_of_its_own) {
   CHECK(f.backend->frameThread() != std::this_thread::get_id());
 }
 
+TEST(a_worker_shows_nothing_before_the_first_commit) {
+  std::atomic<int> empty = 0;
+  Threaded f(6, 40, {}, [&](const CellBuffer & frame) { empty += frame.rows() == 0; });
+  std::this_thread::sleep_for(milliseconds(50));  // the application is still starting
+  CHECK(f.backend->shownFrames() == 0);
+  f.put("hello");
+  CHECK(f.backend->waitText("hello"));
+  CHECK(empty == 0);
+}
+
 TEST(input_reaches_the_application_in_order_while_a_frame_is_held) {
   Threaded f;
   std::string got;
