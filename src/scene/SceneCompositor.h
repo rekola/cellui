@@ -62,11 +62,17 @@ class SceneCompositor {
       return glides ? std::clamp(grid->cols() - first_col, 0, info->size.cols + 1) : grid->cols();
     }
     const CellBuffer::Cell & at(int row, int col) const { return grid->at(first + row, first_col + col); }
+    // The columns of a row outside of which its cells are blank.
+    CellGrid::Written::Span written(int row) const {
+      const CellGrid::Written::Span span = grid->written().rows[static_cast<size_t>(first + row)];
+      return {span.begin - first_col, span.end - first_col};
+    }
     // As many of its cells from (row, col) as there are, up to `up_to_rows` x `up_to_cols`.
     CellBuffer part(int row, int col, int up_to_rows, int up_to_cols) const {
       CellBuffer out(std::min(rows() - row, up_to_rows), std::min(cols() - col, up_to_cols));
       for (int r = 0; r < out.rows(); r++) {
-        for (int c = 0; c < out.cols(); c++) {
+        const CellGrid::Written::Span written = this->written(row + r);
+        for (int c = std::max(0, written.begin - col); c < std::min(out.cols(), written.end - col); c++) {
           // A double-width character is drawn whole or not at all.
           if (c > 0 || !at(row + r, col).continuation) out.put(r, c, at(row + r, col + c));
         }
@@ -131,6 +137,7 @@ class SceneCompositor {
   void extendLifts(std::vector<ElevatedArea> & areas, const CellBuffer & visible);
   Display display_;
   SceneFrame frame_;
+  bool raised_ = false;  // a cell of frame_.cells may have a lift
 };
 
 }  // namespace cellui::scene

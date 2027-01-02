@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <utility>
 
 namespace cellui {
 namespace {
@@ -20,8 +21,9 @@ class PresentationHost : public Presenter {
   explicit PresentationHost(CellGraphicsRenderer cells) : compositor_(std::move(cells)) {}
   void present(scene::FrameSource & owner, CellBuffer & target, Glide::TimePoint now) override {
     // With nothing applied since the last frame there is nothing to compose: the cells are still in the target and the
-    // rest is the last frame's, handed out again (what a frame of the application's does not change costs a copy).
-    const bool reuse = have_last_ && !moving_ && owner.sequence() == sequence_ && target.rows() == rows_ && target.cols() == cols_;
+    // rest is the last frame's, handed out again. Not its layers, each a screen of cells: they are handed over, since
+    // keeping a copy would cost every frame more than composing again costs the rare one that asks for it.
+    const bool reuse = have_last_ && frame_had_no_layers_ && !moving_ && owner.sequence() == sequence_ && target.rows() == rows_ && target.cols() == cols_;
     if (!reuse) {
       scene::SceneState state = owner.state();
       if (!source_ || style_ != state.display.style) {
@@ -43,7 +45,8 @@ class PresentationHost : public Presenter {
 
     frame_.placements_ = last_.placements;
     frame_.text_runs_ = last_.text_runs;
-    frame_.layers_ = last_.layers;
+    frame_had_no_layers_ = last_.layers.empty();
+    frame_.layers_ = std::exchange(last_.layers, {});
     for (BackdropLayer & layer : frame_.layers_) if (layer.source_node) layer.source_scene = source_;
     frame_.elevations_ = last_.elevations;
     frame_.mouse_cursors_ = last_.mouse_cursors;
@@ -72,7 +75,7 @@ class PresentationHost : public Presenter {
   uint64_t source_ = 0;  // names the style of this host's frames to what caches their layers
   std::shared_ptr<const StyleProvider> style_;
   scene::SceneFrame last_;
-  bool have_last_ = false;
+  bool have_last_ = false, frame_had_no_layers_ = true;
   int rows_ = -1, cols_ = -1;
 };
 

@@ -260,6 +260,26 @@ TEST(a_refresh_with_nothing_applied_reuses_the_last_frame_and_a_change_composes_
   CHECK(b.at(1, 0).text == "w");
 }
 
+TEST(a_refresh_with_nothing_applied_shows_the_layers_again) {
+  StyleProvider styles;
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  root.setSmoothScroll(true);
+  root.putstr(4, 12, "below");
+  auto child = root.createChild();
+  child->resize(3, 10);
+  child->putstr(0, 0, "hello");
+  child->setScrollOffset(0.5, 0);
+  for (int i = 0; i < 3; i++) {
+    root.refresh();
+    const auto layers = root.takeBackdropLayers();
+    CHECK(layers.size() == 1);
+    if (layers.size() != 1) return;
+    CHECK(layers[0].cells.at(4, 12).text == "b");
+    CHECK(layers[0].scroll && layers[0].scroll->cells.at(0, 0).text == "h");
+  }
+}
+
 // Not a test: what a refresh with nothing changed costs, composed and reused (CELLUI_BENCH_IDLE=1).
 TEST(surfacescene_idle_refresh_cost_when_asked_for) {
   if (!std::getenv("CELLUI_BENCH_IDLE")) return;

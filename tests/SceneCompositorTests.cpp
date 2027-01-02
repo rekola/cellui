@@ -317,3 +317,25 @@ TEST(compositor_a_shifted_plane_past_its_parents_upper_left_edge_is_shifted_too)
   CHECK(layer.cells.at(0, 1).image == 1 && layer.cells.at(0, 0).image == 0 && layer.cells.at(2, 1).image == 0);
   CHECK(frame.placements.size() == 1 && frame.placements[0].row == 0 && frame.placements[0].col == 1);
 }
+
+TEST(a_grid_says_where_its_cells_are_not_plainly_blank) {
+  CellBuffer cells(4, 8);
+  cells.write(1, 2, "ab", {});
+  cells.write(1, 5, "c", {});
+  CellBuffer::Cell raised;
+  raised.lift = 1.0f;
+  cells.put(2, 7, raised);  // blank, but raised: it is not to be passed over
+  const auto grid = CellGrid::make(cells);
+  const CellGrid::Written & written = grid->written();
+  CHECK(written.rows.size() == 4);
+  CHECK(written.rows[0].begin == written.rows[0].end);
+  CHECK(written.rows[1].begin == 2 && written.rows[1].end == 6);
+  CHECK(written.rows[2].begin == 7 && written.rows[2].end == 8);
+  CHECK(written.lift && !written.backdrop);
+  CellBuffer::Cell glass;
+  glass.backdrop.blur = 4;
+  cells.put(0, 0, glass);
+  CHECK(CellGrid::make(cells)->written().backdrop);
+  CHECK(!CellGrid::make(CellBuffer(2, 2))->written().lift);
+  CHECK(CellGrid::make(CellBuffer(0, 0))->written().rows.empty());
+}

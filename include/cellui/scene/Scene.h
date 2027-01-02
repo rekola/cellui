@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <climits>
 #include <source_location>
@@ -128,8 +129,19 @@ class CellGrid {
   const std::vector<CellBuffer::Cell> & cells() const { return cells_; }
   const std::vector<TextRun> & runs() const { return runs_; }
 
+  // Where its cells are not plainly blank, so that nobody has to look at each of them for every frame. Worked out at the
+  // first call, on whichever thread that is.
+  struct Written {
+    struct Span { int begin = 0, end = 0; };
+    std::vector<Span> rows;  // outside its row's span every cell is blank and not raised
+    bool backdrop = false, lift = false;  // any cell with one
+  };
+  const Written & written() const;
+
  private:
   CellGrid() = default;
+  mutable std::once_flag written_once_;
+  mutable Written written_;
   int rows_ = 0, cols_ = 0;
   std::vector<CellBuffer::Cell> cells_;
   std::vector<TextRun> runs_;
