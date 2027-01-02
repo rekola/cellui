@@ -474,7 +474,7 @@ One program on one machine (llvmpipe, 60 Hz, 8 s each), a descriptor of its own 
 
 As many frames were shown either way: 58 a second, and 9 when held.
 
-Left to do: runs on real screens, Intel's first; NVIDIA's own driver; and the even scroll against today's figure. Both ways remain in one build and can be compared on any machine with `CELLUI_VULKAN_WORKER=0`.
+The trial of the driver has run on Intel and NVK. Left to do: runs of the worker itself on real screens, Intel's first; NVIDIA's own driver; and the even scroll against today's figure. Both ways remain in one build and can be compared on any machine with `CELLUI_VULKAN_WORKER=0`.
 
 `backend()`'s own accessors for what the worker has are not for a program any more.
 
@@ -633,8 +633,23 @@ The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), wit
 | Wayland, frames of 100 ms: FIFO, mailbox | 0.2 ms | 1.2, **97 ms** | 194, 98 ms |
 | X11: minimised, covered, frames of 100 ms | 0.2 ms | 0.5 ms | 1.0, 1.0, 0.1 s |
 
-**The 97 ms are not the application's**: its thread was free, with no read of the connection above 0.3 ms, and the compositor's answer came late, by about the time the GPU took. A likely reason is that mailbox hands over a picture that is not finished, and mutter waits for it. With FIFO the driver's own wait covers most of that time. To be settled by `busy-done`, which waits for
-the GPU first, and by a run that is not nested. If so, the worker should present only what the GPU has finished, at the least when its frames are slow. cellui already waits for the scene to be drawn before it presents; only the copy to the window is left to the GPU then. So it is less exposed than the trial, whose whole frame was unfinished.
+| Intel Iris Xe, all runs, nested, 2027-01-01 | Application's own descriptor, 99th percentile | Server's events, 99th percentile | Longest in the driver |
+|---|---|---|---|
+| Wayland: driver idle (FIFO, mailbox), stand-in | 0.2, 0.2, 84 ms | 5.8, 0.7, 99 ms | |
+| Wayland, FIFO: hidden, minimised, covered | 0.2, 0.2, 0.1 ms | 6, 10, 0.7 ms | 7.9, 7.8, 8.0 s, and it did not end while hidden or minimised |
+| Wayland, mailbox: the same three | 0.3, 0.2, 0.3 ms | 8, 9, 3 ms | 0.4 ms |
+| Wayland, frames of 100 ms, FIFO: `busy`, `busy-done` | 0.3, 0.4 ms | **150, 147 ms** | 320, 181 ms |
+| Wayland, frames of 100 ms, mailbox: `busy`, `busy-done` | 0.4, 0.3 ms | **126, 334 ms** | 137, 187 ms |
+| X11: minimised, covered, `busy`, `busy-done` | 0.2, 0.2, 0.3, 0.3 ms | 0.6, 0.5, 0.9, 0.9 ms | 1.0, 1.0, 0.2, 0.1 s |
+
+In `resize` the application's own descriptor took 4.6 ms (FIFO) and 7.4 ms (mailbox), all else as with NVK. The nested window may have been covered during the first runs, `idle` and `stand-in` with FIFO, which show no frames. From `visible` on it was not: that showed 481 frames in 8 s, and `busy` 78, where a covered window gets about one a second.
+
+**The late answers are not the application's**: its thread was free in every run but the stand-in, with no read of the connection above about 1 ms, and the compositor's answer came late, by about the time the GPU took or more.
+
+**Nor is it that the picture was not finished**, which was the first guess: on Intel `busy-done` waits for the GPU before it presents, and the answers were as late. What fits is that the compositor draws on the same GPU. Its own work, and the thread that answers, then wait behind frames of 100 ms, whoever made them and whenever they were handed over. X11 does not show
+it, since Xwayland answers there and draws nothing for it. That is an inference: no run keeps the GPU busy without presenting, and none was made outside a nested mutter. Whether the 97 ms with NVK have the same reason is open, as `busy-done` was not run there.
+
+**So presenting only finished frames is no remedy, and the worker needs no change for it.** What helps is frames that take the GPU a few milliseconds, and a lower quality where they take longer. How long those of cellui take on this GPU has not been measured here.
 
 **The worker itself is the problem on a hidden Wayland window.** With FIFO, Mesa waits in `vkQueuePresentKHR()` for the compositor's callback for the frame before, without an end, where the compositor lacks `wp_fifo_v1`. A window that is hidden or minimised gets none. The application is free, but its worker cannot be ended: each program closed like that would take the two seconds of a stuck
 worker and leave its thread behind. Showing the window again did not free it on Weston either.

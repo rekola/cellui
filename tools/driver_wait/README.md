@@ -27,7 +27,8 @@ tools/driver_wait/nested.sh ./dw/driver-wait Intel 2>&1 | tee intel.txt
 tools/driver_wait/nested.sh ./dw/driver-wait NVIDIA 2>&1 | tee nvidia.txt
 ```
 
-Each takes about five minutes and needs nobody, but the nested window has to stay in sight and the screen on. The three tables are Wayland with
+Each takes about five minutes and needs nobody, but the nested window has to stay in sight and the screen on. The first run may start only after
+half a minute, in which the nested session waits for a desktop service. The three tables are Wayland with
 FIFO, Wayland with mailbox, and X11. On another desktop, or for one by one, run the program itself with `GPU`, `SDL_VIDEO_DRIVER` and `MAILBOX=1`.
 
 `driver-wait MODE SECONDS` does one run, and `driver-wait help` lists them. `SHARED=1` puts the X11 surface on SDL's own connection, for
