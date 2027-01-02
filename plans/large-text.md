@@ -1,7 +1,7 @@
 # Large text: text boxes of several rows, with a font scale
 
-**Accepted in its aims; this is the second design, without tall rows. Nothing of it is built.** Read at cellui
-`8dd0566`. Names of new functions are proposals.
+**Accepted. Ready for review by the agent working on the code; nothing is built until that review is done.** Read at
+cellui `5aceb39`. Names of new functions are proposals.
 
 Titles in a larger font, first in the Markdown information dialogs (`InfoDialog`, `InfoModal`), then in scrolling
 text.
@@ -18,7 +18,7 @@ How the design and today's code meet them:
 | | Text runs | Pictures, unchanged by this plan |
 |---|---|---|
 | 1 | Yes. The box is whole rows and columns. What is inside is not on the grid: text has its own advances, and is centred | Yes. A picture takes every cell it reaches, also one it fills in part |
-| 2 | Yes in the grid. But both windows then set the text **anew** in each row and stretch of cells that is left, from its first letter. Step 2 corrects that: what is left shows its part of the text, in place | **In the composed frame only.** In a plane a picture lies over the cells, so a character written into them later does not show, and the picture stays |
+| 2 | Yes in the grid. But the Vulkan and Win32 windows then set the text **anew** in each row and stretch of cells that is left, from its first letter. Step 2 corrects that: what is left shows its part of the text, in place, as the GTK window does already | **In the composed frame only.** In a plane a picture lies over the cells, so a character written into them later does not show, and the picture stays |
 | 3 | Yes, `putText()` does it | For a recorded drawing (`Graphics`), which the compositor replays as cells. A plain image shows nothing where there are no pictures; its widget has to draw something else |
 
 "Cell boundaries" are those of the plane the box is in. A window may show a scrolling plane shifted by part of a cell,
@@ -33,7 +33,7 @@ with all its boxes.
 | Who knows of lines? | Who has them: the Markdown renderer and `ScrollBody` add up the heights of their lines |
 | Which headings are large? | Levels 1 to 3, in two rows, at 2, 1.5 and 1.2. Levels 4 to 6 have the size of the text and a style each |
 | Who draws them large? | The Vulkan and Win32 windows, and a terminal with kitty's text sizing protocol |
-| And the other displays? | Terminals without the protocol and the GTK window show levels 1 to 3 at normal size in one row, as today. Levels 4 to 6 get their styles everywhere |
+| And the other displays? | Terminals without the protocol and the GTK window show levels 1 to 3 at normal size in one row, told apart by style. Levels 4 to 6 have their styles everywhere |
 | A change of style within a line? | One run, as today, and measured as one (step 1). In a window nothing snaps to a cell |
 | A dialog too large for the screen? | Normal headings first; if it still does not fit, the text is cut, as today. `InfoModal` scrolls instead from step 6 |
 | GTK? | Kept as it is, with one changed signature. [Why](#the-gtk-window) |
@@ -218,18 +218,18 @@ over a part of it then moves nothing.
 A box of thousands of rows with a line of text in it is one or two tiles. If all of it is ever ink, it is the tiles on
 the screen.
 
-One thing changes at normal size: where something is written over the end of a run, its text is cut there. Today it is
-set anew in the cells that are left, with its ellipsis moved. The gallery and the golden files show whether anything
-relies on that.
+One thing changes at normal size: where a part of a run is covered, its text is cut there. Today it is set anew in the
+cells that are left. [The risks](#risks) say where that shows.
 
 **Blur needs nothing of its own.** Both windows draw each layer below a scrim with its runs and then blur those
 pixels, so a heading is blurred at its scale.
 
 ### The GTK window
 
-**It is kept, not deleted, and does not scale text.** It leaves `max_font_scale` at 1, so no box of several rows
-reaches it. `Window.cpp` changes in one place: the signature of its `TextMeasure`, which ignores the scale and
-measures by parts, as now.
+**It is kept, not deleted, and does not scale text.** It lays a run out for its whole box already and clips it to the
+cells that show, which is what step 2 gives the other two windows. It leaves `max_font_scale` at 1, so no box of
+several rows reaches it. `Window.cpp` changes in one place: the signature of its `TextMeasure`, which ignores the
+scale and measures by parts, as now.
 
 Deleting it is more work than that: until the 2D renderer exists, a Linux machine where Vulkan does not open would
 have no window, and the tests and CI jobs that use GTK would have to go or move first
@@ -378,11 +378,11 @@ back when the dialog closes.
 
 ### The six levels
 
-| Level | Rows, scale | Style, where the display scales text | Style elsewhere (proposed, see below) |
+| Level | Rows, scale | Style at that size | Style at normal size |
 |---|---|---|---|
-| 1 | 2, 2 | Bold | Bold, underlined, accent colour |
-| 2 | 2, 1.5 | Bold | Bold, accent colour |
-| 3 | 2, 1.2 | Bold | Bold, underlined |
+| 1 | 2, 2 | Bold | **Bold, underlined, accent colour** |
+| 2 | 2, 1.5 | Bold | **Bold, underlined** |
+| 3 | 2, 1.2 | Bold | **Bold** |
 | 4 | 1, 1 | **Bold italics** | The same |
 | 5 | 1, 1 | **Underlined, normal weight** | The same |
 | 6 | 1, 1 | **Italics, muted colour, normal weight** | The same |
@@ -396,8 +396,15 @@ its own.
 Italics inside an italic heading are upright, as a book sets them. Bold inside levels 5 and 6 is bold. Capitals were
 considered and left out: they change what is copied, and not every letter has one.
 
-**Levels 1 to 3 where text is not scaled: a proposal, not decided.** All are plain bold there today. With the styles
-of the last column they can be told apart, and from levels 4 to 6 too, at no cost in rows. Without colour, 1 and 3 look alike and 2 is plain bold. Until it is decided they stay plain bold.
+**Levels 1 to 3 at normal size** are told apart by style, at no cost in rows, and **more decoration is a higher
+level**, also without colour. Without colour 1 and 2 look alike, and both are still stronger than 3. Level 3 looks
+like bold text, on a line of its own, as every heading does today. The styles belong to the normal size, whatever the
+reason for it: a display that does not scale text, or a dialog without room on one that does.
+
+**Underline is free for this.** The renderer knows no links: `parse()` takes headings, bold, italics and escapes, and
+`[text](address)` is shown as it is written. Nothing else in it is underlined. If links come and are underlined, as is
+usual, they need the accent colour too, and level 5 another style, as one alone on its line would look like it without
+colour.
 
 The renderer says what a style is by role (accent, muted), and who draws it takes the theme's colour. `Line` therefore
 gets `underline` and `role` beside its runs.
@@ -489,7 +496,7 @@ An owner that uses `InfoDialog` without `InfoModal` passes it no input, and its 
 
 | | `InfoDialog`, and `InfoModal` until then | `InfoModal`, once it scrolls |
 |---|---|---|
-| 1 | The display does not scale text, or a heading's word is too wide: all headings at normal size | The same |
+| 1 | The display does not scale text, or a heading's word is too wide: all headings at normal size, with the styles for it | The same |
 | 2 | The text fits: headings at their sizes | The same |
 | 3 | It does not fit: all headings at normal size | **It scrolls, headings at their sizes** |
 | 4 | It still does not fit: it is cut | Gone |
@@ -516,7 +523,6 @@ and back to large.
 | Work | Shared files | Order |
 |---|---|---|
 | Proportional runs set by the text provider (branch `claude/text-switch`, [canvas-replacement.md](canvas-replacement.md)) | `TextRunRasterizer`, `text/FreeTypeProvider.cpp` | **That first**, before the rasteriser's part of step 1 and before step 2. It sets a whole line with its parts, and it moves the font size that the scale multiplies. It was made before pull request 385 and has to take that in |
-| The geometry rasteriser (pull request 383) | None | Any |
 | The 2D window ([gtk-removal.md](gtk-removal.md)), not built | It will draw `TextRun`s from `TextRunSheet` | It should draw the tiles of a box from the start, as Vulkan does, and set `max_font_scale` |
 | The removal of GTK | `gtk/Window.cpp` | Any |
 | Dialogs that grow (pull request 295) | `Plane.h`, `SurfacePlane` | Any; small conflicts |
@@ -528,11 +534,35 @@ Each leaves cellui, and the applications that pin it, building and passing.
 | # | Step | What a person sees | Waits for |
 |---|---|---|---|
 | 1 | **A line measured whole**: `TextMeasure` with ranges, breaking only at spaces, the style of spaces, the selection, the ellipsis | No line breaks inside a word | `claude/text-switch` for the rasteriser's part |
-| 2 | **Boxes of several rows**: `TextRun`, `TextBox`, `max_font_scale`, plain cells; Vulkan and Win32 by parts of the box; the selection | Nothing yet | 1 |
-| 3 | **Markdown and `InfoDialog`**: sizes for levels 1 to 3, styles for 4 to 6, the fallbacks, the gallery | Large headings in the windows; the styles everywhere | 2 |
-| 4 | **Text sizing in terminals**: detection, blocks, measuring, the encoder, the blurred backdrop | Large headings in kitty | 3 |
+| 2 | **Boxes of several rows**: `TextRun`, `TextBox`, `max_font_scale`, plain cells; Vulkan and Win32 by parts of the box; the selection; the gallery's runs as a golden file | Covered text stays in place ([risks](#risks)) | 1 |
+| 3 | **Markdown and `InfoDialog`**: sizes for levels 1 to 3, the styles of all six, the fallbacks, the gallery | Large headings in the windows; six different levels everywhere | 2 |
+| 4 | **Text sizing in terminals**: first [the trial in kitty](#the-trial-in-kitty), then detection, blocks, measuring, the encoder, the blurred backdrop | Large headings in kitty | 3 |
 | 5 | **Scrolling**: `ScrollBody::setHeights()` | Nothing by itself | 2; 4 for its terminal test |
 | 6 | **The information dialog scrolls** | Long texts can be read to the end | 3, 5 |
+
+### The trial in kitty
+
+**Nothing of step 4 has been tried in a running kitty**: what this plan says of it was read in its documentation and
+source. The trial is the first part of the step and is done before the encoder is built. It needs nothing of the steps
+before it, so it can be done earlier.
+
+It is a small probe in `tools/`, which writes the sequences by hand and prints the replies. It is run in a released
+kitty (0.40 or later), and for parts of blocks in one built from its main branch until 1.0.0 is out. What was seen,
+with the version and the fonts, is written into this plan.
+
+| Tried | What must be seen | What would change the design |
+|---|---|---|
+| **The detection queries**, in the alternate screen, and the replies | Four replies to `CSI ?6n`, in order. The column moves by 2 after `w=2` and by 2 more after `s=2`. After `w=2:c=1` it moves by 1 with parts and by 2 or 0 without. Nothing is left after the first clear | Another movement: other numbers to look for. No movement or no reply: support is taken from the terminal's name and version |
+| **Even spacing** at each of the three levels, in two fonts and two sizes, on lines of narrow, wide and mixed letters | No seam where one block ends and the next begins: the gap between two letters there is at most a pixel from the same pair inside a block. The text is as wide as its cells, and no letter is cut at the top or bottom | A seam: blocks twice as long where `w` allows it, or another fraction for that level. If no fraction is even, the level gets scale 2 or stays at normal size in terminals |
+| **Writing over a block's first row**, one cell of it | The whole block goes, its other cells become blank, and the new character stands where it was written | Only the cell goes, and the rest of the block stays: covered blocks need not be erased or sent in parts |
+| **Writing over a lower row**, one cell of it | The block stays, and the character lands to the right of it | The character lands in its place and the block goes: the erasing first is not needed for what is covered, only for what goes away |
+| **Erasing with ECH** (`CSI n X`), from the first row, from a lower row, and over only some of the columns | The whole block goes each time, nothing else changes, and what is written there next stands in its place | It works from the first row only: the erase is always sent there. It does not work: blanks are written over the first row instead. Neither works: the rows are cleared and sent again |
+| **A block over two backgrounds**: cells of two colours, then a block across them | The block's own background fills all its cells, the empty part beside its text too | It leaves some cells as they were: they are painted before it. It keeps each cell's own background: such a heading can stay a block, and is not written as cells |
+| **Parts of a block**, where there are any: each row, and each half | The part stands at the cursor, lined up to the pixel with the whole block | A shift: parts are used for rows only, or not at all, and the blocks stay blank where they are covered |
+| **Replacing ten headings** sixty times a second, as scrolling does | No flicker | Flicker: synchronized output is used for these frames, which `Discovery::result()` leaves out for kitty today |
+
+If the blocks cannot be made even, or cannot be replaced cleanly, the step stops there: kitty keeps the headings at
+normal size with their styles, and steps 5 and 6 go on without it.
 
 ## Tests
 
@@ -550,11 +580,12 @@ asserts a colour, or repeats the table of sizes.
 | **A box three rows high**, and one of 10 000 rows begun above the screen and ended below it: each shows its text once, in the right place, or none where it is out of view | `SurfacePlaneTests`, Vulkan and Win32 tests, `FrameEncoderTests` (step 4) | 2, 4 |
 | **The cost of a tall box**: the cells marked and the tiles made are as many for 10 000 rows as for a box as high as the screen | `SurfacePlaneTests`, `TextSheetTests` | 2 |
 | A box partly covered, also in its middle: the rest does not move, and the text is not set twice | Vulkan and Win32 tests | 2 |
+| **The gallery's runs against a new golden file**: the page composed as a window gets it, each run with its box and the cells of it that show. New samples in the page have text covered at its end, covered in its middle and cut by an edge | `GalleryTests`, `tests/golden/` | 2 |
 | A selection over a large title, begun on either row, copies it once | `DialogSelection` tests | 2 |
 | A new box of another size or scale is committed | `SurfaceCommitTests` | 2 |
-| Each level looks different from the next and from bold text, by size or by weight, slant and underline, leaving colour out | `MarkdownTests` | 3 |
+| Each level differs from the next, by size, weight, slant, underline or role of colour, at its own size and at normal size. With the colour left out the same holds but for one pair: levels 1 and 2 at normal size. Levels 4 to 6 differ from bold text too | `MarkdownTests` | 3 |
 | A heading wraps at its scale, and `screenRows()` counts each of its lines at full height; an empty line follows each block | `MarkdownTests`, with a measure made in the test | 3 |
-| On a display that does not scale, a text with levels 1 to 3 is the same, cell for cell, as before | `InfoDialogTests` | 3 |
+| On a display that does not scale, a text with levels 1 to 3 has the same characters in the same cells as before; only their style differs | `InfoDialogTests` | 3 |
 | The dialog is as high as its text; one row too few and it has normal headings; fewer still and it is cut; a word too wide gives normal headings | `InfoDialogTests` | 3 |
 | The dialog against new golden files: large headings, no room, and a display that does not scale. Runs are not cells, so the file lists them with box and scale | `tests/golden/` | 3 |
 | Detection: kitty's replies with parts and without, foot's (widths only), none, an early end, and tmux's | `DiscoveryTests`, startup fixtures recorded anew | 4 |
@@ -566,8 +597,8 @@ asserts a colour, or repeats the table of sizes.
 | Scrolling through lines of 1, 2, 3 and 200 rows by every offset: what shows is the same cut from the whole text; the thumb and a click agree | `ScrollBodyTests`, `SceneReplayTests`, the terminal model | 5 |
 | The information dialog scrolls to its last line by keys, wheel and scrollbar, with large headings; one that fits has no scrollbar; `InfoDialog` alone still cuts | `InfoDialogTests`, driver | 6 |
 
-By hand, in kitty: even spacing at each level in two fonts and sizes, a heading with a word in italics, and selecting
-and copying a heading. Neither the protocol's text nor this plan proves how the terminal rounds.
+By hand, in kitty, after step 4: the dialog with a heading of each level, one with a word in italics, a menu over a
+heading, and selecting and copying a heading.
 
 ## Considered and rejected
 
@@ -582,10 +613,29 @@ and copying a heading. Neither the protocol's text nor this plan proves how the 
 ## Risks
 
 - **Rounding in the terminal.** A font scaled to 1.5 or 1.2 need not have an advance of that many cells to the pixel.
-  The small blocks keep it from adding up; if it still shows, a level gets another fraction.
+  The small blocks keep it from adding up, and [the trial](#the-trial-in-kitty) shows whether that is enough.
 - **kitty has no synchronized output here** (`Discovery::result()` leaves it out on purpose). Replacing blocks is one
-  write, but a heading may flicker while it scrolls. To be looked at in step 4.
-- **Text over the end of a run** is cut and no longer set anew (step 2).
+  write, but a heading may flicker while it scrolls. The trial looks at it.
+- **Covered text looks different at normal size too** (step 2, the Vulkan and Win32 windows). Today the text is set
+  anew in each stretch of cells that is left: it begins again at its first letter there, or gets its ellipsis or its
+  alignment in the smaller space. Afterwards it is cut, and does not move. Text that is set from the left, has no
+  ellipsis and is covered at its end looks the same either way. What could change:
+
+| Where | Today | After step 2 |
+|---|---|---|
+| Any text beside a menu, a tooltip, a dialog or something dragged that covers a part of it | Ends in an ellipsis before it; begins again from its first letter after it | The part that is not covered, in place |
+| Text whose box goes past the edge of the screen or of the plane that shows it: the last column of a grid or a table wider than its view, a `TreeView` scrolled sideways | Fitted into the cells that show | Cut at the edge |
+| A widget that writes over the end of its own text. In cellui: `ChartModal` with no values, whose status stands between two dates, and `Dial` while text is being composed | The same as afterwards, as the dates fit and the dial's text has no ellipsis | The same, unless a date is longer than a third of the chart |
+
+  `ChartModal` is the only widget that showed when cellui's tests were run with proportional text on and every run that
+  lost cells in its own plane was listed; `Dial` was found by reading. A program's own widgets are not in that list. One
+  that puts something over the end of a longer title should give the title only the cells it really has.
+
+  **The gallery's golden file cannot show any of this as it is.** `gallery.txt` is the page in plain cells, where
+  there are no runs, and no run in the page is covered. Step 2 therefore adds the golden file of runs and the samples
+  named under [Tests](#tests), and is checked against both files. The file lists cells, not pixels, so the picture of
+  the page that the Vulkan test can write (`vulkan_backend_shows_the_gallery_page_...`) is compared before and after
+  the step too: only the new samples may differ.
 
 ## Sources
 
