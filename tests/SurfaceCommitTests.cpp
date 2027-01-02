@@ -185,6 +185,13 @@ TEST(commit_what_is_drawn_is_frozen_at_refresh_and_the_same_cells_are_not_sent_a
   CHECK(s.text(id, 1, 4) == "text");
   frozen([&] { plane->putEmphasisedText(2, 0, 6, "bold", {}, TextEmphasis{{{0, 2}}}); });
   CHECK(s.text(id, 2, 4) == "bold");
+  // A box that differs in its scale or size alone is a new one.
+  s.root.setMaxFontScale(8);
+  s.root.setProportionalText(true);
+  frozen([&] { plane->putText(0, 8, TextBox{2, 4, 2.0}, "big"); });
+  frozen([&] { plane->putText(0, 8, TextBox{2, 4, 1.5}, "big"); });
+  frozen([&] { plane->putText(0, 8, TextBox{3, 4, 1.5}, "big"); });
+  s.root.setProportionalText(false);
   frozen([&] { plane->clearCells(0, 0, 1, 10); });
   CHECK(s.text(id, 0, 5) != "hello");
   frozen([&] { plane->drawBorder(); });

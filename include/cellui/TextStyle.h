@@ -48,6 +48,12 @@ struct TextStyle {
   TextAlign align = TextAlign::LEFT;
 };
 
+// The cells a text is given: `rows` x `cols` from where it is put. Its font is `font_scale` times the normal size.
+struct TextBox {
+  int rows = 1, cols = -1;  // -1: to the plane's edge, as putText()
+  double font_scale = 1.0;
+};
+
 // Parts of a text drawn bold in a colour of their own: byte ranges [start, end) of its UTF-8, as the matched letters
 // of a search. Where text is laid out by the display it is set in the same proportional face, so no position is
 // measured; where it is cells the ranges are the cells of those characters.

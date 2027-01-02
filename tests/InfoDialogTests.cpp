@@ -1,5 +1,7 @@
 #include "TestFramework.h"
 
+#include <set>
+
 #include "DialogSelection.h"
 
 #include <cellui/SurfacePlane.h>
@@ -90,7 +92,7 @@ TEST(infodialog_sets_each_line_as_one_proportional_run_where_the_display_lays_te
   CellBuffer b(9, 30);
   SurfacePlane root(b, styles);
   root.setProportionalText(true);
-  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis &) { return static_cast<double>(text.size()) / 2; });
+  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis &, double) { return static_cast<double>(text.size()) / 2; });
   InfoDialog d;
   // 39 letters: two lines in cells, one where a letter is half a cell wide.
   d.show(root, "T", "plain **bold** and *italic* or **some *both* here**", 28, 9);
@@ -132,7 +134,7 @@ TEST(text_selected_after_a_bold_part_is_the_text_that_is_marked) {
   SurfacePlane root(b, styles);
   root.setProportionalText(true);
   // Bold letters are three cells wide, the others one.
-  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis & emphasis) {
+  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis & emphasis, double) {
     double width = 0;
     for (size_t i = 0; i < text.size(); i++) {
       bool bold = false;
@@ -148,4 +150,28 @@ TEST(text_selected_after_a_bold_part_is_the_text_that_is_marked) {
   const ComposedText composed(b, info);
   TextRange range{ { 0, 0, 3, 40, 1 }, { 1, 10 }, { 1, 12 } };
   CHECK(composed.copy(range, root) == "bcd");
+}
+
+TEST(a_selection_over_a_large_title_begun_on_either_row_copies_it_once) {
+  StyleProvider styles;
+  CellBuffer b(5, 20);
+  SurfacePlane root(b, styles);
+  root.setProportionalText(true);
+  root.setMaxFontScale(2);
+  root.putText(1, 0, TextBox{2, 10, 2.0}, "Title", {});
+  root.putstr(3, 0, "below");
+  root.refresh();
+  FrameInfo info;
+  info.text_runs = root.takeTextRuns();
+  const ComposedText composed(b, info);
+  for (int row : {1, 2}) {
+    CHECK(composed.lineOf(row, 3) == 1);
+    TextRange range{ { 0, 0, 5, 20, 1 }, { composed.lineOf(row, 0), 0 }, { 3, 4 } };
+    CHECK(composed.copy(range, root) == "Title\nbelow");
+    // The tint marks the same columns in all the rows of the box.
+    TextRange one{ { 0, 0, 5, 20, 1 }, { composed.lineOf(row, 2), 2 }, { composed.lineOf(row, 4), 4 } };
+    std::set<std::pair<int, int>> marked;
+    composed.cells(one, [&](int r, int c) { marked.emplace(r, c); });
+    CHECK((marked == std::set<std::pair<int, int>>{ { 1, 2 }, { 1, 3 }, { 1, 4 }, { 2, 2 }, { 2, 3 }, { 2, 4 } }));
+  }
 }

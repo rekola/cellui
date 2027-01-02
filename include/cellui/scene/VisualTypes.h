@@ -36,6 +36,8 @@ struct TextRun {
   // Original layout box in the coordinate space of the cells carrying this run.
   // Zero width denotes a legacy run whose box is inferred from its marks.
   int box_row = 0, box_col = 0, box_cols = 0;
+  int box_rows = 1;         // the height of the box, 1 or more, with no limit
+  double font_scale = 1.0;  // a factor of the normal text size, 1 or more and at most box_rows
   bool operator==(const TextRun &) const = default;
 };
 

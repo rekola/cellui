@@ -29,6 +29,9 @@ Proportional text in its box.
 Cut with an ellipsis when it is too…
 Cut where the box ends, with no elli
 The same text in the monospace face…
+Text with something over i[covers]er
+Text with so[covers]over its middle
+                                                        Text cut by the
 
 Width and truncation
 plain text               10 columns, cut to 6: [plain ]

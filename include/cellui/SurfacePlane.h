@@ -177,16 +177,20 @@ class SurfacePlane : public Plane {
   void setCellBlocks(CellBlocks blocks) { setDisplayValue(cell_blocks_, blocks); }
   CellBlocks cellBlocks() const override { return root().cell_blocks_; }
   // How the display measures text it lays out itself (TextMeasure); unset, cells' own width.
-  void setTextMeasure(std::function<double(const std::string &, const TextStyle &, const TextEmphasis &)> measure) { text_measure_ = std::move(measure); }
+  void setTextMeasure(std::function<double(const std::string &, const TextStyle &, const TextEmphasis &, double)> measure) { text_measure_ = std::move(measure); }
   double textWidth(const std::string & text, const TextFace & face) const override {
     TextStyle style;
     style.face = face;
     return textWidth(text, style, {});
   }
-  double textWidth(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis = {}) const override {
-    const bool laid_out = root().text_measure_ && root().proportional_text_ && style.font == TextFont::PROPORTIONAL;
-    return laid_out ? root().text_measure_(text, style, emphasis) : Plane::textWidth(text, style, emphasis);
+  double textWidth(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis = {}, double font_scale = 1.0) const override {
+    // Larger text is a run in every font, as it does not fit the cells.
+    const double scale = scalesText(font_scale) ? std::max(font_scale, 1.0) : 1.0;
+    const bool laid_out = root().text_measure_ && (scale > 1.0 || (root().proportional_text_ && style.font == TextFont::PROPORTIONAL));
+    return laid_out ? root().text_measure_(text, style, emphasis, scale) : Plane::textWidth(text, style, emphasis);
   }
+  double maxFontScale() const override { return root().max_font_scale_; }
+  void setMaxFontScale(double scale) { max_font_scale_ = scale; }
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
   void erase() override {
@@ -201,6 +205,7 @@ class SurfacePlane : public Plane {
   }
   void putstr(int y, int x, const std::string & s, const TextFace & face = {}) override;
   void putText(int y, int x, int cols, const std::string & text, const TextStyle & style = {}) override;
+  void putText(int y, int x, const TextBox & box, const std::string & text, const TextStyle & style = {}, const TextEmphasis & emphasis = {}) override;
   void putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) override;
   // Whether the display lays proportional text out itself (root only).
   void setProportionalText(bool can) { proportional_text_ = can; }
@@ -410,7 +415,7 @@ class SurfacePlane : public Plane {
   bool png_uploads_ = false;
   bool smooth_scroll_ = false;
   CellBlocks cell_blocks_ = CellBlocks::HALVES;
-  std::function<double(const std::string &, const TextStyle &, const TextEmphasis &)> text_measure_;
+  std::function<double(const std::string &, const TextStyle &, const TextEmphasis &, double)> text_measure_;
   bool cell_borders_ = false;
   bool proportional_text_ = false;
   bool frosted_popups_ = false;
@@ -419,6 +424,9 @@ class SurfacePlane : public Plane {
   bool see_through_ = false;  // see_through cells were written since the last erase()
   // The runs this plane's cells are marked with, by local index.
   void putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis);
+  // Writes `run` into its box, of which what lies in the plane is blanked and marked.
+  void markRun(TextRun run);
+  double max_font_scale_ = 1.0;
   std::vector<TextRun> texts_;
   bool themed_bases_ = false;
   int cell_px_h_ = 0, cell_px_w_ = 0;

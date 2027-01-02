@@ -248,7 +248,8 @@ struct Renderer::Impl {
     return run_atlas != nullptr;
   }
 
-  // The quads of the text runs the cells mark (each row's boxes on their own).
+  // The quads of the text runs the cells mark. A run's text is laid out for its whole box, and each stretch of marked
+  // cells takes its part of it, so nothing moves where something covers a part of the box.
   bool runQuads(const CellBuffer & marked, const FrameParams & params, const std::vector<TextRun> & text_runs, std::vector<RunQuad> & quads, bool & cleared,
                 std::string * error) {
     if (text_runs.empty()) return true;
@@ -262,17 +263,33 @@ struct Renderer::Impl {
           while (end < marked.cols() && marked.at(row, end).text_run == mark) end++;
           if (mark > 0 && static_cast<size_t>(mark) <= text_runs.size()) {
             const TextRun & run = text_runs[static_cast<size_t>(mark - 1)];
-            AtlasSlot slot;
-            AtlasResult r = run_atlas->slot(run, 1, end - col, slot, error);
-            if (r == AtlasResult::FAILED) return false;
-            if (r == AtlasResult::FULL) {
-              full = true;
-              break;
-            }
+            // A run that says nothing of its box has the cells it marks as one.
+            const bool boxed = run.box_cols > 0;
+            const int box_row = boxed ? run.box_row : row, box_col = boxed ? run.box_col : col;
+            const int box_rows = boxed ? run.box_rows : 1, box_cols = boxed ? run.box_cols : end - col;
+            const int tile_rows = run_atlas->tileRows(), tile_cols = run_atlas->tileCols();
+            const int down = row - box_row;
             const Color fg = run.fg.value_or(params.default_fg), emphasis = run.emphasis_fg.value_or(fg);
-            quads.push_back({static_cast<float>(col * params.cell_w), static_cast<float>(row * params.cell_h), static_cast<float>(slot.w),
-                             static_cast<float>(slot.h), static_cast<float>(slot.x), static_cast<float>(slot.y), static_cast<float>(slot.w),
-                             static_cast<float>(slot.h), fg.r(), fg.g(), fg.b(), 1.0f, emphasis.r(), emphasis.g(), emphasis.b(), 1.0f});
+            for (int c = std::max(col, box_col); c < end && c - box_col < box_cols && down >= 0 && down < box_rows;) {
+              const int across = c - box_col, tile_row = down / tile_rows, tile_col = across / tile_cols;
+              const int count = std::min({end - c, (tile_col + 1) * tile_cols - across, box_cols - across});
+              AtlasSlot slot;
+              AtlasResult r = run_atlas->slot(run, box_rows, box_cols, slot, error, tile_row, tile_col);
+              if (r == AtlasResult::FAILED) return false;
+              if (r == AtlasResult::FULL) {
+                full = true;
+                break;
+              }
+              if (slot.w > 0) {
+                const auto w = static_cast<float>(count * params.cell_w), h = static_cast<float>(params.cell_h);
+                quads.push_back({static_cast<float>(c * params.cell_w), static_cast<float>(row * params.cell_h), w, h,
+                                 static_cast<float>(slot.x + (across - tile_col * tile_cols) * params.cell_w),
+                                 static_cast<float>(slot.y + (down - tile_row * tile_rows) * params.cell_h), w, h, fg.r(), fg.g(), fg.b(), 1.0f,
+                                 emphasis.r(), emphasis.g(), emphasis.b(), 1.0f});
+              }
+              c += count;
+            }
+            if (full) break;
           }
           col = end;
         }

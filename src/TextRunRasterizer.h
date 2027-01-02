@@ -39,6 +39,15 @@ class TextRunRasterizer {
   // parts. False when nothing can be drawn.
   bool draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text, std::vector<uint8_t> & emphasis);
 
+  // The same for a part of that box: `part.rows` x `part.cols` cells from (part.row, part.col) of it. The text is laid out
+  // once for the whole box, so the parts of a box fit together.
+  struct Part {
+    int row, col, rows, cols;
+  };
+  bool draw(const TextRun & run, int rows, int cols, const Part & part, std::vector<uint8_t> & text, std::vector<uint8_t> & emphasis);
+  // Whether the text of the run, in a box of `rows` x `cols`, may have ink in `part`.
+  bool inked(const TextRun & run, int rows, int cols, const Part & part);
+
  private:
   struct Faces;
   explicit TextRunRasterizer(std::unique_ptr<Faces> faces, int cell_w, int cell_h);

@@ -2257,3 +2257,98 @@ TEST(vulkan_render_a_shadow_does_not_fall_on_the_raised_cells_of_a_scrolled_plan
   CHECK(is(p.at(32, 20), body));
   CHECK(lightOf(p.at(32, 41)) < lightOf(p.at(63, 0)) * 0.97f);      // with its shadow still under it
 }
+
+namespace {
+
+// The light of each cell of a frame of `rows` x `cols` cells of 8 x 16 with the run's marks where `marked` says.
+struct Marked {
+  std::vector<float> light;
+  int cols;
+  float at(int r, int c) const { return light[static_cast<size_t>(r * cols + c)]; }
+};
+
+bool drawMarked(Fixture & f, const cellui::TextRun & run, int rows, int cols, const std::function<bool(int, int)> & marked, Marked & out) {
+  FrameParams params;
+  params.cell_w = 8;
+  params.cell_h = 16;
+  params.bloom = false;
+  CellBuffer cells(rows, cols);
+  cellui::FrameInfo info;
+  info.text_runs.push_back(run);
+  for (int r = 0; r < rows; r++) {
+    for (int c = 0; c < cols; c++) {
+      CellBuffer::Cell cell{.text = " ", .bg = Color(0, 0, 0)};
+      if (marked(r, c)) cell.text_run = 1;
+      cells.put(r, c, cell);
+    }
+  }
+  std::string error;
+  Image target = f.renderer->makeTarget(rows, cols, params, &error);
+  Picture p;
+  if (!target || !f.renderer->render(cells, params, {}, info, target, &error) || !read(f, target, p)) return false;
+  out.cols = cols;
+  for (int r = 0; r < rows; r++) {
+    for (int c = 0; c < cols; c++) {
+      float sum = 0.0f;
+      for (int y = r * 16; y < (r + 1) * 16; y++) {
+        for (int x = c * 8; x < (c + 1) * 8; x++) sum += p.at(x, y)[1];
+      }
+      out.light.push_back(sum);
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST(vulkan_render_a_covered_box_shows_the_rest_of_its_text_in_place) {
+  Fixture f;
+  if (!f) return;
+  cellui::TextRun run;
+  run.text = "Heading text";
+  run.fg = Color(255, 255, 255);
+  run.box_row = 0;
+  run.box_col = 0;
+  run.box_rows = 2;
+  run.box_cols = 24;
+  run.font_scale = 2;
+  Marked whole, covered;
+  CHECK(drawMarked(f, run, 2, 24, [](int, int) { return true; }, whole));
+  // Covered in the middle of its second row.
+  auto shown = [](int r, int c) { return r == 0 || c < 5 || c >= 9; };
+  CHECK(drawMarked(f, run, 2, 24, shown, covered));
+  for (int r = 0; r < 2; r++) {
+    float ink = 0.0f;
+    for (int c = 0; c < 24; c++) {
+      if (shown(r, c)) CHECK_NEAR(covered.at(r, c), whole.at(r, c), 0.5f);
+      else CHECK(covered.at(r, c) == 0.0f);
+      ink += whole.at(r, c);
+    }
+    // Text drawn once over both rows, not once in each.
+    CHECK(ink > 5.0f);
+  }
+}
+
+TEST(vulkan_render_a_box_far_taller_than_the_screen_shows_its_text_once_or_not_at_all) {
+  Fixture f;
+  if (!f) return;
+  cellui::TextRun run;
+  run.text = "Middle";
+  run.fg = Color(255, 255, 255);
+  run.box_cols = 12;
+  run.box_rows = 10000;
+  auto all = [](int, int) { return true; };
+  for (int box_row : {-4997, -100}) {
+    run.box_row = box_row;
+    Marked m;
+    CHECK(drawMarked(f, run, 8, 12, all, m));
+    std::vector<int> inked;
+    for (int r = 0; r < 8; r++) {
+      float ink = 0.0f;
+      for (int c = 0; c < 12; c++) ink += m.at(r, c);
+      if (ink > 1.0f) inked.push_back(r);
+    }
+    if (box_row == -4997) CHECK(!inked.empty() && inked.size() <= 2 && inked.back() <= 4 && inked.front() >= 2);
+    else CHECK(inked.empty());
+  }
+}

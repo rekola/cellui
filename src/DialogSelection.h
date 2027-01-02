@@ -79,6 +79,33 @@ class ComposedText {
                            std::min(cells_.cols(), best->col + best->cols) - x, best->node_id};
   }
 
+  // The first row that shows of the box a cell belongs to: a box of several rows is one line of text.
+  int lineOf(int r, int c) const {
+    if (r < 0 || c < 0 || r >= cells_.rows() || c >= cells_.cols()) return r;
+    while (r > 0 && inBoxBelow(r, c)) --r;
+    return r;
+  }
+  // Whether the cell is of the same box as the cell above it.
+  bool inBoxBelow(int r, int c) const {
+    const int id = cells_.at(r, c).text_run;
+    return r > 0 && id > 0 && size_t(id) <= runs_.size() && runs_[size_t(id) - 1].box_rows > 1 && cells_.at(r - 1, c).text_run == id;
+  }
+
+  // Calls fn(row, col) for every cell the range marks: its own, and the lower rows of the boxes among them.
+  template <class F>
+  void cells(const TextRange & range, F fn) const {
+    range.rows([&](int r, int a, int b) {
+      for (int c = a; c <= b; ++c) {
+        fn(r, c);
+        for (int below = r + 1; below < range.area.row + range.area.rows && inBoxBelow(below, c); ++below) {
+          // The range's own rows are gone over anyway.
+          const auto [first, last] = std::minmax(range.start, range.end);
+          if (std::pair{below, c} < first || std::pair{below, c} > last) fn(below, c);
+        }
+      }
+    });
+  }
+
   // Whether `range` has the same text here as in `before`: an old drag never selects the new contents of its rectangle.
   bool sameIn(const TextRange & range, const ComposedText & before) const {
     if (top(range.start.first, range.start.second) != range.area || scroll_ != before.scroll_ ||
@@ -100,10 +127,19 @@ class ComposedText {
     std::string result;
     bool first = true;
     range.rows([&](int r, int a, int b) {
+      // A row that holds nothing but the lower part of a box is no line of its own.
+      bool below = false, own = false;
+      for (int c = a; c <= b; ++c) {
+        if (inBoxBelow(r, c)) below = true;
+        else if (cells_.at(r, c).text_run || cells_.at(r, c).text != " ") own = true;
+      }
+      if (below && !own) return;
       if (!first) result += '\n';
       first = false;
       for (int c = a; c <= b; ++c) {
         const auto & cell = cells_.at(r, c);
+        // Its text was copied on the box's first row.
+        if (inBoxBelow(r, c)) continue;
         auto id = size_t(cell.text_run);
         if (id && id <= runs_.size()) {
           int left = c, right = c;
@@ -131,7 +167,7 @@ class ComposedText {
     emphasis.ranges = run.emphasis;
     emphasis.italic = run.italic_ranges;
     emphasis.bold = run.emphasis_bold;
-    auto measure = [&](const std::string & text) { return plane.textWidth(text, style, emphasis); };
+    auto measure = [&](const std::string & text) { return plane.textWidth(text, style, emphasis, run.font_scale); };
     double slack = std::max(0., width - measure(run.text));
     double offset = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2 : 0;
     std::string prefix, result;
@@ -171,12 +207,10 @@ class SelectionTint {
     const bool holds = selection.range && basis_ && text->sameIn(*selection.range, *basis_);
     basis_ = holds ? text : nullptr;
     if (!holds) return false;
-    selection.range->rows([&](int r, int a, int b) {
-      for (int c = a; c <= b; ++c) {
-        auto cell = cells.at(r, c);
-        cell.bg = cell.bg ? cell.bg->mix(selection.tint, .55f) : selection.tint;
-        cells.put(r, c, cell);
-      }
+    text->cells(*selection.range, [&](int r, int c) {
+      auto cell = cells.at(r, c);
+      cell.bg = cell.bg ? cell.bg->mix(selection.tint, .55f) : selection.tint;
+      cells.put(r, c, cell);
     });
     return true;
   }
@@ -204,7 +238,8 @@ class DialogSelection {
       return false;
     }
     if (id == Key::Button1 || id == Key::Motion) {
-      const std::pair<int, int> at{in.getY(), in.getX()};
+      // A press on any row of a box is one on its first row.
+      const std::pair<int, int> at{text_ ? text_->lineOf(in.getY(), in.getX()) : in.getY(), in.getX()};
       if (id == Key::Button1 && in.getKind() != Input::Kind::RELEASE) {
         drop();
         if (const auto area = text_ ? text_->top(at.first, at.second) : std::nullopt) {

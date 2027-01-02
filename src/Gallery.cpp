@@ -219,6 +219,15 @@ Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> ren
   plane.putText(page.row(), 0, 36, "Cut where the box ends, with no ellipsis to say there is more of it", {TextFont::PROPORTIONAL, TextOverflow::CLIP});
   page.skip();
   plane.putText(page.row(), 0, 36, "The same text in the monospace face, one cell to a character", {TextFont::MONOSPACE, TextOverflow::ELLIPSIS});
+  page.skip();
+  // What covers a part of a box leaves the rest of its text where it is.
+  plane.putText(page.row(), 0, 36, "Text with something over its end here");
+  page.text(26, "[covers]");
+  page.skip();
+  plane.putText(page.row(), 0, 36, "Text with something over its middle part");
+  page.text(12, "[covers]");
+  page.skip();
+  plane.putText(page.row(), width - 16, 36, "Text cut by the edge of the page");
   page.skip(2);
 
   page.heading("Width and truncation");

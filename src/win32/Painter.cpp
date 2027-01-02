@@ -90,10 +90,10 @@ ID2D1Bitmap * Painter::bitmapFor(const ImagePlacement & placement) {
   return b.bitmap.get();
 }
 
-void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg) {
-  IDWriteTextFormat * format = text_->format(run.font, run.weight, run.italic);
+void Painter::drawTextRun(const TextRun & run, const D2D1_RECT_F & shown, float x, float y, int box_rows, int box_cols, const Color & fg) {
+  IDWriteTextFormat * format = text_->format(run.font, run.weight, run.italic, run.font_scale);
   if (!format) return;
-  const float w = static_cast<float>(box_cols * cell_w), h = static_cast<float>(cell_h);
+  const float w = static_cast<float>(box_cols) * static_cast<float>(cell_w), h = static_cast<float>(box_rows) * static_cast<float>(cell_h);
   Com<IDWriteTextLayout> layout;
   if (!text_->layout(run.text, format, w, h, layout)) return;
   if (run.underline) layout->SetUnderline(TRUE, DWRITE_TEXT_RANGE{ 0, static_cast<UINT32>(widen(run.text).size()) });
@@ -147,7 +147,8 @@ void Painter::drawTextRun(const TextRun & run, float x, float y, int box_cols, c
       top = std::max(0.0f, (h - own_metrics.height) / 2.0f) + own_line.baseline - line.baseline;
   }
   brush->SetColor(colorOf(tinted(fg, x, y, w, h)));
-  rt_->PushAxisAlignedClip(D2D1::RectF(x + left, y, x + left + width, y + h), D2D1_ANTIALIAS_MODE_ALIASED);
+  rt_->PushAxisAlignedClip(D2D1::RectF(std::max(shown.left, x + left), shown.top, std::min(shown.right, x + left + width), shown.bottom),
+                           D2D1_ANTIALIAS_MODE_ALIASED);
   rt_->DrawTextLayout(D2D1::Point2F(x + left, y + top), layout.get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   rt_->PopAxisAlignedClip();
 }
@@ -221,13 +222,18 @@ void Painter::drawCells(const CellBuffer & cells, bool transparent, int origin_r
       if (cell.continuation) continue;
       Color fg = cell.fg ? *cell.fg : default_fg;
       if (cell.text_run > 0) {
-        // The run is laid out once, from its first cell over all it marks.
+        // The run is laid out for its whole box, and each stretch of the cells it marks shows its part of that.
         if (c == c0 || cells.at(r, c - 1).text_run != cell.text_run) {
           int end = c + 1;
           while (end < cells.cols() && cells.at(r, end).text_run == cell.text_run) end++;
           if (static_cast<size_t>(cell.text_run) <= text_runs.size()) {
             const TextRun & run = text_runs[static_cast<size_t>(cell.text_run - 1)];
-            drawTextRun(run, x, y, end - c, run.fg.value_or(default_fg));
+            // A run that says nothing of its box has the cells it marks as one.
+            const bool boxed = run.box_cols > 0;
+            const float box_x = boxed ? x - static_cast<float>(c - run.box_col) * w : x;
+            const float box_y = boxed ? y - static_cast<float>(r - run.box_row) * h : y;
+            drawTextRun(run, D2D1::RectF(x, y, x + static_cast<float>(end - c) * w, y + h), box_x, box_y, boxed ? run.box_rows : 1,
+                        boxed ? run.box_cols : end - c, run.fg.value_or(default_fg));
           }
         }
         continue;

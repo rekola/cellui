@@ -1,6 +1,7 @@
-#include "TextFormats.h"
-
+// Before the Windows headers, whose DIFFERENCE macro would break the names in it.
 #include "TextParts.h"
+
+#include "TextFormats.h"
 
 #include "TextMargin.h"
 
@@ -17,14 +18,14 @@ void TextFormats::setDpi(UINT dpi) {
   if (dpi != std::exchange(dpi_, dpi)) formats_.clear();
 }
 
-IDWriteTextFormat * TextFormats::format(TextFont font, int weight, bool italic) {
+IDWriteTextFormat * TextFormats::format(TextFont font, int weight, bool italic, double scale) {
   if (!factory_) return nullptr;
   const bool proportional = font == TextFont::PROPORTIONAL;
-  Com<IDWriteTextFormat> & slot = formats_[(weight * 2 + (italic ? 1 : 0)) * 2 + (proportional ? 1 : 0)];
+  Com<IDWriteTextFormat> & slot = formats_[{(weight * 2 + (italic ? 1 : 0)) * 2 + (proportional ? 1 : 0), scale}];
   if (!slot) {
     const std::wstring family = proportional ? std::wstring(L"Segoe UI") : widen(font_);
     factory_->CreateTextFormat(family.c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight), italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
-                               DWRITE_FONT_STRETCH_NORMAL, fontPixels(points_, dpi_), L"", slot.put());
+                               DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(fontPixels(points_, dpi_) * scale), L"", slot.put());
     if (slot) slot->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   }
   return slot.get();
@@ -51,12 +52,12 @@ class DirectWriteMeasure : public TextMeasure {
   double width(const std::string & text, const TextFace & face) override {
     TextStyle style;
     style.face = face;
-    return width(text, style, {}, 1.0);
+    return width(text, style, TextEmphasis{}, 1.0);
   }
-  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
+  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double font_scale) override {
     if (text.empty()) return 0.0;
     const TextRun run = textRunOf(text, style, emphasis);
-    IDWriteTextFormat * format = formats_.format(TextFont::PROPORTIONAL, run.weight, run.italic);
+    IDWriteTextFormat * format = formats_.format(font_scale > 1.0 ? style.font : TextFont::PROPORTIONAL, run.weight, run.italic, font_scale);
     Com<IDWriteTextLayout> layout;
     if (!format || !formats_.layout(text, format, 0.0f, 0.0f, layout)) return TextMeasure::width(text, style.face);
     auto utf16_at = [&](size_t byte) { return static_cast<UINT32>(widen(text.substr(0, byte)).size()); };

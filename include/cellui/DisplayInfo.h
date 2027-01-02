@@ -66,6 +66,8 @@ struct DisplayInfo {
   // Whether the display lays out text itself, so Plane::putText() can set it
   // in a proportional face; any other has the cells' own.
   bool proportional_text = false;
+  // The largest font scale of a text the display draws (TextBox): 1 where it draws text at one size only.
+  double max_font_scale = 1.0;
   // Whether menus and popups are glass: the display blurs the pixels below a plane's backdrop and draws
   // text over them (Plane::setFrosted()). The terminal's cell blur cannot keep text readable, so there
   // they stay opaque.

@@ -22,6 +22,19 @@ namespace cellui {
 
 // The two faces: the proportional family at a size that fits a row, and the monospace one at the size the
 // cells use.
+namespace {
+
+// A part of a run's box in pixels: the box is `w` x `h`, and `pw` x `ph` of it from (x, y) is drawn.
+struct Area {
+  int w;
+  double h;
+  int x;
+  double y;
+  int pw, ph;
+};
+
+}  // namespace
+
 struct TextRunRasterizer::Faces {
   std::string proportional, monospace;
   int cell_w = 0, cell_h = 0;
@@ -40,10 +53,12 @@ struct TextRunRasterizer::Faces {
     font.colour = false;
     return provider->shape(s, font, parts);
   }
-  bool drawProvided(const TextRun & run, int w, int h, std::vector<uint8_t> & plain, std::vector<uint8_t> & strong) const;
+  bool drawProvided(const TextRun & run, const Area & area, std::vector<uint8_t> & plain, std::vector<uint8_t> & strong) const;
 #endif
   // A character the family lacks is drawn in the installed font that has it.
   mutable FontFallback proportional_fallback, monospace_fallback;
+  // The font scale of the run that is measured or drawn (Zoom).
+  mutable double zoom = 1.0;
 
   Faces(std::string p, std::string m, int w, int h)
       : proportional(std::move(p)), monospace(std::move(m)), cell_w(w), cell_h(h), proportional_fallback(proportional), monospace_fallback(monospace) {
@@ -56,7 +71,10 @@ struct TextRunRasterizer::Faces {
     if (advance > 0) mono_size = std::min(mono_size, static_cast<float>(100.0 * cell_w / advance));
   }
 
-  float sizeOf(TextFont font) const { return font == TextFont::MONOSPACE ? mono_size : static_cast<float>(cell_h) * 0.72f; }
+  float sizeOf(TextFont font) const {
+    const float normal = font == TextFont::MONOSPACE ? mono_size : static_cast<float>(cell_h) * 0.72f;
+    return static_cast<float>(normal * zoom);
+  }
 
   void face(canvas::Context & ctx, TextFont font, int weight, bool italic, const std::string & family = {}) const {
     ctx.font.family = !family.empty() ? family : font == TextFont::MONOSPACE ? monospace : proportional;
@@ -139,11 +157,12 @@ void lay(const text::Coverage & c, std::vector<uint8_t> & out, int w, int h, dou
 
 }  // namespace
 
-bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, int w, int h, std::vector<uint8_t> & plain,
+bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, const Area & area, std::vector<uint8_t> & plain,
                                             std::vector<uint8_t> & strong) const {
+  const int w = area.pw, h = area.ph;
   auto set = [&](const std::string & s) { return shape(s, run.weight, run.italic, spansOf(run, s)); };
   text::Shaped line = set(run.text);
-  const TextRoom fit = textRoom(w, line.advance, run.align, margin);
+  const TextRoom fit = textRoom(area.w, line.advance, run.align, margin);
   if (run.overflow == TextOverflow::ELLIPSIS && line.advance > fit.width) {
     std::vector<size_t> starts;  // of the graphemes: where it may be cut
     for (const text::Cluster & c : line.clusters) starts.insert(starts.end(), c.graphemes.begin(), c.graphemes.end());
@@ -156,18 +175,20 @@ bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, int w, int h, s
   }
 
   const double slack = std::max(0.0, fit.width - line.advance);
-  const double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
-  const double baseline = h / 2.0 + (line.ascent - line.descent) / 2.0;
-  const double right = fit.left + fit.width;
+  const double left = fit.left - area.x;
+  const double pen = left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  const double middle = area.h / 2.0 - area.y;
+  const double baseline = middle + (line.ascent - line.descent) / 2.0;
+  const double right = left + fit.width;
   plain.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
   strong.assign(plain.size(), 0);
-  lay(provider->draw(line, pen, baseline, kPlain), plain, w, h, fit.left, right);
-  lay(provider->draw(line, pen, baseline, kStrong), strong, w, h, fit.left, right);
+  lay(provider->draw(line, pen, baseline, kPlain), plain, w, h, left, right);
+  lay(provider->draw(line, pen, baseline, kStrong), strong, w, h, left, right);
 
   if (run.underline && line.advance > 0.0) {
-    const double top = h / 2.0 + static_cast<double>(sizeOf(run.font)) * 0.45;
-    const double bottom = top + std::max(1.0, cell_h / 14.0);
-    const double from = std::max<double>(pen, fit.left), to = std::min(pen + line.advance, right);
+    const double top = middle + static_cast<double>(sizeOf(run.font)) * 0.45;
+    const double bottom = top + std::max(1.0, cell_h * zoom / 14.0);
+    const double from = std::max<double>(pen, left), to = std::min(pen + line.advance, right);
     for (int y = std::max(0, static_cast<int>(top)); y < h && y < bottom; y++)
       for (int x = std::max(0, static_cast<int>(from)); x < w && x < to; x++) {
         const double covered = (std::min<double>(y + 1, bottom) - std::max<double>(y, top)) *
@@ -213,7 +234,19 @@ double TextRunRasterizer::width(const std::string & text, int weight, bool itali
   return faces_->advance(*faces_->probe, text, font, weight, italic);
 }
 
+namespace {
+
+// Sets the font scale for as long as one run is set.
+struct Zoom {
+  Zoom(double & target, double scale) : zoom(target) { target = std::max(scale, 1.0); }
+  ~Zoom() { zoom = 1.0; }
+  double & zoom;
+};
+
+}  // namespace
+
 double TextRunRasterizer::width(const TextRun & run) {
+  const Zoom zoom(faces_->zoom, run.font_scale);
 #ifdef CELLUI_TEXT_PROVIDER
   if (faces_->provider && run.font == TextFont::PROPORTIONAL) {
     return faces_->shape(run.text, run.weight, run.italic, spansOf(run, run.text)).advance;
@@ -223,18 +256,42 @@ double TextRunRasterizer::width(const TextRun & run) {
 }
 
 bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text_coverage, std::vector<uint8_t> & emphasis_coverage) {
-  const int w = cols * cell_w_, h = rows * cell_h_;
-  if (w <= 0 || h <= 0) return false;
+  return draw(run, rows, cols, Part{0, 0, rows, cols}, text_coverage, emphasis_coverage);
+}
+
+bool TextRunRasterizer::inked(const TextRun & run, int rows, int cols, const Part & part) {
+  const double set = width(run);
+  const Zoom zoom(faces_->zoom, run.font_scale);
+  // Ascent, descent and an underline lie within a font size of the middle, and an italic's overhang within half of one.
+  const double size = faces_->sizeOf(run.font);
+  const double middle = static_cast<double>(rows) * cell_h_ / 2.0;
+  const double top = static_cast<double>(part.row) * cell_h_, bottom = top + static_cast<double>(part.rows) * cell_h_;
+  if (bottom <= middle - size || top >= middle + size) return false;
+  const int w = cols * cell_w_;
+  const TextRoom fit = textRoom(w, set, run.align, run.font == TextFont::PROPORTIONAL ? faces_->margin : 0);
+  const double slack = std::max(0.0, fit.width - set);
+  const double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  const double left = static_cast<double>(part.col) * cell_w_, right = left + static_cast<double>(part.cols) * cell_w_;
+  return right > pen - size / 2.0 && left < pen + std::min<double>(set, fit.width) + size / 2.0;
+}
+
+bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, const Part & part, std::vector<uint8_t> & text_coverage,
+                             std::vector<uint8_t> & emphasis_coverage) {
+  const Area area{cols * cell_w_,       static_cast<double>(rows) * cell_h_, part.col * cell_w_, static_cast<double>(part.row) * cell_h_,
+                  part.cols * cell_w_, part.rows * cell_h_};
+  if (area.w <= 0 || area.h <= 0 || area.pw <= 0 || area.ph <= 0) return false;
+  const Zoom zoom(faces_->zoom, run.font_scale);
 #ifdef CELLUI_TEXT_PROVIDER
-  if (faces_->provider && run.font == TextFont::PROPORTIONAL) return faces_->drawProvided(run, w, h, text_coverage, emphasis_coverage);
+  if (faces_->provider && run.font == TextFont::PROPORTIONAL) return faces_->drawProvided(run, area, text_coverage, emphasis_coverage);
 #endif
+  const int w = area.pw, h = area.ph;
   // The text is cut where the box ends, or at an ellipsis.
   std::string text = run.text;
   const Faces & d = *faces_;
   canvas::Context & probe = *d.probe;
   auto spanWidth = [&](const std::string & s) { return d.advanceOfParts(probe, run, s); };
   const double natural = spanWidth(text);
-  const TextRoom fit = textRoom(w, natural, run.align, run.font == TextFont::PROPORTIONAL ? d.margin : 0);
+  const TextRoom fit = textRoom(area.w, natural, run.align, run.font == TextFont::PROPORTIONAL ? d.margin : 0);
   if (run.overflow == TextOverflow::ELLIPSIS && natural > fit.width) {
     const std::string ellipsis = "\xE2\x80\xA6";
     size_t end = text.size();
@@ -261,7 +318,9 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
     total += advances.back();
   }
   const double slack = std::max(0.0, fit.width - total);
-  double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  const double left = fit.left - area.x;
+  const double middle = area.h / 2.0 - area.y;
+  double pen = left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
   const double start = pen;
 
   auto plain = nativeContext(static_cast<unsigned>(w), static_cast<unsigned>(h));
@@ -273,17 +332,17 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
   }
   for (canvas::Context * ctx : {plain.get(), strong.get()}) {
     ctx->beginPath();
-    ctx->rect(fit.left, 0.0, fit.width, h);
+    ctx->rect(left, 0.0, fit.width, h);
     ctx->clip();
   }
   for (size_t i = 0; i < pieces.size(); i++) {
     canvas::Context & ctx = pieces[i].emphasised ? *strong : *plain;
-    d.draw(ctx, pieces[i].text, run.font, pieces[i].weight, pieces[i].italic, pen, h / 2.0);
+    d.draw(ctx, pieces[i].text, run.font, pieces[i].weight, pieces[i].italic, pen, middle);
     pen += advances[i];
   }
   if (run.underline && total > 0.0) {
-    const double thickness = std::max(1.0, cell_h_ / 14.0);
-    plain->fillRect(start, h / 2.0 + d.sizeOf(run.font) * 0.45, total, thickness);
+    const double thickness = std::max(1.0, cell_h_ * d.zoom / 14.0);
+    plain->fillRect(start, middle + d.sizeOf(run.font) * 0.45, total, thickness);
   }
   return coverageOf(*plain, w, h, text_coverage) && coverageOf(*strong, w, h, emphasis_coverage);
 }
@@ -296,11 +355,13 @@ class CanvasTextMeasure : public TextMeasure {
   double width(const std::string & text, const TextFace & face) override {
     TextStyle style;
     style.face = face;
-    return width(text, style, {}, 1.0);
+    return width(text, style, TextEmphasis{}, 1.0);
   }
-  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
+  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double font_scale) override {
     TextRun run = textRunOf(text, style, emphasis);
-    run.font = TextFont::PROPORTIONAL;
+    run.font_scale = font_scale;
+    // Text in the cells' own font is measured here only where it is larger than the cells.
+    if (font_scale <= 1.0) run.font = TextFont::PROPORTIONAL;
     // With the margin, once, so a box sized by this keeps all of it.
     const double pixels = fonts_->width(run);
     return (pixels > 0 ? pixels + fonts_->margin() : 0.0) / fonts_->cellWidth();
