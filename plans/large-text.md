@@ -301,7 +301,7 @@ A block has one pen, so it ends where the style changes, and the next begins on 
 | Level 3 | 1, 2, 3, 4, 5 | 0.8, 1.6, 0.4, 1.2, none | 0.8, 0.6, 0.4, 0.2, none |
 
 - **What a person sees.** At a space, a wide one: up to 3 cells in place of 1.5 at level 2, and 2.8 in place of 1.2 at
-  level 3. Inside a word, a hole of up to one and a half letters.
+  level 3. Inside a word, a hole of up to one and a third letters.
 - **It is rare.** A heading is all bold, its spaces too from step 1 on, so only italics in it change the pen.
 - **Parts make it less than a cell.** A block's `w` is then cut to the cells that have text, with the key `c`, and the
   next may begin on any cell. Nothing else avoids it: a pen belongs to a block, and a block to whole cells.
@@ -397,8 +397,7 @@ Italics inside an italic heading are upright, as a book sets them. Bold inside l
 considered and left out: they change what is copied, and not every letter has one.
 
 **Levels 1 to 3 where text is not scaled: a proposal, not decided.** All are plain bold there today. With the styles
-of the last column they can be told apart, and from levels 4 to 6 too, at no cost in rows. Without colour, 1 and 3
-look alike. Until it is decided they stay plain bold.
+of the last column they can be told apart, and from levels 4 to 6 too, at no cost in rows. Without colour, 1 and 3 look alike and 2 is plain bold. Until it is decided they stay plain bold.
 
 The renderer says what a style is by role (accent, muted), and who draws it takes the theme's colour. `Line` therefore
 gets `underline` and `role` beside its runs.
