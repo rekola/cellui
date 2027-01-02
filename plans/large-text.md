@@ -151,7 +151,7 @@ part is clipped.
 - **A run** marks its cells on all of the screen rows. `box_row` is the first of them, `box_rows` the height. On a
   display that does not scale text, a run is treated as cell text instead: one row high, on the row that cell text
   has.
-- **Cell text** is on one screen row; the cells above and below it are blank.
+- **Cell text**, in a tall row of scale 1, is on one screen row; the cells above and below it are blank.
 
 With no tall row it is today's path, with no copy.
 
@@ -166,10 +166,14 @@ A common baseline with the cell text was considered. It puts the title at the bo
 looks low. The cost of centring is that a run and cell text in one tall row do not share a baseline; a writer puts one
 or the other there.
 
-**Cell text stays at normal size**, confirmed: 1.4 cells per character has no place on the grid. It is drawn on screen
-row `height / 2` of the row, the lower one of two. A title written as cells is then next to what follows it, with the
-free row above. `Table` with rows of more than one cell puts its text on the same row (`y + row_height_ / 2`,
-`src/Table.cpp`).
+**All text of a scaled row is a run, in the monospace font too.** Scaled characters do not fit the grid, so they
+cannot be cells. `TextStyle::font` and `TextRun::font` have `MONOSPACE` already, and `TextRunRasterizer` has its size.
+`putstr()` in such a row makes a monospace run as wide as its text. This follows from the same path and is no work of
+its own; the Markdown renderer does not use it.
+
+**Text in a tall row of scale 1 is as in any row**, a run or cells. Cells are drawn on screen row `height / 2` of the
+row, the lower one of two, as `Table` does with rows of more than one cell (`y + row_height_ / 2`, `src/Table.cpp`).
+So is all text where the display does not scale.
 
 ### What is placed by row
 
@@ -192,10 +196,10 @@ free row above. `Table` with rows of more than one cell puts its text on the sam
 | GTK | None | One row at normal size, bold, as today |
 | Line prompt, no screen | | The source is printed, as today |
 
-`DisplayInfo` gets `bool scaled_text`, false unless a backend sets it. `putRun()` makes a run when
-`proportional_text`, or when `scaled_text` and the row's scale is not 1; otherwise it writes cells. `textWidth()`
-follows the same rule, so **text is measured as it will be drawn**, and where the display does not scale, the scale
-does not count. `TextMeasure::width()` gets the scale as an argument.
+`DisplayInfo` gets `bool scaled_text`, false unless a backend sets it. `putRun()` makes a run when `scaled_text` and
+the row's scale is not 1, whatever the font, or when `proportional_text` and the font is proportional, as today;
+otherwise it writes cells. `textWidth()` follows the same rule, so **text is measured as it will be drawn**, and where
+the display does not scale, the scale does not count. `TextMeasure::width()` gets the scale as an argument.
 
 A writer may ask for a tall row on a display that does not scale. Its text is then at normal size in a taller row. The
 Markdown renderer never does that.
@@ -233,7 +237,7 @@ top of `s`. The pen's colours, weight and slant apply.
 
 | Terminal | Scales text |
 |---|---|
-| kitty 0.40 and later | Yes |
+| kitty 0.40 and later | Yes; parts of a block from 1.0.0, which is not released yet |
 | Ghostty (sources, main branch) | No: parsed, then logged as unimplemented |
 | foot (changelog) | No: only `w` |
 | WezTerm (changelog) | Not mentioned |
@@ -243,21 +247,27 @@ top of `s`. The pen's colours, weight and slant apply.
 
 `Discovery::queries()` asks, where not `preIdentified()` and not on the Linux console, before its sentinel:
 
-    CR  CSI ?6n   OSC 66;w=2;<space> ST  CSI ?6n   OSC 66;s=2;<space> ST  CSI ?6n
+    CR  CSI ?6n   OSC 66;w=2;<space> ST  CSI ?6n   OSC 66;s=2;<space> ST  CSI ?6n   OSC 66;w=2:c=1;<space> ST  CSI ?6n
 
 The cursor's column moves by two after the first block where widths are supported, and by two again after the second
-where scales are. **Only both count**: foot moves once. `ingest()` keeps the columns of these three replies, which it
-does not look at today; they are told from the reply to the `CSI ?6n` that starts the queries by their order. Fewer
-than four replies mean no support. kitty answers the `?` form (`report_device_status()` in its `screen.c`). The
-queries go to the alternate screen, which the first frame clears, so a terminal that prints them leaves nothing. tmux
-does not pass the protocol on, and its cursor does not move. `Capabilities::display.scaled_text` is the result;
-`CELLUI_TEXT_SIZING=0` turns it off, as `CELLUI_PIXELS` does for pictures.
+where scales are. **Only both count**: foot moves once. After the third it moves by one where the terminal can draw
+[part of a block](#what-the-frame-encoder-does), and by two or not at all elsewhere; the protocol gives this query for
+it. `ingest()` keeps the columns of these four replies, which it does not look at today; they are told from the reply
+to the `CSI ?6n` that starts the queries by their order. Fewer than the first four replies mean no support. kitty
+answers the `?` form (`report_device_status()` in its `screen.c`). The queries go to the alternate screen, which the
+first frame clears, so a terminal that prints them leaves nothing. tmux does not pass the protocol on, and its cursor
+does not move. `Capabilities::display.scaled_text` is the result, and whether parts can be drawn is known in `term/`
+alone; `CELLUI_TEXT_SIZING=0` turns it off, as `CELLUI_PIXELS` does for pictures.
 
 #### Dividing text into blocks
 
+**To everything above `term/` a heading is one text run**, as proportional text is in a window. Blocks are only how
+the encoder sends that run, as the cell diff is how it sends cells. It cannot go out in one piece: the protocol needs
+the width of fractional text in whole cells (`w`), and `w` is at most 7.
+
 `s` is the row's height, and `n/d` is scale / height, left out when it is 1. Without `w` each character would get a
-block of its own, `s` cells wide, which is right only at a whole scale. So text goes out in **the smallest blocks that
-come out even**: as many characters as fill a whole number of `s` cells at the scale.
+block of its own, `s` cells wide, which is right only at a whole scale. So the run is sent in **the smallest blocks
+that come out even**: as many characters as fill a whole number of `s` cells at the scale.
 
 | Level | Height, scale | Sent as | A block |
 |---|---|---|---|
@@ -289,36 +299,41 @@ width, as today.
 
 #### What the frame encoder does
 
-A terminal removes a block when something is written over its **first** row: kitty turns the whole block into spaces.
-No command to erase it is needed. But two things go wrong if `FrameEncoder` goes on comparing cell by cell:
+Nobody writes over half a heading on purpose, but it happens: the composed frame has whatever planes lie over it, and
+a menu or a tooltip can begin at a heading's second row. That has to look as it does in a window, where the popup is
+on top and the rest of the heading shows. Three rules of the protocol are in the way of a diff cell by cell:
 
-- **Text written to a block's lower rows does not replace it.** The terminal moves the text to the right, past the
-  block. So a popup that covers only a title's lower row would be written in the wrong place.
+- **Ordinary text written to a block's lower rows does not replace it.** The terminal moves the text to the right,
+  past the block, so the popup's text would be in the wrong place.
+- **Ordinary text written to its first row removes all of it**, the part beside the popup too.
 - **A heading that goes away can leave nothing to write.** In the frame its cells hold no characters, only the run's
-  mark (the text is in the run). Blank cells after it look unchanged, and the old heading would stay on the screen.
+  mark. Blank cells after it look unchanged, and the old heading would stay on the screen.
 
-Therefore `encode()` is also given the frame's runs and keeps the blocks it last sent. It stays one pass, from the top
-row down:
+Therefore `encode()` is also given the frame's runs, keeps what it last sent of them, and does this:
 
-1. It finds this frame's blocks: those of every run with a scale, each with its place, text and pen. A block is
-   *whole* when all its cells are on the screen and marked with its run, so nothing covers or cuts it.
-2. Where a block of the last frame is not there as it was, all its cells count as unknown, so they are written
-   whatever they are now.
-3. It writes row by row, as today. At the first cell of a new whole block it writes the block, and passes over the
-   block's other cells.
+1. It finds the blocks of every run with a scale, each with its place, text, pen and **the cells of it that show**: on
+   the screen and marked with its run.
+2. A block of the last frame that is not there as it was, or does not show the same cells, is erased with `CSI n X`
+   (ECH), which removes it whichever row it is written to; of a block drawn in parts, each part. Its cells count as
+   unknown.
+3. It writes the cells, as today. What lay over or under an erased block is written here, in its right place.
+4. It writes the new and changed blocks: one that shows entirely as it is, **one that shows in part by its part**.
 
-The order does the erasing: an old block's first row is always written before its lower rows, by cells or by a new
-block over it, and that removes it. An unchanged block is no bytes. Clearing the screen forgets the blocks with the
-cells.
+An unchanged block is no bytes. Clearing the screen forgets the blocks with the cells.
 
-| | What happens |
-|---|---|
-| A popup opens over part of a heading | The blocks it touches are written over, from their first row. The others stay |
-| It closes | Their cells are blank again, and the blocks are written. Nothing else has to ask for it, as it follows from comparing with the last frame |
-| **A block that is not whole** | **Its visible cells are blank**, in their own background. At most five cells beside a popup |
+**Parts.** From kitty 1.0.0 a block can be drawn in part, with the keys `x`, `y`, `c` and `r`, exactly at the cursor.
+The encoder sends one for each row of a block that shows, or two where a popup lies in the middle. **A terminal
+without them cannot show part of a block at all.** There the cells that are left of it are blank in their own
+background, at most five beside a popup, or a row above or below one.
 
-It is not written at normal size instead: a heading would show two sizes at once, and would change size when something
-passes over it.
+| | With parts | Without (kitty 0.40 to 0.51) |
+|---|---|---|
+| A popup over a heading's second row | On top; the first row shows above it | On top; the blocks it touches are blank above it |
+| A popup over the middle of a heading | On top; the rest shows up to its edge | On top; up to five cells blank beside it |
+| The popup closes | The blocks are whole again | The same |
+
+Such a rest is not written at normal size instead: a heading would show two sizes at once, and would change size when
+something passes over it.
 
 A run whose cells do not share one background is written as cells at normal size, on the row cell text has: a block
 has only one background.
@@ -347,11 +362,13 @@ back when the dialog closes.
 | | Shown |
 |---|---|
 | Window | The visible part of the glyphs, also by parts of a cell while it glides |
-| Terminal with text sizing | An empty row, by the rule for blocks that are not whole |
+| Terminal that draws parts of blocks | The visible half of the glyphs |
+| Terminal with text sizing, without parts | An empty row |
 | Terminal without, or GTK | The row with the text if that one is visible, otherwise an empty row |
 
-In a terminal content scrolls by whole rows, so a two-row heading comes in as: an empty row, then the heading. It goes
-out the same way. Each step writes its blocks one row further, a few hundred bytes, in the same frame as the rest.
+In a terminal content scrolls by whole rows, so a two-row heading comes in as its upper half (without parts: an empty
+row), then the whole. It goes out the same way. Each step writes its blocks one row further, a few hundred bytes, in
+the same frame as the rest.
 
 ## Markdown and the information dialog
 
@@ -502,7 +519,7 @@ Each leaves cellui, and the applications that pin it, building and passing. Noth
 
 | # | Step | Waits for |
 |---|---|---|
-| 1 | **Rows.** `RowSize`, the calls on `Plane`, the mapping in `freeze()`, the caret. Cell text only | |
+| 1 | **Rows.** `RowSize`, the calls on `Plane`, the mapping in `freeze()`, the caret. Text at scale 1 only | |
 | 2 | **Runs at a scale.** `TextRun`, `TextMeasure`, `TextRunRasterizer`, `scaled_text`; Vulkan and Win32; copying a selection | 1, `claude/text-switch` |
 | 3 | **Markdown and `InfoDialog`**, with the fallbacks, and the gallery. Large headings in the windows; terminals and GTK as today | 2 |
 | 4 | **Text sizing in terminals**: detection, blocks, measuring, the encoder, the blurred backdrop | 3 |
@@ -531,13 +548,13 @@ asserts a colour, or repeats the table of sizes.
 | The dialog is as high as its text; one row too few and it has normal headings; fewer still and it is cut; a word too wide gives normal headings | `InfoDialogTests` | 3 |
 | The same height on every display that scales, for a text whose lines break alike; on the others, the height with normal headings | `TestBackend` with several `DisplayInfo`s | 3, 4 |
 | The dialog against new golden files: large headings, no room, and a display that does not scale. Runs are not cells, so the file lists them with box and scale | `tests/golden/` | 3 |
-| Detection: kitty's replies, foot's (widths only), none, an early end, and tmux's | `DiscoveryTests`, startup fixtures recorded anew | 4 |
+| Detection: kitty's replies with parts and without, foot's (widths only), none, an early end, and tmux's | `DiscoveryTests`, startup fixtures recorded anew | 4 |
 | Blocks: every text comes back whole from its blocks, for random text with wide and combining characters and changes of pen; each is full but the last of a style; the sum of the cells is the measured width | new, beside `FrameEncoderTests` | 4 |
-| The screen after any order of frames is the one a full redraw gives: popups over a heading's first row, second row, left and right half, opened, moved and closed. On **a model of the terminal that follows the protocol's rules for overwriting**, without which the test would pass where kitty fails | `FrameEncoderTests` | 4 |
-| A partly covered block is blank; an unchanged heading sends nothing; one over two backgrounds is written as cells | `FrameEncoderTests`, `TerminalSessionTests` | 4 |
+| The screen after any order of frames is the one a full redraw gives: popups over a heading's first row, second row, left and right half, opened, moved and closed. On **a model of the terminal that follows the protocol's rules for overwriting**, with parts and without, without which the test would pass where kitty fails | `FrameEncoderTests` | 4 |
+| A partly covered block shows its uncovered cells, and is blank where the terminal draws no parts; an unchanged heading sends nothing; one over two backgrounds is written as cells | `FrameEncoderTests`, `TerminalSessionTests` | 4 |
 | Behind a dialog a heading is in the blur, over the rows and columns it is shown in, as a picture and as colours of cells; no block is left sharp; it comes back when the dialog closes | backdrop tests, `TerminalSessionTests` | 4 |
 | Without the protocol the output has no `OSC 66`, and its bytes are those of today | `TerminalSessionTests` | 4 |
-| Scrolling through a tall row by every offset, also half out of view: a window's layer shows part of it, a terminal an empty row; `firstLine()`, the thumb and a click agree | `ScrollBodyTests`, `SceneReplayTests`, the terminal model | 5 |
+| Scrolling through a tall row by every offset, also half out of view: a window's layer and a terminal with parts show part of it, a terminal without an empty row; `firstLine()`, the thumb and a click agree | `ScrollBodyTests`, `SceneReplayTests`, the terminal model | 5 |
 | The information dialog scrolls to its last line by keys, wheel and scrollbar, with large headings; one that fits has no scrollbar | `InfoDialogTests`, driver | 6 |
 
 `tests/golden/gallery.txt` is made on a display that does not scale, so it stays as it is.
@@ -556,9 +573,9 @@ protocol's text nor this plan proves how the terminal rounds.
 ## Sources
 
 - [The text sizing protocol](https://sw.kovidgoyal.net/kitty/text-sizing-protocol/), for the keys, overwriting,
-  erasing and detection
-- [kitty](https://github.com/kovidgoyal/kitty), `kitty/screen.c`, for the reply to `CSI ?6n` and what writing over a
-  block does
+  erasing, parts and detection; its source on the main branch
+- [kitty](https://github.com/kovidgoyal/kitty), `kitty/screen.c`, for the reply to `CSI ?6n`, and what ECH and writing
+  over a block do
 - [Ghostty](https://github.com/ghostty-org/ghostty), `src/terminal/stream.zig` and
   `src/terminal/osc/parsers/kitty_text_sizing.zig`
 - foot's changelog, read from a mirror of its repository, and
