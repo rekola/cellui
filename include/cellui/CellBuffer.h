@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace cellui {
@@ -107,6 +108,11 @@ class CellBuffer {
       changed_.on = true;
     }
   }
+  // One cell, to change in place. It has to be inside the buffer.
+  Cell & edit(int row, int col) {
+    changed_.on = true;
+    return cells_[index(row, col)];
+  }
   // Whether anything was written since markUnchanged(), or the buffer was made or copied (a copy has nothing to say
   // of what its reader last saw). Lets a reader of a buffer that mostly stays as it is skip comparing it.
   bool changed() const { return changed_.on; }
@@ -145,8 +151,9 @@ class CellBuffer {
 
   struct Changed {
     Changed() = default;
-    Changed(const Changed &) : on(true) { }
-    Changed & operator=(const Changed &) {
+    // Not to throw is what lets a vector move a buffer it holds, when it grows, and not copy every cell.
+    Changed(const Changed &) noexcept : on(true) { }
+    Changed & operator=(const Changed &) noexcept {
       on = true;
       return *this;
     }
@@ -156,5 +163,6 @@ class CellBuffer {
   std::vector<Cell> cells_;
   mutable Changed changed_;
 };
+static_assert(std::is_nothrow_move_constructible_v<CellBuffer>);
 
 }  // namespace cellui

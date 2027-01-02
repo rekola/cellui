@@ -77,6 +77,24 @@ std::shared_ptr<const CellGrid> CellGrid::make(const CellBuffer & buffer, std::v
   return make(buffer.rows(), buffer.cols(), std::move(cells), std::move(runs));
 }
 
+const CellGrid::Written & CellGrid::written() const {
+  std::call_once(written_once_, [this] {
+    written_.rows.resize(static_cast<size_t>(rows_));
+    for (int r = 0; r < rows_; r++) {
+      Written::Span & span = written_.rows[static_cast<size_t>(r)];
+      for (int c = 0; c < cols_; c++) {
+        const CellBuffer::Cell & cell = at(r, c);
+        if (CellBuffer::isBlank(cell) && !(cell.lift > 0.0f)) continue;
+        if (span.end == 0) span.begin = c;
+        span.end = c + 1;
+        written_.backdrop |= cell.backdrop.active();
+        written_.lift |= cell.lift > 0.0f;
+      }
+    }
+  });
+  return written_;
+}
+
 // Handles.
 
 bool Publisher::alive() const { return state_ && !state_->closed.load(std::memory_order_acquire); }

@@ -50,6 +50,7 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
   for (auto & [recording, cached] : graphics_cache_) cached.used = false;
   display_ = display;
   outside_lifts_.clear();
+  raised_ = false;
   hatch_images_ = std::move(hatch_used_);
   hatch_used_.clear();
   frame_ = SceneFrame{};
@@ -241,7 +242,8 @@ SceneFrame SceneCompositor::compose(const std::vector<NodeInfo> & nodes, const D
 // above the base just as the frame's do.
 void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row0, int col0, float base, double shift_row, double shift_col,
                                const std::optional<std::array<int, 4>> & scroll_clip) {
-  const int rows = out.rows(), cols = out.cols();
+  const bool composed = &out == &frame_.cells;
+  const int rows = composed && !raised_ ? 0 : out.rows(), cols = out.cols();
   const auto first_area = static_cast<std::vector<ElevatedArea>::difference_type>(frame_.elevations.size());
   std::vector<ElevatedArea> open;
   // An area scrolled out of view (the row kept beyond a list's edge) is none.
@@ -277,7 +279,7 @@ void SceneCompositor::collectLifts(const CellBuffer & out, size_t layer, int row
     open = std::move(next);
   }
   close(open);
-  if (&out == &frame_.cells) {
+  if (composed) {
     std::vector<ElevatedArea> added(frame_.elevations.begin() + first_area, frame_.elevations.end());
     extendLifts(added, out);
     std::copy(added.begin(), added.end(), frame_.elevations.begin() + first_area);
@@ -449,15 +451,13 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     ScrollContent content;
     // With the row and the column kept past the edge, for the shift.
     content.cells = view.part(cut_rows, cut_cols, shown_rows + 1, shown_cols + 1);
-    {
+    if (!view.texts->empty()) {
       std::vector<int> map;
       for (int r = 0; r < content.cells.rows(); r++) {
         for (int c = 0; c < content.cells.cols(); c++) {
           int mark = content.cells.at(r, c).text_run;
           if (mark <= 0) continue;
-          CellBuffer::Cell cell = content.cells.at(r, c);
-          cell.text_run = frameRun(view, map, mark, -cut_rows, -cut_cols);
-          content.cells.put(r, c, cell);
+          content.cells.edit(r, c).text_run = frameRun(view, map, mark, -cut_rows, -cut_cols);
         }
       }
     }
@@ -465,9 +465,9 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       for (int r = 0; r < content.cells.rows(); r++) {
         for (int c = 0; c < content.cells.cols(); c++) {
           if (!CellBuffer::isBlank(content.cells.at(r, c))) continue;
-          CellBuffer::Cell filled;
+          CellBuffer::Cell & filled = content.cells.edit(r, c);
+          filled = {};
           filled.bg = base_bg;
-          content.cells.put(r, c, filled);
         }
       }
     }
@@ -506,7 +506,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       }
     }
     // Its raised cells cast shadows, shifted with it: whole outlines, and the part of the screen that shows them.
-    if (std::any_of(view.grid->cells().begin(), view.grid->cells().end(), [](const CellBuffer::Cell & cell) { return cell.lift > 0.0f; })) {
+    if (view.grid->written().lift) {
       collectLifts(view.part(0, 0, view.rows(), view.cols()), frame_.layers.size(), row, col, height, view.shift_rows, view.shift_cols,
                    std::array<int, 4>{ row_lo, col_lo, shown_rows, shown_cols });
     }
@@ -522,12 +522,13 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     content.blend_alpha = view.info->effects.blend_alpha;
     collectLifts(out, frame_.layers.size());
     frame_.layers.push_back(BackdropLayer{ setAside(out), Backdrop{}, row_lo, col_lo, shown_rows, shown_cols, std::move(content) });
+    raised_ = false;
     return;
   }
   // A backdrop is the display's to apply: what is composed below it is set
   // aside as a layer, over the rectangle its cells span, and the cells above
   // it start blank.
-  {
+  if (view.grid && view.grid->written().backdrop) {
     int r_min = row_hi, r_max = row_lo, c_min = col_hi, c_max = col_lo;
     const Backdrop * found = nullptr;
     for (int r = row_lo; r < row_hi; r++) {
@@ -542,6 +543,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     if (found) {
       collectLifts(out, frame_.layers.size());
       frame_.layers.push_back(BackdropLayer{ setAside(out), *found, r_min, c_min, r_max - r_min, c_max - c_min, std::nullopt, view.info->id });
+      raised_ = false;
       // The borders of what lies under the backdrop are placed over the whole frame, so they would show
       // sharp through the blur: they go where it covers them.
       for (int r = r_min; r < r_max; r++) {
@@ -553,7 +555,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
   }
   // Compose lift metadata beyond the viewport in the same paint order as
   // visible cells. Actual ancestor boundaries still limit the source.
-  if (!blended(view.info->effects)) {
+  if (!blended(view.info->effects) && view.grid && (view.grid->written().lift || !outside_lifts_.empty())) {
     const int rr = std::min(outline_r1_, row + view_rows);
     const int cc = std::min(outline_c1_, col + view_cols);
     for (int r = outline_r0_; r < rr; ++r) {
@@ -574,11 +576,14 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     }
   }
   std::vector<int> run_map;
+  CellBuffer::Cell without_backdrop;
   for (int r = row_lo; r < row_hi; r++) {
-    for (int c = col_lo; c < col_hi; c++) {
+    // Blank cells matter only where the view gives them a background.
+    const CellGrid::Written::Span written = base_bg ? CellGrid::Written::Span{0, view_cols} : view.written(r - row);
+    const int from = std::max(col_lo, col + written.begin), to = std::min(col_hi, col + written.end);
+    for (int c = from; c < to; c++) {
       const CellBuffer::Cell * shown = &view.at(r - row, c - col);
-      CellBuffer::Cell without_backdrop;
-      bool backdrop_cell = shown->backdrop.active();
+      const bool backdrop_cell = shown->backdrop.active();
       if (backdrop_cell) {
         without_backdrop = *shown;
         without_backdrop.backdrop = {};
@@ -589,10 +594,9 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         // A backdrop's own cells show nothing here: the display draws it.
         if (backdrop_cell) continue;
         if (base_bg) {
-          CellBuffer::Cell below = out.at(r, c);
+          CellBuffer::Cell & below = out.edit(r, c);
           below.bg = base_bg;
           below.lift = 0.0f;
-          out.put(r, c, below);
           coverBorders(r, c);
         }
         continue;
@@ -611,10 +615,11 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
       // A double-width character is drawn whole or not at all.
       if (cell.continuation && c - 1 < col_lo) continue;
       if (c + 1 < col + view.cols() && view.at(r - row, c + 1 - col).continuation && c + 1 >= col_hi) continue;
-      CellBuffer::Cell below = out.at(r, c);
-      CellBuffer::Cell put = cell;
+      CellBuffer::Cell & put = out.edit(r, c);
+      const std::optional<Color> below = put.bg;
+      put = cell;
       if (cell.bg_blend) {
-        put.bg = average(cell.bg.value_or(display_.default_bg), below.bg.value_or(display_.default_bg));
+        put.bg = average(cell.bg.value_or(display_.default_bg), below.value_or(display_.default_bg));
         put.bg_blend = false;
       }
       if (cell.fg_contrast) {
@@ -622,8 +627,8 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         put.fg_contrast = false;
       }
       put.lift = cell.lift > 0.0f ? height + cell.lift : 0.0f;
+      raised_ |= cell.lift > 0.0f;
       if (cell.text_run > 0) put.text_run = frameRun(view, run_map, cell.text_run, row, col);
-      out.put(r, c, put);
       coverBorders(r, c);
     }
   }
@@ -642,6 +647,7 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
         cell.bg_blend = cell.fg_contrast = false;
         if (band.lift > 0.0f && cell.lift < height + band.lift) {
           cell.lift = height + band.lift;
+          raised_ = true;
           cell.lift_joined = true;
           cell.lift_shadow = false;
         }
