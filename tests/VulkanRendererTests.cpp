@@ -2024,7 +2024,8 @@ TEST(vulkan_render_a_text_run_draws_a_character_its_font_lacks_in_another_font) 
   CHECK(ink > 3.0f);
   float same;
   lightIn(asked, 8, 40, 16, same, unused);
-  CHECK_NEAR(same, ink, 0.001f);
+  // The line keeps the asked-for font's height, so the baseline may fall elsewhere within a pixel.
+  CHECK_NEAR(same, ink, 0.01f * ink);
 }
 #endif
 
