@@ -1,229 +1,235 @@
-# Large text: rows with a height and a font scale
+# Large text: text boxes of several rows, with a font scale
 
-**Accepted, with the heights in the plane alone. Nothing of it is built.** Read at cellui `aada5c5`. Names of new
-functions are proposals.
+**Accepted in its aims; this is the second design, without tall rows. Nothing of it is built.** Read at cellui
+`8dd0566`. Names of new functions are proposals.
 
 Titles in a larger font, first in the Markdown information dialogs (`InfoDialog`, `InfoModal`), then in scrolling
 text.
+
+## What the grid guarantees
+
+1. Every box (a text run, a picture) starts and ends on cell boundaries, in both directions.
+2. Every cell has one owner: its own character, or one box. Writing into a box's cell takes that cell from the box;
+   the rest of the box stays.
+3. Every box can be written as plain cells instead, and that is what a display without the capability shows.
+
+How the design and today's code meet them:
+
+| | Text runs | Pictures, unchanged by this plan |
+|---|---|---|
+| 1 | Yes. The box is whole rows and columns. What is inside is not on the grid: text has its own advances, and is centred | Yes. A picture takes every cell it reaches, also one it fills in part |
+| 2 | Yes in the grid. But both windows then set the text **anew** in each row and stretch of cells that is left, from its first letter. Step 2 corrects that: what is left shows its part of the text, in place | **In the composed frame only.** In a plane a picture lies over the cells, so a character written into them later does not show, and the picture stays |
+| 3 | Yes, `putText()` does it | For a recorded drawing (`Graphics`), which the compositor replays as cells. A plain image shows nothing where there are no pictures; its widget has to draw something else |
+
+"Cell boundaries" are those of the plane the box is in. A window may show a scrolling plane shifted by part of a cell,
+with all its boxes.
 
 ## Summary
 
 | Question | Answer |
 |---|---|
-| What is large text? | A row of a plane with a height in whole cell rows and a font scale. A writer writes one row and goes on to the next; nothing it does not write is covered or reserved |
-| Where are the heights? | **In the plane alone** (`SurfacePlane`). The writer's rows become screen rows once, in `SurfacePlane::freeze()`. The scene's `CellGrid` stays a plain grid of screen rows; only its text runs say their scale and how many rows their box has |
-| Why not in `CellGrid`? | Every loop of the compositor and every scroll layer of a backend would have to map rows. With the mapping in `freeze()` none does |
-| Which headings are large? | Levels 1 to 3, in two rows, at 2, 1.5 and 1.2. Level 4 is as large as the text, 5 and 6 are smaller. The Markdown renderer decides, not who uses it |
-| Who draws them? | The Vulkan and Win32 windows, and a terminal with kitty's text sizing protocol |
-| And the other displays? | Terminals without the protocol, and the GTK window, show every heading at normal size in one row: **exactly what they show today** |
-| A dialog too large for the screen? | Normal headings first; if it still does not fit, the text is cut, as today. Once it scrolls (step 6), it scrolls with large headings instead of both |
-| What scrolls? | `ScrollBody`, which takes a height for each line. It is used for plain lines, not Markdown, so the work there does not depend on the Markdown renderer |
+| What is large text? | A text run whose box is several rows high, with a font scale. The writer asks for it by name and gives the rows |
+| What changes in the grid? | `TextRun` gets `box_rows` and `font_scale`. A plane's rows stay screen rows, and nothing else about planes changes |
+| Who knows of lines? | Who has them: the Markdown renderer and `ScrollBody` add up the heights of their lines |
+| Which headings are large? | Levels 1 to 3, in two rows, at 2, 1.5 and 1.2. Levels 4 to 6 have the size of the text and a style each |
+| Who draws them large? | The Vulkan and Win32 windows, and a terminal with kitty's text sizing protocol |
+| And the other displays? | Terminals without the protocol and the GTK window show levels 1 to 3 at normal size in one row, as today. Levels 4 to 6 get their styles everywhere |
+| A change of style within a line? | One run, as today, and measured as one (step 1). In a window nothing snaps to a cell |
+| A dialog too large for the screen? | Normal headings first; if it still does not fit, the text is cut, as today. `InfoModal` scrolls instead from step 6 |
 | GTK? | Kept as it is, with one changed signature. [Why](#the-gtk-window) |
 
 ## What exists today
 
-**Planes and runs.** A plane is a grid of cells (`local_`, a `CellBuffer`) and a list of text runs (`texts_`).
-`SurfacePlane::putRun()` (`src/SurfacePlane.cpp`) does one of two things:
+**Runs.** `SurfacePlane::putRun()` (`src/SurfacePlane.cpp`) writes proportional text, where `proportional_text_` is
+set (the windows), as blank cells marked with a `TextRun` (`include/cellui/scene/VisualTypes.h`), whose box is one
+row: `box_row`, `box_col`, `box_cols`. Everywhere else it writes cells.
 
-- where `proportional_text_` is set (the windows), it writes blank cells marked with a `TextRun`
-  (`include/cellui/scene/VisualTypes.h`), whose box is one row: `box_row`, `box_col`, `box_cols`;
-- elsewhere it writes the text as cells.
-
-`DisplayInfo::proportional_text` is false in every terminal. Rows are addressed by number in each call; there is no
-pen that moves down.
-
-**From plane to scene.** `SurfacePlane::freeze()` (`src/SurfaceFreeze.cpp`) compares the cells and runs with the last
-`CellGrid` and makes a new one where they differ. It is the only place where a plane's cells enter the scene. The grid
-can already have more rows than the plane: a scrolled plane holds one row more (`overscan_`), a gliding one many more
-(`extra_rows_`).
-
-**Composition.** `SceneCompositor::composeNode()` stamps the grid's cells at the node's position, and `frameRun()`
-moves the box of a run into the frame's coordinates. Clips, covers, lifts, borders, bands, pictures, scroll layers and
-hit areas all count the grid's rows as screen rows.
+**Composition.** `SceneCompositor` copies the marks that show, and `frameRun()` moves the box of a run into the
+frame's coordinates. The box may begin outside the screen.
 
 **Markdown.** `markdown::layout()` (`src/Markdown.cpp`) wraps to a width with a `Measure` and returns
 `std::vector<Line>`, a line being a vector of runs. A heading is all bold, and its level is dropped. Blocks are
 separated by one empty line.
 
-**The information dialog.** `InfoDialog::show()` (`src/InfoDialog.cpp`) wraps at `width - 4`. Its height is the number
-of lines plus four (padding, title, gap, padding), at most `max_rows`. **Lines past that are not drawn**
-(`infodialog_cuts_text_that_does_not_fit_the_rows` in `tests/InfoDialogTests.cpp`). `InfoModal::layout()` gives it a
-width of `min(60, cols)` and the whole screen's rows, and centres it. `ModalDialog::relayout()` lays it out again on a
-new size or style. `InfoDialog` can also be used without `InfoModal`, by an owner that handles the input itself.
+**The information dialog.** `InfoDialog::show()` (`src/InfoDialog.cpp`) wraps at `width - 4` and writes each line with
+one `putEmphasisedText()`. Its height is the number of lines plus four (padding, title, gap, padding), at most
+`max_rows`. **Lines past that are not drawn.** `InfoModal::layout()` gives it a width of `min(60, cols)` and the whole
+screen's rows, and centres it.
 
-**Scrolling.** `ScrollAxis` (`include/cellui/Viewport.h`) counts whole cells. `PlaneScroll` says "The rows are one
-cell high", `ScrollBody::setCount()` takes the number of one-row lines, and `Plane::setScrollOffset()` shifts by less
-than one cell. `ScrollBody` is what a dialog of scrolling text owns. `InfoDialog` does not use it.
+**Scrolling.** `ScrollBody` is what a dialog of scrolling text owns. It takes a number of one-row lines
+(`setCount()`). `InfoDialog` does not use it.
 
-### Where the brief and the code differ
+## A line of several styles
 
-| The brief | The code |
+### Today
+
+**A line is one box holding rich text already, and nothing snaps to a cell.** `InfoDialog` puts the line's text into
+one run, whose bold and italic parts are byte ranges (`TextEmphasis`), anywhere, also inside a word.
+`TextRunRasterizer::draw()` cuts the text at the ranges and draws each part where the pen stopped after the one before
+it. Win32 gives the line to DirectWrite as one layout with the ranges on it.
+
+Measured with `TextRunRasterizer` in cells of 10 x 20 pixels, with this machine's proportional font:
+
+| Text | Part | Begins at pixel | In cells |
+|---|---|---|---|
+| "A small **bold** word" | "A small " | 2 (the margin) | 0.2 |
+| | "**bold**" | 57 | 5.7 |
+| | " word" | 88 | 8.8 |
+| "un*believ*able" | "un" | 2 | 0.2 |
+| | "*believ*" | 20 | 2.0, by chance |
+| | "able" | 61 | 6.1 |
+
+At `aada5c5` the same parts began at 52 and 83: the space before a style was lost, and the bold word stood close to
+the one before it. `01e1681` corrected that (pull request 385).
+
+What is still wrong is around the run, not in it:
+
+| | Today |
 |---|---|
-| A title is drawn through the path pictures of text use in terminals | Not for a plane's text: `TerminalOutput` never reads `FrameInfo::text_runs`. Terminals have text in pictures in two other places, a blurred backdrop and the labels of charts and scopes, and both stay. Decided: no such path is made for headings; a terminal draws them by the protocol only |
-| The dialog expects its text to fit | It sizes itself to the text but cuts what the screen has no room for. That stays, after the fallback to normal headings |
-| The heading's role and level in the semantics are unchanged | There are none: `Semantics.h` has no heading role, and `InfoModal` gives the Markdown source as its value. That stays as it is |
-| The renderer's plain-text output | There is none. With no screen the source itself is printed. Unchanged |
-| The dialog against its golden files | There are none. Only `tests/golden/gallery.txt` has an information dialog in it |
-| The content is equally high on every display | True **for equal line breaks**. Proportional text already wraps elsewhere than cells do, so a paragraph can differ by a line today |
-| Row numbers equal plane rows | Already not so for a scrolled plane, which holds more rows than it shows |
+| **A line can break inside a word** | `layout()` makes a word of each part, and may put any word on a new line. "cc*dddd*" becomes "cc" and "*dddd*" on two lines |
+| Measuring | By parts, and each has the margin of a whole text added. A line with two changes measures 4 pixels too wide, and wraps early |
+| Spaces | Always regular. A heading "Two bold words" is five parts, as its two spaces are not bold |
+| Selecting | `ComposedText::piece()` measures with the run's own face, so after a bold part the letters copied are not quite those marked |
+| Cutting with an ellipsis | `draw()` measures the same way |
+| Shaping | Each part by itself. That is right where the font changes, as no font has a kerning pair with another. Where only the colour changes a pair is lost |
 
-`TextFace::zoom` is something else: it enlarges cells about their centre for an animation and takes no room. It is not
-used here.
+### The change
 
-## Considered and rejected
+**A line is measured as it is drawn: whole, with its ranges.** No new kind of run is needed, as `TextRun` carries its
+parts.
 
-Each of these makes a writer know of rows it did not write:
+- `TextMeasure::width()` takes the text, its `TextStyle`, its `TextEmphasis` and the font scale, and
+  `Plane::textWidth()` the same. The margin is added once. Today's call for one face stays as the short form.
+- The rasteriser and the measure set a line with one function. With `claude/text-switch` it is the provider's
+  `shape(text, font, spans)`, which sets a whole line with its parts. It cuts at a change of colour too, and should
+  cut only at a change of font and share the glyphs out by part afterwards.
+- `layout()` breaks a line only at a space. A word is all its parts up to the next one.
+- A space has the style of the words round it where both have the same, and is regular otherwise. A heading is then
+  one part, unless it has italics in it.
+- `ComposedText::piece()` and the ellipsis use the same measure.
 
-- a run whose box covers the rows below it;
-- a row span, or cells that belong to the row above;
-- a double-height line that is written twice, or whose second row is skipped (the terminal's own DECDHL is one);
-- a scaled layer over the plane, for which the writer leaves room.
-
-**A heading drawn as a picture in a terminal** is rejected too: it would be in another font than the rest of the
-screen, and could not be selected or copied.
-
-That is about the text of planes only. **Text in the pictures a terminal shows today stays as it is**, as nobody
-selects or copies it:
-
-- what is behind a dialog, drawn and blurred by `BackdropEmulation` with `canvasRasterizer()`, its text included.
-  Large headings have to be [added to it](#what-is-blurred-behind-a-dialog);
-- the labels of scopes, charts, dials and polar pads, which are part of the drawing (`fillText()` in
-  `src/GraphicsRasterizer.cpp`, `TraceImage.cpp`, `HeatmapImage.cpp` and others).
+A large heading is the same run at its scale: the parts follow each other in the same way, with each advance as much
+larger.
 
 ## The design
 
 ### Data
 
 ```cpp
-struct RowSize {
-  int height = 1;            // whole cell rows, 1 or more
-  double font_scale = 1.0;   // a factor of the normal text size, for the row's proportional text; at most `height`
-  bool operator==(const RowSize &) const = default;
+struct TextRun {
+  ...
+  int box_row = 0, box_col = 0, box_cols = 0;
+  int box_rows = 1;          // the height of the box, 1 or more, with no limit
+  double font_scale = 1.0;   // a factor of the normal text size, 1 or more and at most box_rows
 };
 ```
 
-- `SurfacePlane` has a `std::vector<RowSize>`, empty while every row is 1/1: a plane without tall rows costs nothing.
-- `TextRun` gets `double font_scale = 1` and `int box_rows = 1`, set from the row's size when the plane is frozen. Its
-  defaulted `operator==` then tells a run that only changed size from the old one.
-- **The scale is at most the height.** At scale 2 a full block fills two rows exactly, so 2 is the largest for two
-  rows; a smaller scale in the same rows has more room around it. `setRowSize()` asserts it and caps the scale.
-- `CellGrid` gets **nothing**. It holds screen rows, as now.
+`CellBuffer::Cell::text_run` marks the cells of all its rows, as it marks those of one today. `CellGrid`, the scene
+and the transactions do not change, and `frameRun()` copies the new fields as it is.
 
-The brief puts heights in the cell grid too. The grid is what the worker, the compositor and the backends read, and
-none of them asks which row the writer meant; only the application's thread does, and it has the plane.
+**The scale is at most the height.** At scale 2 a full block fills two rows exactly. It may be less: the text then has
+more room round it.
 
-### Setting it
+### Writing one
 
 ```cpp
-// The size of a row, for what is written into it after. erase() makes every row 1/1 again.
-virtual void setRowSize(int row, RowSize size);
-int rowTop(int row) const;            // the first screen row, from the plane's top, of a writer's row
-int rowAt(int screen_row) const;      // the writer's row that a screen row belongs to
-int rowsThatFit() const;              // how many of the writer's rows are wholly within the plane
-virtual double textWidth(const std::string & text, const TextFace & face, double font_scale) const;
-virtual bool scalesText() const;      // DisplayInfo::scaled_text, as smoothScroll() is
+// The cells a text is given: `rows` x `cols` from where it is put. Its font is `font_scale` times the normal size.
+struct TextBox {
+  int rows = 1, cols = -1;   // -1: to the plane's edge, as putText()
+  double font_scale = 1.0;
+};
+virtual void putText(int y, int x, const TextBox & box, const std::string & text, const TextStyle & style = {}, const TextEmphasis & emphasis = {});
+virtual double textWidth(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis = {}, double font_scale = 1.0) const;
+bool scalesText(double font_scale) const;   // whether the display draws it: DisplayInfo::max_font_scale
 ```
 
-- **The size is set before the row is written**, because on a terminal `putRun()` chooses between a run and cells by
-  the row's scale. Setting another size for a row that has been written is an error that a debug build asserts.
-- `erase()` resets, so a widget that erases and draws leaves no stale heights. `resize()` keeps them.
-- `setRowSize()` calls `touched()`. `freeze()` looks at the cells only when they changed, so a change of sizes needs
-  its own flag there. It gets a line in `tests/SurfaceCommitTests.cpp`.
-- No other drawing call changes its signature. `putstr()`, `putText()` and the rest take the writer's row.
+- **Only a writer that asks gets a box of several rows**, and it says how many. `putstr()`, `putText()` and
+  `putEmphasisedText()` stay as they are.
+- The box's cells become blank in the plane's current style, with its background, as a run's do today. A writer that
+  wants a background over the whole width of both rows fills both rows.
+- `y` may be negative, and the box may end below the plane: what lies in the plane is marked.
+- Writing into one of its cells afterwards takes that cell from the box, in any of its rows.
+- It calls `touched()`, and gets a line in `tests/SurfaceCommitTests.cpp`.
 
-### Size
+**Text in the box** is centred vertically, and its alignment and overflow are the style's. A proportional run's font
+size is 0.72 of the cell's height, so at scale 2 it takes some 1.7 to 2 rows with ascent and descent.
 
-**Confirmed: a plane's size stays in screen rows.** `getDim()`, `resize()`, the node's size and everything that
-centres or places a plane are untouched. The buffer keeps as many rows as now: each of the writer's rows is at least
-one screen row high, so the plane never shows more of them than it has screen rows.
+**As plain cells.** Where `scalesText()` is false for the scale, the same call writes the text at normal size on row
+`rows / 2` of the box, and blanks the other rows. That is guarantee 3, and it is one path for every display and every
+limit. `textWidth()` follows the same rule, so text is measured as it will be drawn. At scale 1 text is on that row
+too, as cells or as a run of one row, whatever the display.
 
-The consequence for a writer: in a plane with tall rows `getDim().first - 1` is no longer the last visible row. A
-widget that fills its plane from top to bottom asks `rowsThatFit()` or adds up heights itself. A last row that fits in
-part is clipped.
+**The font** does not matter: monospace text at a scale above 1 is a run as well, as it does not fit the grid.
+`TextFont::MONOSPACE` is there already.
 
-### From the writer's rows to screen rows
+### Any height
 
-`freeze()` builds the grid for the scene from `local_` by going through the writer's rows and copying each into
-`height` screen rows, until the grid is full:
+A heading may take three rows, and other text may one day take thousands.
 
-- **Every screen row of a tall row has its cells' background**, `see_through`, blend, backdrop and lift. Rows after
-  the first are `lift_joined`, so a lifted tall row is one raised area.
-- **A run** marks its cells on all of the screen rows. `box_row` is the first of them, `box_rows` the height. On a
-  display that does not scale text, a run is treated as cell text instead: one row high, on the row that cell text
-  has.
-- **Cell text**, in a tall row of scale 1, is on one screen row; the cells above and below it are blank.
+- Rows are `int`, and sums of them too. Nothing stores a row count in less.
+- `putText()`, the compositor and the renderers go over **the cells of a box that are in the plane or on the screen**,
+  never over `box_rows`. A box of 10 000 rows in a dialog of 30 costs 30 rows of marks.
+- The windows draw only the parts of the text that show (below), and the terminal only the rows its text is on.
+- The position of the text in the box is calculated from `box_row` and `box_rows`, which may lie far outside the
+  screen.
 
-With no tall row it is today's path, with no copy.
+**Rotated text** could be added to the box later. Nothing here rules it out, if three things are kept:
 
-### Text in a tall row
+- That the scale is at most `box_rows` is checked in one place, `putText()`. For text that runs down it is the columns
+  that count.
+- Where the text lies in its box is said by what sets it, `TextRunRasterizer`, and no renderer assumes the middle
+  rows.
+- `textWidth()` is the length along the line.
 
-**A run** is measured at the row's scale, centred vertically in the row, and clipped to it. `TextRunRasterizer`
-centres a run in its box already, and the protocol centres with `v=2`. It fits: a proportional run's font size is 0.72
-of the cell's height (`TextRunRasterizer.cpp`), so at scale 2 it is 1.44 cells, with ascent and descent some 1.7 to 2
-cells, in two rows. In a terminal the whole cell is scaled.
+What would have ruled it out is the first design: a height for a whole row of the plane would have given everything
+beside such a text the same height.
 
-A common baseline with the cell text was considered. It puts the title at the bottom of its row, so on a filled row it
-looks low. The cost of centring is that a run and cell text in one tall row do not share a baseline; a writer puts one
-or the other there.
+### Selecting
 
-**All text of a scaled row is a run, in the monospace font too.** Scaled characters do not fit the grid, so they
-cannot be cells. `TextStyle::font` and `TextRun::font` have `MONOSPACE` already, and `TextRunRasterizer` has its size.
-`putstr()` in such a row makes a monospace run as wide as its text. This follows from the same path and is no work of
-its own; the Markdown renderer does not use it.
-
-**Text in a tall row of scale 1 is as in any row**, a run or cells. Cells are drawn on screen row `height / 2` of the
-row, the lower one of two, as `Table` does with rows of more than one cell (`y + row_height_ / 2`, `src/Table.cpp`).
-So is all text where the display does not scale.
-
-### What is placed by row
-
-| | Rule |
-|---|---|
-| Text cursor (`setCaret()`) | The writer's row. Mapped to the row's text line. `setCaret()` commits at once today, so the mapped caret is committed in `freeze()` too, where sizes may have changed after it |
-| Pictures, graphics, slots, bands | **Not in a plane with tall rows, at first** (asserted). Their rows are positions and sizes in cells at once, and no user needs both |
-| Child planes | **Not at first** (asserted). A child's position is its node's, in screen rows; it would be right for a writer that uses `rowTop()` and silently wrong for one that does not |
-| Hit areas | Untouched: they are whole planes, in screen cells |
-| A pointer event | `Widget::localCell()` goes on giving the screen row within the plane. A widget with tall rows passes it through `rowAt()` |
-| Selection | Made on the composed screen, so it needs no mapping. But a run that marks two rows must be **copied once**, and measured at its scale: `ComposedText::copy()` (`src/DialogSelection.h`) works row by row. In a terminal the terminal selects |
+`ComposedText` reads a selection row by row. A box of several rows is one line of it: **a press, or the pointer, on
+any row of a box counts as on the first of its rows that shows.** The range is then as for a run of one row, the text
+is copied once, and the tint marks the same columns in all the rows of the box. In a terminal the terminal selects.
 
 ## The displays
 
-| Display | Large text | A Markdown heading |
-|---|---|---|
-| Vulkan, Win32 | A run at its scale in the display's proportional font | Its level's size |
-| Terminal with text sizing | The protocol, in the terminal's own font | Its level's size |
-| Terminal without it | None | One row at normal size, bold, as today |
-| GTK | None | One row at normal size, bold, as today |
-| Line prompt, no screen | | The source is printed, as today |
+| Display | Font scale up to | Beyond it | Limit on the height |
+|---|---|---|---|
+| Vulkan, Win32 | No limit: what is outside the box or the screen is not drawn | | None |
+| Terminal with text sizing | 7, the protocol's largest `s` | Plain cells | None: the blocks are as high as the text, not as the box |
+| Terminal without it, GTK | 1 | Plain cells | None |
+| Line prompt, no screen | | The source is printed, as today | |
 
-`DisplayInfo` gets `bool scaled_text`, false unless a backend sets it. `putRun()` makes a run when `scaled_text` and
-the row's scale is not 1, whatever the font, or when `proportional_text` and the font is proportional, as today;
-otherwise it writes cells. `textWidth()` follows the same rule, so **text is measured as it will be drawn**, and where
-the display does not scale, the scale does not count. `TextMeasure::width()` gets the scale as an argument.
-
-A writer may ask for a tall row on a display that does not scale. Its text is then at normal size in a taller row. The
-Markdown renderer never does that.
+`DisplayInfo` gets `double max_font_scale = 1`. It says both whether the display scales text and how far, and a
+backend sets it.
 
 ### Windows
 
-Both draw a run as one row today and would get a two-row run wrong:
+Both go row by row today and set the text again in each row and each stretch of marked cells. A box of two rows would
+show its text twice.
+
+**The text is laid out once, for its whole box**, and each rectangle of cells that shows gets its part of it. A popup
+over a part of it then moves nothing.
 
 | | Now | To change |
 |---|---|---|
-| Vulkan, `runQuads()` in `src/vulkan/Renderer.cpp` | Row by row, `slot(run, 1, marked columns)`; the run's box is not used. A two-row run would be drawn twice, one row high | One mask for the run's whole box, and a quad for each visible rectangle of its marks, with the matching part of the mask. `TextRunSheet::slot()` takes rows already; its key gets the scale |
-| Win32, `Painter.cpp` | Row by row, `drawTextRun()` one cell high | The box's height, a clip to the marked cells, a font size for each scale in `TextFormats` |
+| Vulkan, `runQuads()` in `src/vulkan/Renderer.cpp` | `slot(run, 1, marked columns)` for each row | The mask of the box is made in tiles of at most 8 rows by 128 columns, counted from the box's corner. Only a tile that shows and has ink in it is drawn and kept. `TextRunSheet`'s key gets the scale, the size of the box and the tile. A heading is one tile, as a run is now |
+| Win32, `Painter.cpp` | `drawTextRun()` for each row | One layout at the box's place, drawn with a clip for each rectangle that shows. `TextFormats` has a font size for each scale |
 
-With the box's mask, Vulkan also stops laying a run out anew in what is left of its box when a popup covers part of
-it.
+A box of thousands of rows with a line of text in it is one or two tiles. If all of it is ever ink, it is the tiles on
+the screen.
 
-**Blur needs nothing of its own here.** Both windows draw each layer below a scrim with its runs (`runQuads()` for
-every cell pass, `drawCells()` for every layer) and then blur those pixels, so a heading is blurred at its scale.
+One thing changes at normal size: where something is written over the end of a run, its text is cut there. Today it is
+set anew in the cells that are left, with its ellipsis moved. The gallery and the golden files show whether anything
+relies on that.
+
+**Blur needs nothing of its own.** Both windows draw each layer below a scrim with its runs and then blur those
+pixels, so a heading is blurred at its scale.
 
 ### The GTK window
 
-**It is kept, not deleted, and does not scale text.** It leaves `scaled_text` false, so the Markdown renderer gives it
-today's layout and no run with a scale reaches it. For a writer's own tall row `freeze()` gives it an ordinary one-row
-run. `Window.cpp` changes in one place: the signature of its `TextMeasure`, which ignores the scale.
+**It is kept, not deleted, and does not scale text.** It leaves `max_font_scale` at 1, so no box of several rows
+reaches it. `Window.cpp` changes in one place: the signature of its `TextMeasure`, which ignores the scale and
+measures by parts, as now.
 
 Deleting it is more work than that: until the 2D renderer exists, a Linux machine where Vulkan does not open would
 have no window, and the tests and CI jobs that use GTK would have to go or move first
@@ -256,46 +262,56 @@ it. `ingest()` keeps the columns of these four replies, which it does not look a
 to the `CSI ?6n` that starts the queries by their order. Fewer than the first four replies mean no support. kitty
 answers the `?` form (`report_device_status()` in its `screen.c`). The queries go to the alternate screen, which the
 first frame clears, so a terminal that prints them leaves nothing. tmux does not pass the protocol on, and its cursor
-does not move. `Capabilities::display.scaled_text` is the result, and whether parts can be drawn is known in `term/`
-alone; `CELLUI_TEXT_SIZING=0` turns it off, as `CELLUI_PIXELS` does for pictures.
+does not move. `max_font_scale` is the result, 7 or 1, and whether parts can be drawn is known in `term/` alone;
+`CELLUI_TEXT_SIZING=0` turns it off, as `CELLUI_PIXELS` does for pictures.
 
 #### Dividing text into blocks
 
-**To everything above `term/` a heading is one text run**, as proportional text is in a window. Blocks are only how
-the encoder sends that run, as the cell diff is how it sends cells. It cannot go out in one piece: the protocol needs
-the width of fractional text in whole cells (`w`), and `w` is at most 7.
+**To everything above `term/` a heading is one text run.** Blocks are only how the encoder sends it. It cannot go out
+in one piece: the protocol needs the width of fractional text in whole cells (`w`), and `w` is at most 7.
 
-`s` is the row's height, and `n/d` is scale / height, left out when it is 1. Without `w` each character would get a
-block of its own, `s` cells wide, which is right only at a whole scale. So the run is sent in **the smallest blocks
-that come out even**: as many characters as fill a whole number of `s` cells at the scale.
+`s` is **the smallest whole number that is not below the scale and is odd or even as the box's height is**, so that a
+block can stand in the middle of the box. (At scales above 6 there may be none up to 7; the text then stands half a
+row off.) `n/d` is scale / `s`, left out when it is 1. The run is sent in the smallest blocks that come out even: as
+many characters as fill a whole number of `s` cells.
 
-| Level | Height, scale | Sent as | A block |
+| Level | Rows, scale | Sent as | A block |
 |---|---|---|---|
 | 1 | 2, 2 | `s=2` | 1 character in 2 cells |
 | 2 | 2, 1.5 | `s=2:n=3:d=4:w=3:v=2` | 4 in 6 |
 | 3 | 2, 1.2 | `s=2:n=3:d=5:w=3:v=2` | 5 in 6 |
-| 4 | 1, 1 | ordinary cells | |
-| 5 | 1, 0.8 | `s=1:n=4:d=5:w=4:v=2` | 5 in 4 |
-| 6 | 1, 2/3 | `s=1:n=2:d=3:w=2:v=2` | 3 in 2 |
 
 - **The smallest**, because the terminal rounds its font's size and advance to pixels: an error starts again at each
-  block, and a popup's edge takes out less text. The bytes do not matter; a heading is a few blocks.
+  block, and a popup's edge takes out less text.
 - At a whole scale, ASCII goes out in one sequence without `w`; any other character has its own `w`, so that the
   terminal need not agree with us about its width.
-- A block holds whole clusters (`utf8::clusters()`) and ends where the pen changes, as at an italic word. A
-  double-width character counts as two and is never split.
-- A block that is not full (the last one, one before a change of pen, one that a wide character does not fit) is
-  rounded up to whole `s` cells. **Even spacing holds within a style**; after a short block there is a gap of less
-  than `s` cells more than its text.
-- Another scale, from a writer of its own, gets the nearest fraction with `d` up to 15, and the same rule.
+- A block holds whole clusters (`utf8::clusters()`). A double-width character counts as two and is never split.
+- Another scale gets the nearest fraction with `d` up to 15, and the same rule.
 - Control characters are taken out of the text, which has to be free of them.
+
+#### A change of style in a block
+
+A block has one pen, so it ends where the style changes, and the next begins on a cell that a block can begin on.
+**That leaves a gap**, depending on how many characters the last block has:
+
+| | Characters in the last block | Gap in cells | With parts of blocks |
+|---|---|---|---|
+| Level 1 | Any | None | None |
+| Level 2 | 1, 2, 3, 4 | 0.5, 1, 1.5, none | 0.5, none, 0.5, none |
+| Level 3 | 1, 2, 3, 4, 5 | 0.8, 1.6, 0.4, 1.2, none | 0.8, 0.6, 0.4, 0.2, none |
+
+- **What a person sees.** At a space, a wide one: up to 3 cells in place of 1.5 at level 2, and 2.8 in place of 1.2 at
+  level 3. Inside a word, a hole of up to one and a half letters.
+- **It is rare.** A heading is all bold, its spaces too from step 1 on, so only italics in it change the pen.
+- **Parts make it less than a cell.** A block's `w` is then cut to the cells that have text, with the key `c`, and the
+  next may begin on any cell. Nothing else avoids it: a pen belongs to a block, and a block to whole cells.
+- It is part of the run's width, so nothing overlaps or wraps wrongly.
 
 #### Measuring
 
-The text is in the terminal's font, so its width is a number of cells: the sum of its blocks. **One function divides
-text into blocks, and both the terminal's `TextMeasure` and the encoder use it**, so measured and drawn width are
-equal, rounding included. The run's alignment and its ellipsis work on the same blocks. At scale 1 it is the cells'
-width, as today.
+The width is a number of cells: the sum of its blocks, gaps included. **One function divides text into blocks, and
+both the terminal's `TextMeasure` and the encoder use it.** The run's alignment and its ellipsis work on the same
+blocks. At scale 1 it is the cells' width, as today.
 
 #### What the frame encoder does
 
@@ -304,7 +320,7 @@ a menu or a tooltip can begin at a heading's second row. That has to look as it 
 on top and the rest of the heading shows. Three rules of the protocol are in the way of a diff cell by cell:
 
 - **Ordinary text written to a block's lower rows does not replace it.** The terminal moves the text to the right,
-  past the block, so the popup's text would be in the wrong place.
+  past the block.
 - **Ordinary text written to its first row removes all of it**, the part beside the popup too.
 - **A heading that goes away can leave nothing to write.** In the frame its cells hold no characters, only the run's
   mark. Blank cells after it look unchanged, and the old heading would stay on the screen.
@@ -312,7 +328,7 @@ on top and the rest of the heading shows. Three rules of the protocol are in the
 Therefore `encode()` is also given the frame's runs, keeps what it last sent of them, and does this:
 
 1. It finds the blocks of every run with a scale, each with its place, text, pen and **the cells of it that show**: on
-   the screen and marked with its run.
+   the screen and marked with its run. The rows of a box above and below its blocks are blank cells.
 2. A block of the last frame that is not there as it was, or does not show the same cells, is erased with `CSI n X`
    (ECH), which removes it whichever row it is written to; of a block drawn in parts, each part. Its cells count as
    unknown.
@@ -324,22 +340,23 @@ An unchanged block is no bytes. Clearing the screen forgets the blocks with the 
 **Parts.** From kitty 1.0.0 a block can be drawn in part, with the keys `x`, `y`, `c` and `r`, exactly at the cursor.
 The encoder sends one for each row of a block that shows, or two where a popup lies in the middle. **A terminal
 without them cannot show part of a block at all.** There the cells that are left of it are blank in their own
-background, at most five beside a popup, or a row above or below one.
+background.
 
 | | With parts | Without (kitty 0.40 to 0.51) |
 |---|---|---|
 | A popup over a heading's second row | On top; the first row shows above it | On top; the blocks it touches are blank above it |
 | A popup over the middle of a heading | On top; the rest shows up to its edge | On top; up to five cells blank beside it |
+| A heading half scrolled out | Its visible half | An empty row |
 | The popup closes | The blocks are whole again | The same |
 
 Such a rest is not written at normal size instead: a heading would show two sizes at once, and would change size when
 something passes over it.
 
-A run whose cells do not share one background is written as cells at normal size, on the row cell text has: a block
-has only one background.
+A run whose cells do not share one background is written as cells at normal size, on the box's text row: a block has
+only one background.
 
-`TerminalOutput` therefore hands on `FrameInfo::text_runs`, and keeps them in `Held` and for frames held back while
-pictures settle.
+`TerminalOutput` hands on `FrameInfo::text_runs`, and keeps them in `Held` and for frames held back while pictures
+settle.
 
 #### What is blurred behind a dialog
 
@@ -357,59 +374,62 @@ A tile's fingerprint includes the runs in it, so a changed heading is drawn agai
 their run marks go, and with them the blocks: the sharp heading is removed in the frame that shows the blur, and comes
 back when the dialog closes.
 
-### A tall row half out of view
-
-| | Shown |
-|---|---|
-| Window | The visible part of the glyphs, also by parts of a cell while it glides |
-| Terminal that draws parts of blocks | The visible half of the glyphs |
-| Terminal with text sizing, without parts | An empty row |
-| Terminal without, or GTK | The row with the text if that one is visible, otherwise an empty row |
-
-In a terminal content scrolls by whole rows, so a two-row heading comes in as its upper half (without parts: an empty
-row), then the whole. It goes out the same way. Each step writes its blocks one row further, a few hundred bytes, in
-the same frame as the rest.
-
 ## Markdown and the information dialog
 
-### Heading sizes
+### The six levels
 
-| Level | Height | Font scale | Against the next level |
+| Level | Rows, scale | Style, where the display scales text | Style elsewhere (proposed, see below) |
 |---|---|---|---|
-| 1 | 2 | 2 | 1.33 times as wide |
-| 2 | 2 | 1.5 | 1.25 |
-| 3 | 2 | 1.2 | 1.2, and a row higher |
-| 4 | 1 | 1 | 1.25 |
-| 5 | 1 | 0.8 | 1.2 |
-| 6 | 1 | 2/3 | |
+| 1 | 2, 2 | Bold | Bold, underlined, accent colour |
+| 2 | 2, 1.5 | Bold | Bold, accent colour |
+| 3 | 2, 1.2 | Bold | Bold, underlined |
+| 4 | 1, 1 | **Bold italics** | The same |
+| 5 | 1, 1 | **Underlined, normal weight** | The same |
+| 6 | 1, 1 | **Italics, muted colour, normal weight** | The same |
 
-All are bold, as today. These are close to what browsers give headings without a style (2, 1.5, 1.17, 1, 0.83, 0.67),
-moved to fractions that divide into small even blocks. Six levels cannot all be larger than the text and still be told
-apart: between 1 and 2 they would be 15 % apart. Level 6 is small in a window with a small font (about 9 pixels in
-cells 18 high); it is there to be complete, and the table is the one place to change it.
+**Levels 4 to 6** become weaker from one to the next: bold, then a line, then only a slant in a quiet colour
+(`Theme::text_secondary`). No two share a weight and a slant, and none is plain bold, so each differs from a bold word
+in a paragraph. Each keeps a mark of its own **without colour**: a terminal needs only bold, italics and underline.
+One without italics shows 4 as bold and 6 as muted; one without underline shows 5 as plain text, still on a line of
+its own.
+
+Italics inside an italic heading are upright, as a book sets them. Bold inside levels 5 and 6 is bold. Capitals were
+considered and left out: they change what is copied, and not every letter has one.
+
+**Levels 1 to 3 where text is not scaled: a proposal, not decided.** All are plain bold there today. With the styles
+of the last column they can be told apart, and from levels 4 to 6 too, at no cost in rows. Without colour, 1 and 3
+look alike. Until it is decided they stay plain bold.
+
+The renderer says what a style is by role (accent, muted), and who draws it takes the theme's colour. `Line` therefore
+gets `underline` and `role` beside its runs.
 
 **The empty line after a block stays one row, after every heading too.**
 
 ### Layout
 
 ```cpp
-struct Line { std::vector<Run> runs; RowSize size; };
+struct Line {
+  std::vector<Run> runs;
+  int rows = 1;
+  double font_scale = 1.0;
+  bool underline = false;
+  Role role = Role::TEXT;    // or ACCENT, MUTED
+};
 
-// Wrapped to `width` cells as `plane`'s display sets it. Headings have their level's size, or normal size where the display does not
+// Wrapped to `width` cells as `plane`'s display sets it. Levels 1 to 3 have their size, or normal size where the display does not
 // scale text, and where the lines would take more than `max_rows` screen rows.
 std::vector<Line> layout(const Document &, int width, const Plane & plane, int max_rows = kNoLimit);
 int screenRows(const std::vector<Line> &);     // the sum of the heights
 ```
 
-**The sizes are the renderer's, as bold is.** No caller passes any, `InfoDialog` included: a text with a level-1
-heading gets a large one wherever it is rendered. The function that does the work takes a table of six `RowSize`s and
-a `Measure`; it is internal (a private header, for the renderer and its tests), and today's public `layout()` with a
-`Measure` goes. `Measure` is given the scale with the run, so a heading wraps at its own. Each wrapped line of it is a
-row of the heading's size.
+**The sizes are the renderer's, as bold is.** No caller passes any, `InfoDialog` included. The function that does the
+work takes the table of sizes and a `Measure`; it is internal (a private header, for the renderer and its tests), and
+today's public `layout()` with a `Measure` goes. A heading wraps at its own scale, and each wrapped line of it has the
+heading's rows.
 
-The renderer uses the table of all 1/1, the same function and no second kind of layout, when:
+The renderer lays out with every size 1/1, by the same function, when:
 
-- the display does not scale text (`Plane::scalesText()`). The result is today's;
+- the display does not scale text;
 - the lines take more than `max_rows`;
 - a word of a heading is wider than `width` at its scale. Words are not broken, so it would be cut; at scale 2 that is
   a word of more than 28 characters in the widest dialog.
@@ -419,112 +439,101 @@ All headings change together, so that one text never shows a level in two sizes.
 ### The dialog
 
 `InfoDialog::show()` passes the rows it has, `max_rows - 4`, and is as high as `screenRows() + 4`. If that is still
-too much it is `max_rows` high and the text is cut, as today. Its width, its centring and the layout on a new screen
-size are untouched. **Its own title stays at normal size.**
+too much it is `max_rows` high and the text is cut, as today. It writes each line with `putText()` at **the sum of the
+heights before it**. Its width, its centring and the layout on a new screen size are untouched. **Its own title stays
+at normal size.**
 
-It sets the size of each row before writing it, and erases first, which it does not do today; without that an old
-height would stay when it is shown again with another text.
-
-The gallery's Markdown section draws the lines into the page itself, which has pictures and child planes. It gets a
-plane of its own for them.
+The gallery's Markdown section does the same in the page it has.
 
 ### Where the box is used
 
-A popup is not modal; a dialog is. No use of `InfoDialog` is a popup, so there is nothing to fix:
+A **popup** opens when the pointer rests on something, and does not take the keyboard. A **dialog** is opened on
+purpose and takes the input until it is closed. **Every use of `InfoDialog` is a dialog**, but for the gallery's
+sample. cellui's popup by this definition is `Tooltip`.
 
-| Where | What it shows | |
-|---|---|---|
-| cellui, `InfoModal` | A title and Markdown | A dialog |
-| cellui, `Application::showMessage()` (`examples/flight_booker.cpp`: "Booked") | A message to close, through `InfoModal` | A dialog |
-| cellui, `Gallery` | A sample of the box, drawn in the page | A picture of a dialog |
-| synth, `InteractiveUI::showInfoDialog()` | "About" (a level-1 heading and paragraphs) and "Clip sample details" (a level-2 heading for each layer), through `InfoModal` | Dialogs |
-| synth, `OutlineView::renderInfoPopup()` | "Details": an instrument's or rhythm's name as a level-1 heading, a hint, a description | A dialog without blur, in spite of its name: it takes all input while it is open |
+| Use | Opened by | Keys while it is open | Closed by |
+|---|---|---|---|
+| `InfoModal`: `Application::showMessage()`, synth's "About" and "Clip sample details", and the about boxes of other applications | A command, a menu item or a button | All go to it. What had the focus keeps it, gets nothing, and has the keys again afterwards | Escape, Enter, `q`, C-g |
+| synth's "Details" (`OutlineView::renderInfoPopup()`) | The command `outline-info`: `?` in the outline, its "Info" button, its context menu or the command palette. Never the pointer resting | All go to the outline, which drops them but for those that close it. Two are let through: a redraw and the release of a key, which ends a held preview note. The outline keeps the focus | `?`, Escape, C-g, a click anywhere, leaving the live view or hiding the outline |
+| The gallery's sample | Nothing: it is drawn in the page | It takes none | |
 
-The last one stays as it is, and its level-1 heading becomes large with the others. Only the comment in `InfoDialog.h`
-is wrong, which says "details popup"; step 3 corrects it.
+Each is in the middle of the screen, and follows neither the pointer nor a widget. "Details" shows the row under the
+outline's cursor, and the keys that move the cursor do not reach it meanwhile.
+
+**Nothing changes in the "Details" box**, its names and its comments included. Its level-1 heading becomes large, as
+the renderer does that.
 
 ## Scrolling
 
-The first user is a details dialog of **plain lines with section headings in a `ScrollBody`**. It has no Markdown in
-it, and its headings are ordinary `putText()` calls. So heights belong to `ScrollBody`, and a scrolling Markdown text
-is another user of the same.
+A dialog of plain lines in a `ScrollBody` is the first user; a scrolling Markdown text is another.
 
-- **The axis stays in screen rows.** Its content is the sum of the heights. `ScrollAxis`, `ScrollGlide`, the wheel,
-  paging, `drawScrollbar()` and `ScrollbarDrag` are untouched, and the thumb is right without a change.
-- **`ScrollBody::setRows(std::vector<RowSize>)`** beside `setCount()`, which stays for rows of one cell. `layout()`
-  finds the line under the first screen row, and sets the sizes of the rows it has erased. The dialog's loop over
-  `drawnRows()` from `firstLine()` stays as it is: both go on counting lines.
-- **Plain lines with sizes of their own** ask `scalesText()` first, as the renderer does, if they want one row where
-  the display does not scale.
-- **A first line that is partly above the view.** `setScrollOffset()` shifts by less than a cell, so a plane also
-  needs `setRowCut(int screen_rows)`: `freeze()` leaves out that many screen rows at the top. A run that is cut this
-  way has a negative `box_row`, and its marks say what shows. The cut is used when gliding too, so the reach that
-  `PlaneScroll` holds needs no rounding to whole lines.
-- **Finding a line.** `PlaneScroll::indexAt()` gives a screen row of the content and `ScrollBody` turns it into a
-  line. The keys that find a moved row (`PlaneScroll::Key`) count rows; they are for lists, which keep rows of one
-  height.
+- **The axis stays in screen rows.** Its content is the sum of the heights. `ScrollAxis`, `PlaneScroll`, the wheel,
+  paging and the scrollbar are untouched, and the thumb is right without a change.
+- **`ScrollBody::setHeights(std::vector<int>)`** beside `setCount()`, which stays for lines of one row. It keeps the
+  sums, and finds a line by halving, so a long text costs nothing per frame.
+- After `layout()`, `firstLine()` is the line on the first row drawn and `lineCount()` how many to draw.
+  **`rowOf(line)` is where to write it**, which is negative for a first line that is partly above the view. That one
+  is an ordinary box that begins above the plane and is clipped.
+- A line that gets its text as plain cells shows it on the row `rows / 2`, if that one is in view.
 
-Lists (`Table`, `TreeView`, the palette, `ChoiceDialog`) get no tall rows from this. `Table::setRowHeight()` is one
-height for all rows and stays.
+Lists (`Table`, `TreeView`, the palette, `ChoiceDialog`) keep rows of one height.
 
 ### The information dialog scrolls
 
-After that, as a change of its own: the text of `InfoDialog` goes into a `ScrollBody`, under the title that stays.
-`InfoDialog` handles the wheel, the scrollbar's drag and the keys (arrows, page, Home, End), and its owner passes them
-on: `InfoModal`, and synth's details box, which shows it without one and would otherwise still cut its text. The keys
-have to be enough by themselves: while a terminal selects text natively it may report no mouse. A text that fits looks
-as before, with no scrollbar.
+After that, as a change of its own: `InfoModal` puts the text in a `ScrollBody`, under the title that stays, and gives
+it the wheel, the scrollbar's drag and the keys (arrows, page, Home, End). The keys have to be enough by themselves:
+while a terminal selects text natively it may report no mouse. A text that fits looks as before, with no scrollbar.
+
+An owner that uses `InfoDialog` without `InfoModal` passes it no input, and its text is cut as before.
 
 **The order of fallbacks** is then:
 
-| | Until then | Once it scrolls |
+| | `InfoDialog`, and `InfoModal` until then | `InfoModal`, once it scrolls |
 |---|---|---|
 | 1 | The display does not scale text, or a heading's word is too wide: all headings at normal size | The same |
 | 2 | The text fits: headings at their sizes | The same |
 | 3 | It does not fit: all headings at normal size | **It scrolls, headings at their sizes** |
 | 4 | It still does not fit: it is cut | Gone |
 
-Normal headings for lack of room go, because their reason goes: a cut row could not be read at all, a scrolled one
-can. Kept in between, they would make a dialog whose screen is made smaller go from large headings to normal ones and
-back to large. `InfoDialog` then passes no `max_rows`, and the parameter of `layout()` goes with it.
+Normal headings for lack of room go there, because their reason goes: a cut row could not be read at all, a scrolled
+one can. Kept in between, they would make a dialog whose screen is made smaller go from large headings to normal ones
+and back to large.
 
 ## What changes and what does not
 
 | Changes | Stays untouched |
 |---|---|
-| `Plane.h`, `SurfacePlane`, `SurfaceFreeze.cpp` | `CellGrid`, `Scene`, transactions, `CellBuffer` |
-| `TextRun`, `TextMeasure`, `DisplayInfo` (one or two fields or an argument each) | `SceneCompositor`: `frameRun()` copies the new fields as it is |
+| `Plane.h`, `SurfacePlane`: one call and one measure | `SurfaceFreeze.cpp`, `CellGrid`, `Scene`, transactions, `CellBuffer`, `SceneCompositor` |
+| `TextRun`, `TextMeasure`, `DisplayInfo` (one or two fields or arguments each) | `InputDispatcher`, hit areas, `Widget::localCell()`, the text cursor |
 | `TextRunRasterizer`, `TextRunSheet`, `vulkan/Renderer.cpp`, `win32/Painter`, `win32/TextFormats` | `GlyphSheet`, shaders, swapchains, `RenderWorker`, `FrameRenderer` |
-| `DialogSelection.h` | `InputDispatcher`, hit areas, `Widget::localCell()` |
-| `Markdown`, `InfoDialog`, `InfoModal` (step 6), `Gallery.cpp` | `ModalDialog`, `Scrim`, semantics, the line prompt |
-| `term/Discovery`, `Capabilities`, `FrameEncoder`, `TerminalOutput`, the terminal's `TextMeasure`; `BackdropEmulation`, `CellRasterizer`; new: the division into blocks | `ImageEncoder`, `KittyImages`, `PictureSettle` |
-| `ScrollBody`, `PlaneScroll` | `ScrollAxis`, `Glide`, `Scrollbar` |
+| `DialogSelection.h` | `ModalDialog`, `Scrim`, semantics, the line prompt |
+| `Markdown`, `InfoDialog`, `InfoModal` (step 6), `Gallery.cpp` | `Table`, `TreeView`, `ChoiceDialog` |
+| `term/Discovery`, `Capabilities`, `FrameEncoder`, `TerminalOutput`, the terminal's `TextMeasure`, `BackdropEmulation`, `CellRasterizer`; new: the division into blocks | `ImageEncoder`, `KittyImages`, `PictureSettle` |
+| `ScrollBody` | `PlaneScroll`, `ScrollAxis`, `Glide`, `Scrollbar` |
 | `gtk/Window.cpp`: one signature | The rest of the GTK backend |
 
 ## Work in progress that shares these files
 
 | Work | Shared files | Order |
 |---|---|---|
-| Proportional runs set by the text provider (branch `claude/text-switch`, [canvas-replacement.md](canvas-replacement.md)) | `TextRunRasterizer`, `text/FreeTypeProvider.cpp` | **That first**, before step 2. The scale multiplies one font size (`sizeOf()`), which that branch moves. Written before, it would be written for canvas and again for the provider |
-| The geometry rasteriser (`claude/geometry-raster`) | None | Any |
-| The 2D window ([gtk-removal.md](gtk-removal.md)), not built | It will draw `TextRun`s from `TextRunSheet` | It should draw a run's box from `box_rows` from the start, by the same rule as Vulkan, and say `scaled_text` |
+| Proportional runs set by the text provider (branch `claude/text-switch`, [canvas-replacement.md](canvas-replacement.md)) | `TextRunRasterizer`, `text/FreeTypeProvider.cpp` | **That first**, before the rasteriser's part of step 1 and before step 2. It sets a whole line with its parts, and it moves the font size that the scale multiplies. It was made before pull request 385 and has to take that in |
+| The geometry rasteriser (pull request 383) | None | Any |
+| The 2D window ([gtk-removal.md](gtk-removal.md)), not built | It will draw `TextRun`s from `TextRunSheet` | It should draw the tiles of a box from the start, as Vulkan does, and set `max_font_scale` |
 | The removal of GTK | `gtk/Window.cpp` | Any |
-| Scrolling on the render worker, built for lists ([render-thread.md](render-thread.md)) | `PlaneScroll`, `ScrollBody` | In place. Step 5 builds on it |
-| Dialogs that grow (open pull request 295) | `Plane.h`, `SurfacePlane`, `ModalDialog` | Any; small conflicts |
-| Scrollbar reports (open pull request 382) | `Scrollbar.h`, `term/Discovery.cpp` | Before step 4 |
+| Dialogs that grow (pull request 295) | `Plane.h`, `SurfacePlane` | Any; small conflicts |
 
 ## Steps
 
-Each leaves cellui, and the applications that pin it, building and passing. Nothing looks different until step 3.
+Each leaves cellui, and the applications that pin it, building and passing.
 
-| # | Step | Waits for |
-|---|---|---|
-| 1 | **Rows.** `RowSize`, the calls on `Plane`, the mapping in `freeze()`, the caret. Text at scale 1 only | |
-| 2 | **Runs at a scale.** `TextRun`, `TextMeasure`, `TextRunRasterizer`, `scaled_text`; Vulkan and Win32; copying a selection | 1, `claude/text-switch` |
-| 3 | **Markdown and `InfoDialog`**, with the fallbacks, and the gallery. Large headings in the windows; terminals and GTK as today | 2 |
-| 4 | **Text sizing in terminals**: detection, blocks, measuring, the encoder, the blurred backdrop | 3 |
-| 5 | **Scrolling**: `setRowCut()`, `ScrollBody::setRows()` | 2; 4 for its terminal test |
-| 6 | **The information dialog scrolls** | 3, 5 |
+| # | Step | What a person sees | Waits for |
+|---|---|---|---|
+| 1 | **A line measured whole**: `TextMeasure` with ranges, breaking only at spaces, the style of spaces, the selection, the ellipsis | No line breaks inside a word | `claude/text-switch` for the rasteriser's part |
+| 2 | **Boxes of several rows**: `TextRun`, `TextBox`, `max_font_scale`, plain cells; Vulkan and Win32 by parts of the box; the selection | Nothing yet | 1 |
+| 3 | **Markdown and `InfoDialog`**: sizes for levels 1 to 3, styles for 4 to 6, the fallbacks, the gallery | Large headings in the windows; the styles everywhere | 2 |
+| 4 | **Text sizing in terminals**: detection, blocks, measuring, the encoder, the blurred backdrop | Large headings in kitty | 3 |
+| 5 | **Scrolling**: `ScrollBody::setHeights()` | Nothing by itself | 2; 4 for its terminal test |
+| 6 | **The information dialog scrolls** | Long texts can be read to the end | 3, 5 |
 
 ## Tests
 
@@ -533,34 +542,43 @@ asserts a colour, or repeats the table of sizes.
 
 | What | Where | Step |
 |---|---|---|
-| A plane with a tall row beside a normal plane: the normal one is as without it | `TestBackend` | 1 |
-| The row after a tall one is directly below it: no row skipped, none covered, also for the last row and one that fits in part | `TestBackend` | 1 |
-| Random heights: every screen row belongs to one of the writer's rows, and `rowAt(rowTop(r)) == r` | `SurfacePlaneTests` | 1 |
-| A plane without sizes gives the same `CellGrid` as before; `erase()` resets; a change of size alone is committed | `SurfaceCommitTests` | 1 |
-| A click and the text cursor below a tall row are on the right row | driver | 1 |
-| A tall row on a display that does not scale has its text on one row at normal size, as cells and as a run | `SurfacePlaneTests` | 2 |
-| Measured width equals drawn width at each scale: the mask's ink ends within the width, for Latin, kerned and wide text | `TextSheetTests`, `Win32TextTests` | 2 |
-| A two-row run is drawn once; partly covered, the rest does not move | Vulkan and Win32 tests | 2 |
-| A selection over a large title copies it once | `DialogSelection` tests | 2 |
-| Each level is set at another width or height than the next, for the same text | `MarkdownTests` | 3 |
+| A word with a change of style in it is never broken, at any width | `MarkdownTests` | 1 |
+| A line's width is where its last part ends when drawn, for random places of bold and italics, also inside words; the margin is in it once | `TextSheetTests`, `Win32TextTests` | 1 |
+| A part begins where the one before it ends, not at a cell | `TextSheetTests` | 1 |
+| Selecting letters after a bold part copies those letters | `DialogSelection` tests | 1 |
+| The guarantees, for random boxes and writes, heights from 1 to 5 and far beyond the plane: each cell has one owner; a write takes one cell and leaves the rest; no cell outside the box changes | `SurfacePlaneTests` | 2 |
+| The same box on a display that does not scale, and one beyond a display's limit: plain cells on one row, the rest blank | `SurfacePlaneTests`, `TestBackend` | 2 |
+| **A box three rows high**, and one of 10 000 rows begun above the screen and ended below it: each shows its text once, in the right place, or none where it is out of view | `SurfacePlaneTests`, Vulkan and Win32 tests, `FrameEncoderTests` (step 4) | 2, 4 |
+| **The cost of a tall box**: the cells marked and the tiles made are as many for 10 000 rows as for a box as high as the screen | `SurfacePlaneTests`, `TextSheetTests` | 2 |
+| A box partly covered, also in its middle: the rest does not move, and the text is not set twice | Vulkan and Win32 tests | 2 |
+| A selection over a large title, begun on either row, copies it once | `DialogSelection` tests | 2 |
+| A new box of another size or scale is committed | `SurfaceCommitTests` | 2 |
+| Each level looks different from the next and from bold text, by size or by weight, slant and underline, leaving colour out | `MarkdownTests` | 3 |
 | A heading wraps at its scale, and `screenRows()` counts each of its lines at full height; an empty line follows each block | `MarkdownTests`, with a measure made in the test | 3 |
-| On a display that does not scale, the dialog is the same, cell for cell, as before this plan | `InfoDialogTests` | 3 |
+| On a display that does not scale, a text with levels 1 to 3 is the same, cell for cell, as before | `InfoDialogTests` | 3 |
 | The dialog is as high as its text; one row too few and it has normal headings; fewer still and it is cut; a word too wide gives normal headings | `InfoDialogTests` | 3 |
-| The same height on every display that scales, for a text whose lines break alike; on the others, the height with normal headings | `TestBackend` with several `DisplayInfo`s | 3, 4 |
 | The dialog against new golden files: large headings, no room, and a display that does not scale. Runs are not cells, so the file lists them with box and scale | `tests/golden/` | 3 |
 | Detection: kitty's replies with parts and without, foot's (widths only), none, an early end, and tmux's | `DiscoveryTests`, startup fixtures recorded anew | 4 |
-| Blocks: every text comes back whole from its blocks, for random text with wide and combining characters and changes of pen; each is full but the last of a style; the sum of the cells is the measured width | new, beside `FrameEncoderTests` | 4 |
-| The screen after any order of frames is the one a full redraw gives: popups over a heading's first row, second row, left and right half, opened, moved and closed. On **a model of the terminal that follows the protocol's rules for overwriting**, with parts and without, without which the test would pass where kitty fails | `FrameEncoderTests` | 4 |
+| Blocks: every text comes back whole from its blocks, for random text with wide and combining characters, changes of pen, heights and scales; the sum of the cells is the measured width; a gap is never larger than the table says | new, beside `FrameEncoderTests` | 4 |
+| The screen after any order of frames is the one a full redraw gives: popups over each row and each half of a heading, opened, moved and closed. On **a model of the terminal that follows the protocol's rules for overwriting**, with parts and without, without which the test would pass where kitty fails | `FrameEncoderTests` | 4 |
 | A partly covered block shows its uncovered cells, and is blank where the terminal draws no parts; an unchanged heading sends nothing; one over two backgrounds is written as cells | `FrameEncoderTests`, `TerminalSessionTests` | 4 |
 | Behind a dialog a heading is in the blur, over the rows and columns it is shown in, as a picture and as colours of cells; no block is left sharp; it comes back when the dialog closes | backdrop tests, `TerminalSessionTests` | 4 |
-| Without the protocol the output has no `OSC 66`, and its bytes are those of today | `TerminalSessionTests` | 4 |
-| Scrolling through a tall row by every offset, also half out of view: a window's layer and a terminal with parts show part of it, a terminal without an empty row; `firstLine()`, the thumb and a click agree | `ScrollBodyTests`, `SceneReplayTests`, the terminal model | 5 |
-| The information dialog scrolls to its last line by keys, wheel and scrollbar, with large headings; one that fits has no scrollbar | `InfoDialogTests`, driver | 6 |
+| Without the protocol the output has no `OSC 66` | `TerminalSessionTests` | 4 |
+| Scrolling through lines of 1, 2, 3 and 200 rows by every offset: what shows is the same cut from the whole text; the thumb and a click agree | `ScrollBodyTests`, `SceneReplayTests`, the terminal model | 5 |
+| The information dialog scrolls to its last line by keys, wheel and scrollbar, with large headings; one that fits has no scrollbar; `InfoDialog` alone still cuts | `InfoDialogTests`, driver | 6 |
 
-`tests/golden/gallery.txt` is made on a display that does not scale, so it stays as it is.
+By hand, in kitty: even spacing at each level in two fonts and sizes, a heading with a word in italics, and selecting
+and copying a heading. Neither the protocol's text nor this plan proves how the terminal rounds.
 
-By hand, in kitty: even spacing at each level in two fonts and sizes, and selecting and copying a heading. Neither the
-protocol's text nor this plan proves how the terminal rounds.
+## Considered and rejected
+
+- **A height for a row of the plane** (the first design here). The writer's rows were then not screen rows, so the
+  plane had to map the text cursor, pictures, child planes and scrolling, or forbid them.
+- A run whose box covers rows its writer does not know of; a row span; a second row that is skipped; a scaled layer
+  over the plane. In each a writer has to keep clear of cells that nothing told it of. Here it gives the rows itself.
+- **A heading drawn as a picture in a terminal**: it would be in another font than the rest of the screen, and could
+  not be selected or copied. Text in the pictures a terminal shows today stays: what is behind a dialog, and the
+  labels of scopes, charts, dials and polar pads.
 
 ## Risks
 
@@ -568,7 +586,7 @@ protocol's text nor this plan proves how the terminal rounds.
   The small blocks keep it from adding up; if it still shows, a level gets another fraction.
 - **kitty has no synchronized output here** (`Discovery::result()` leaves it out on purpose). Replacing blocks is one
   write, but a heading may flicker while it scrolls. To be looked at in step 4.
-- **Widgets that assume `getDim().first` rows** go wrong only if they set a size themselves, as no existing one does.
+- **Text over the end of a run** is cut and no longer set anew (step 2).
 
 ## Sources
 
