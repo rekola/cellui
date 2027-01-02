@@ -1,4 +1,5 @@
 #include <cellui/term/Discovery.h>
+#include <cellui/term/TextBlocks.h>
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,7 @@ Environment Environment::fromProcess() {
   env.colors_override = get("CELLUI_COLORS");
   env.pixels_override = get("CELLUI_PIXELS");
   env.octants_override = get("CELLUI_OCTANTS");
+  env.text_sizing_override = get("CELLUI_TEXT_SIZING");
 #ifdef _WIN32
   env.windows = true;
 #endif
@@ -144,6 +146,10 @@ std::string Discovery::queries() const {
   if (!env_.windows && !insideTmux(env_)) q += "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";  // kitty graphics
   q += "\x1b[?2;1;0S\x1b[?1;1;0S";  // Sixel geometry and registers
   q += "\x1b[14t\x1b[16t\x1b[18t";  // text area in pixels, cell in pixels, size in cells
+  if (!preIdentified()) {
+    // Text sizing: a space two cells wide, then one at twice the size, and where the cursor is before and after each.
+    q += "\r\x1b[?6n\x1b]66;w=2; \x1b\\\x1b[?6n\x1b]66;s=2; \x1b\\\x1b[?6n";
+  }
   q += "\x1b[c";                  // DA1, the sentinel
   return q;
 }
@@ -223,6 +229,7 @@ void Discovery::ingest(const TermEvent & e) {
       break;
     case ReplyKind::DEC_CURSOR_POSITION:
       dec_cursor_report_ = true;
+      report_columns_.push_back(param(1));
       break;
     case ReplyKind::KITTY_KEYBOARD:
       kitty_keyboard_ = true;
@@ -357,6 +364,14 @@ Capabilities Discovery::result() const {
   caps.half_blocks = name != "linux";
   caps.undercurl = name == "kitty" || name == "vte" || name == "mintty" || (name == "wezterm" && version >= "20210610");
   caps.distinct_default_bg = name == "kitty";
+  // Both the width and the scale have to move the cursor by two cells; foot has widths alone. tmux passes neither on.
+  const auto & columns = report_columns_;
+  caps.text_sizing = columns.size() >= 4 && columns[2] - columns[1] == 2 && columns[3] - columns[2] == 2 &&
+                     !insideTmux(env_, name) && env_.text_sizing_override != "0";
+  if (caps.text_sizing) {
+    caps.display.max_font_scale = kMaxBlockScale;
+    caps.display.whole_font_scales = true;
+  }
 
   // Cell size: the cell report, else the text area divided by the size,
   // else the kernel's window size.

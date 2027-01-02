@@ -21,8 +21,8 @@ class TextFormats {
   void setDpi(UINT dpi);
 
   IDWriteFactory * factory() const { return factory_.get(); }
-  // Made on first use; nullptr where it cannot be.
-  IDWriteTextFormat * format(TextFont font, int weight, bool italic);
+  // Made on first use; nullptr where it cannot be. `scale` is a run's font scale.
+  IDWriteTextFormat * format(TextFont font, int weight, bool italic, double scale = 1.0);
   // The size of the formats in pixels.
   float size() const { return fontPixels(points_, dpi_); }
   // The application's fonts over the characters of `layout`, made of `text`. True when any.
@@ -38,7 +38,7 @@ class TextFormats {
   std::string font_;
   double points_;
   UINT dpi_;
-  std::map<int, Com<IDWriteTextFormat>> formats_;  // by (weight * 2 + italic) * 2 + proportional
+  std::map<std::pair<int, double>, Com<IDWriteTextFormat>> formats_;  // by (weight * 2 + italic) * 2 + proportional, and the scale
 };
 
 // The TextMeasure of a window at this DPI whose cells are `cell_w` pixels wide.

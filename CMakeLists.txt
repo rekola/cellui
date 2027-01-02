@@ -284,6 +284,7 @@ add_library(cellui STATIC
   src/term/KittyImages.cpp
   src/term/InputParser.cpp
   src/term/Sgr.cpp
+  src/term/TextBlocks.cpp
   src/term/TermEvent.cpp
   src/TestBackend.cpp)
 # The revision `version` says the toolkit was built from.
@@ -666,6 +667,7 @@ add_executable(cellui_tests
   tests/CommandPaletteTests.cpp
   tests/ColorTests.cpp
   tests/DiscoveryTests.cpp
+  tests/TextBlocksTests.cpp
   tests/KittyImagesTests.cpp
   tests/EventTests.cpp
   tests/InputTests.cpp

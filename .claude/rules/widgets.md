@@ -43,7 +43,7 @@ focusable widget over it that takes the keys, wheel and pointer itself.
 | `CardView`: headed sections of `Card`s in rows | `Cards` |
 | `MenuBar` | `MenuBarWidget` |
 | `TextField` over `LineEditor` | `TextInput` |
-| `ScrollBody`: the plain lines of a dialog | — |
+| `ScrollBody`: the plain lines of a dialog, `InfoModal`'s | — |
 | `ChoiceList` | `ChoiceDialog`, `ChoiceModal`, `CommandPalette` |
 
 An owner that keeps the focus itself calls `setFocusable(false)`, passes keys and wheel to `keyDown()`/`wheel()` and says
@@ -116,6 +116,9 @@ An owner that keeps the focus itself calls `setFocusable(false)`, passes keys an
   A widget opens a menu with `UiContext::chooseFromMenu()` and a form with `askForm()`.
 - `FormModal`: each field is checked as it is typed, and the fields together through a callback, as is the summary line.
   `parseFormNumber()` (a comma is a decimal point) and `parseFormDate()` read the values.
+- `InfoModal` scrolls what is longer than the screen under its title. While the display selects text itself, a press in
+  `ModalDialog::pointerControl()` (here the scrollbar) is still the dialog's. A terminal then reports no mouse at all, so
+  such a dialog's keys are enough by themselves.
 - Lists (`ChoiceList`): the wheel scrolls without moving the selection, which may go out of view; a press shows pressed and
   the release over the same entry chooses it. In a menu the wheel never moves the highlight, and one that fits ignores it.
 - `ChartModal`: a series may have places (`ChartData::at`, say UTC seconds); line, cursor and labels then go by place and

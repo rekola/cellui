@@ -42,7 +42,10 @@ int ModalDialog::showModal() {
   connect();
   relayout();
   auto frame = loop_.onFrame([this] {
-    if (animating()) relayout();
+    if (!animating()) return;
+    animate();
+    // Asks for the next frame: nothing else wakes a loop that waits while this one moves.
+    root_.invalidate();
   });
   // A turn must run to show it, with no event to start one.
   root_.invalidate();

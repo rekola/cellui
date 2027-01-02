@@ -2,6 +2,7 @@
 
 #include "TextRunRasterizer.h"
 
+#include <limits>
 #include <cmath>
 #include <algorithm>
 #include <utility>
@@ -139,6 +140,7 @@ void Backend::refreshDisplay() {
   display_.smooth_scroll = true;
   display_.cell_borders = true;
   display_.proportional_text = true;
+  display_.max_font_scale = std::numeric_limits<double>::infinity();  // what is outside the box or the screen is not drawn
   display_.frosted_popups = true;
   display_.caps_lock_key = true;
   display_.keymap_profile = KeymapProfile::DESKTOP;

@@ -23,6 +23,22 @@ here. On the untested terminals, the feature availability comes from testing ano
 | Alacritty | Untested | None | ? | |
 | mintty | Untested | ? | ? | Not tested yet. |
 
+## Large text
+
+Headings of the first level are drawn twice as large in a terminal with kitty's text sizing protocol. It is asked for
+at start-up; `CELLUI_TEXT_SIZING=0` turns it off. Levels 2 and 3 stay at the normal size, told apart by style: a
+terminal rounds a font's size and advance to whole pixels, so text at 1.5 or 1.2 times its size is unevenly spaced.
+
+| Terminal | Large text |
+| - | - |
+| kitty 0.45 | Works: detection, drawing, and text over and around a heading |
+| kitty 0.40 to 0.44 | Expected to work; untested |
+| foot | No: it has the protocol's widths but not its scales |
+| others, and under tmux | Normal size |
+
+A heading that a menu or the edge of the screen covers in part is blank where it is not covered: released kitty cannot
+draw part of a block.
+
 ## Terminal multiplexers
 
 Terminal multiplexers such as `screen` and `tmux` are not tested yet, but it is expected that Sixel images would work under new versions of `tmux`. However, this raises the question of how feature discovery should be handled under a terminal multiplexer. If `tmux` is initially started in a terminal without Sixel image support, but then it is attached to another that has the support, how does cellui and the apps know it is time to do feature rediscovery?

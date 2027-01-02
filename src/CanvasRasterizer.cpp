@@ -1,4 +1,5 @@
 #include <cellui/CellRasterizer.h>
+#include <cellui/term/TextBlocks.h>
 #include <cellui/Utf8.h>
 
 #include <canvas/Context.h>
@@ -81,7 +82,8 @@ class CanvasRasterizer : public CellRasterizer {
   }
 
   Image render(const CellBuffer & cells, const std::vector<ImagePlacement> & images, int row, int col, int rows, int cols, int cell_h,
-               int cell_w, int scale, Color default_fg, Color default_bg) override {
+               int cell_w, int scale, Color default_fg, Color default_bg,
+               const std::vector<TextRun> & runs) override {
     scale = std::max(1, scale);
     Image out;
     out.width = std::max(1, cols * cell_w / scale);
@@ -103,16 +105,16 @@ class CanvasRasterizer : public CellRasterizer {
         }
         if (cell.continuation) continue;
         if (cell.bg) px.fill(x, y, w, h, *cell.bg);
-        if (!drawShape(px, cell, x, y, w, h, cell.fg.value_or(default_fg))) any_text = true;
+        if (!drawShape(px, cell, x, y, w, h, cell.fg.value_or(default_fg)) || (cell.text_run > 0 && !runs.empty())) any_text = true;
       }
     }
     auto rgba = px.rgba();
     bool provided = false;
 #ifdef CELLUI_TEXT_PROVIDER
     provided = provider_ != nullptr;
-    if (any_text && provided) setText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, w, h, default_fg);
+    if (any_text && provided) setText(rgba, cells, runs, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, w, h, default_fg);
 #endif
-    if (any_text && !provided) drawText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
+    if (any_text && !provided) drawText(rgba, cells, runs, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
     for (size_t i = 0; i < out.pixels.size(); i++) out.pixels[i] = Image::pack(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]);
     return out;
   }
@@ -173,7 +175,7 @@ class CanvasRasterizer : public CellRasterizer {
 #ifdef CELLUI_TEXT_PROVIDER
   // The glyphs and underlines of the cells with the text provider: each cell's character shaped alone, its left edge and
   // baseline on whole pixels. `w` x `h` is a cell of the picture.
-  void setText(std::vector<unsigned char> & rgba, const CellBuffer & cells, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
+  void setText(std::vector<unsigned char> & rgba, const CellBuffer & cells, const std::vector<TextRun> & runs, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
                int width, int height, double w, double h, const Color & default_fg) {
     measure(w, h);
     Pixels none(1, 1, Color());
@@ -184,30 +186,55 @@ class CanvasRasterizer : public CellRasterizer {
         if (cell.image > 0 || cell.continuation || drawShape(none, cell, 0, 0, 1, 1, Color())) continue;
         const int left = static_cast<int>(std::lround((c - col) * w));
         const auto fg = cell.fg.value_or(default_fg).toSrgb8();
-        auto blend = [&](int x, int y, const uint8_t * colour, int alpha, int under) {
-          if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0) return;
-          unsigned char * to = &rgba[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4];
-          for (int k = 0; k < 3; k++) to[k] = static_cast<unsigned char>(std::min(255, colour[k] * under / 255 + (to[k] * (255 - alpha) + 127) / 255));
-        };
         const uint8_t ink[3] = {static_cast<uint8_t>(fg[0]), static_cast<uint8_t>(fg[1]), static_cast<uint8_t>(fg[2])};
         if (cell.underline) {
           const int thickness = std::max(1, static_cast<int>(std::lround(h / 14.0)));
           const int y0 = top + static_cast<int>(std::lround(h)) - 2 * thickness;
           const int wide = std::max(1, utf8::displayWidth(cell.text));
           for (int y = y0; y < y0 + thickness; y++)
-            for (int x = left; x < left + static_cast<int>(std::lround(wide * w)); x++) blend(x, y, ink, 255, 255);
+            for (int x = left; x < left + static_cast<int>(std::lround(wide * w)); x++) blend(rgba, width, height, x, y, ink, 255, 255);
         }
-        const text::Coverage & glyph = glyphOf(cell, w);
-        for (int y = 0; y < glyph.height; y++)
-          for (int x = 0; x < glyph.width; x++) {
-            const auto i = static_cast<size_t>(y) * static_cast<size_t>(glyph.width) + static_cast<size_t>(x);
-            const int a = glyph.mask[i];
-            blend(left + glyph.left + x, top + glyph.top + y, ink, a, a);
-            // A colour glyph is premultiplied: its colours are added whole.
-            if (!glyph.colour.empty()) blend(left + glyph.left + x, top + glyph.top + y, &glyph.colour[i * 4], glyph.colour[i * 4 + 3], 255);
-          }
+        stamp(rgba, width, height, glyphOf(cell, w), left, top, ink);
       }
     }
+    forWholeBlocks(cells, runs, [&](const term::TextBlock & block, int scale, const uint8_t (&ink)[3]) {
+      text::Font font;
+      font.family = family_;
+      font.pixels = provided_size_ * scale;
+      font.weight = block.pen.bold() ? 700 : 400;
+      font.italic = block.pen.italic;
+      const text::Shaped line = provider_->shape(block.text, font);
+      const int baseline = static_cast<int>(std::lround(scale * h / 2.0 + (line.ascent - line.descent) / 2.0));
+      const int left = static_cast<int>(std::lround((block.col - col) * w)), top = static_cast<int>(std::lround((block.row - row) * h));
+      if (block.pen.underline) {
+        const int thickness = std::max(1, static_cast<int>(std::lround(scale * h / 14.0)));
+        const int y0 = top + static_cast<int>(std::lround(scale * h)) - 2 * thickness;
+        for (int y = y0; y < y0 + thickness; y++)
+          for (int x = left; x < left + static_cast<int>(std::lround(block.cells * w)); x++) blend(rgba, width, height, x, y, ink, 255, 255);
+      }
+      stamp(rgba, width, height, provider_->draw(line, 0.0, baseline), left, top, ink);
+    }, default_fg);
+  }
+
+  static void blend(std::vector<unsigned char> & rgba, int width, int height, int x, int y, const uint8_t * colour, int alpha, int under) {
+    if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0) return;
+    unsigned char * to = &rgba[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4];
+    for (int k = 0; k < 3; k++) to[k] = static_cast<unsigned char>(std::min(255, colour[k] * under / 255 + (to[k] * (255 - alpha) + 127) / 255));
+  }
+
+  // A drawn character, its origin at (left, top) of the picture.
+  static void stamp(std::vector<unsigned char> & rgba, int width, int height, const text::Coverage & glyph, int left, int top,
+                    const uint8_t (&ink)[3]) {
+    for (int y = 0; y < glyph.height; y++)
+      for (int x = 0; x < glyph.width; x++) {
+        const auto i = static_cast<size_t>(y) * static_cast<size_t>(glyph.width) + static_cast<size_t>(x);
+        const int a = glyph.mask[i];
+        blend(rgba, width, height, left + glyph.left + x, top + glyph.top + y, ink, a, a);
+        // A colour glyph is premultiplied: its colours are added whole.
+        if (!glyph.colour.empty()) {
+          blend(rgba, width, height, left + glyph.left + x, top + glyph.top + y, &glyph.colour[i * 4], glyph.colour[i * 4 + 3], 255);
+        }
+      }
   }
 
   // The size at which the font's advance is a cell's width (and its height fits the cell), and the baseline that has its
@@ -254,13 +281,14 @@ class CanvasRasterizer : public CellRasterizer {
 
   // The text, a cell at a time in runs of one colour and weight, over the picture,
   // in the system's font sized so that its advance is a cell's width.
-  void drawText(std::vector<unsigned char> & rgba, const CellBuffer & cells, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
+  void drawText(std::vector<unsigned char> & rgba, const CellBuffer & cells, const std::vector<TextRun> & runs, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
                 int width, int height, double s, int cell_h, int cell_w, const Color & default_fg) {
     auto context = cellui::nativeContext(static_cast<unsigned>(width), static_cast<unsigned>(height));
     canvas::Context & ctx = *context;
     canvas::ImageData base(rgba.data(), static_cast<unsigned>(width), static_cast<unsigned>(height), 4);
     ctx.drawImage(base, 0, 0, width, height);
     drawTextRuns(ctx, cells, row, col, r_lo, r_hi, c_lo, c_hi, s, cell_h, cell_w, default_fg);
+    drawBlocks(ctx, cells, runs, row, col, cell_h, cell_w, default_fg);
     // The surface's own layout is bytes B, G, R, A (opaque here).
     auto result = ctx.getDefaultSurface().createImage(1.0f);
     const canvas::ImageData & data = result->getData();
@@ -348,6 +376,46 @@ class CanvasRasterizer : public CellRasterizer {
         }
       }
     }
+  }
+
+  // Calls fn(block, scale, ink) for each character of the scaled runs that shows in its block.
+  template <class F>
+  void forWholeBlocks(const CellBuffer & cells, const std::vector<TextRun> & runs, F fn, const Color & default_fg) const {
+    for (size_t i = 0; i < runs.size(); i++) {
+      const int scale = term::blockScale(runs[i]);
+      if (!scale) continue;
+      for (const term::TextBlock & block : term::textBlocks(runs[i], scale)) {
+        // As the terminal shows it: whole, or not at all.
+        bool whole = block.row >= 0 && block.col >= 0 && block.row + scale <= cells.rows() && block.col + block.cells <= cells.cols();
+        for (int r = block.row; whole && r < block.row + scale; r++) {
+          for (int c = block.col; c < block.col + block.cells; c++) whole &= cells.at(r, c).text_run == static_cast<int>(i) + 1;
+        }
+        if (!whole) continue;
+        const CellBuffer::Cell & under = cells.at(block.row, block.col);
+        const auto fg = (under.fg == runs[i].fg ? block.pen.fg : under.fg).value_or(default_fg).toSrgb8();
+        const uint8_t ink[3] = {static_cast<uint8_t>(fg[0]), static_cast<uint8_t>(fg[1]), static_cast<uint8_t>(fg[2])};
+        fn(block, scale, ink);
+      }
+    }
+  }
+
+  // The characters of scaled runs, in the context drawTextRuns() has set up.
+  void drawBlocks(canvas::Context & ctx, const CellBuffer & cells, const std::vector<TextRun> & runs, int row, int col, int cell_h,
+                  int cell_w, const Color & default_fg) {
+    const float size = fontSize(ctx, cell_h, cell_w);
+    forWholeBlocks(cells, runs, [&](const term::TextBlock & block, int scale, const uint8_t (&ink)[3]) {
+      ctx.fillStyle = canvas::Color(ink[0] / 255.0f, ink[1] / 255.0f, ink[2] / 255.0f, 1.0f);
+      ctx.font.family = family_;
+      ctx.font.size = size * static_cast<float>(scale);
+      ctx.font.weight = block.pen.bold() ? "bold" : "normal";
+      ctx.font.style = block.pen.italic ? canvas::Font::ITALIC : canvas::Font::NORMAL_STYLE;
+      if (block.pen.underline) {
+        const double thickness = std::max(1.0, scale * cell_h / 14.0);
+        ctx.fillRect((block.col - col) * cell_w, (block.row - row + scale) * cell_h - 2.0 * thickness, block.cells * cell_w, thickness);
+      }
+      ctx.fillText(block.text, (block.col - col) * cell_w, (block.row - row) * cell_h + scale * cell_h / 2.0);
+    }, default_fg);
+    ctx.font.size = size;
   }
 
   // The size at which the font's advance is a cell's width (and its height

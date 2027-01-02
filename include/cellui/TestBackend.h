@@ -68,6 +68,8 @@ class TestBackend : public Backend {
   // The link is this from now on; the handler is told if its class changed.
   void setLinkStatus(const LinkStatus & status) { link_.set(status); gate_.setCadence(status.cadence); }
   void setNativeSelection(bool on) override { native_selection_ = on; }
+  void setSelectionExclusion(const CellArea & area) override { selection_exclusion_ = area; }
+  const CellArea & selectionExclusion() const { return selection_exclusion_; }
   void setClipboardText(const std::string & text) override { clipboard_ = text; }
   const std::string & clipboardText() const { return clipboard_; }
   void releaseCapsLock() override { caps_lock_releases_++; }
@@ -146,6 +148,7 @@ class TestBackend : public Backend {
   bool emulate_backdrops_ = false;
   size_t frames_ = 0, redraws_ = 0;
   bool native_selection_ = false;
+  CellArea selection_exclusion_;
   std::string clipboard_;
   int caps_lock_releases_ = 0;
   int compositions_cleared_ = 0;

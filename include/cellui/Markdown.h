@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -10,7 +11,11 @@
 //   paragraphs separated by blank lines (lines in one are joined)
 //   *italic*, **bold**, and \ to escape a literal * or \ or #
 // Anything else is plain text. An unmatched * stays a literal *.
-namespace cellui::markdown {
+namespace cellui {
+
+class Plane;
+
+namespace markdown {
 
 struct Span {
   std::string text;
@@ -40,14 +45,28 @@ struct Run {
   bool italic = false;
 };
 
-using Line = std::vector<Run>;
+// What colour a line is in, by what it is for: whoever draws it takes the theme's.
+enum class Role { TEXT, ACCENT, MUTED };
 
-// Wraps `doc` to `width` terminal columns: words never break (an
-// over-long one gets a line of its own), a heading is all bold, and blocks
-// are separated by an empty line. A graphical backend wraps by itself and
-// only needs parse(). `measure` says how wide a run is in columns, not whole
-// ones where the display sets text in a proportional face; unset, its cells.
-using Measure = std::function<double(const Run &)>;
-std::vector<Line> layout(const Document & doc, int width, const Measure & measure = {});
+struct Line {
+  std::vector<Run> runs;
+  int rows = 1;  // on the screen
+  double font_scale = 1.0;
+  bool underline = false;
+  Role role = Role::TEXT;
+};
 
-} // namespace cellui::markdown
+inline constexpr int kNoLimit = std::numeric_limits<int>::max();
+
+// Wraps `doc` to `width` columns as `plane`'s display sets text (Plane::textWidth()): a line breaks only at a space (an
+// over-long word gets a line of its own), and blocks are separated by an empty line. The six levels of heading each look
+// different. Levels 1 to 3 are larger, in two rows each; where the display does not scale text, where a word of theirs is
+// wider than `width` at its size, or where the lines would take more than `max_rows` screen rows, they have the normal
+// size and are told apart by style, all of them together. A graphical backend wraps by itself and only needs parse().
+std::vector<Line> layout(const Document & doc, int width, const Plane & plane, int max_rows = kNoLimit);
+
+// The sum of the lines' heights.
+int screenRows(const std::vector<Line> & lines);
+
+} // namespace markdown
+} // namespace cellui

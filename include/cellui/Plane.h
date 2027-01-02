@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cellui/DisplayInfo.h>
 #include <cellui/Hatch.h>
 #include <cellui/UiContext.h>
@@ -125,6 +126,18 @@ class Plane {
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
   // face itself, so it is not the count of cells it takes as cell text. The application measures nothing else.
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }
+  // The same for a whole line with its parts, as putEmphasisedText() sets it: parts measured one by one need not add up
+  // to it.
+  virtual double textWidth(const std::string & text, const TextStyle &, const TextEmphasis & = {}, double /*font_scale*/ = 1.0) const {
+    return utf8::displayWidth(text);
+  }
+  // The largest TextBox::font_scale the display draws (DisplayInfo::max_font_scale), and whether it draws this one. Text
+  // at a scale it does not draw is set, and measured, at the normal size.
+  virtual double maxFontScale() const { return 1.0; }
+  virtual bool wholeFontScales() const { return false; }
+  bool scalesText(double font_scale) const {
+    return font_scale <= maxFontScale() && (!wholeFontScales() || font_scale == std::floor(font_scale));
+  }
   // This plane's top-left corner on the screen: its own position plus its parents'.
   virtual std::pair<int, int> screenPosition() const { return getPosition(); }
   // The size of the plane this one was made on, {0, 0} where there is none.
@@ -402,6 +415,19 @@ class Plane {
   virtual void putEmphasisedText(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
     (void)emphasis;
     putText(y, x, cols, text, style);
+  }
+  // Text in a box of several rows, at a larger size where the display draws it (scalesText()): the box is cells of this
+  // plane like any other, its text centred in it. Writing into one of its cells takes that cell from the box and leaves
+  // the rest. Where the display does not draw the scale, the text is written at the normal size on row `rows / 2` of the
+  // box and the other rows are blank. The part of a box outside the plane is clipped, and `y` may be negative.
+  virtual void putText(int y, int x, const TextBox & box, const std::string & text, const TextStyle & style = {}, const TextEmphasis & emphasis = {}) {
+    const int cols = box.cols < 0 ? std::max(0, getDim().second - x) : box.cols;
+    const int rows = std::max(1, box.rows), text_row = y + rows / 2;
+    for (int r = std::max(y, 0); r < getDim().first && r - y < rows; r++) {
+      if (r != text_row) putstr(r, x, std::string(static_cast<size_t>(cols), ' '));
+      else if (emphasis.empty()) putText(r, x, cols, text, style);
+      else putEmphasisedText(r, x, cols, text, style, emphasis);
+    }
   }
   // `text`, already no wider than `cols` cells, padded with spaces to exactly `cols` with the text at `align`.
   static std::string alignedInCells(const std::string & text, int cols, TextAlign align) {

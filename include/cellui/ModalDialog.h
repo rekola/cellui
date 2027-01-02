@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/CellArea.h>
 #include <cellui/EventLoop.h>
 #include <cellui/Input.h>
 #include <cellui/InputEvents.h>
@@ -49,9 +50,13 @@ class ModalDialog : public SemanticDialog {
   virtual bool composing() const { return false; }
   // Whether it is still moving, so another frame is due.
   virtual bool animating() const { return false; }
+  // One step of it. By default the whole of it is laid out again.
+  virtual void animate() { relayout(); }
   // Whether the display's own text selection should work over it, instead of
   // the application getting the pointer.
   virtual bool wantsNativeSelection() const { return false; }
+  // The cells of it that take the pointer all the same, such as a scrollbar: a drag begun there selects nothing.
+  virtual CellArea pointerControl() const { return {}; }
   // Whether the screen is dimmed (and blurred, where the theme says) behind it: a dialog is, a menu that opens in place is not.
   virtual bool dimsScreen() const { return true; }
 

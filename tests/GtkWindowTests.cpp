@@ -1307,6 +1307,20 @@ TEST(gtk_window_selects_text_with_the_pointer_and_copies_it_while_the_native_sel
   const std::string copied = clipboardText(*w);
   CHECK(copied == "ha beta\n  ga");  // reading order, as a terminal selects: the next row from the plane's left edge
 
+  // A drag begun on the cells left to the application reaches it to its release.
+  w->setSelectionExclusion({2, 6, 1, 1});
+  w->poll();
+  xdotool(window + "mousemove --window %1 " + at(2, 6) + " mousedown 1 mousemove --window %1 " + at(3, 4) + " mouseup 1");
+  pumpUntil(*w, [] { return false; }, 400);
+  int buttons = 0, motions = 0;
+  for (auto & e : w->poll()) {
+    if (e.type != BackendEvent::Type::INPUT) continue;
+    buttons += e.input.getId() == Key::Button1;
+    motions += e.input.getId() == Key::Motion;
+  }
+  CHECK(buttons == 2 && motions >= 1);
+  w->setSelectionExclusion({});
+
   // Turning it off drops the selection, and Ctrl+C is the application's again.
   w->setNativeSelection(false);
   w->poll();

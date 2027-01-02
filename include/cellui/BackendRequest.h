@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cellui/CellArea.h>
 #include <cellui/LinkStatus.h>
 
 #include <optional>
@@ -13,6 +14,8 @@ namespace cellui {
 struct SetClipboardText { std::string text; };
 struct SetFullscreen { bool on; };
 struct SetNativeSelection { bool on; };
+// Where a press is the application's even while the display selects text itself (ModalDialog::pointerControl()).
+struct SetSelectionExclusion { CellArea area; };
 struct SetPointerDetail { bool hover, shapes; };
 struct SetQualityPin { std::optional<QualityLevel> pin; };
 struct SetCadencePin { std::optional<CadenceDivisor> pin; };
@@ -21,7 +24,7 @@ struct ReleaseCapsLock { };
 struct RedrawScreen { };
 struct ForgetRenderingCosts { };
 
-using BackendRequest = std::variant<SetClipboardText, SetFullscreen, SetNativeSelection, SetPointerDetail, SetQualityPin, SetCadencePin,
+using BackendRequest = std::variant<SetClipboardText, SetFullscreen, SetNativeSelection, SetSelectionExclusion, SetPointerDetail, SetQualityPin, SetCadencePin,
                                     ClearComposition, ReleaseCapsLock, RedrawScreen, ForgetRenderingCosts>;
 
 // Whether a request is about how frames are made, and so for the thread that makes them.

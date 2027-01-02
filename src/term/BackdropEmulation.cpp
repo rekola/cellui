@@ -1,5 +1,6 @@
 #include <cellui/StageStats.h>
 #include <cellui/term/BackdropEmulation.h>
+#include <cellui/term/TextBlocks.h>
 
 #include <algorithm>
 #include <array>
@@ -144,8 +145,9 @@ class Fingerprint {
 // the plane drew, and each of their cells as a backdrop shows it.
 class BackdropSource {
  public:
-  BackdropSource(const CellBuffer & below, const std::vector<ImagePlacement> & images, int cell_h, int cell_w, Color fg, Color bg)
-    : below_(below), images_(images), cell_h_(cell_h), cell_w_(cell_w), default_fg_(fg), default_bg_(bg),
+  BackdropSource(const CellBuffer & below, const std::vector<ImagePlacement> & images, const std::vector<TextRun> & runs, int cell_h,
+                 int cell_w, Color fg, Color bg)
+    : below_(below), ink_(inkOfRuns(below, runs)), images_(images), cell_h_(cell_h), cell_w_(cell_w), default_fg_(fg), default_bg_(bg),
       sums_(static_cast<size_t>(below.rows() + 1) * static_cast<size_t>(below.cols() + 1)) {
     // A summed-area table of the cells' colours, so any blur radius is four
     // lookups.
@@ -175,6 +177,7 @@ class BackdropSource {
         cell.text = " ";
         cell.continuation = cell.italic = cell.underline = false;
         cell.weight = 400;
+        cell.text_run = 0;  // the sharp text of a scaled run goes with its mark
       }
     }
     if (b.dim > 0.0f) {
@@ -233,11 +236,31 @@ class BackdropSource {
       double n = static_cast<double>(y1 - y0) * (x1 - x0);
       return Color::srgb(static_cast<float>(ch[0] / n / 255), static_cast<float>(ch[1] / n / 255), static_cast<float>(ch[2] / n / 255));
     }
-    float ink = inkCoverage(cell.text);
+    float ink = cell.text_run && !ink_.empty() ? ink_[static_cast<size_t>(r * below_.cols() + c)] : inkCoverage(cell.text);
     return ink > 0.0f ? bg.blend(ink, cell.fg.value_or(default_fg_)) : bg;
   }
 
+  // How much of each cell the large characters over it ink: the cells of a run hold no characters.
+  static std::vector<float> inkOfRuns(const CellBuffer & cells, const std::vector<TextRun> & runs) {
+    std::vector<float> ink;
+    for (size_t i = 0; i < runs.size(); i++) {
+      const int scale = blockScale(runs[i]);
+      if (!scale) continue;
+      ink.resize(static_cast<size_t>(cells.rows()) * static_cast<size_t>(cells.cols()));
+      for (const TextBlock & block : textBlocks(runs[i], scale)) {
+        const float coverage = inkCoverage(block.text);
+        for (int r = std::max(0, block.row); r < std::min(cells.rows(), block.row + block.scale); r++) {
+          for (int c = std::max(0, block.col); c < std::min(cells.cols(), block.col + block.cells); c++) {
+            if (cells.at(r, c).text_run == static_cast<int>(i) + 1) ink[static_cast<size_t>(r * cells.cols() + c)] = coverage;
+          }
+        }
+      }
+    }
+    return ink;
+  }
+
   CellBuffer below_;
+  std::vector<float> ink_;
   const std::vector<ImagePlacement> & images_;
   int cell_h_, cell_w_;
   Color default_fg_, default_bg_;
@@ -260,7 +283,7 @@ BackdropMode backdropModeFor(QualityLevel cls, bool pictures) {
 BackdropEmulation::BackdropEmulation(std::shared_ptr<CellRasterizer> rasterizer) : rasterizer_(std::move(rasterizer)) { }
 
 int BackdropEmulation::tile(const CellBuffer & below, std::vector<ImagePlacement> & images, int row, int col, int rows, int cols, const Backdrop & backdrop,
-                            const DisplayInfo & display) {
+                            const DisplayInfo & display, const std::vector<TextRun> & runs) {
   const Color default_fg = defaultFg(display), default_bg = defaultBg(display);
   int blur = std::min(backdrop.blur, Backdrop::kMaxBlur);
   // Drawn smaller than the display shows it: a blur needs no more detail.
@@ -304,10 +327,25 @@ int BackdropEmulation::tile(const CellBuffer & below, std::vector<ImagePlacement
       print.add(cell.fg);
       print.add(cell.bg);
       print.add(static_cast<uint64_t>(cell.bold()) | static_cast<uint64_t>(cell.continuation) << 1);
+      if (cell.text_run > 0 && static_cast<size_t>(cell.text_run) <= runs.size()) {
+        const TextRun & run = runs[static_cast<size_t>(cell.text_run - 1)];
+        print.add(run.text);
+        print.add(run.fg);
+        print.add(run.emphasis_fg);
+        for (const Color & colour : run.emphasis_colors) print.add(std::optional<Color>(colour));
+        print.add(static_cast<uint64_t>(run.overflow) << 2 | static_cast<uint64_t>(run.emphasis_bold) << 1 |
+                  static_cast<uint64_t>(run.underline));
+        print.add(static_cast<uint64_t>(r - run.box_row) << 32 | static_cast<uint32_t>(c - run.box_col));
+        print.add(static_cast<uint64_t>(run.box_cols) << 32 | static_cast<uint32_t>(run.box_rows));
+        print.add(static_cast<uint64_t>(run.font_scale * 16) << 32 | static_cast<uint32_t>(run.weight) << 8 |
+                  static_cast<uint32_t>(run.italic) << 4 | static_cast<uint32_t>(run.align));
+        for (const auto & [from, to] : run.italic_ranges) print.add(static_cast<uint64_t>(from) << 32 | static_cast<uint32_t>(to));
+        for (const auto & [from, to] : run.emphasis) print.add(static_cast<uint64_t>(from) << 32 | static_cast<uint32_t>(to));
+      }
     }
   }
   if (!frozen && (!tile->image || tile->hash != print.value() || tile->backdrop != backdrop)) {
-    Image drawn = rasterizer_->render(below, images, r0, c0, r1 - r0, c1 - c0, ch, cw, scale, default_fg, default_bg);
+    Image drawn = rasterizer_->render(below, images, r0, c0, r1 - r0, c1 - c0, ch, cw, scale, default_fg, default_bg, runs);
     filterPixels(drawn, backdrop, radius, backdrop.tint.value_or(default_bg));
     // The tile's own pixels, and a pad of its neighbours' around them for
     // the display to blend the edges with as it stretches it.
@@ -361,7 +399,7 @@ std::shared_ptr<const Image> BackdropEmulation::filtered(const ImagePlacement & 
 }
 
 void BackdropEmulation::applyLayer(CellBuffer & out, std::vector<ImagePlacement> & images, const BackdropLayer & layer,
-                                   const DisplayInfo & display) {
+                                   const DisplayInfo & display, const std::vector<TextRun> & runs) {
   Backdrop flat;
   if (mode_ == BackdropMode::FLAT) {
     // Only dimmed and tinted.
@@ -373,7 +411,7 @@ void BackdropEmulation::applyLayer(CellBuffer & out, std::vector<ImagePlacement>
   int col_lo = std::max(0, layer.col), col_hi = std::min(out.cols(), layer.col + layer.cols);
   if (row_lo >= row_hi || col_lo >= col_hi) return;
   // The layers below, as they were before the backdrop.
-  BackdropSource source(out, images, display.cell_px_height, display.cell_px_width, defaultFg(display), defaultBg(display));
+  BackdropSource source(out, images, runs, display.cell_px_height, display.cell_px_width, defaultFg(display), defaultBg(display));
 
   const CellBuffer & below = source.below();
   // With pictures, a blurring backdrop is pictures in tiles of the screen.
@@ -384,7 +422,7 @@ void BackdropEmulation::applyLayer(CellBuffer & out, std::vector<ImagePlacement>
       for (int tc = col_lo / kTileCols * kTileCols; tc < col_hi; tc += kTileCols) {
         int r0 = std::max(tr, row_lo), r1 = std::min(tr + kTileRows, row_hi);
         int c0 = std::max(tc, col_lo), c1 = std::min(tc + kTileCols, col_hi);
-        tiles[{tr, tc}] = tile(below, images, r0, c0, r1 - r0, c1 - c0, backdrop, display);
+        tiles[{tr, tc}] = tile(below, images, r0, c0, r1 - r0, c1 - c0, backdrop, display, runs);
       }
     }
   }
@@ -431,7 +469,7 @@ void BackdropEmulation::applyLayer(CellBuffer & out, std::vector<ImagePlacement>
 }
 
 void BackdropEmulation::apply(CellBuffer & frame, std::vector<ImagePlacement> & images, const std::vector<BackdropLayer> & layers,
-                              const DisplayInfo & display) {
+                              const DisplayInfo & display, const std::vector<TextRun> & runs) {
   StageTimer timer(Stage::BACKDROP);
   for (auto & f : filtered_) f.used = false;
   for (auto & t : tiles_) t.used = false;
@@ -461,7 +499,7 @@ void BackdropEmulation::apply(CellBuffer & frame, std::vector<ImagePlacement> & 
         }
         continue;
       }
-      applyLayer(out, images, layers[i], display);
+      applyLayer(out, images, layers[i], display, runs);
     }
     over(out, frame);
     frame = std::move(out);

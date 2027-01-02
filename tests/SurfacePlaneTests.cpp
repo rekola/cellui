@@ -1864,3 +1864,102 @@ TEST(drag_ghost_is_wholly_in_view_between_cells) {
     CHECK((visibleOutline(areas[0]) == std::array<double, 4>{ 4.0 + part, 6.0 + part, 1, 6 }));
   }
 }
+
+namespace {
+
+// A plane of 10 x 20 that lays text out itself, and draws any scale.
+struct Scaling {
+  StyleProvider styles;
+  CellBuffer cells{10, 20};
+  SurfacePlane root{cells, styles};
+  Scaling() {
+    root.setProportionalText(true);
+    root.setMaxFontScale(1000);
+  }
+};
+
+}  // namespace
+
+TEST(textbox_every_cell_has_one_owner_and_a_write_takes_one_cell) {
+  unsigned seed = 11;
+  auto next = [&](int below) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 16) % below; };
+  for (int round = 0; round < 300; round++) {
+    Scaling s;
+    const int y = next(20) - 8, x = next(28) - 5, cols = 1 + next(12);
+    const int rows = round % 3 == 0 ? 10000 : 1 + next(5);
+    s.root.putText(y, x, TextBox{rows, cols, static_cast<double>(std::min(rows, 3))}, "Title", {});
+    const int py = next(10), px = next(20);
+    const bool inside = py >= y && py - y < rows && px >= x && px - x < cols;
+    const bool write = round % 2 == 0;
+    if (write) s.root.putstr(py, px, "#");
+    s.root.refresh();
+    for (int r = 0; r < 10; r++) {
+      for (int c = 0; c < 20; c++) {
+        const bool in_box = r >= y && r - y < rows && c >= x && c - x < cols;
+        const auto & cell = s.cells.at(r, c);
+        const bool written = write && r == py && c == px;
+        CHECK((cell.text_run > 0) == (in_box && !written));
+        CHECK((cell.text == "#") == written);
+      }
+    }
+    if (write && inside) CHECK(s.cells.at(py, px).text_run == 0);
+  }
+}
+
+TEST(textbox_of_any_height_says_where_its_box_is) {
+  Scaling s;
+  s.root.putText(-5000, 2, TextBox{10000, 10, 2.0}, "Tall", {});
+  s.root.refresh();
+  const auto runs = s.root.takeTextRuns();
+  CHECK(runs.size() == 1);
+  CHECK(runs[0].box_row == -5000 && runs[0].box_rows == 10000 && runs[0].font_scale == 2.0);
+}
+
+TEST(textbox_out_of_view_marks_nothing) {
+  Scaling s;
+  s.root.putText(20, 0, TextBox{3, 10, 2.0}, "Below", {});
+  s.root.putText(-9, 0, TextBox{3, 10, 2.0}, "Above", {});
+  s.root.refresh();
+  CHECK(s.root.takeTextRuns().empty());
+}
+
+TEST(textbox_is_plain_cells_where_the_display_does_not_draw_its_scale) {
+  for (double max : {1.0, 1.5}) {
+    for (bool proportional : {false, true}) {
+      StyleProvider styles;
+      CellBuffer cells(6, 20);
+      SurfacePlane root(cells, styles);
+      root.setProportionalText(proportional);
+      root.setMaxFontScale(max);
+      for (int r = 0; r < 6; r++) root.putstr(r, 0, "....................");
+      root.putText(1, 2, TextBox{3, 10, 2.0}, "Title", {});
+      root.refresh();
+      // The text on the middle row at the normal size, the other rows of the box blank, all else as it was.
+      for (int r = 0; r < 6; r++) {
+        for (int c = 0; c < 20; c++) {
+          const bool in_box = r >= 1 && r < 4 && c >= 2 && c < 12;
+          if (!in_box) CHECK(cells.at(r, c).text == ".");
+          else if (r != 2) CHECK(cells.at(r, c).text == " " && cells.at(r, c).text_run == 0);
+          else CHECK((cells.at(r, c).text_run > 0) == proportional);
+        }
+      }
+      for (const TextRun & run : root.takeTextRuns()) CHECK(run.box_rows == 1 && run.font_scale == 1.0);
+      if (!proportional) CHECK(cells.at(2, 2).text == "T");
+    }
+  }
+}
+
+TEST(textbox_follows_its_plane) {
+  Scaling s;
+  auto child = s.root.createChild();
+  child->resize(5, 10);
+  child->move(3, 4);
+  child->putText(-1, 1, TextBox{4, 6, 2.0}, "Moved", {});
+  s.root.refresh();
+  const auto runs = s.root.takeTextRuns();
+  CHECK(runs.size() == 1);
+  CHECK(runs[0].box_row == 2 && runs[0].box_col == 5);
+  for (int r = 0; r < 10; r++) {
+    for (int c = 0; c < 20; c++) CHECK((s.cells.at(r, c).text_run > 0) == (r >= 3 && r < 6 && c >= 5 && c < 11));
+  }
+}

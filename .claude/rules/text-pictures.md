@@ -35,10 +35,21 @@ paths:
   system's proportional font where `DisplayInfo::proportional_text`, else cells. Overflow and alignment are the style's.
 - Proportional text set left or right keeps 2 logical pixels from that edge (`TextMargin.h`), as a font of cells has its
   own padding; centred text does not. A text that fits its box only without the margin gives some of it up, not letters.
+- A box may be several rows high with a font scale (`putText(y, x, TextBox, text, style, emphasis)`). Only a writer that
+  asks gets one. Every cell of the box that lies in the plane is marked, so writing into any of them takes that cell from
+  the box. Where the display does not draw the scale (`DisplayInfo::max_font_scale`, and
+  `whole_font_scales` in a terminal) it is plain text on row `rows / 2`.
+- A box may have any height. Marking, composing and drawing go over what shows of it, never over `box_rows`; the text
+  sheet keeps the mask in tiles, and a window lays the text out once for the whole box and clips it, so what covers a
+  part of it moves nothing.
+- A selection takes a box of several rows as one line (`ComposedText::lineOf()`).
 - The application never measures text by counting cells: `Plane::textWidth(text, face)` is how wide the display makes it, in
   cells and not whole ones. A dialog that wraps its text uses it. The answer is a `TextMeasure`'s, which the backend makes
   (`makeTextMeasure()`) and the application keeps until the next `DISPLAY` event: it has fonts of its own, so measuring never
   waits for what draws. `TextRunRasterizer` is the one place text is set, for measuring and for drawing; on Win32 it is `TextFormats`.
+- A line with bold or italic parts is measured whole, with its ranges (`textWidth(text, style, emphasis)`): widths of its
+  parts need not add up to it. Draw and measure cut the parts the same way (`src/TextParts.h`), and a line wraps only at
+  a space.
 - Weight (100 to 900) and slant are a `TextFace` given to `putstr()`/`putText()`, not plane state. The terminal writes bold
   from 600.
 - `TextFace::zoom` is how much larger the text is drawn, up to what the display allows; a terminal ignores it. Text written in

@@ -351,13 +351,15 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     from = to;
   }
 
-  // Items of one direction, face, script and group, then into visual order (rule L2).
+  // Items of one direction, face and script, then into visual order (rule L2). A change of group alone does not cut, so
+  // a pair is kerned across a change of colour; each glyph takes the group of its cluster. Where one cluster (a
+  // ligature) has two groups, the item is cut there after all.
   struct Item {
     size_t from, to;
   };
   std::vector<Item> items;
   for (size_t i = 0; i < count; i++) {
-    if (i > 0 && levels[i] == levels[i - 1] && faces[i] == faces[i - 1] && scripts[i] == scripts[i - 1] && groups[i] == groups[i - 1])
+    if (i > 0 && levels[i] == levels[i - 1] && faces[i] == faces[i - 1] && scripts[i] == scripts[i - 1])
       items.back().to = i + 1;
     else
       items.push_back({i, i + 1});
@@ -379,7 +381,8 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
   };
   std::map<size_t, Extent> extents;
   bool inked = false;
-  for (const Item & item : items) {
+  for (size_t k = 0; k < items.size(); k++) {
+    const Item item = items[k];
     const Face & face = line.faces[faces[item.from]];
     Open & o = open(face);
     if (!o.hb) continue;
@@ -397,13 +400,26 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     unsigned n = 0;
     const hb_glyph_info_t * info = hb_buffer_get_glyph_infos(buffer, &n);
     const hb_glyph_position_t * at = hb_buffer_get_glyph_positions(buffer, &n);
+    std::vector<bool> begins(item.to - item.from, false);
+    for (unsigned g = 0; g < n; g++) begins[info[g].cluster - item.from] = true;
+    size_t cut = item.from + 1;
+    while (cut < item.to && (groups[cut] == groups[cut - 1] || begins[cut - item.from])) cut++;
+    if (cut < item.to) {
+      hb_buffer_destroy(buffer);
+      // The two halves in the order they stand on the line.
+      const Item first{item.from, cut}, second{cut, item.to};
+      items[k] = rtl ? second : first;
+      items.insert(items.begin() + static_cast<long>(k) + 1, rtl ? first : second);
+      k--;  // back to the first half (the increment makes up for it at 0 too)
+      continue;
+    }
     for (unsigned g = 0; g < n; g++) {
       const double x = line.advance + at[g].x_offset * scale / 64.0;
       // A symbol font's glyph may be moved off its baseline (GlyphPlacement::CENTERED).
       const double y = -at[g].y_offset * scale / 64.0 - applicationFontRaise(code.points[info[g].cluster]) * font.pixels;
       double step = at[g].x_advance * scale / 64.0;
       if (face.embolden && step > 0) step += boldBy(font.pixels);
-      line.glyphs.push_back({info[g].codepoint, faces[item.from], groups[item.from], x, y});
+      line.glyphs.push_back({info[g].codepoint, faces[item.from], groups[info[g].cluster], x, y});
       if (info[g].codepoint == 0) line.missing++;
       hb_glyph_extents_t e;
       if (hb_font_get_glyph_extents(o.hb, info[g].codepoint, &e) && e.width != 0) {

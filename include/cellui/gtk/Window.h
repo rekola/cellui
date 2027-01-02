@@ -83,6 +83,7 @@ class Window : public Backend {
   // The window selects text itself while this is on: a drag with the left button selects, Ctrl+C copies, and
   // the application sees neither the pointer nor the selection (a terminal does the same by itself).
   void setNativeSelection(bool on) override;
+  void setSelectionExclusion(const CellArea & area) override;
   void setClipboardText(const std::string & text) override;
   // On X11 clears the server's Caps Lock, after the press has been reported. Elsewhere (Wayland, where a client cannot
   // change the lock) nothing happens.
@@ -91,6 +92,8 @@ class Window : public Backend {
   bool fullscreen() const override;
   // The width Pango gives the text in the proportional face, in cells.
   double textWidth(const std::string & text, const TextFace & face) const;
+  double textWidthWithoutMargin(const std::string & text, const TextFace & face) const;
+  double textMarginCells() const;  // what a width keeps beside its text
   std::unique_ptr<TextMeasure> makeTextMeasure() const override;  // asks textWidth(), so the window has to outlive it
 
   const FrameStats & stats() const;

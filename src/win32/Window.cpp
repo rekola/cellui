@@ -1,3 +1,4 @@
+#include <limits>
 #include <cellui/win32/Window.h>
 
 #include "Painter.h"
@@ -147,6 +148,7 @@ std::unique_ptr<Window> Window::open(const WindowOptions & options, std::string 
   info.pictures = true;
   info.smooth_scroll = true;
   info.proportional_text = true;
+  info.max_font_scale = std::numeric_limits<double>::infinity();  // what is outside the box or the screen is not drawn
   info.frosted_popups = true;
   info.keymap_profile = KeymapProfile::DESKTOP;
   info.escape_as_meta = false;

@@ -879,6 +879,21 @@ void Application::setNativeSelection(bool on) {
   selection_changed_ = true;
   requestFrame();
 }
+// A drag begun on a dialog's control, a scrollbar say, is the dialog's to its release and selects nothing.
+bool Application::forControl(const Input & in) {
+  const int id = in.getId();
+  if (id != Key::Button1 && id != Key::Motion) return false;
+  const bool release = in.getKind() == Input::Kind::RELEASE;
+  if (id == Key::Button1 && !release) {
+    const ModalDialog * dialog = dispatcher_->activeModal();
+    on_control_ = dialog && dialog->pointerControl().contains(in.getY(), in.getX());
+    return on_control_;
+  }
+  const bool its = on_control_;
+  if (id == Key::Button1) on_control_ = false;
+  return its;
+}
+
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) {
   if (apart_) apart_->costs.pinQuality(pin);
@@ -1040,9 +1055,11 @@ void Application::configurePlane() {
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
   root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
-  root_plane_.setTextMeasure([measure = known_.display.text](const std::string & text, const TextFace & face) {
-    return measure->width(text, face);
+  root_plane_.setTextMeasure([measure = known_.display.text](const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double scale) {
+    return measure->width(text, style, emphasis, scale);
   });
+  root_plane_.setMaxFontScale(display.max_font_scale);
+  root_plane_.setWholeFontScales(display.whole_font_scales);
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBlocks(display.cell_blocks);
   root_plane_.setGlides(worker_ != nullptr);
@@ -1117,7 +1134,7 @@ void Application::handle(const BackendEvent & event) {
       break;
     case BackendEvent::Type::INPUT: {
       if (selection_) selection_->shown(feedback_->text());
-      if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
+      if (selection_ && !forControl(event.input) && selection_->input(event.input, *backend_, root_plane_)) {
         selection_changed_ = true;
         break;
       }
@@ -1462,6 +1479,8 @@ void Application::ownStep() {
 std::shared_ptr<const FrameNotes> Application::frameNotes(bool changed) {
   auto notes = std::make_shared<FrameNotes>();
   const ModalDialog * dialog = dispatcher_->activeModal();
+  const CellArea control = dialog ? dialog->pointerControl() : CellArea{};
+  if (control != std::exchange(told_control_, control)) tellBackend(SetSelectionExclusion{control});
   notes->covered = palette_.isOpen() || dialog;
   if (palette_.isOpen()) notes->text_at = palette_.textCursor();
   else if (dialog) notes->text_at = dialog->textCursor();

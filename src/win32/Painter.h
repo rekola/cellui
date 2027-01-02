@@ -69,7 +69,8 @@ class Painter {
   void drawCells(const CellBuffer & cells, bool transparent, int origin_row, int origin_col, double shift_x, double shift_y,
                  const CellRange * only = nullptr);
   // A proportional-text run in the box of `cols` cells at (x, y).
-  void drawTextRun(const TextRun & run, float x, float y, int box_cols, const Color & fg);
+  // The run in its box of `box_rows` x `box_cols` cells from (x, y), as much of it as lies in `shown`.
+  void drawTextRun(const TextRun & run, const D2D1_RECT_F & shown, float x, float y, int box_rows, int box_cols, const Color & fg);
   bool drawBorrowedGlyph(const std::wstring & text, IDWriteTextFormat & format, float x, float y, float room);
   // A blend laid over a region: the target has no blend modes, so what is
   // below is drawn again there with every colour blended (blendRegion()).

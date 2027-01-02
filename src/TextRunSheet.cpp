@@ -10,6 +10,7 @@ std::string keyOf(const TextRun & run, int rows, int cols) {
   key += std::to_string(run.weight) + ',' + (run.italic ? 'i' : '-') + (run.underline ? 'u' : '-') + (run.overflow == TextOverflow::ELLIPSIS ? 'e' : '-') +
          std::to_string(static_cast<int>(run.align)) + ',' + std::to_string(static_cast<int>(run.font)) + ',' + std::to_string(rows) + 'x' +
          std::to_string(cols);
+  key += ',' + std::to_string(run.font_scale);
   for (const auto & [from, to] : run.emphasis) key += ',' + std::to_string(from) + '-' + std::to_string(to);
   if (!run.emphasis_bold) key += ",n";
   for (const auto & [from, to] : run.italic_ranges) key += ",i" + std::to_string(from) + '-' + std::to_string(to);
@@ -37,16 +38,23 @@ void TextRunSheet::clear() {
   sheet_.clear();
 }
 
-AtlasResult TextRunSheet::slot(const TextRun & run, int rows, int cols, AtlasSlot & out, std::string * error) {
-  const std::string key = keyOf(run, rows, cols);
+AtlasResult TextRunSheet::slot(const TextRun & run, int rows, int cols, AtlasSlot & out, std::string * error, int tile_row, int tile_col) {
+  const TextRunRasterizer::Part part{tile_row * tile_rows_, tile_col * tile_cols_, std::min(tile_rows_, rows - tile_row * tile_rows_),
+                                     std::min(tile_cols_, cols - tile_col * tile_cols_)};
+  const std::string key = keyOf(run, rows, cols) + '@' + std::to_string(tile_row) + ',' + std::to_string(tile_col);
   if (auto found = slots_.find(key); found != slots_.end()) {
     out = found->second;
     return AtlasResult::OK;
   }
-  const auto place = sheet_.place(cols * cellWidth(), rows * cellHeight());
+  if ((rows > tile_rows_ || cols > tile_cols_) && !rasterizer_->inked(run, rows, cols, part)) {
+    out = AtlasSlot{};
+    slots_.emplace(key, out);
+    return AtlasResult::OK;
+  }
+  const auto place = sheet_.place(part.cols * cellWidth(), part.rows * cellHeight());
   if (!place) return AtlasResult::FULL;
   std::vector<uint8_t> text, emphasis;
-  if (!rasterizer_->draw(run, rows, cols, text, emphasis)) {
+  if (!rasterizer_->draw(run, rows, cols, part, text, emphasis)) {
     if (error) *error = "the text rasteriser drew nothing";
     return AtlasResult::FAILED;
   }

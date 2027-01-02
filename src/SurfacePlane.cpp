@@ -1,5 +1,7 @@
 #include <cellui/SurfacePlane.h>
 
+#include "TextParts.h"
+
 #include "CellGridSize.h"
 #include "FrameState.h"
 #include "Presenter.h"
@@ -230,6 +232,58 @@ void SurfacePlane::putEmphasisedText(int y, int x, int cols, const std::string &
   putRun(y, x, cols, text, style, emphasis.empty() ? nullptr : &emphasis);
 }
 
+void SurfacePlane::putText(int y, int x, const TextBox & box, const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
+  touched();
+  const int cols = box.cols < 0 ? std::max(0, getDim().second - x) : box.cols;
+  const int rows = std::max(1, box.rows);
+  // Here alone is the scale held to the height of the box.
+  const double scale = std::clamp(box.font_scale, 1.0, static_cast<double>(rows));
+  if (scale <= 1.0 || !scalesText(scale)) {
+    Plane::putText(y, x, TextBox{rows, cols, 1.0}, text, style, emphasis);
+    return;
+  }
+  TextRun run = textRunOf(text, style, emphasis);
+  run.box_row = y;
+  run.box_col = x;
+  run.box_rows = rows;
+  run.box_cols = cols;
+  run.font_scale = scale;
+  markRun(std::move(run));
+}
+
+void SurfacePlane::markRun(TextRun run) {
+  // Only what lies in the plane is gone over, however large the box.
+  const int top = std::max(run.box_row, 0), left = std::max(run.box_col, 0);
+  const int bottom = static_cast<int>(std::min<long>(static_cast<long>(run.box_row) + run.box_rows, local_.rows()));
+  const int right = static_cast<int>(std::min<long>(static_cast<long>(run.box_col) + run.box_cols, local_.cols()));
+  if (top >= bottom || left >= right) return;
+  // The box in the plane's own style, as blank cells, each marked with the run: the display draws the text over them, and
+  // writing over a cell takes it back.
+  const std::string blank(static_cast<size_t>(right - left), ' ');
+  for (int r = top; r < bottom; r++) putstr(r, left, blank, kPlainFace);
+  run.fg = style_.fg;
+  run.underline = style_.underline;
+  // The same run again (a widget redrawing without an erase) is the same one.
+  int mark = 0;
+  for (size_t i = texts_.size(); i-- > 0 && texts_.size() - i <= 64;) {
+    if (texts_[i] == run) {
+      mark = static_cast<int>(i) + 1;
+      break;
+    }
+  }
+  if (mark == 0) {
+    texts_.push_back(std::move(run));
+    mark = static_cast<int>(texts_.size());
+  }
+  for (int r = top; r < bottom; r++) {
+    for (int c = left; c < right; c++) {
+      CellBuffer::Cell cell = local_.at(r, c);
+      cell.text_run = mark;
+      local_.put(r, c, cell);
+    }
+  }
+}
+
 void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, const TextStyle & style, const TextEmphasis * emphasis) {
   touched();
   if (!root().proportional_text_ || style.font != TextFont::PROPORTIONAL) {
@@ -266,50 +320,11 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
   }
   if (cols < 0) cols = std::max(0, getDim().second - x);
   if (cols == 0) return;
-  // The box in the plane's own style, as blank cells, each marked with the
-  // run: the display draws the text over them, and writing over a cell
-  // takes it back.
-  putstr(y, x, std::string(static_cast<size_t>(cols), ' '), kPlainFace);
-  TextRun run;
-  run.text = text;
+  TextRun run = textRunOf(text, style, emphasis ? *emphasis : TextEmphasis{});
   run.box_row = y;
   run.box_col = x;
   run.box_cols = cols;
-  run.fg = style_.fg;
-  run.weight = std::clamp(style.face.weight, 100, 900);
-  run.italic = style.face.slant == TextSlant::ITALIC;
-  run.underline = style_.underline;
-  run.font = style.font;
-  run.overflow = style.overflow;
-  run.align = style.align;
-  if (emphasis) {
-    run.emphasis = emphasis->ranges;
-    if (!emphasis->ranges.empty()) run.emphasis_fg = emphasis->colorOf(0);
-    run.italic_ranges = emphasis->italic;
-    run.emphasis_bold = emphasis->bold;
-    if (!emphasis->colors.empty()) run.emphasis_colors = emphasis->colors;
-  }
-  // The same run again (a widget redrawing without an erase) is the same one.
-  auto same = [&](const TextRun & o) {
-    return o == run;
-  };
-  int mark = 0;
-  for (size_t i = texts_.size(); i-- > 0 && texts_.size() - i <= 64;) {
-    if (same(texts_[i])) {
-      mark = static_cast<int>(i) + 1;
-      break;
-    }
-  }
-  if (mark == 0) {
-    texts_.push_back(std::move(run));
-    mark = static_cast<int>(texts_.size());
-  }
-  for (int c = x; c < x + cols; c++) {
-    if (y < 0 || y >= local_.rows() || c < 0 || c >= local_.cols()) continue;
-    CellBuffer::Cell cell = local_.at(y, c);
-    cell.text_run = mark;
-    local_.put(y, c, cell);
-  }
+  markRun(std::move(run));
 }
 
 std::unique_ptr<Plane> SurfacePlane::createChild() {

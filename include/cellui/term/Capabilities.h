@@ -44,6 +44,8 @@ struct Capabilities {
 
   PixelProtocol pixels = PixelProtocol::NONE;
   bool kitty_graphics_animation = false;
+  // Blocks of scaled text (kitty's text sizing protocol, OSC 66).
+  bool text_sizing = false;
   int sixel_registers = 0, sixel_max_width = 0, sixel_max_height = 0;
   // Sent once before the first Sixel image.
   std::string sixel_setup;
@@ -92,6 +94,7 @@ struct Environment {
   std::string colors_override;
   std::string pixels_override;
   std::string octants_override;  // CELLUI_OCTANTS: "1" or "0"
+  std::string text_sizing_override;  // CELLUI_TEXT_SIZING: "0" turns scaled text off
 
   // Reads the process environment (CELLUI_COLORS and CELLUI_PIXELS hold
   // the overrides).

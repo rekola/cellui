@@ -1,6 +1,8 @@
 // Text set, drawn and packed in memory: no display, no graphics device.
 #include "GlyphSheet.h"
 #include "TestFramework.h"
+
+#include "TextParts.h"
 #include "TextRunRasterizer.h"
 #include "TextRunSheet.h"
 
@@ -145,6 +147,31 @@ TEST(text_run_is_drawn_as_wide_as_it_is_measured) {
   }
 }
 
+TEST(text_run_of_several_styles_is_measured_as_it_is_drawn) {
+  auto set = fonts(10, 20);
+  if (!set) return;
+  const auto measure = canvasTextMeasure(10, 20, "sans-serif", "monospace");
+  const std::string text = "Mill un believable Hill and a bold end";
+  unsigned seed = 7;
+  auto next = [&](int below) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 16) % below; };
+  for (int round = 0; round < 40; round++) {
+    TextEmphasis emphasis;
+    for (auto * ranges : {&emphasis.ranges, &emphasis.italic}) {
+      const int from = next(static_cast<int>(text.size()) - 1);
+      ranges->emplace_back(from, from + 1 + next(static_cast<int>(text.size()) - from));
+    }
+    TextRun run = textRunOf(text + "|", TextStyle{}, emphasis);
+    const int w = 60 * 10;
+    std::vector<uint8_t> plain, strong;
+    CHECK(set->draw(run, 1, 60, plain, strong));
+    const int end = std::max(inkColumns(plain, w).second, inkColumns(strong, w).second);
+    // The last glyph is a stroke with a little room on either side of it.
+    const double width = measure->width(text + "|", TextStyle{}, emphasis, 1.0) * 10;
+    CHECK(end < width && end > width - set->margin() - 7);
+    CHECK_NEAR(width, set->width(run) + set->margin(), 1e-9);
+  }
+}
+
 TEST(text_run_sheet_keeps_a_run_for_each_box) {
   std::string error;
   auto runs = TextRunSheet::create(8, 16, "sans-serif", "monospace", {}, &error);
@@ -154,7 +181,62 @@ TEST(text_run_sheet_keeps_a_run_for_each_box) {
   CHECK(runs->slot(runOf("text"), 1, 12, b, &error) == AtlasResult::OK);
   CHECK(runs->slot(runOf("text"), 1, 10, again, &error) == AtlasResult::OK);
   CHECK(runs->runs() == 2 && a.w == 80 && b.w == 96 && again.x == a.x && again.y == a.y);
-  CHECK(runs->slot(runOf("text"), 1, 200, b, &error) == AtlasResult::FULL);  // wider than the sheet
+  CHECK(runs->slot(runOf("text"), 1, 200, b, &error) == AtlasResult::OK);  // wider than a tile: its first tile
+  CHECK(b.w == runs->tileCols() * 8);
+}
+
+TEST(text_run_tiles_of_a_box_fit_together) {
+  auto set = fonts(10, 20);
+  if (!set) return;
+  TextRun run = runOf("Several words set large, across more than one tile of the box", TextAlign::CENTER);
+  run.box_rows = 10;
+  run.box_cols = 60;
+  run.font_scale = 3;
+  std::vector<uint8_t> whole, strong;
+  CHECK(set->draw(run, 10, 60, whole, strong));
+  for (int tile_row = 0; tile_row < 10; tile_row += 8) {
+    for (int tile_col = 0; tile_col < 60; tile_col += 25) {
+      const TextRunRasterizer::Part part{tile_row, tile_col, std::min(8, 10 - tile_row), std::min(25, 60 - tile_col)};
+      std::vector<uint8_t> tile, unused;
+      CHECK(set->draw(run, 10, 60, part, tile, unused));
+      int differ = 0;
+      bool ink = false;
+      for (int y = 0; y < part.rows * 20; y++) {
+        for (int x = 0; x < part.cols * 10; x++) {
+          const int a = whole[static_cast<size_t>((y + tile_row * 20) * 600 + x + tile_col * 10)];
+          const int b = tile[static_cast<size_t>(y * part.cols * 10 + x)];
+          differ += std::abs(a - b) > 8;
+          ink |= b > 0;
+        }
+      }
+      CHECK(differ == 0);
+      // A tile with ink is never passed over.
+      CHECK(!ink || set->inked(run, 10, 60, part));
+    }
+  }
+}
+
+TEST(text_run_sheet_makes_as_many_tiles_for_a_very_tall_box_as_for_one_as_high_as_the_screen) {
+  std::string error;
+  auto runs = TextRunSheet::create(8, 16, "sans-serif", "monospace", {}, &error);
+  if (!runs) return;
+  // The tiles of the rows a screen of 40 shows, of a box in whose middle the text stands.
+  auto made = [&](int rows) {
+    runs->clear();
+    TextRun run = runOf("one line");
+    run.box_rows = rows;
+    run.box_cols = 20;
+    int inked = 0;
+    const int top = rows / 2 - 20;
+    for (int tile = std::max(top, 0) / runs->tileRows(); tile * runs->tileRows() < std::min(top + 40, rows); tile++) {
+      AtlasSlot slot;
+      CHECK(runs->slot(run, rows, 20, slot, &error, tile, 0) == AtlasResult::OK);
+      inked += slot.w > 0;
+    }
+    return inked;
+  };
+  const int screen = made(40), tall = made(10000);
+  CHECK(screen >= 1 && tall >= 1 && tall <= 2 && screen <= 2);
 }
 
 TEST(text_is_measured_on_one_thread_while_another_draws_it) {

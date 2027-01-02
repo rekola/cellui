@@ -40,6 +40,21 @@ paths:
   nothing up. One that took nothing for a second is `LinkStatus::stalled`.
 - Every write goes through `restoration::write()`: a handler's restoration waits for the one under way, and none follows it.
 
+## Scaled text (`TextBlocks`, `FrameEncoder`)
+
+kitty's text sizing protocol (OSC 66), at whole scales only (`DisplayInfo::whole_font_scales`).
+
+- `Discovery` writes a space with a width and one with a scale, and asks for the cursor before and after each: only a
+  move of two cells for both counts. Not under tmux; `CELLUI_TEXT_SIZING=0` turns it off. The parser must expect each of
+  those reports (`decCursorReports()`).
+- A block is one cluster. `textBlocks()` places them, and the encoder and the backdrop's picture and colours all use it.
+- Ordinary text must never meet a block on the screen: on a lower row the terminal moves it past the block. The encoder
+  erases (ECH) each block that went or changed, marks its cells unknown, writes the cells, then the new blocks. A block
+  not wholly showing is not sent, and its cells are blank. A run with a block over two backgrounds is written as cells.
+- `tests/TextBlocksTests.cpp` has a model of the terminal that follows the protocol's overwrite rules; a change of the
+  encoder is checked against it.
+- Parts of blocks (to draw a covered one) are in no released kitty or published specification, and are not sent.
+
 ## Pictures (`ImageEncoder`)
 
 - kitty graphics, iTerm2 inline images or Sixel. `Discovery::result()` is the one place that decides, and `CELLUI_PIXELS`

@@ -202,3 +202,53 @@ TEST(canvas_rasterizer_underlines_a_character_of_another_font) {
   }
   CHECK(best == img.width);
 }
+
+TEST(canvasrasterizer_draws_a_scaled_run_over_the_rows_of_its_blocks) {
+  auto rasterizer = canvasRasterizer();
+  if (!rasterizer) return;
+  CellBuffer cells(2, 8);
+  for (int r = 0; r < 2; r++) {
+    for (int c = 0; c < 8; c++) {
+      CellBuffer::Cell cell;
+      cell.text = " ";
+      cell.text_run = 1;
+      cells.put(r, c, cell);
+    }
+  }
+  TextRun run;
+  run.text = "MMMM";
+  run.box_rows = 2;
+  run.box_cols = 8;
+  run.font_scale = 2;
+  const Image drawn = rasterizer->render(cells, {}, 0, 0, 2, 8, 20, 10, 1, Color(255, 255, 255), Color(0, 0, 0), {run});
+  auto inked = [&](int from, int to) {
+    for (int y = from; y < to; y++)
+      for (int x = 0; x < drawn.width; x++)
+        if (Image::red(drawn.pixels[static_cast<size_t>(y * drawn.width + x)]) > 128) return true;
+    return false;
+  };
+  CHECK(inked(0, 20) && inked(20, 40));
+}
+
+TEST(canvasrasterizer_underlines_a_scaled_run) {
+  auto rasterizer = canvasRasterizer();
+  if (!rasterizer) return;
+  CellBuffer cells(2, 8);
+  for (int r = 0; r < 2; r++) {
+    for (int c = 0; c < 8; c++) {
+      CellBuffer::Cell cell;
+      cell.text = " ";
+      cell.text_run = 1;
+      cells.put(r, c, cell);
+    }
+  }
+  TextRun run;
+  run.text = "    ";  // nothing but the line would show
+  run.box_rows = 2;
+  run.box_cols = 8;
+  run.font_scale = 2;
+  const auto draw = [&] { return rasterizer->render(cells, {}, 0, 0, 2, 8, 20, 10, 1, Color(255, 255, 255), Color(0, 0, 0), {run}); };
+  const Image plain = draw();
+  run.underline = true;
+  CHECK(plain.pixels != draw().pixels);
+}

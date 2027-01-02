@@ -3,6 +3,7 @@
 #include <cellui/Ansi16.h>
 #include <cellui/CellBuffer.h>
 #include <cellui/term/Capabilities.h>
+#include <cellui/term/TextBlocks.h>
 
 #include <functional>
 #include <optional>
@@ -25,6 +26,8 @@ struct EncoderProfile {
   ColorDepth colors = ColorDepth::TRUECOLOR;
   bool column_move = true;
   SyncForm sync = SyncForm::NONE;
+  // Scaled text goes out in blocks (Capabilities::text_sizing).
+  bool text_sizing = false;
   // A background equal to this is nudged off it (see Capabilities).
   std::optional<Color> distinct_from;
   // The terminal's own text and background colours, where known. At 16 colours and fewer a colour
@@ -70,7 +73,11 @@ class FrameEncoder {
   // A foreground the app lit past white (a channel above kLitBold) is written bold for as long
   // as it stays lit: a terminal has no light to spare, and bold is how it makes a colour brighter.
   static constexpr float kLitBold = 1.1f;
-  std::string encode(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::string & images = "");
+  // `runs` are what the cells' text_run marks refer to. With text_sizing each scaled one is drawn in blocks: a block
+  // that shows whole is sent, and erased before anything else is written where it was; one partly covered or partly off
+  // the screen cannot be drawn in part, so its other cells stay blank.
+  std::string encode(const CellBuffer & frame, const CursorRequest & cursor = {}, const std::string & images = "",
+                     const std::vector<TextRun> & runs = {});
 
  private:
   // Whether the cell is lit past white, so written bold.
@@ -88,9 +95,13 @@ class FrameEncoder {
   void pen(std::string & out, const CellBuffer::Cell & cell);
   // Reverse video and dim for a cell, with no colour to say it by.
   void monoStyle(const CellBuffer::Cell & cell, bool & reverse, bool & dim) const;
+  // The blocks of `runs` that show whole in `frame`, with their pens. A run with a block over two backgrounds is
+  // written into `flat`, a copy of the frame, as cells at the normal size instead.
+  std::vector<TextBlock> wholeBlocks(const CellBuffer & frame, const std::vector<TextRun> & runs, std::optional<CellBuffer> & flat) const;
 
   EncoderProfile profile_;
   std::optional<CellBuffer> last_;
+  std::vector<TextBlock> blocks_;  // on the screen
   bool full_ = false;
 
   int cursor_y_ = -1, cursor_x_ = -1;

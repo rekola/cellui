@@ -198,3 +198,11 @@ TEST(text_provider_hints_horizontal_bars_onto_pixels) {
     CHECK(!c.mask.empty() && *std::max_element(c.mask.begin(), c.mask.end()) >= 250);
   }
 }
+
+TEST(text_provider_cuts_a_ligature_whose_letters_are_of_two_groups) {
+  auto p = makeTextProvider(setup());
+  for (const auto & [from, to] : {std::pair<size_t, size_t>{0, 1}, {1, 2}}) {
+    const Shaped line = p->shape("fi", dejavu(40), {Span{from, to, 400, false, 1}});
+    CHECK(ink(p->draw(line, 4, 50, 0)) > 0 && ink(p->draw(line, 4, 50, 1)) > 0);
+  }
+}

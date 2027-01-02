@@ -1500,3 +1500,45 @@ TEST(application_dialog_selection_stays_on_the_card_and_copies_in_reading_order)
   app->present();
   CHECK(backend->frame().at(2, 9).bg == before);
 }
+
+TEST(application_gives_a_drag_on_a_dialogs_scrollbar_to_the_dialog_while_it_selects_text) {
+  // A dialog with one cell that takes the pointer.
+  struct Controlled : InfoModal {
+    using InfoModal::InfoModal;
+    int presses = 0;
+    CellArea pointerControl() const override { return {2, 3, 1, 1}; }
+    void mouseDown(const MouseDown &) override { presses++; }
+  };
+  DisplayInfo display;
+  display.toolkit_selection = true;
+  auto owned = std::make_unique<test::TestBackend>(12, 40, display);
+  test::TestBackend * tb = owned.get();
+  auto app = Application::adopt(std::move(owned));
+  app->setNativeSelection(true);
+  Controlled box(app->widgets(), app->root(), app->eventLoop(), "T", "text");
+  EventLoop & loop = app->eventLoop();
+  loop.setBefore([] { return 0; });
+  const auto press = [&](int row, int col) {
+    tb->push(BackendEvent::makeInput(Input(Key::Button1, row, col, false, false, false, false, Input::Kind::PRESS)));
+  };
+  int turn = 0;
+  auto frame = loop.onFrame([&] {
+    if (turn == 2) {
+      app->present();
+      CHECK(tb->selectionExclusion() == box.pointerControl());
+      press(5, 5);  // elsewhere a press is the selection's
+    } else if (turn == 6) {
+      CHECK(box.presses == 0);
+      press(2, 3);
+    } else if (turn == 10) {
+      CHECK(box.presses == 1);
+      box.done(0);
+    } else if (turn > 20) {
+      loop.quit();
+    }
+    turn++;
+    app->requestFrame();
+  });
+  box.showModal();
+  CHECK(turn > 10);
+}

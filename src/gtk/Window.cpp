@@ -1,3 +1,4 @@
+#include "TextParts.h"
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
@@ -476,6 +477,8 @@ struct Window::Impl {
     int row = 0, col = 0;
   };
   bool native_selection = false;
+  CellArea selection_exclusion;  // a press here is the application's all the same
+  bool excluded_drag = false;
   Selection selection;
   void clearSelection();
   Spot spotAt(int row, int col) const;
@@ -2450,6 +2453,11 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     if (!text.empty()) gdk_clipboard_set_text(gtk_widget_get_clipboard(view), text.c_str());
     return true;
   }
+  // These may scroll what shows under a selection.
+  if (pressed && native_selection && (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down ||
+                                      keyval == GDK_KEY_Home || keyval == GDK_KEY_End)) {
+    clearSelection();
+  }
   // A latched Caps Lock changes the text a letter types but not which key it is: Shift alone does that, as
   // key bindings and note entry expect. The true-case id is what a text field is fed.
   if (GdkEvent * event = gtk_event_controller_get_current_event(controller)) {
@@ -2508,7 +2516,10 @@ void Window::Impl::buttonEvent(int button, double x, double y, bool pressed, Gdk
   last_col = col;
   last_fy = fy;
   last_fx = fx;
-  if (native_selection && button == 1) {
+  if (button == 1 && pressed) excluded_drag = selection_exclusion.contains(row, col);
+  const bool excluded = button == 1 && excluded_drag;
+  if (button == 1 && !pressed) excluded_drag = false;
+  if (native_selection && button == 1 && !excluded) {
     if (pressed) {
       selection = beginSelection(row, col);
     } else if (selection.dragging) {
@@ -2545,7 +2556,7 @@ void Window::Impl::motionEvent(double x, double y, GdkModifierType state) {
   last_fy = fy;
   last_fx = fx;
   updateMouseCursor();
-  if (native_selection) {
+  if (native_selection && !excluded_drag) {
     if (selection.dragging) {
       selection.to_row = std::clamp(row, selection.min_row, selection.max_row);
       selection.to_col = std::clamp(col, selection.min_col, selection.max_col);
@@ -2854,12 +2865,34 @@ std::unique_ptr<TextMeasure> Window::makeTextMeasure() const {
   struct Measure : TextMeasure {
     explicit Measure(const Window & w) : window(w) { }
     double width(const std::string & text, const TextFace & face) override { return window.textWidth(text, face); }
+    // By parts, with the margin in it once.
+    double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
+      const TextRun run = textRunOf(text, style, emphasis);
+      double total = 0.0;
+      for (const TextPart & p : textParts(run, text)) {
+        const TextFace face{p.weight, p.italic ? TextSlant::ITALIC : TextSlant::UPRIGHT};
+        total += window.textWidthWithoutMargin(text.substr(p.from, p.to - p.from), face);
+      }
+      return total > 0.0 ? total + window.textMarginCells() : 0.0;
+    }
     const Window & window;
   };
   return std::make_unique<Measure>(*this);
 }
 
+double Window::textMarginCells() const {
+  const Impl & i = *impl_;
+  if (!i.proportional || i.cell_w <= 0) return 0.0;
+  return static_cast<double>(textMargin(i.display_info.display_scale)) / i.cell_w;
+}
+
 double Window::textWidth(const std::string & text, const TextFace & face) const {
+  // With the margin, so a box sized by this keeps all of it.
+  const double width = textWidthWithoutMargin(text, face);
+  return width > 0 ? width + textMarginCells() : width;
+}
+
+double Window::textWidthWithoutMargin(const std::string & text, const TextFace & face) const {
   const Impl & i = *impl_;
   if (!i.proportional || i.cell_w <= 0) return utf8::displayWidth(text);
   PangoFontDescription * font = pango_font_description_copy(i.proportional);
@@ -2873,8 +2906,6 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   pango_layout_get_pixel_size(layout, &w, &h);
   g_object_unref(layout);
   pango_font_description_free(font);
-  // With the margin, so a box sized by this keeps all of it.
-  if (w > 0) w += textMargin(i.display_info.display_scale);
   return static_cast<double>(w) / i.cell_w;
 }
 
@@ -2883,6 +2914,8 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
 void Window::releaseCapsLock() {
   x11ClearCapsLock(gtk_widget_get_display(impl_->view));
 }
+
+void Window::setSelectionExclusion(const CellArea & area) { impl_->selection_exclusion = area; }
 
 void Window::setNativeSelection(bool on) {
   if (on == impl_->native_selection) return;

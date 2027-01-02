@@ -32,10 +32,21 @@ class TextRunRasterizer {
 
   // How wide `text` is set, in pixels.
   double width(const std::string & text, int weight, bool italic, TextFont font);
+  // The same for a run, its emphasised and italic parts as they are drawn.
+  double width(const TextRun & run);
 
   // The coverage of the run in a box of `rows` x `cols` cells, a byte a pixel: of its own text, and of its emphasised
   // parts. False when nothing can be drawn.
   bool draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text, std::vector<uint8_t> & emphasis);
+
+  // The same for a part of that box: `part.rows` x `part.cols` cells from (part.row, part.col) of it. The text is laid out
+  // once for the whole box, so the parts of a box fit together.
+  struct Part {
+    int row, col, rows, cols;
+  };
+  bool draw(const TextRun & run, int rows, int cols, const Part & part, std::vector<uint8_t> & text, std::vector<uint8_t> & emphasis);
+  // Whether the text of the run, in a box of `rows` x `cols`, may have ink in `part`.
+  bool inked(const TextRun & run, int rows, int cols, const Part & part);
 
  private:
   struct Faces;
