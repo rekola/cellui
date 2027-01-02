@@ -2,10 +2,11 @@
 
 #include "TextProvider.h"
 
+#include "Combine.h"
+
 #include "ApplicationFontRegistry.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -83,13 +84,6 @@ bool wantsColour(const FriBidiChar * code, size_t n) {
   return p->boundclass == UTF8PROC_BOUNDCLASS_EXTENDED_PICTOGRAPHIC && p->charwidth == 2;
 }
 
-// The pixels of one glyph: a byte of coverage each, or premultiplied RGBA.
-struct Pixels {
-  int left = 0, top = 0, width = 0, height = 0;
-  bool colour = false;
-  std::vector<uint8_t> data;
-};
-
 // A BGRA bitmap brought to `scale` of its size with its corner at (left, top): each pixel the average over what it
 // covers.
 Pixels scaled(const FT_Bitmap & b, double left, double top, double scale) {
@@ -117,42 +111,6 @@ Pixels scaled(const FT_Bitmap & b, double left, double top, double scale) {
       uint8_t * to = &out.data[static_cast<size_t>(y * out.width + x) * 4];
       for (int i = 0; i < 4; i++) to[i] = static_cast<uint8_t>(std::min(255L, std::lround(sum[i] * scale * scale)));
     }
-  return out;
-}
-
-// The glyphs over one another, in one box.
-Coverage combine(const std::vector<Pixels> & glyphs) {
-  Coverage out;
-  if (glyphs.empty()) return out;
-  out.left = glyphs[0].left;
-  out.top = glyphs[0].top;
-  int right = out.left, bottom = out.top;
-  bool colour = false;
-  for (const Pixels & p : glyphs) {
-    out.left = std::min(out.left, p.left);
-    out.top = std::min(out.top, p.top);
-    right = std::max(right, p.left + p.width);
-    bottom = std::max(bottom, p.top + p.height);
-    colour = colour || p.colour;
-  }
-  out.width = right - out.left;
-  out.height = bottom - out.top;
-  const size_t size = static_cast<size_t>(out.width) * static_cast<size_t>(out.height);
-  out.mask.assign(size, 0);
-  if (colour) out.colour.assign(size * 4, 0);
-  for (const Pixels & p : glyphs)
-    for (int r = 0; r < p.height; r++)
-      for (int c = 0; c < p.width; c++) {
-        const size_t from = static_cast<size_t>(r * p.width + c);
-        const size_t to = static_cast<size_t>((p.top - out.top + r) * out.width + (p.left - out.left + c));
-        if (!p.colour) {
-          out.mask[to] = static_cast<uint8_t>(p.data[from] + out.mask[to] * (255 - p.data[from]) / 255);
-        } else {
-          const int alpha = p.data[from * 4 + 3];
-          for (size_t i = 0; i < 4; i++)
-            out.colour[to * 4 + i] = static_cast<uint8_t>(p.data[from * 4 + i] + out.colour[to * 4 + i] * (255 - alpha) / 255);
-        }
-      }
   return out;
 }
 
@@ -497,17 +455,6 @@ Coverage FreeTypeProvider::draw(const Shaped & line, double x, double y, int gro
 }
 
 }  // namespace
-
-std::shared_ptr<const FontSetup> sharedFontSetup() {
-  static const std::shared_ptr<const FontSetup> fonts = loadFontSetup();
-  return fonts;
-}
-
-std::unique_ptr<TextProvider> switchedTextProvider() {
-  const char * asked = std::getenv("CELLUI_TEXT");
-  if (asked && std::string_view(asked) == "canvas") return nullptr;
-  return makeTextProvider(sharedFontSetup());
-}
 
 std::unique_ptr<TextProvider> makeTextProvider(std::shared_ptr<const FontSetup> fonts) {
   if (!fonts || !fonts->config) return nullptr;

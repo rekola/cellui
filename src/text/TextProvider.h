@@ -44,6 +44,7 @@ struct Face {
   std::string file;
   int index = 0;  // in the file, with a variable font's instance in the high half, as FreeType takes it
   bool embolden = false, slant = false;  // made up where the file has no such face
+  bool colour = true;                    // its colour glyphs in their colours (Windows, where a face has both)
   bool operator==(const Face &) const = default;
 };
 
