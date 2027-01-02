@@ -17,6 +17,8 @@ bool TreeView::setRows(std::vector<TreeRow> rows) {
   // A heading is named by the labels of the headings above it.
   paths_.assign(rows_.size(), "");
   has_children_.assign(rows_.size(), false);
+  widest_ = 0;
+  for (auto & row : rows_) widest_ = std::max(widest_, row.level * kIndentPerLevel + kChevronWidth + utf8::displayWidth(row.label));
   std::vector<std::string> names;
   for (size_t i = 0; i < rows_.size(); i++) {
     names.resize(static_cast<size_t>(std::max(0, rows_[i].level)));
@@ -119,15 +121,9 @@ void TreeView::setBottomInset(int rows) {
 
 void TreeView::setVisible(bool visible) { plane_->setVisible(visible); }
 
-int TreeView::widest() const {
-  int widest = 0;
-  for (auto & row : rows_) widest = std::max(widest, row.level * kIndentPerLevel + kChevronWidth + utf8::displayWidth(row.label));
-  return widest;
-}
-
 void TreeView::syncViewport() {
   // The last rows can scroll up out from under what the owner draws over them.
-  viewport_.setExtent(count() + bottom_inset_, widest(), area_rows_, area_cols_);
+  viewport_.setExtent(count() + bottom_inset_, widest_, area_rows_, area_cols_);
 }
 
 int TreeView::cursorRows() const { return std::max(1, area_rows_ - bottom_inset_); }

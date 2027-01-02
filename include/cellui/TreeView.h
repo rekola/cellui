@@ -131,7 +131,6 @@ class TreeView {
   void applyOpen();
   void moveCursorBy(int delta);
   void syncViewport();
-  int widest() const;
   int cursorRows() const;
   double cursorTargetY() const;
   void tickCursor(double seconds);
@@ -160,6 +159,8 @@ class TreeView {
   bool snap_cursor_ = false;
   std::chrono::steady_clock::time_point last_tick_ = std::chrono::steady_clock::now();
   bool was_idle_ = true;  // nothing moved at the last render, so the time since is not time spent moving
+
+  int widest_ = 0;  // the cells the widest row takes
 
   // What the last draw showed.
   bool dirty_ = true;

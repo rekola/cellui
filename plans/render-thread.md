@@ -535,6 +535,8 @@ One program on a pseudo-terminal that reads at once, a 600x400 picture that chan
 The design said that wheel steps are added up and a held key's repeats counted in one event. Measured before it was built, the events were not what cost: all that waited are taken in one turn and shown in one frame. `Table` drew itself for each of them, 1.5 ms a step at 50x200 cells, so 1000 steps took 1.7 s. It now draws
 once a frame, as `Graph` does, and they take 5 ms. A count in the event would have to be honoured by every widget and key binding, and one that forgot would move too little.
 
+`Tree` and `Cards` did the same: 100 steps took 716 ms in a tree of 20 000 rows, which also measured every label again at each, and 92 ms in 2000 cards. Both now take 2 ms.
+
 What did go wrong: **a notch was timed when it was taken**, so slow ones that waited together passed for a quick spin, and ten moved 28 rows. `Wheel` now says when it was turned, and `WheelAcceleration` goes by that.
 
 ### Win32 on the worker, as built in step 10
