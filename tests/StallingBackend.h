@@ -19,6 +19,11 @@ class StallingBackend : public TestBackend {
   ~StallingBackend() override { release(); }
   bool framesApart() const override { return true; }
   bool framesOnWorker() const override { return true; }
+  // Like a window's: the first frame is asked for as the thread begins, whatever the application has committed.
+  void beginFrames(EventLoop & loop) override {
+    TestBackend::beginFrames(loop);
+    requestFrame();
+  }
 
   // From the next frame on each is held inside present(), until release().
   void hold() {

@@ -5,6 +5,7 @@
 #include "ApplicationFontRegistry.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -455,12 +456,11 @@ Coverage FreeTypeProvider::draw(const Shaped & line, double x, double y, int gro
     if (!o.ft) continue;
     const double scale = setSize(o.ft, line.pixels);
     const double left = x + g.x, base = y + g.y;
-    const int col = static_cast<int>(std::floor(left)), row = static_cast<int>(std::floor(base));
-    // FreeType's y runs upwards.
-    FT_Vector shift{static_cast<FT_Pos>(std::lround((left - col) * 64)), static_cast<FT_Pos>(-std::lround((base - row) * 64))};
+    const int col = static_cast<int>(std::floor(left)), row = static_cast<int>(std::lround(base));
+    FT_Vector shift{static_cast<FT_Pos>(std::lround((left - col) * 64)), 0};
     FT_Matrix shear{0x10000, face.slant ? kSlant : 0, 0, 0x10000};
     FT_Set_Transform(o.ft, &shear, &shift);
-    if (FT_Load_Glyph(o.ft, g.id, FT_LOAD_NO_HINTING | FT_LOAD_COLOR)) continue;
+    if (FT_Load_Glyph(o.ft, g.id, FT_LOAD_TARGET_LIGHT | FT_LOAD_COLOR)) continue;
     const FT_GlyphSlot slot = o.ft->glyph;
     if (face.embolden && slot->format == FT_GLYPH_FORMAT_OUTLINE)
       FT_Outline_Embolden(&slot->outline, static_cast<FT_Pos>(std::lround(boldBy(line.pixels) * 64)));
@@ -471,7 +471,7 @@ Coverage FreeTypeProvider::draw(const Shaped & line, double x, double y, int gro
       // A strike ignores the transform: its place is the whole position. A scalable colour glyph has the shift in it.
       const bool strike = !FT_IS_SCALABLE(o.ft);
       glyphs.push_back(scaled(b, (strike ? left : col) + slot->bitmap_left * scale,
-                              (strike ? base : row) - slot->bitmap_top * scale, scale));
+                              row - slot->bitmap_top * scale, scale));
     } else if (b.pixel_mode == FT_PIXEL_MODE_GRAY) {
       Pixels p{col + slot->bitmap_left, row - slot->bitmap_top, static_cast<int>(b.width), static_cast<int>(b.rows), false, {}};
       for (int r = 0; r < p.height; r++) p.data.insert(p.data.end(), b.buffer + r * b.pitch, b.buffer + r * b.pitch + p.width);
@@ -482,6 +482,17 @@ Coverage FreeTypeProvider::draw(const Shaped & line, double x, double y, int gro
 }
 
 }  // namespace
+
+std::shared_ptr<const FontSetup> sharedFontSetup() {
+  static const std::shared_ptr<const FontSetup> fonts = loadFontSetup();
+  return fonts;
+}
+
+std::unique_ptr<TextProvider> switchedTextProvider() {
+  const char * asked = std::getenv("CELLUI_TEXT");
+  if (asked && std::string_view(asked) == "canvas") return nullptr;
+  return makeTextProvider(sharedFontSetup());
+}
 
 std::unique_ptr<TextProvider> makeTextProvider(std::shared_ptr<const FontSetup> fonts) {
   if (!fonts || !fonts->config) return nullptr;

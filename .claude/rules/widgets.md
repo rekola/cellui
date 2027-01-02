@@ -49,6 +49,7 @@ focusable widget over it that takes the keys, wheel and pointer itself.
 An owner that keeps the focus itself calls `setFocusable(false)`, passes keys and wheel to `keyDown()`/`wheel()` and says
 `setFocused()`; the pointer stays the widget's.
 
+- `Tree` and `Cards` draw what the keys and the wheel change once, at the next frame (at once in no widget tree).
 - `TreeView` names a heading by its path of labels: `setClosedByDefault()` says which start closed, and what the person
   opened or closed is kept across `setRows()`. `sourceIndex()` maps a shown row to the one given; `setBottomInset()` keeps the
   cursor above rows the owner covers.

@@ -10,6 +10,8 @@ FrameRenderer::FrameRenderer(scene::FrameSource scene, Backend & backend, std::s
   : scene_(std::move(scene)), backend_(backend), feedback_(std::move(feedback)), presenter_(makePresenter(backend.createCellGraphicsRenderer())) {}
 
 bool FrameRenderer::render(int64_t frame_time_us, const Step * step) {
+  // An application that is still starting has committed nothing, not even the screen's size.
+  if (scene_.sequence() == 0) return false;
   if (!forced_ && !presenter_->moving() && scene_.sequence() == presenter_->sequence() && backend_.lastFrameShown()) return false;
   forced_ = false;
   if (step) {

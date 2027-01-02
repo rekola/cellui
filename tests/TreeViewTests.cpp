@@ -1,5 +1,8 @@
 #include "TestFramework.h"
 
+#include <cellui/Application.h>
+#include <cellui/TestBackend.h>
+#include <cellui/Tree.h>
 #include <cellui/SurfacePlane.h>
 #include <cellui/Input.h>
 #include <cellui/TreeView.h>
@@ -196,4 +199,31 @@ TEST(tree_view_ensure_cursor_puts_it_on_the_first_row_in_view_only_once) {
   f.tree.setCursor(3);
   f.tree.ensureCursor();
   CHECK(f.tree.cursor() == 3);
+}
+
+TEST(tree_draws_the_steps_that_waited_once_at_the_next_frame) {
+  auto made = std::make_unique<test::TestBackend>(12, 30);
+  test::TestBackend & screen = *made;
+  auto app = Application::adopt(std::move(made));
+  Tree tree(ChildOf(app->screen()));
+  tree.resize(12, 30);
+  std::vector<TreeRow> rows;
+  for (int i = 0; i < 200; i++) rows.push_back({0, "row " + std::to_string(i) + ".", false});
+  tree.setRows(rows);
+  app->input().setFocus(&tree);
+  tree.setCursor(0);
+  app->settle();
+  KeyDown down;
+  down.key = Key::Down;
+  CHECK(tree.keyDown(down));
+  CHECK(tree.view().render(app->styles(), true));  // it was not drawn yet
+  for (int i = 0; i < 50; i++) screen.pushKey(Key::Down, 0, Input::Kind::REPEAT);
+  app->settle();
+  CHECK(tree.cursor() == 51);
+  CHECK(screen.frame().toPlainText().find("row 51.") != std::string::npos);
+  CHECK(!tree.view().render(app->styles(), true));
+  Wheel notch;
+  notch.dy = -1;
+  CHECK(tree.wheel(notch));
+  CHECK(tree.view().render(app->styles(), true));
 }

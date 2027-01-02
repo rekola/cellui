@@ -34,7 +34,7 @@ class FrameRenderer {
     TimePoint begun;
     const FeatureStageCapture & stages;
   };
-  // The gate is open. Shows the scene as it is now; false when there is nothing new.
+  // The gate is open. Shows the scene as it is now; false when there is nothing new, or nothing yet.
   bool render(int64_t frame_time_us, const Step * step = nullptr);
 
  private:

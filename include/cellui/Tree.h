@@ -113,12 +113,12 @@ class Tree : public Widget {
   // the tree is drawn as focused. The pointer stays the tree's. They are what the widget's own handlers call.
   bool keyDown(const KeyDown & e) {
     const bool used = dispatchCommand(e.key, e.mods);
-    if (used) render();
+    if (used) drawLater();
     return used;
   }
   bool wheel(const Wheel & e) {
     const bool used = view_.wheel(e);
-    if (used) render();
+    if (used) drawLater();
     return used;
   }
   void setFocused(bool on) {
@@ -127,7 +127,9 @@ class Tree : public Widget {
     render();
   }
 
+  // Draws it now, if anything changed. The keys and the wheel wait for the next frame.
   void render() {
+    draw_due_ = false;
     if (!hasPlane() || getDim().first <= 0 || getDim().second <= 0) return;
     // Only a draw asks for a frame: an owner may call this every frame.
     if (view_.render(getPlane().getStyles(), focused_)) invalidate();
@@ -140,6 +142,13 @@ class Tree : public Widget {
   }
 
  private:
+  // Draws at the next frame, so that many steps taken at once are drawn once; at once in no widget tree, which hears of no frames.
+  void drawLater() {
+    if (!parent()) return render();
+    draw_due_ = true;
+    invalidate();
+  }
+
   void defineCommands() {
     struct Entry {
       const char * name;
@@ -179,7 +188,7 @@ class Tree : public Widget {
       return Handled::no;
     });
     handle<FrameStarted>([this](const FrameStarted &, EventContext &) {
-      if (view_.animating()) render();
+      if (draw_due_ || view_.animating()) render();
       return Handled::no;
     });
     handle<KeyDown>([this](const KeyDown & e, EventContext &) { return keyDown(e) ? Handled::yes : Handled::no; });
@@ -215,6 +224,7 @@ class Tree : public Widget {
   TreeView view_;
   Connection activated_;
   bool focused_ = false;
+  bool draw_due_ = false;  // at the next frame
 };
 
 }  // namespace cellui

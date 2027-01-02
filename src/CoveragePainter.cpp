@@ -4,8 +4,6 @@
 #include "raster/PathRasterizer.h"
 
 #ifdef CELLUI_TEXT_PROVIDER
-#include "ApplicationFontRegistry.h"
-#include "FontSpans.h"
 #include "text/TextProvider.h"
 #endif
 
@@ -137,8 +135,7 @@ void paintPath(const DrawPath & d, double scale, const LinearTarget & target) {
 
 // One provider for each thread that paints text, on one reading of the font configuration.
 text::TextProvider * provider() {
-  static const std::shared_ptr<const text::FontSetup> fonts = text::loadFontSetup();
-  thread_local const std::unique_ptr<text::TextProvider> mine = text::makeTextProvider(fonts);
+  thread_local const std::unique_ptr<text::TextProvider> mine = text::makeTextProvider(text::sharedFontSetup());
   return mine.get();
 }
 
@@ -149,7 +146,7 @@ int weightOf(const std::string & weight) {
   return error == std::errc() ? std::clamp(value, 100, 900) : 400;
 }
 
-bool canPaintText(const FillText & t) { return !usesApplicationFont(t.text) && provider(); }
+bool canPaintText(const FillText &) { return provider() != nullptr; }
 
 bool paintText(const FillText & t, double scale, const LinearTarget & target) {
   if (!canPaintText(t)) return false;

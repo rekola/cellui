@@ -1,6 +1,9 @@
 #include <cellui/term/CellCharts.h>
 #include "TestFramework.h"
 
+#include <cellui/Application.h>
+#include <cellui/TestBackend.h>
+#include <cellui/Cards.h>
 #include <cellui/SurfacePlane.h>
 #include <cellui/CardView.h>
 #include <cellui/Input.h>
@@ -235,4 +238,32 @@ TEST(card_view_a_heading_is_dark_on_a_bright_row_with_an_empty_row_under_it) {
   const CellBuffer::Cell heading = f.buffer.at(0, 70);  // far from the text: the whole row is the bar
   CHECK(heading.bg == f.styles.window_fg_color);
   CHECK(!contains(f.lines(), 1, "Alpha"));
+}
+
+TEST(cards_draw_the_steps_that_waited_once_at_the_next_frame) {
+  auto made = std::make_unique<test::TestBackend>(20, 40);
+  test::TestBackend & screen = *made;
+  auto app = Application::adopt(std::move(made));
+  const auto charts = screen.createCharts();
+  Cards cards(ChildOf(app->screen()), *charts);
+  cards.resize(20, 40);
+  CardSection section;
+  for (int i = 0; i < 100; i++) section.cards.push_back(card("card " + std::to_string(i) + "."));
+  cards.setSections({section});
+  app->input().setFocus(&cards);
+  cards.setCursor({0, 0});
+  app->settle();
+  KeyDown right;
+  right.key = Key::Right;
+  CHECK(cards.keyDown(right));
+  CHECK(cards.view().render(app->styles(), true));  // it was not drawn yet
+  for (int i = 0; i < 50; i++) screen.pushKey(Key::Right, 0, Input::Kind::REPEAT);
+  app->settle();
+  CHECK(cards.cursor() == (CardPos{0, 51}));
+  CHECK(screen.frame().toPlainText().find("card 51.") != std::string::npos);
+  CHECK(!cards.view().render(app->styles(), true));
+  Wheel notch;
+  notch.dy = -1;
+  CHECK(cards.wheel(notch));
+  CHECK(cards.view().render(app->styles(), true));
 }

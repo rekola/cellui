@@ -44,10 +44,10 @@ struct TextRunRasterizer::Faces {
 #ifdef CELLUI_TEXT_PROVIDER
   std::unique_ptr<text::TextProvider> provider;  // null: canvas sets proportional text too
 
-  text::Shaped shape(const std::string & s, int weight, bool italic, const std::vector<text::Span> & parts = {}) const {
+  text::Shaped shape(const std::string & s, TextFont which, int weight, bool italic, const std::vector<text::Span> & parts = {}) const {
     text::Font font;
-    font.family = proportional;
-    font.pixels = static_cast<double>(sizeOf(TextFont::PROPORTIONAL));
+    font.family = which == TextFont::MONOSPACE ? monospace : proportional;
+    font.pixels = static_cast<double>(sizeOf(which));
     font.weight = weight;
     font.italic = italic;
     font.colour = false;
@@ -160,9 +160,9 @@ void lay(const text::Coverage & c, std::vector<uint8_t> & out, int w, int h, dou
 bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, const Area & area, std::vector<uint8_t> & plain,
                                             std::vector<uint8_t> & strong) const {
   const int w = area.pw, h = area.ph;
-  auto set = [&](const std::string & s) { return shape(s, run.weight, run.italic, spansOf(run, s)); };
+  auto set = [&](const std::string & s) { return shape(s, run.font, run.weight, run.italic, spansOf(run, s)); };
   text::Shaped line = set(run.text);
-  const TextRoom fit = textRoom(area.w, line.advance, run.align, margin);
+  const TextRoom fit = textRoom(area.w, line.advance, run.align, run.font == TextFont::PROPORTIONAL ? margin : 0);
   if (run.overflow == TextOverflow::ELLIPSIS && line.advance > fit.width) {
     std::vector<size_t> starts;  // of the graphemes: where it may be cut
     for (const text::Cluster & c : line.clusters) starts.insert(starts.end(), c.graphemes.begin(), c.graphemes.end());
@@ -176,7 +176,10 @@ bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, const Area & ar
 
   const double slack = std::max(0.0, fit.width - line.advance);
   const double left = fit.left - area.x;
-  const double pen = left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  double pen = fit.left + (run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2.0 : 0.0);
+  // A monospace run's letters stand on whole pixels, as those of the cells do.
+  if (run.font == TextFont::MONOSPACE) pen = std::floor(pen + 0.5);
+  pen -= area.x;
   const double middle = area.h / 2.0 - area.y;
   const double baseline = middle + (line.ascent - line.descent) / 2.0;
   const double right = left + fit.width;
@@ -186,8 +189,8 @@ bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, const Area & ar
   lay(provider->draw(line, pen, baseline, kStrong), strong, w, h, left, right);
 
   if (run.underline && line.advance > 0.0) {
-    const double top = middle + static_cast<double>(sizeOf(run.font)) * 0.45;
-    const double bottom = top + std::max(1.0, cell_h * zoom / 14.0);
+    const double top = std::floor(middle + static_cast<double>(sizeOf(run.font)) * 0.45 + 0.5);
+    const double bottom = top + std::max(1.0, std::floor(cell_h * zoom / 14.0 + 0.5));
     const double from = std::max<double>(pen, left), to = std::min(pen + line.advance, right);
     for (int y = std::max(0, static_cast<int>(top)); y < h && y < bottom; y++)
       for (int x = std::max(0, static_cast<int>(from)); x < w && x < to; x++) {
@@ -213,11 +216,15 @@ std::unique_ptr<TextRunRasterizer> TextRunRasterizer::create(int cell_w, int cel
   if (!faces->probe) return nullptr;
   faces->margin = textMargin(scale);
 #ifdef CELLUI_TEXT_PROVIDER
-  const char * asked = std::getenv("CELLUI_TEXT");
-  if (engine == TextEngine::SYSTEM && !(asked && std::string_view(asked) == "canvas")) {
-    // The font configuration is read once for the process.
-    static const std::shared_ptr<const text::FontSetup> fonts = text::loadFontSetup();
-    faces->provider = text::makeTextProvider(fonts);
+  if (engine == TextEngine::SYSTEM) faces->provider = text::switchedTextProvider();
+  if (faces->provider) {
+    // Measured as the cells measure it, so that a monospace run sits as they do.
+    text::Font font;
+    font.family = monospace_family;
+    font.pixels = 100.0;
+    const double advance = faces->provider->shape("MMMMMMMMMM", font).advance / 10.0;
+    faces->mono_size = static_cast<float>(cell_h) * 0.8f;
+    if (advance > 0) faces->mono_size = std::min(faces->mono_size, static_cast<float>(100.0 * cell_w / advance));
   }
 #else
   (void)engine;
@@ -229,7 +236,7 @@ int TextRunRasterizer::margin() const { return faces_->margin; }
 
 double TextRunRasterizer::width(const std::string & text, int weight, bool italic, TextFont font) {
 #ifdef CELLUI_TEXT_PROVIDER
-  if (faces_->provider && font == TextFont::PROPORTIONAL) return faces_->shape(text, weight, italic).advance;
+  if (faces_->provider) return faces_->shape(text, font, weight, italic).advance;
 #endif
   return faces_->advance(*faces_->probe, text, font, weight, italic);
 }
@@ -248,9 +255,7 @@ struct Zoom {
 double TextRunRasterizer::width(const TextRun & run) {
   const Zoom zoom(faces_->zoom, run.font_scale);
 #ifdef CELLUI_TEXT_PROVIDER
-  if (faces_->provider && run.font == TextFont::PROPORTIONAL) {
-    return faces_->shape(run.text, run.weight, run.italic, spansOf(run, run.text)).advance;
-  }
+  if (faces_->provider) return faces_->shape(run.text, run.font, run.weight, run.italic, spansOf(run, run.text)).advance;
 #endif
   return faces_->advanceOfParts(*faces_->probe, run, run.text);
 }
@@ -282,7 +287,7 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, const Part
   if (area.w <= 0 || area.h <= 0 || area.pw <= 0 || area.ph <= 0) return false;
   const Zoom zoom(faces_->zoom, run.font_scale);
 #ifdef CELLUI_TEXT_PROVIDER
-  if (faces_->provider && run.font == TextFont::PROPORTIONAL) return faces_->drawProvided(run, area, text_coverage, emphasis_coverage);
+  if (faces_->provider) return faces_->drawProvided(run, area, text_coverage, emphasis_coverage);
 #endif
   const int w = area.pw, h = area.ph;
   // The text is cut where the box ends, or at an ellipsis.
