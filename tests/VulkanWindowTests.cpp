@@ -732,6 +732,39 @@ TEST(sdl_window_goes_fullscreen_and_back) {
   CHECK(w.backend->setFullscreen(false));
 }
 
+TEST(sdl_window_shares_what_is_left_over_of_the_cells_between_the_sides) {
+  TestWindow w;
+  if (!w) return;
+  w.events();
+  const int cw = w.backend->display().cell_px_width, ch = w.backend->display().cell_px_height;
+  SDL_Window * window = SDL_GetKeyboardFocus();
+  if (!window) {
+    int count = 0;
+    SDL_Window ** windows = SDL_GetWindows(&count);
+    if (count == 1) window = windows[0];
+    SDL_free(windows);
+  }
+  CHECK(window != nullptr);
+  if (!window) return;
+  // Ten pixels more than a whole number of cells each way: five on each side.
+  CHECK(SDL_SetWindowSize(window, cw * 40 + 10, ch * 12 + 10));
+  SDL_SyncWindow(window);
+  w.events();
+  CHECK(w.backend->cols() == 40 && w.backend->rows() == 12);
+  SDL_Event move{};
+  move.type = SDL_EVENT_MOUSE_MOTION;
+  move.motion.x = static_cast<float>(5 + cw * 3);
+  move.motion.y = static_cast<float>(5 + ch * 2);
+  SDL_PushEvent(&move);
+  bool seen = false;
+  for (const auto & e : w.events()) {
+    if (e.type != cellui::BackendEvent::Type::INPUT || e.input.getId() != cellui::Key::Motion) continue;
+    seen = true;
+    CHECK(e.input.getFx() == 3.0f && e.input.getFy() == 2.0f);
+  }
+  CHECK(seen);
+}
+
 TEST(sdl_window_reports_a_close_and_the_focus) {
   TestWindow w;
   if (!w) return;

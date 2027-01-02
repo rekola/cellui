@@ -35,7 +35,8 @@ namespace {
 // One cell in points at scale 1: the renderer fits its glyphs to whatever cell it is given.
 constexpr int kCellW = 9, kCellH = 18;
 constexpr int kStartCols = 100, kStartRows = 32;
-// A small margin round the cells, in points at scale 1 and in the cells' own background.
+// The least margin round the cells of a window that does not fill the screen, in points at scale 1 and in the cells' own
+// background. What is left over of a whole number of cells is shared between the sides on top of it.
 constexpr int kMargin = 2;
 
 unsigned modsFrom(SDL_Keymod state) {
@@ -454,7 +455,7 @@ struct Sdl {
 // What a frame needs to know of the window. SDL tells it on the main thread only, so it goes to the frames by value.
 struct WindowState {
   HostMetrics metrics;
-  int margin = kMargin;
+  VkOffset2D origin{};  // of the cells in the window, in pixels
   int pixel_w = 0, pixel_h = 0;
   bool minimised = false;
   HdrObservation hdr;
@@ -481,7 +482,8 @@ struct SdlHost::Impl {
   } news;
   HostMetrics m;
   double density = 1.0;  // pixels to a point
-  int margin = kMargin;  // round the cells, in pixels
+  int margin = kMargin;  // the least round the cells, in pixels
+  VkOffset2D origin{};   // of the cells in the window, in pixels
   std::deque<BackendEvent> queue;
   std::set<SDL_Scancode> held;
   double scroll_x = 0, scroll_y = 0;
@@ -589,7 +591,7 @@ struct SdlHost::Impl {
 WindowState SdlHost::Impl::windowState() const {
   WindowState w;
   w.metrics = m;
-  w.margin = margin;
+  w.origin = origin;
   SDL_GetWindowSizeInPixels(window, &w.pixel_w, &w.pixel_h);
   w.minimised = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
   w.hdr = observeHdr(window, hdr_preview);
@@ -657,13 +659,15 @@ void SdlHost::Impl::measure() {
 }
 
 void SdlHost::Impl::setSize(int pixel_w, int pixel_h) {
-  m.cols = std::max((pixel_w - 2 * margin) / m.cell_w, 1);
-  m.rows = std::max((pixel_h - 2 * margin) / m.cell_h, 1);
+  const int least = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0 ? 0 : margin;
+  m.cols = std::max((pixel_w - 2 * least) / m.cell_w, 1);
+  m.rows = std::max((pixel_h - 2 * least) / m.cell_h, 1);
+  origin = {std::max((pixel_w - m.cols * m.cell_w) / 2, 0), std::max((pixel_h - m.rows * m.cell_h) / 2, 0)};
 }
 
 void SdlHost::Impl::cellPosition(float x, float y, int & row, int & col, float & fy, float & fx) const {
-  // Window points to pixels to cells; the margin goes to the cells at the edge.
-  const float px = x * static_cast<float>(density) - static_cast<float>(margin), py = y * static_cast<float>(density) - static_cast<float>(margin);
+  // Window points to pixels to cells; what is round the cells goes to the ones at the edge.
+  const float px = x * static_cast<float>(density) - static_cast<float>(origin.x), py = y * static_cast<float>(density) - static_cast<float>(origin.y);
   const float max_x = std::max(0.0f, static_cast<float>(m.cols) - 0.001f), max_y = std::max(0.0f, static_cast<float>(m.rows) - 0.001f);
   fx = std::clamp(px / static_cast<float>(m.cell_w), 0.0f, max_x);
   fy = std::clamp(py / static_cast<float>(m.cell_h), 0.0f, max_y);
@@ -850,10 +854,15 @@ void SdlHost::Impl::translate(const SDL_Event & event) {
     case SDL_EVENT_WINDOW_HDR_STATE_CHANGED:
       if (event.window.windowID == SDL_GetWindowID(window)) news.any = news.recheck_output = true;
       break;
+    // The margin round the cells goes with fullscreen, which the window may say after its new size.
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
       news.any = news.recheck_output = news.repaint = true;
       const int rows = m.rows, cols = m.cols;
-      setSize(event.window.data1, event.window.data2);
+      int w = 0, h = 0;
+      SDL_GetWindowSizeInPixels(window, &w, &h);
+      setSize(w, h);
       if (rows != m.rows || cols != m.cols) push(BackendEvent::makeResize(m.rows, m.cols));
       break;
     }
@@ -1445,7 +1454,7 @@ void SdlHost::setTextCursor(bool visible, int row, int col) {
   if (!visible) return;
   // An input method's windows go by the cursor, in the window's points.
   const float d = static_cast<float>(s.density);
-  const SDL_Rect area{static_cast<int>(static_cast<float>(s.margin + col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.margin + row * s.m.cell_h) / d),
+  const SDL_Rect area{static_cast<int>(static_cast<float>(s.origin.x + col * s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.origin.y + row * s.m.cell_h) / d),
                       static_cast<int>(static_cast<float>(s.m.cell_w) / d), static_cast<int>(static_cast<float>(s.m.cell_h) / d)};
   SDL_SetTextInputArea(s.window, &area, 0);
 }
@@ -1578,9 +1587,9 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
     }
     if (r == VK_SUBOPTIMAL_KHR) s.dirty = true;
     const VkImage target = s.swap_images[index];
-    // The scene lies inside the margin, cut where the window has no room for it.
-    const uint32_t margin = static_cast<uint32_t>(s.seen.margin);
-    const uint32_t x = std::min(margin, s.extent.width), y = std::min(margin, s.extent.height);
+    // The scene lies at its origin, cut where the window has no room for it.
+    const uint32_t x = std::min(static_cast<uint32_t>(s.seen.origin.x), s.extent.width);
+    const uint32_t y = std::min(static_cast<uint32_t>(s.seen.origin.y), s.extent.height);
     const uint32_t w = std::min(s.extent.width - x, scene.width()), h = std::min(s.extent.height - y, scene.height());
     const Color bg = s.seen.metrics.default_bg;
     VkCommandBuffer commands = slot.commands;
@@ -1608,7 +1617,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdPipelineBarrier2(commands, &dep);
     };
     const VkImageLayout scene_layout = scene.layout();  // put back if the commands never run
-    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg, s.seen.margin);
+    if (native_hdr) renderer.recordHdr10(commands, s.next_slot, scene, slot.encoded, profile.reference_white_nits, profile.headroom, bg, s.seen.origin);
     else renderer.recordSdr(commands, s.next_slot, scene, slot.encoded);
     slot.encoded.transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT);
@@ -1622,7 +1631,7 @@ Host::Shown SdlHost::show(Renderer & renderer, Image & scene, std::string * erro
       vkCmdCopyImage(commands, slot.encoded.vk(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     } else {
-      // What the scene does not reach (the margin, a window not a whole number of cells) is the background.
+      // What the scene does not reach (the margins round the cells) is the background.
       const auto srgb = bg.toSrgb8();
       VkClearColorValue clear;
       clear.float32[0] = static_cast<float>(srgb[0]) / 255.0f;

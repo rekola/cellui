@@ -2119,13 +2119,13 @@ TEST(vulkan_hdr10_output_keeps_white_wide_gamut_and_highlights_and_encodes_margi
   CHECK(f.renderer->toHdr10(scene, out, 203, 4, bg, &error));
   CHECK(f.device->download(out, again, &error));
   CHECK(bytes == again);
-  // A margin moves the scene in from the top left, with the background round it.
-  CHECK(f.renderer->toHdr10(scene, out, 203, 4, bg, &error, 2));
+  // An origin moves the scene in from the top left, with the background round it.
+  CHECK(f.renderer->toHdr10(scene, out, 203, 4, bg, &error, {2, 1}));
   CHECK(f.device->download(out, again, &error));
   if (again.size() == bytes.size()) {
     const auto at = [&](const std::vector<uint8_t> & b, uint32_t x, uint32_t y) { return packedPixel(b, static_cast<size_t>(y) * width + x); };
     CHECK_NEAR(channel(at(again, 0, 0), 2), pqCode(203), 1.01);
-    CHECK_NEAR(channel(at(again, 2 + 8, 2), 0), channel(at(bytes, 8, 0), 0), 1.01);
+    CHECK_NEAR(channel(at(again, 2 + 8, 1), 0), channel(at(bytes, 8, 0), 0), 1.01);
   }
   CHECK(!f.renderer->toHdr10(scene, out, 0, 4, bg, &error));
   CHECK(!f.renderer->toHdr10(scene, out, 203, 1, bg, &error));

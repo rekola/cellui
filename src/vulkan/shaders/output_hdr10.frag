@@ -6,7 +6,7 @@ layout(push_constant) uniform Output {
   vec4 background;
   float reference_white_nits;
   float headroom;
-  float margin;  // pixels of background before the scene, left and above
+  vec2 origin;  // of the scene, in pixels; background outside it
 } profile;
 layout(location = 0) out vec4 out_colour;
 
@@ -39,7 +39,7 @@ float noise(vec2 p, float channel) {
 void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy);
   vec3 c = profile.background.rgb;
-  ivec2 at = pixel - ivec2(int(profile.margin));
+  ivec2 at = pixel - ivec2(profile.origin);
   if (all(greaterThanEqual(at, ivec2(0))) && all(lessThan(at, textureSize(scene, 0)))) c = texelFetch(scene, at, 0).rgb;
   c = vec3(finiteLight(c.r), finiteLight(c.g), finiteLight(c.b));
   vec3 e = pq(shoulder(c));
