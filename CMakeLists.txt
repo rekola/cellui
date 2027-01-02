@@ -185,8 +185,8 @@ target_link_libraries(cellui_widgets PUBLIC cellui_scene canvas)
 
 # The opt-in test driver (cellui/testing/Driver.h): the real application on a synthetic display, found and operated by
 # role and name. Not part of the library an application ships.
-# The text provider that is to replace canvas' text (plans/canvas-replacement.md). Not linked into cellui yet, so it is
-# built where its libraries are and required of nobody.
+# The text provider that replaces canvas' text (plans/canvas-replacement.md): built where its libraries are, and required
+# with the Vulkan window, which shows what it sets.
 if(UNIX AND NOT APPLE)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
@@ -197,7 +197,8 @@ if(UNIX AND NOT APPLE)
     add_library(cellui::text ALIAS cellui_text)
     target_compile_features(cellui_text PUBLIC cxx_std_20)
     target_include_directories(cellui_text PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(cellui_text PRIVATE PkgConfig::CELLUI_TEXT utf8proc)
+    # The compositor has the fonts an application ships (ApplicationFonts.h).
+    target_link_libraries(cellui_text PRIVATE PkgConfig::CELLUI_TEXT utf8proc cellui_compositor)
   else()
     message(STATUS "cellui text provider: not built (FreeType, HarfBuzz, FriBidi or fontconfig not found)")
   endif()
@@ -491,6 +492,13 @@ endif()
 if(NOT WIN32 AND NOT APPLE)
   # FontFallback.h.
   target_link_libraries(cellui PRIVATE PkgConfig::CELLUI_FONTCONFIG)
+  if(TARGET cellui_text)
+    target_link_libraries(cellui PRIVATE cellui_text)
+    target_compile_definitions(cellui PRIVATE CELLUI_TEXT_PROVIDER)
+  elseif(TARGET cellui_vulkan)
+    message(FATAL_ERROR "cellui's Vulkan window sets text with FreeType, HarfBuzz, FriBidi and fontconfig: install "
+                        "libfreetype-dev, libharfbuzz-dev, libfribidi-dev and libfontconfig1-dev, or their equivalents")
+  endif()
   if(TARGET cellui_vulkan)
     target_link_libraries(cellui_vulkan PRIVATE PkgConfig::CELLUI_FONTCONFIG)
     if(TARGET cellui_vulkan_tests)
@@ -611,7 +619,8 @@ add_test(NAME cellui_scene_tests COMMAND cellui_scene_tests)
 if(TARGET cellui_text)
   add_executable(cellui_text_tests tests/test_main.cpp tests/TextProviderTests.cpp)
   target_include_directories(cellui_text_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(cellui_text_tests PRIVATE cellui_text)
+  target_link_libraries(cellui_text_tests PRIVATE cellui_text cellui_compositor)
+  target_compile_definitions(cellui_text_tests PRIVATE CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
   add_test(NAME cellui_text_tests COMMAND cellui_text_tests)
 endif()
 add_executable(cellui_raster_tests tests/test_main.cpp tests/PathRasterizerTests.cpp)
@@ -714,6 +723,9 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
+if(TARGET cellui_text)
+  target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+endif()
 if(NOT WIN32)
   target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/TerminalWorkerTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp
     tests/SparklineTests.cpp

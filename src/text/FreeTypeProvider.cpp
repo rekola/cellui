@@ -2,6 +2,8 @@
 
 #include "TextProvider.h"
 
+#include "ApplicationFontRegistry.h"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -180,7 +182,7 @@ class FreeTypeProvider final : public TextProvider {
   // fontconfig's order of faces for a family, weight and slant.
   const FcFontSet * chain(const std::string & family, int weight, bool italic);
   // The face of a chain for one grapheme: the first, the asked-for one, where none has it.
-  static int pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n);
+  static int pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n, bool colour_wanted);
   static Face faceOf(const FcFontSet & fonts, int i, int weight, bool italic);
   Open & open(const Face & face);
   // Sets the size; returns what the face's pixels are multiplied by: 1, or what brings a bitmap font's strike to it.
@@ -208,12 +210,14 @@ const FcFontSet * FreeTypeProvider::chain(const std::string & family, int weight
   return it->second;
 }
 
-int FreeTypeProvider::pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n) {
-  for (int pass = wantsColour(code, n) ? 0 : 1; pass < 2; pass++)
+int FreeTypeProvider::pick(const FcFontSet & fonts, const FriBidiChar * code, size_t n, bool colour_wanted) {
+  // Looked at first: faces with colour for an emoji, faces without for a caller that takes a mask. Then all of them.
+  const bool with_colour = colour_wanted && wantsColour(code, n);
+  for (int pass = with_colour || !colour_wanted ? 0 : 1; pass < 2; pass++)
     for (int i = 0; i < fonts.nfont; i++) {
       FcBool colour = FcFalse;
       FcPatternGetBool(fonts.fonts[i], FC_COLOR, 0, &colour);
-      if (pass == 0 && !colour) continue;
+      if (pass == 0 && (colour == FcTrue) != with_colour) continue;
       FcCharSet * set = nullptr;
       if (FcPatternGetCharSet(fonts.fonts[i], FC_CHARSET, 0, &set) != FcResultMatch) continue;
       bool all = true;
@@ -329,9 +333,16 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     bool italic = font.italic;
     for (const Span & s : spans)
       if (code.bytes[from] >= s.from && code.bytes[from] < s.to) weight = s.weight, italic = s.italic, group = s.group;
-    const FcFontSet * fonts = chain(font.family, weight, italic);
-    if (!fonts || fonts->nfont == 0) return line;
-    const Face face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from), weight, italic);
+    Face face;
+    if (const ApplicationFont * shipped = applicationFontFor(code.points[from])) {
+      face.file = shipped->path;
+      face.embolden = weight >= 600;
+      face.slant = italic;
+    } else {
+      const FcFontSet * fonts = chain(font.family, weight, italic);
+      if (!fonts || fonts->nfont == 0) return line;
+      face = faceOf(*fonts, pick(*fonts, &code.points[from], to - from, font.colour), weight, italic);
+    }
     const auto known = std::find(line.faces.begin(), line.faces.end(), face);
     const auto index = static_cast<size_t>(known - line.faces.begin());
     if (known == line.faces.end()) line.faces.push_back(face);
@@ -386,7 +397,9 @@ Shaped FreeTypeProvider::shape(std::string_view text, const Font & font, const s
     const hb_glyph_info_t * info = hb_buffer_get_glyph_infos(buffer, &n);
     const hb_glyph_position_t * at = hb_buffer_get_glyph_positions(buffer, &n);
     for (unsigned g = 0; g < n; g++) {
-      const double x = line.advance + at[g].x_offset * scale / 64.0, y = -at[g].y_offset * scale / 64.0;
+      const double x = line.advance + at[g].x_offset * scale / 64.0;
+      // A symbol font's glyph may be moved off its baseline (GlyphPlacement::CENTERED).
+      const double y = -at[g].y_offset * scale / 64.0 - applicationFontRaise(code.points[info[g].cluster]) * font.pixels;
       double step = at[g].x_advance * scale / 64.0;
       if (face.embolden && step > 0) step += boldBy(font.pixels);
       line.glyphs.push_back({info[g].codepoint, faces[item.from], groups[item.from], x, y});

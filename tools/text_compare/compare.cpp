@@ -102,7 +102,7 @@ int main(int argc, char ** argv) {
   std::vector<uint8_t> sheet;
   for (const auto & cell : kCells) {
     const int cw = cell[0], ch = cell[1];
-    auto canvas = TextRunRasterizer::create(cw, ch, "sans-serif", "monospace");
+    auto canvas = TextRunRasterizer::create(cw, ch, "sans-serif", "monospace", 1.0, TextEngine::CANVAS);
     if (!canvas) return 1;
     for (const Style & style : kStyles)
       for (const Case & c : kCases) {
@@ -165,7 +165,7 @@ int main(int argc, char ** argv) {
   for (const Case & c : kCases) say(std::format("{:<12} {}\n", c.name, faces(provider->shape(c.text, font))));
   say(std::format("one Latin face: {} lines, baseline elsewhere in {}, on a whole pixel in {}\n", plain, raised, raised_whole));
   // canvas' width is that of the ink: what a space is worth.
-  auto canvas = TextRunRasterizer::create(16, 32, "sans-serif", "monospace");
+  auto canvas = TextRunRasterizer::create(16, 32, "sans-serif", "monospace", 1.0, TextEngine::CANVAS);
   for (const char * t : {" ", "ok", "ok ", "  ok"})
     say(std::format("width of \"{}\": canvas {:.2f}, provider {:.2f}\n", t, canvas->width(t, 400, false, TextFont::PROPORTIONAL),
                     provider->shape(t, font).advance * 32 * 0.72 / font.pixels));

@@ -4,8 +4,6 @@
 #include "raster/PathRasterizer.h"
 
 #ifdef CELLUI_TEXT_PROVIDER
-#include "ApplicationFontRegistry.h"
-#include "FontSpans.h"
 #include "text/TextProvider.h"
 #endif
 
@@ -149,7 +147,7 @@ int weightOf(const std::string & weight) {
   return error == std::errc() ? std::clamp(value, 100, 900) : 400;
 }
 
-bool canPaintText(const FillText & t) { return !usesApplicationFont(t.text) && provider(); }
+bool canPaintText(const FillText &) { return provider() != nullptr; }
 
 bool paintText(const FillText & t, double scale, const LinearTarget & target) {
   if (!canPaintText(t)) return false;

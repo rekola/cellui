@@ -51,11 +51,16 @@ void add(const std::string & path, const std::vector<CodepointRange> & character
 
 const std::vector<ApplicationFont> & applicationFonts() { return registry().fonts; }
 
-const std::string * applicationFontFamily(uint32_t cp) {
+const ApplicationFont * applicationFontFor(uint32_t cp) {
   const Registry & r = registry();
   if (r.drawn_by.empty()) return nullptr;
   auto found = r.drawn_by.find(cp);
-  return found == r.drawn_by.end() ? nullptr : &r.fonts[found->second.font].family;
+  return found == r.drawn_by.end() ? nullptr : &r.fonts[found->second.font];
+}
+
+const std::string * applicationFontFamily(uint32_t cp) {
+  const ApplicationFont * font = applicationFontFor(cp);
+  return font ? &font->family : nullptr;
 }
 
 float applicationFontRaise(uint32_t cp) {

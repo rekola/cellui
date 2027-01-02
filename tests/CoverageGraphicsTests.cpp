@@ -5,6 +5,9 @@
 #include <cellui/Image.h>
 
 #include "scene/GraphicsRasterizer.h"
+#include "CoveragePainter.h"
+
+#include <cellui/ApplicationFonts.h>
 
 #include <algorithm>
 #include <cmath>
@@ -150,3 +153,17 @@ TEST(coverage_graphics_sets_text_by_its_anchor) {
   const auto at_edge = columns(graphics::TextAlign::LEFT, 99, 0.5);
   CHECK(at_edge.second >= 90 && at_edge.second < 100);
 }
+
+#ifdef CELLUI_TEXT_PROVIDER
+TEST(coverage_graphics_paints_an_applications_font_without_canvas) {
+  CHECK(addApplicationFont(CELLUI_TEST_DIR "/fixtures/test_marks.ttf", {{0xE000, 0xE000}}));
+  graphics::Context ctx(40, 40);
+  ctx.fillStyle = graphics::Ink{kWhite};
+  ctx.font.size = 20;
+  ctx.fillText("\xee\x80\x80", 10, 30);
+  const auto drawing = std::move(ctx).finish();
+  std::vector<float> pixels(40 * 40 * 4, 0.0f);
+  CHECK(graphics::paintCommand(drawing->commands()[0], 1.0, {pixels.data(), 40, 40}));
+  CHECK(std::any_of(pixels.begin(), pixels.end(), [](float v) { return v > 0.5f; }));
+}
+#endif

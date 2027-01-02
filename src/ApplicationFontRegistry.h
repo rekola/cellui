@@ -18,6 +18,9 @@ struct ApplicationFont {
 // What addApplicationFont() was given, in order. A later font wins over an earlier one.
 const std::vector<ApplicationFont> & applicationFonts();
 
+// The application font that draws `cp`, nullptr for none (always on Windows, see above).
+const ApplicationFont * applicationFontFor(uint32_t cp);
+
 // The family of the application font that draws `cp`, nullptr for none (always on Windows, see above).
 const std::string * applicationFontFamily(uint32_t cp);
 
