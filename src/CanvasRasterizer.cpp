@@ -6,6 +6,9 @@
 
 #include "FontFallback.h"
 #include "FontSpans.h"
+#ifdef CELLUI_TEXT_PROVIDER
+#include "text/TextProvider.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +74,11 @@ class Pixels {
 
 class CanvasRasterizer : public CellRasterizer {
  public:
-  CanvasRasterizer(std::string family, bool cell_shapes) : family_(family), fonts_(std::move(family)), cell_shapes_(cell_shapes) { }
+  CanvasRasterizer(std::string family, bool cell_shapes) : family_(family), fonts_(std::move(family)), cell_shapes_(cell_shapes) {
+#ifdef CELLUI_TEXT_PROVIDER
+    provider_ = text::switchedTextProvider();
+#endif
+  }
 
   Image render(const CellBuffer & cells, const std::vector<ImagePlacement> & images, int row, int col, int rows, int cols, int cell_h,
                int cell_w, int scale, Color default_fg, Color default_bg) override {
@@ -100,7 +107,12 @@ class CanvasRasterizer : public CellRasterizer {
       }
     }
     auto rgba = px.rgba();
-    if (any_text) drawText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
+    bool provided = false;
+#ifdef CELLUI_TEXT_PROVIDER
+    provided = provider_ != nullptr;
+    if (any_text && provided) setText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, w, h, default_fg);
+#endif
+    if (any_text && !provided) drawText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
     for (size_t i = 0; i < out.pixels.size(); i++) out.pixels[i] = Image::pack(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]);
     return out;
   }
@@ -157,6 +169,88 @@ class CanvasRasterizer : public CellRasterizer {
     }
     return true;
   }
+
+#ifdef CELLUI_TEXT_PROVIDER
+  // The glyphs and underlines of the cells with the text provider: each cell's character shaped alone, its left edge and
+  // baseline on whole pixels. `w` x `h` is a cell of the picture.
+  void setText(std::vector<unsigned char> & rgba, const CellBuffer & cells, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
+               int width, int height, double w, double h, const Color & default_fg) {
+    measure(w, h);
+    Pixels none(1, 1, Color());
+    for (int r = r_lo; r < r_hi; r++) {
+      const int top = static_cast<int>(std::lround((r - row) * h));
+      for (int c = c_lo; c < c_hi; c++) {
+        const CellBuffer::Cell & cell = cells.at(r, c);
+        if (cell.image > 0 || cell.continuation || drawShape(none, cell, 0, 0, 1, 1, Color())) continue;
+        const int left = static_cast<int>(std::lround((c - col) * w));
+        const auto fg = cell.fg.value_or(default_fg).toSrgb8();
+        auto blend = [&](int x, int y, const uint8_t * colour, int alpha, int under) {
+          if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0) return;
+          unsigned char * to = &rgba[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4];
+          for (int k = 0; k < 3; k++) to[k] = static_cast<unsigned char>(std::min(255, colour[k] * under / 255 + (to[k] * (255 - alpha) + 127) / 255));
+        };
+        const uint8_t ink[3] = {static_cast<uint8_t>(fg[0]), static_cast<uint8_t>(fg[1]), static_cast<uint8_t>(fg[2])};
+        if (cell.underline) {
+          const int thickness = std::max(1, static_cast<int>(std::lround(h / 14.0)));
+          const int y0 = top + static_cast<int>(std::lround(h)) - 2 * thickness;
+          const int wide = std::max(1, utf8::displayWidth(cell.text));
+          for (int y = y0; y < y0 + thickness; y++)
+            for (int x = left; x < left + static_cast<int>(std::lround(wide * w)); x++) blend(x, y, ink, 255, 255);
+        }
+        const text::Coverage & glyph = glyphOf(cell, w);
+        for (int y = 0; y < glyph.height; y++)
+          for (int x = 0; x < glyph.width; x++) {
+            const auto i = static_cast<size_t>(y) * static_cast<size_t>(glyph.width) + static_cast<size_t>(x);
+            const int a = glyph.mask[i];
+            blend(left + glyph.left + x, top + glyph.top + y, ink, a, a);
+            // A colour glyph is premultiplied: its colours are added whole.
+            if (!glyph.colour.empty()) blend(left + glyph.left + x, top + glyph.top + y, &glyph.colour[i * 4], glyph.colour[i * 4 + 3], 255);
+          }
+      }
+    }
+  }
+
+  // The size at which the font's advance is a cell's width (and its height fits the cell), and the baseline that has its
+  // text in the middle of the cell, measured once per cell size.
+  void measure(double w, double h) {
+    if (w == provided_w_ && h == provided_h_) return;
+    provided_w_ = w;
+    provided_h_ = h;
+    glyphs_.clear();
+    text::Font font;
+    font.family = family_;
+    font.pixels = 100.0;
+    const double advance = provider_->shape("MMMMMMMMMM", font).advance / 10.0;
+    provided_size_ = h * 0.8;
+    if (advance > 0) provided_size_ = std::min(provided_size_, 100.0 * w / advance);
+    font.pixels = provided_size_;
+    const text::Shaped line = provider_->shape("M", font);
+    baseline_ = static_cast<int>(std::lround(h / 2.0 + (line.ascent - line.descent) / 2.0));
+  }
+
+  // A cell's character, drawn once for each weight and slant: relative to the cell's left top corner.
+  const text::Coverage & glyphOf(const CellBuffer::Cell & cell, double w) {
+    std::string key = cell.text;
+    key.push_back(static_cast<char>('0' + (cell.bold() ? 1 : 0) + (cell.italic ? 2 : 0)));
+    if (auto found = glyphs_.find(key); found != glyphs_.end()) return found->second;
+    if (glyphs_.size() >= 4096) glyphs_.clear();
+    text::Font font;
+    font.family = family_;
+    font.pixels = provided_size_;
+    font.weight = cell.bold() ? 700 : 400;
+    font.italic = cell.italic;
+    const double room = std::max(1, utf8::displayWidth(cell.text)) * w;
+    text::Shaped line = provider_->shape(cell.text, font);
+    // Shrunk to its cells if its font draws it wider.
+    if (line.advance > room + 0.5) {
+      font.pixels *= room / line.advance;
+      line = provider_->shape(cell.text, font);
+    }
+    // An application's character is centred in its cells.
+    const double x = applicationFontFamily(firstCodepoint(cell.text)) ? std::floor((room - line.advance) / 2.0 + 0.5) : 0.0;
+    return glyphs_.emplace(std::move(key), provider_->draw(line, x, baseline_)).first->second;
+  }
+#endif
 
   // The text, a cell at a time in runs of one colour and weight, over the picture,
   // in the system's font sized so that its advance is a cell's width.
@@ -275,6 +369,12 @@ class CanvasRasterizer : public CellRasterizer {
   bool cell_shapes_;
   int measured_h_ = 0, measured_w_ = 0;
   float font_size_ = 0;
+#ifdef CELLUI_TEXT_PROVIDER
+  std::unique_ptr<text::TextProvider> provider_;  // null: canvas sets the text
+  std::map<std::string, text::Coverage> glyphs_;
+  double provided_w_ = 0, provided_h_ = 0, provided_size_ = 0;
+  int baseline_ = 0;
+#endif
 };
 
 }  // namespace

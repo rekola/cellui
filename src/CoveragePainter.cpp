@@ -135,8 +135,7 @@ void paintPath(const DrawPath & d, double scale, const LinearTarget & target) {
 
 // One provider for each thread that paints text, on one reading of the font configuration.
 text::TextProvider * provider() {
-  static const std::shared_ptr<const text::FontSetup> fonts = text::loadFontSetup();
-  thread_local const std::unique_ptr<text::TextProvider> mine = text::makeTextProvider(fonts);
+  thread_local const std::unique_ptr<text::TextProvider> mine = text::makeTextProvider(text::sharedFontSetup());
   return mine.get();
 }
 

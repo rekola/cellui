@@ -178,3 +178,23 @@ TEST(text_provider_takes_the_applications_font_for_its_characters) {
   const Shaped low = shaped("\xee\x80\x82");
   CHECK(low.glyphs.size() == 1 && low.glyphs[0].y < 0 && low.ink.bottom < 0);
 }
+
+TEST(text_provider_puts_the_baseline_on_a_whole_pixel) {
+  const Shaped line = shaped("Hx=");
+  const auto provider = makeTextProvider(sharedFontSetup());
+  const Coverage at = provider->draw(line, 3.25, 20), below = provider->draw(line, 3.25, 20.4), over = provider->draw(line, 3.25, 19.6);
+  CHECK(at.top == below.top && at.mask == below.mask && at.top == over.top && at.mask == over.mask);
+  CHECK(provider->draw(line, 3.25, 20.6).top == at.top + 1);
+}
+
+// A hyphen is one horizontal bar: hinted, it has a row that is wholly covered at every size.
+TEST(text_provider_hints_horizontal_bars_onto_pixels) {
+  const auto provider = makeTextProvider(sharedFontSetup());
+  for (int pixels = 11; pixels <= 24; pixels++) {
+    Font font;
+    font.family = "DejaVu Sans";
+    font.pixels = pixels;
+    const Coverage c = provider->draw(provider->shape("-", font), 2, 30);
+    CHECK(!c.mask.empty() && *std::max_element(c.mask.begin(), c.mask.end()) >= 250);
+  }
+}
