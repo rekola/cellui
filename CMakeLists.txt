@@ -203,7 +203,7 @@ if(UNIX AND NOT APPLE)
     message(STATUS "cellui text provider: not built (FreeType, HarfBuzz, FriBidi or fontconfig not found)")
   endif()
 endif()
-# On Windows it is DirectWrite's. Nothing draws with it yet: canvas still sets the text there.
+# On Windows it is DirectWrite's, and draws the text of Graphics recordings; the window sets its own.
 if(WIN32)
   add_library(cellui_text STATIC EXCLUDE_FROM_ALL src/text/DirectWriteProvider.cpp src/text/Shaped.cpp
               src/win32/ApplicationFontCollections.cpp src/win32/Win32Util.cpp)
@@ -219,7 +219,7 @@ add_library(cellui_raster STATIC src/raster/PathRasterizer.cpp)
 target_compile_features(cellui_raster PUBLIC cxx_std_20)
 target_link_libraries(cellui_compositor PRIVATE cellui_raster)
 target_include_directories(cellui_compositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-if(TARGET cellui_text AND NOT WIN32)
+if(TARGET cellui_text)
   target_link_libraries(cellui_compositor PRIVATE cellui_text)
   target_compile_definitions(cellui_compositor PRIVATE CELLUI_TEXT_PROVIDER)
 endif()
@@ -484,9 +484,10 @@ endif()
 # Direct2D and DirectWrite, on a loop that waits on the message queue. All of
 # it is part of Windows, so there is nothing to find.
 if(WIN32)
-  target_sources(cellui PRIVATE src/win32/Win32EventLoop.cpp src/win32/Win32Util.cpp src/win32/Window.cpp src/win32/WindowState.cpp
-                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp
-                 src/win32/ApplicationFontCollections.cpp)
+  target_sources(cellui PRIVATE src/win32/Win32EventLoop.cpp src/win32/Window.cpp src/win32/WindowState.cpp
+                 src/win32/WindowThread.cpp src/win32/Painter.cpp src/win32/TextFormats.cpp)
+  # The DirectWrite helpers the window shares with the text provider are the provider library's.
+  target_link_libraries(cellui PRIVATE cellui_text)
   target_link_libraries(cellui PRIVATE user32 gdi32 d2d1 dwrite dwmapi ole32 uuid)
   target_compile_definitions(cellui PUBLIC CELLUI_HAS_WIN32)
 endif()
@@ -734,7 +735,7 @@ add_executable(cellui_tests
   tests/MeterTests.cpp
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
-if(TARGET cellui_text AND NOT WIN32)
+if(TARGET cellui_text)
   target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 endif()
 if(NOT WIN32)
@@ -786,7 +787,7 @@ endif()
 option(CELLUI_TEXT_TRIALS "Probes of the candidate Linux text providers (plans/canvas-replacement.md)" OFF)
 if(CELLUI_TEXT_TRIALS)
   add_subdirectory(tools/text_trial)
-  if(TARGET cellui_text)
+  if(TARGET cellui_text AND NOT WIN32)
     add_subdirectory(tools/text_compare)
   endif()
 endif()

@@ -172,8 +172,9 @@ on whole pixels across as well; proportional text is not.
 
 ### The Windows provider's first step
 
-`DirectWriteProvider.cpp` implements the same contract in `cellui_text` on Windows. Nothing draws with it yet: canvas
-still sets the text there.
+`DirectWriteProvider.cpp` implements the same contract in `cellui_text` on Windows. It draws the text of Graphics
+recordings there, unless `CELLUI_RASTER=canvas`; the window goes on setting its cells and text runs with DirectWrite
+itself, and the cell rasteriser is not built on Windows.
 
 - A line is one `IDWriteTextLayout`, read back through a renderer of its own: DirectWrite picks the faces, orders and
   shapes. Clusters come from its cluster maps, joined where they cut a grapheme.
@@ -253,7 +254,7 @@ the box round it.
 
 `src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied linear
 light. It is what `rasterizeGraphics()` does; `CELLUI_RASTER=canvas` in the environment has canvas draw them instead.
-Text on Windows and macOS, which have no provider yet, is still canvas'.
+Text on macOS, which has no provider yet, is still canvas'.
 
 A graph is a recording too, with `erase()` for the holes round its nodes in a glass picture. Against canvas' own drawing
 of it (x86-64, `-O3`), pictures of 30 nodes at 800x480, 200 at 1600x900 and 1000 at 1920x1080 take about as long: 3,
