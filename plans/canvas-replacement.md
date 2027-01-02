@@ -185,6 +185,20 @@ itself, and the cell rasteriser is not built on Windows.
 - Tested by CI on Windows. Wine's DirectWrite is a partial one: the emboldening, hinting, fraction, bounds and
   trailing-space cases fail there and pass on Windows.
 
+### The macOS provider's first step
+
+`CoreTextProvider.cpp` implements the same contract in `cellui_text` on macOS. Nothing draws with it yet: canvas still
+sets the text there.
+
+- A line is one `CTLine`: Core Text picks the fallback faces, orders and shapes. Clusters come from the runs' string
+  indices, joined where they cut a grapheme.
+- A face is kept by its PostScript name in the font setup, as the system's fallback faces cannot be opened by name.
+- Glyphs are drawn by Core Graphics: grey antialiasing and fractions of a pixel across, the baseline on a whole pixel.
+  Core Text does not hint, so a thin bar can be soft.
+- Bold and italic are the family's own faces, else made up in drawing. A weight under 600 is the regular face.
+- A glyph of the last-resort font counts as missing.
+- Tested by CI on macOS.
+
 ## Geometry and pictures: small, one general path
 
 Use a single coverage rasteriser, not three native drawing implementations or a new general graphics

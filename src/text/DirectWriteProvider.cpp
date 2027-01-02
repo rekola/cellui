@@ -4,6 +4,7 @@
 
 #include "ApplicationFontRegistry.h"
 #include "Combine.h"
+#include "Utf16.h"
 #include "win32/ApplicationFontCollections.h"
 
 #include <utf8proc.h>
@@ -23,50 +24,6 @@ using win32::widen;
 
 // A box too wide to wrap in: a line is set in one.
 constexpr float kRoom = 1.0e7f;
-
-// The line as UTF-16, with the byte each unit's code point starts at, and the text's size after the last.
-struct Code {
-  std::wstring units;
-  std::vector<size_t> bytes;
-  std::vector<uint32_t> points;  // of the code points
-  std::vector<size_t> starts;    // the byte of each
-};
-
-// A byte that is no UTF-8 is one U+FFFD; a control character is a space.
-Code decode(std::string_view text) {
-  Code code;
-  for (size_t i = 0; i < text.size();) {
-    utf8proc_int32_t c = 0;
-    auto n = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t *>(text.data()) + i, static_cast<utf8proc_ssize_t>(text.size() - i), &c);
-    if (n <= 0) {
-      c = 0xFFFD;
-      n = 1;
-    }
-    if (c < 0x20 || c == 0x7F) c = 0x20;
-    code.points.push_back(static_cast<uint32_t>(c));
-    code.starts.push_back(i);
-    if (c >= 0x10000) {
-      code.units.push_back(static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10)));
-      code.units.push_back(static_cast<wchar_t>(0xDC00 + ((c - 0x10000) & 0x3FF)));
-      code.bytes.insert(code.bytes.end(), 2, i);
-    } else {
-      code.units.push_back(static_cast<wchar_t>(c));
-      code.bytes.push_back(i);
-    }
-    i += static_cast<size_t>(n);
-  }
-  code.bytes.push_back(text.size());
-  return code;
-}
-
-bool rightToLeft(const std::vector<uint32_t> & points) {
-  for (const uint32_t c : points) {
-    const auto direction = utf8proc_get_property(static_cast<utf8proc_int32_t>(c))->bidi_class;
-    if (direction == UTF8PROC_BIDI_CLASS_L) return false;
-    if (direction == UTF8PROC_BIDI_CLASS_R || direction == UTF8PROC_BIDI_CLASS_AL) return true;
-  }
-  return false;
-}
 
 // One of the layout's glyph runs, kept after the callback that gave it.
 struct Run {
@@ -259,9 +216,10 @@ Shaped DirectWriteProvider::shape(std::string_view text, const Font & font, cons
     line.descent = metrics.descent * font.pixels / metrics.designUnitsPerEm;
   }
 
-  const Code code = decode(text);
+  const Utf16 code = decode(text);
   if (code.units.empty()) return line;
-  const auto units = static_cast<UINT32>(code.units.size());
+  const std::wstring wide(code.units.begin(), code.units.end());
+  const auto units = static_cast<UINT32>(wide.size());
 
   Com<IDWriteTextFormat> format;
   const std::wstring language = widen(font.language);
@@ -273,12 +231,12 @@ Shaped DirectWriteProvider::shape(std::string_view text, const Font & font, cons
   const bool rtl = direction == Direction::RTL || (direction == Direction::AUTO && rightToLeft(code.points));
   format->SetReadingDirection(rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
   Com<IDWriteTextLayout> layout;
-  if (FAILED(setup_->factory->CreateTextLayout(code.units.data(), units, format.get(), kRoom, kRoom, layout.put()))) return line;
+  if (FAILED(setup_->factory->CreateTextLayout(wide.data(), units, format.get(), kRoom, kRoom, layout.put()))) return line;
   if (applicationFonts().size() != registered_) {
     application_.load(*setup_->factory.get());
     registered_ = applicationFonts().size();
   }
-  application_.apply(*layout.get(), code.units);
+  application_.apply(*layout.get(), wide);
 
   // A span's units. Ligatures are off where there are spans, so that no glyph is of two groups.
   std::vector<int> groups(units, 0);
@@ -381,30 +339,7 @@ Shaped DirectWriteProvider::shape(std::string_view text, const Font & font, cons
     }
   }
 
-  // The clusters in the text's order, those inside a grapheme joined to it.
-  std::stable_sort(line.clusters.begin(), line.clusters.end(), [](const Cluster & a, const Cluster & b) { return a.from < b.from; });
-  std::vector<size_t> graphemes;
-  utf8proc_int32_t state = 0;
-  for (size_t i = 0; i < code.points.size(); i++)
-    if (i == 0 || utf8proc_grapheme_break_stateful(static_cast<utf8proc_int32_t>(code.points[i - 1]),
-                                                   static_cast<utf8proc_int32_t>(code.points[i]), &state))
-      graphemes.push_back(code.starts[i]);
-  std::vector<Cluster> joined;
-  for (Cluster & c : line.clusters) {
-    if (!joined.empty() && !std::binary_search(graphemes.begin(), graphemes.end(), c.from)) {
-      Cluster & last = joined.back();
-      const double right = std::max(last.left + last.width, c.left + c.width);
-      last.left = std::min(last.left, c.left);
-      last.width = right - last.left;
-      last.to = c.to;
-    } else {
-      joined.push_back(std::move(c));
-    }
-  }
-  for (Cluster & c : joined)
-    for (const size_t at : graphemes)
-      if (at >= c.from && at < c.to) c.graphemes.push_back(at);
-  line.clusters = std::move(joined);
+  joinGraphemes(line.clusters, code);
   return line;
 }
 

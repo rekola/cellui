@@ -1,5 +1,5 @@
 // The text provider, on the installed fonts: one sans that every machine that builds this has (DejaVu Sans, on Windows
-// Arial); a case that needs a colour emoji font says that it was not run where there is none.
+// Arial, on macOS Helvetica); a case that needs a colour emoji font says that it was not run where there is none.
 #include "TestFramework.h"
 
 #include "text/TextProvider.h"
@@ -24,6 +24,8 @@ std::shared_ptr<const FontSetup> setup() {
 
 #ifdef _WIN32
 constexpr const char * kSans = "Arial";
+#elif defined(__APPLE__)
+constexpr const char * kSans = "Helvetica";
 #else
 constexpr const char * kSans = "DejaVu Sans";
 #endif
@@ -168,7 +170,12 @@ TEST(text_provider_keeps_to_faces_without_colour_when_asked) {
   Font font = dejavu();
   font.colour = false;
   auto p = makeTextProvider(setup());
-  const Coverage c = p->draw(p->shape("\xF0\x9F\x98\x80", font), 0, 30);  // U+1F600, which DejaVu Sans has
+#ifdef __APPLE__
+  const char * face = "\xE2\x99\xA5";  // U+2665: of the symbols, as no face without colour has U+1F600
+#else
+  const char * face = "\xF0\x9F\x98\x80";  // U+1F600, which DejaVu Sans has
+#endif
+  const Coverage c = p->draw(p->shape(face, font), 0, 30);
   CHECK(c.colour.empty() && ink(c) > 0);
 }
 
@@ -195,6 +202,7 @@ TEST(text_provider_puts_the_baseline_on_a_whole_pixel) {
   CHECK(provider->draw(line, 3.25, 20.6).top == at.top + 1);
 }
 
+#ifndef __APPLE__  // Core Text does not hint
 // A hyphen is one horizontal bar: hinted, it has a row that is wholly covered. Below 12 pixels it is too short to cover a
 // whole pixel across.
 TEST(text_provider_hints_horizontal_bars_onto_pixels) {
@@ -207,6 +215,7 @@ TEST(text_provider_hints_horizontal_bars_onto_pixels) {
     CHECK(!c.mask.empty() && *std::max_element(c.mask.begin(), c.mask.end()) >= 250);
   }
 }
+#endif
 
 TEST(text_provider_cuts_a_ligature_whose_letters_are_of_two_groups) {
   auto p = makeTextProvider(setup());
