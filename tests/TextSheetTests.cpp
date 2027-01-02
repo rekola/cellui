@@ -190,3 +190,24 @@ TEST(proportional_text_keeps_a_margin_from_the_edge_it_is_set_against) {
   const auto dense = TextRunRasterizer::create(16, 32, "sans-serif", "monospace", 2.0);
   CHECK(dense && dense->margin() == 4);
 }
+
+#ifdef CELLUI_TEXT_PROVIDER
+TEST(text_run_counts_the_spaces_it_is_given) {
+  auto set = fonts(16, 32);
+  if (!set) return;
+  auto width = [&](const char * s) { return set->width(s, 400, false, TextFont::PROPORTIONAL); };
+  CHECK(width(" ") > 0.0);
+  CHECK(width("ok ") > width("ok") && width("  ok") > width("ok "));
+}
+
+TEST(text_run_keeps_the_space_before_an_emphasised_word) {
+  auto set = fonts(16, 32);
+  if (!set) return;
+  TextRun run = runOf("ok HH");
+  run.emphasis = {{3, 5}};
+  std::vector<uint8_t> plain, strong;
+  CHECK(set->draw(run, 1, 10, plain, strong));
+  const double space = set->width(" ", 400, false, TextFont::PROPORTIONAL);
+  CHECK(inkColumns(strong, 160).first - inkColumns(plain, 160).second - 1 >= static_cast<int>(space) - 1);
+}
+#endif

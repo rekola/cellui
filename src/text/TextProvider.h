@@ -26,6 +26,7 @@ struct Font {
   int weight = 400;    // 100 to 900
   bool italic = false;
   std::string language;  // BCP 47, or empty
+  bool colour = true;    // false: a face without colour where one has the character, for a caller that only takes a mask
 };
 
 // Bytes [from, to) of the text in another weight or slant, as `group`: a number above 0 to draw them by.
