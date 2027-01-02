@@ -20,8 +20,6 @@
 
 namespace cellui {
 
-// The two faces: the proportional family at a size that fits a row, and the monospace one at the size the
-// cells use.
 namespace {
 
 // A part of a run's box in pixels: the box is `w` x `h`, and `pw` x `ph` of it from (x, y) is drawn.
@@ -35,6 +33,8 @@ struct Area {
 
 }  // namespace
 
+// The two faces: the proportional family at a size that fits a row, and the monospace one at the size the
+// cells use.
 struct TextRunRasterizer::Faces {
   std::string proportional, monospace;
   int cell_w = 0, cell_h = 0;

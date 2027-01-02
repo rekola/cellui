@@ -12,10 +12,10 @@
 //   *italic*, **bold**, and \ to escape a literal * or \ or #
 // Anything else is plain text. An unmatched * stays a literal *.
 namespace cellui {
-class Plane;
-}
 
-namespace cellui::markdown {
+class Plane;
+
+namespace markdown {
 
 struct Span {
   std::string text;
@@ -68,4 +68,5 @@ std::vector<Line> layout(const Document & doc, int width, const Plane & plane, i
 // The sum of the lines' heights.
 int screenRows(const std::vector<Line> & lines);
 
-} // namespace cellui::markdown
+} // namespace markdown
+} // namespace cellui

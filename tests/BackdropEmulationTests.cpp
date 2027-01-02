@@ -380,3 +380,24 @@ TEST(backdropemulation_only_dimming_keeps_a_scaled_heading) {
   emulation.apply(scene.frame, images, scene.layers, DisplayInfo{}, scene.runs);
   CHECK(scene.frame.at(1, 4).text_run == 1);
 }
+
+TEST(backdropemulation_draws_a_tile_again_when_only_an_emphasis_colour_changed) {
+  ScaledUnderScrim scene("Title", 1);
+  scene.runs[0].emphasis = {{0, 5}};
+  scene.runs[0].emphasis_fg = Color(255, 0, 0);
+  DisplayInfo display;
+  display.pictures = true;
+  display.cell_px_height = 8;
+  display.cell_px_width = 4;
+  term::BackdropEmulation emulation(std::make_shared<CountingRasterizer>());
+  const auto apply = [&] {
+    CellBuffer frame = scene.frame;
+    std::vector<ImagePlacement> images;
+    emulation.apply(frame, images, scene.layers, display, scene.runs);
+    return emulation.redrawnTiles();
+  };
+  CHECK(apply() > 0);
+  CHECK(apply() == 0);
+  scene.runs[0].emphasis_fg = Color(0, 255, 0);
+  CHECK(apply() > 0);
+}

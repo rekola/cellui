@@ -26,22 +26,22 @@ void InfoModal::keyDown(const KeyDown & e) {
   else if (e.key == Key::Home) body_.home();
   else if (e.key == Key::End) body_.end();
   else return;
-  relayout();
+  animate();
 }
 
 void InfoModal::mouseDown(const MouseDown & e) {
-  if (e.button == 1 && dialog_.scrolls() && body_.press(e.row, e.col)) relayout();
+  if (e.button == 1 && dialog_.scrolls() && body_.press(e.row, e.col)) animate();
 }
 void InfoModal::mouseMove(const MouseMove & e) {
-  if ((e.buttons & 1u) && body_.drag(e.row, e.col)) relayout();
+  if ((e.buttons & 1u) && body_.drag(e.row, e.col)) animate();
 }
 void InfoModal::mouseUp(const MouseUp & e) {
-  if (e.button == 1 && body_.release(e.row, e.col)) relayout();
+  if (e.button == 1 && body_.release(e.row, e.col)) animate();
 }
 void InfoModal::wheel(const Wheel & e) {
   if (e.dy == 0 || !dialog_.scrolls()) return;
   body_.scrollBy((e.dy > 0 ? -1 : 1) * wheel_acceleration_.step(1, e, screen_plane_.uiNow()));
-  relayout();
+  animate();
 }
 
 }  // namespace cellui

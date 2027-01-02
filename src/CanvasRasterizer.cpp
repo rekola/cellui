@@ -205,8 +205,14 @@ class CanvasRasterizer : public CellRasterizer {
       font.italic = block.pen.italic;
       const text::Shaped line = provider_->shape(block.text, font);
       const int baseline = static_cast<int>(std::lround(scale * h / 2.0 + (line.ascent - line.descent) / 2.0));
-      stamp(rgba, width, height, provider_->draw(line, 0.0, baseline), static_cast<int>(std::lround((block.col - col) * w)),
-            static_cast<int>(std::lround((block.row - row) * h)), ink);
+      const int left = static_cast<int>(std::lround((block.col - col) * w)), top = static_cast<int>(std::lround((block.row - row) * h));
+      if (block.pen.underline) {
+        const int thickness = std::max(1, static_cast<int>(std::lround(scale * h / 14.0)));
+        const int y0 = top + static_cast<int>(std::lround(scale * h)) - 2 * thickness;
+        for (int y = y0; y < y0 + thickness; y++)
+          for (int x = left; x < left + static_cast<int>(std::lround(block.cells * w)); x++) blend(rgba, width, height, x, y, ink, 255, 255);
+      }
+      stamp(rgba, width, height, provider_->draw(line, 0.0, baseline), left, top, ink);
     }, default_fg);
   }
 
@@ -403,6 +409,10 @@ class CanvasRasterizer : public CellRasterizer {
       ctx.font.size = size * static_cast<float>(scale);
       ctx.font.weight = block.pen.bold() ? "bold" : "normal";
       ctx.font.style = block.pen.italic ? canvas::Font::ITALIC : canvas::Font::NORMAL_STYLE;
+      if (block.pen.underline) {
+        const double thickness = std::max(1.0, scale * cell_h / 14.0);
+        ctx.fillRect((block.col - col) * cell_w, (block.row - row + scale) * cell_h - 2.0 * thickness, block.cells * cell_w, thickness);
+      }
       ctx.fillText(block.text, (block.col - col) * cell_w, (block.row - row) * cell_h + scale * cell_h / 2.0);
     }, default_fg);
     ctx.font.size = size;

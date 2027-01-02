@@ -50,6 +50,8 @@ class ModalDialog : public SemanticDialog {
   virtual bool composing() const { return false; }
   // Whether it is still moving, so another frame is due.
   virtual bool animating() const { return false; }
+  // One step of it. By default the whole of it is laid out again.
+  virtual void animate() { relayout(); }
   // Whether the display's own text selection should work over it, instead of
   // the application getting the pointer.
   virtual bool wantsNativeSelection() const { return false; }

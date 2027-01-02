@@ -331,6 +331,10 @@ int BackdropEmulation::tile(const CellBuffer & below, std::vector<ImagePlacement
         const TextRun & run = runs[static_cast<size_t>(cell.text_run - 1)];
         print.add(run.text);
         print.add(run.fg);
+        print.add(run.emphasis_fg);
+        for (const Color & colour : run.emphasis_colors) print.add(std::optional<Color>(colour));
+        print.add(static_cast<uint64_t>(run.overflow) << 2 | static_cast<uint64_t>(run.emphasis_bold) << 1 |
+                  static_cast<uint64_t>(run.underline));
         print.add(static_cast<uint64_t>(r - run.box_row) << 32 | static_cast<uint32_t>(c - run.box_col));
         print.add(static_cast<uint64_t>(run.box_cols) << 32 | static_cast<uint32_t>(run.box_rows));
         print.add(static_cast<uint64_t>(run.font_scale * 16) << 32 | static_cast<uint32_t>(run.weight) << 8 |

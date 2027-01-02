@@ -43,7 +43,7 @@ int ModalDialog::showModal() {
   relayout();
   auto frame = loop_.onFrame([this] {
     if (!animating()) return;
-    relayout();
+    animate();
     // Asks for the next frame: nothing else wakes a loop that waits while this one moves.
     root_.invalidate();
   });

@@ -19,6 +19,8 @@ class InfoModal : public ModalDialog {
   bool wantsNativeSelection() const override { return true; }
   CellArea pointerControl() const override { return dialog_.scrollbarArea(); }
   bool animating() const override { return body_.animating(); }
+  // Scrolling leaves the layout, which is slow to measure, as it is.
+  void animate() override { dialog_.drawText(screen_plane_); }
 
   // A Dialog named by its title, its value the Markdown source, with a "close" button (Press is Escape).
   SemanticInfo semantics() const override;

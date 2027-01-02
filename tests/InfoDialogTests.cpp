@@ -375,3 +375,19 @@ TEST(infodialog_text_has_the_strong_ink_and_a_muted_heading_the_secondary_one) {
   CHECK(b.at(3, 2).fg == styles.window_accent_fg_color);
   CHECK(b.at(5, 2).fg == styles.theme.text_secondary);
 }
+
+TEST(infomodal_scrolls_without_measuring_its_text_again) {
+  ModalRun run(10);
+  int measured = 0;
+  run.screen.setProportionalText(true);
+  run.screen.setTextMeasure([&](const std::string & text, const TextStyle &, const TextEmphasis &, double) {
+    measured++;
+    return static_cast<double>(text.size());
+  });
+  std::vector<int> counts;
+  run.script = {key(Key::Down), key(Key::End), key(Key::Home)};
+  const Connection count = run.loop.onFrame([&] { counts.push_back(measured); });
+  run.run(kLong);
+  CHECK(counts.size() > 3 && counts[1] > 0);
+  CHECK(counts.back() == counts[1]);
+}
