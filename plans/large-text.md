@@ -383,28 +383,28 @@ back when the dialog closes.
 | 1 | 2, 2 | Bold | **Bold, underlined, accent colour** |
 | 2 | 2, 1.5 | Bold | **Bold, underlined** |
 | 3 | 2, 1.2 | Bold | **Bold** |
-| 4 | 1, 1 | **Bold italics** | The same |
-| 5 | 1, 1 | **Underlined, normal weight** | The same |
+| 4 | 1, 1 | **Underlined, normal weight** | The same |
+| 5 | 1, 1 | **Italics, normal weight** | The same |
 | 6 | 1, 1 | **Italics, muted colour, normal weight** | The same |
 
-**Levels 4 to 6** become weaker from one to the next: bold, then a line, then only a slant in a quiet colour
-(`Theme::text_secondary`). No two share a weight and a slant, and none is plain bold, so each differs from a bold word
-in a paragraph. Each keeps a mark of its own **without colour**: a terminal needs only bold, italics and underline.
-One without italics shows 4 as bold and 6 as muted; one without underline shows 5 as plain text, still on a line of
-its own.
+**The order is weight first, then decoration.** At normal size levels 1 to 3 are bold and levels 4 to 6 are not, and
+within each three the decoration becomes less. None of 4 to 6 is bold, so each differs from a bold word in a
+paragraph.
 
-Italics inside an italic heading are upright, as a book sets them. Bold inside levels 5 and 6 is bold. Capitals were
+**Without colour** two pairs look alike: 1 and 2 at normal size, and 5 and 6, whose only difference is the muted
+colour (`Theme::text_secondary`). A terminal without italics shows 5 as plain text and 6 as muted; one without
+underline shows 4 as plain text, and 1 and 2 as bold. Each is still on a line of its own.
+
+Italics inside levels 5 and 6 are upright, as a book sets them. Bold inside levels 4 to 6 is bold. Capitals were
 considered and left out: they change what is copied, and not every letter has one.
 
-**Levels 1 to 3 at normal size** are told apart by style, at no cost in rows, and **more decoration is a higher
-level**, also without colour. Without colour 1 and 2 look alike, and both are still stronger than 3. Level 3 looks
-like bold text, on a line of its own, as every heading does today. The styles belong to the normal size, whatever the
-reason for it: a display that does not scale text, or a dialog without room on one that does.
+**Levels 1 to 3 at normal size** are told apart at no cost in rows. Level 3 looks like bold text, on a line of its
+own, as every heading does today. The styles belong to the normal size, whatever the reason for it: a display that
+does not scale text, or a dialog without room on one that does.
 
 **Underline is free for this.** The renderer knows no links: `parse()` takes headings, bold, italics and escapes, and
 `[text](address)` is shown as it is written. Nothing else in it is underlined. If links come and are underlined, as is
-usual, they need the accent colour too, and level 5 another style, as one alone on its line would look like it without
-colour.
+usual, they need the accent colour too, and level 4 another style, as a link alone on its line would look like it without colour.
 
 The renderer says what a style is by role (accent, muted), and who draws it takes the theme's colour. `Line` therefore
 gets `underline` and `role` beside its runs.
@@ -583,7 +583,7 @@ asserts a colour, or repeats the table of sizes.
 | **The gallery's runs against a new golden file**: the page composed as a window gets it, each run with its box and the cells of it that show. New samples in the page have text covered at its end, covered in its middle and cut by an edge | `GalleryTests`, `tests/golden/` | 2 |
 | A selection over a large title, begun on either row, copies it once | `DialogSelection` tests | 2 |
 | A new box of another size or scale is committed | `SurfaceCommitTests` | 2 |
-| Each level differs from the next, by size, weight, slant, underline or role of colour, at its own size and at normal size. With the colour left out the same holds but for one pair: levels 1 and 2 at normal size. Levels 4 to 6 differ from bold text too | `MarkdownTests` | 3 |
+| Each level differs from the next, by size, weight, slant, underline or role of colour, at its own size and at normal size. With the colour left out the same holds but for two pairs: levels 1 and 2 at normal size, and levels 5 and 6. Levels 4 to 6 differ from bold text too | `MarkdownTests` | 3 |
 | A heading wraps at its scale, and `screenRows()` counts each of its lines at full height; an empty line follows each block | `MarkdownTests`, with a measure made in the test | 3 |
 | On a display that does not scale, a text with levels 1 to 3 has the same characters in the same cells as before; only their style differs | `InfoDialogTests` | 3 |
 | The dialog is as high as its text; one row too few and it has normal headings; fewer still and it is cut; a word too wide gives normal headings | `InfoDialogTests` | 3 |
