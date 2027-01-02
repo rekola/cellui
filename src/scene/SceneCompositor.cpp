@@ -420,16 +420,17 @@ void SceneCompositor::composeNode(const View & view, CellBuffer & out, int row, 
     } else if (const auto * graphics = std::get_if<GraphicsContent>(&pic->info->content);
                graphics && graphics->recording && display_.cell_height > 0 && display_.cell_width > 0) {
       // Only rasterise if the placement intersects the visible rectangle.
-      // Keep one extra cell at the far edge for fractional scrolling.
+      // Keep one extra cell at the far edge for fractional scrolling: a view
+      // moved by part of a cell shows into the row and column past its size.
       const auto at = pic->info->position;
       const int64_t r = at.row - view.first, c = at.col - view.first_col;
       const int64_t bottom = std::min<int64_t>(r + std::min((graphics->recording->height() - 1) / display_.cell_height + 1, place.max_rows), fromFirst(place.clip_bottom, view.first));
       const int64_t right = c + std::min((graphics->recording->width() - 1) / display_.cell_width + 1, place.max_cols);
       const int64_t top = std::max<int64_t>(r, fromFirst(place.clip_top, view.first));
       if (std::max<int64_t>({top, 0, int64_t(clip_row) - row}) <
-          std::min<int64_t>({bottom, std::min(view.rows(), view.info->size.rows), int64_t(clip_row) + clip_rows - row + 1}) &&
+          std::min<int64_t>({bottom, int64_t(std::min(view.rows(), view.info->size.rows)) + 1, int64_t(clip_row) + clip_rows - row + 1}) &&
           std::max<int64_t>({c, 0, int64_t(clip_col) - col}) <
-          std::min<int64_t>({right, std::min(view.cols(), view.info->size.cols), int64_t(clip_col) + clip_cols - col + 1}))
+          std::min<int64_t>({right, int64_t(std::min(view.cols(), view.info->size.cols)) + 1, int64_t(clip_col) + clip_cols - col + 1}))
         image = graphicsImage(*graphics);
       if (image && shared.valid()) shared.id = image->version;
     }
