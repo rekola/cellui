@@ -1,5 +1,8 @@
 #include "TestFramework.h"
 
+#include <cellui/ScrollBody.h>
+#include <cellui/StyleProvider.h>
+#include <cellui/SurfacePlane.h>
 #include <cellui/TextMeasure.h>
 #include <cellui/Utf8.h>
 #include <cellui/term/FrameEncoder.h>
@@ -381,4 +384,33 @@ TEST(encoder_screen_after_any_frames_is_that_of_a_full_redraw) {
     }
   }
   CHECK(failed == 0);
+}
+
+TEST(encoder_a_heading_scrolled_by_rows_leaves_no_block_behind) {
+  StyleProvider styles;
+  CellBuffer cells(8, 30);
+  SurfacePlane root(cells, styles);
+  root.setMaxFontScale(7);
+  root.setWholeFontScales(true);
+  auto box = root.createChild();
+  box->resize(8, 30);
+  ScrollBody body;
+  body.setHeights({1, 2, 1, 1, 2, 1, 1, 2, 1});
+  FrameEncoder encoder(sizing());
+  Screen screen(8, 30);
+  const Color c = Color::srgb(0.5f, 0.5f, 0.5f);
+  for (int offset = 0; offset < 10; offset++) {
+    body.layout(root, *box, 0, 0, 1, 4, 20, c, c, c, c);
+    for (int i = body.firstLine(); i < body.firstLine() + body.lineCount(); i++) {
+      const bool large = i % 3 == 1;
+      if (large) body.plane().putText(body.rowOf(i), 0, TextBox{2, 20, 2.0}, "Head " + std::to_string(i), TextStyle{});
+      else body.plane().putstr(body.rowOf(i), 0, "line " + std::to_string(i));
+    }
+    root.refresh();
+    const auto runs = root.takeTextRuns();
+    screen.feed(encoder.encode(cells, {}, "", runs));
+    CHECK(screen.met == 0);
+    CHECK(sameAsRedrawn(screen, cells, runs));
+    body.scrollBy(1);
+  }
 }

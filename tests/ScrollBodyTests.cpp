@@ -3,6 +3,9 @@
 #include <cellui/SurfacePlane.h>
 #include <cellui/ScrollBody.h>
 
+#include <string>
+#include <vector>
+
 using namespace cellui;
 
 namespace {
@@ -106,4 +109,50 @@ TEST(scrollbody_lines_have_no_background_of_their_own_over_a_box_that_is_glass) 
       for (int c = 0; c < f.buffer.cols(); c++) see_through |= f.buffer.at(r, c).see_through;
     CHECK(see_through == frosted);
   }
+}
+
+TEST(scrollbody_lines_of_several_rows_show_the_same_cut_of_the_whole_text_at_every_offset) {
+  Fixture f;
+  std::vector<int> heights;
+  for (int i = 0; i < 30; i++) heights.push_back(i == 11 ? 200 : 1 + i % 3);
+  f.body.setHeights(heights);
+  // The text as one long column, a line's name on its first row and its number of rows on each after.
+  std::vector<std::string> whole;
+  for (size_t i = 0; i < heights.size(); i++) {
+    for (int r = 0; r < heights[i]; r++) whole.push_back(std::to_string(i) + "." + std::to_string(r));
+  }
+  for (int offset = 0; offset + 4 <= static_cast<int>(whole.size()); offset++) {
+    f.layout();
+    for (int i = f.body.firstLine(); i < f.body.firstLine() + f.body.lineCount(); i++) {
+      for (int r = 0; r < heights[static_cast<size_t>(i)]; r++) {
+        const int row = f.body.rowOf(i) + r;
+        if (row >= 0 && row < f.body.drawnRows()) f.body.plane().putstr(row, 0, std::to_string(i) + "." + std::to_string(r));
+      }
+    }
+    f.root.refresh();
+    for (int row = 0; row < 4; row++) {
+      const std::string & want = whole[static_cast<size_t>(offset + row)];
+      std::string got;
+      for (size_t c = 0; c < want.size(); c++) got += f.buffer.at(5 + row, 5 + static_cast<int>(c)).text;
+      CHECK(got == want);
+    }
+    f.body.scrollBy(1);
+  }
+  // The end of the track is the end of the rows.
+  f.body.home();
+  f.layout();
+  CHECK(f.body.press(8, 34));
+  f.layout();
+  CHECK(f.body.rowOf(29) + heights[29] == 4);
+}
+
+TEST(scrollbody_lines_that_fit_in_rows_have_no_scrollbar) {
+  Fixture f;
+  f.body.setHeights({2, 2});
+  f.layout();
+  CHECK(!f.body.press(5, 34));
+  CHECK(f.body.lineCount() == 2);
+  f.body.setHeights({2, 3});
+  f.layout();
+  CHECK(f.body.press(5, 34));
 }
