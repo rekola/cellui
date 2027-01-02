@@ -3,6 +3,8 @@
 #include <tuple>
 
 #include <cellui/Markdown.h>
+#include <cellui/StyleProvider.h>
+#include <cellui/SurfacePlane.h>
 
 #include "MarkdownLayout.h"
 
@@ -143,4 +145,17 @@ TEST(markdown_layout_wraps_a_heading_at_its_scale_and_counts_each_line_at_full_h
   CHECK(lines[2].runs.empty() && lines[2].rows == 1);
   CHECK(lines[3].runs[0].text == "cccc dddd");
   CHECK(screenRows(lines) == 6);
+}
+
+TEST(markdown_layout_makes_only_the_first_level_large_where_the_display_draws_whole_scales_alone) {
+  StyleProvider styles;
+  CellBuffer cells(20, 40);
+  SurfacePlane plane(cells, styles);
+  plane.setMaxFontScale(7);
+  plane.setWholeFontScales(true);
+  const auto lines = layout(parse("# a\n\n## b\n\n### c"), 30, plane);
+  CHECK(lines.size() == 5);
+  CHECK(lines[0].rows == 2 && lines[0].font_scale == 2.0);
+  CHECK(lines[2].rows == 1 && lines[2].underline);
+  CHECK(lines[4].rows == 1 && !lines[4].underline);
 }

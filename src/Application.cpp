@@ -1044,6 +1044,7 @@ void Application::configurePlane() {
     return measure->width(text, style, emphasis, scale);
   });
   root_plane_.setMaxFontScale(display.max_font_scale);
+  root_plane_.setWholeFontScales(display.whole_font_scales);
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBlocks(display.cell_blocks);
   root_plane_.setGlides(worker_ != nullptr);

@@ -241,9 +241,16 @@ vector<Line> layout(const Document & doc, int width, const Plane & plane, int ma
     const string text = textOf(line, emphasis);
     return plane.textWidth(text, TextStyle{}, emphasis, line.font_scale);
   };
-  bool large = std::all_of(kLargeSizes.begin(), kLargeSizes.end(), [&](const Size & size) { return plane.scalesText(size.scale); });
+  // Each level is large where the display draws its scale: a terminal draws whole ones alone.
+  Sizes sizes = kNormalSizes;
+  bool large = false;
+  for (size_t i = 0; i < sizes.size(); i++) {
+    if (!plane.scalesText(kLargeSizes[i].scale)) continue;
+    sizes[i] = kLargeSizes[i];
+    large = true;
+  }
   if (large) {
-    auto lines = layoutSized(doc, width, kLargeSizes, measure);
+    auto lines = layoutSized(doc, width, sizes, measure);
     // Words are not broken, so one wider than the width at its size would be cut.
     const bool too_wide = std::any_of(lines.begin(), lines.end(), [&](const Line & line) { return line.font_scale > 1.0 && measure(line) > width; });
     if (!too_wide && screenRows(lines) <= max_rows) return lines;

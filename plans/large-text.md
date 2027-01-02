@@ -561,6 +561,29 @@ with the version and the fonts, is written into this plan.
 | **Parts of a block**, where there are any: each row, and each half | The part stands at the cursor, lined up to the pixel with the whole block | A shift: parts are used for rows only, or not at all, and the blocks stay blank where they are covered |
 | **Replacing ten headings** sixty times a second, as scrolling does | No flicker | Flicker: synchronized output is used for these frames, which `Discovery::result()` leaves out for kitty today |
 
+#### What was seen
+
+kitty 0.45.0 (Ubuntu 26.04) on Xvfb, at 9 to 14 points, with DejaVu Sans Mono and Liberation Mono, by
+`tools/text_sizing_probe.py`.
+
+| Tried | Seen |
+|---|---|
+| Detection | Four replies at columns 1, 3, 5, 5: widths and scales, no parts |
+| Even spacing | Level 1 even at every size. Level 2 uneven but at 10 and 13 points (11 / 9 pixels up to 14 / 18 between the same letters), level 3 but at 12 (9 / 6 up to 14 / 10): seams of up to 4 pixels |
+| Writing over a block's first row | Only the block under the written cell goes (ASCII without `w` is a block a character), and the character lands where written |
+| Writing over a lower row | The block stays, and the character lands past the adjacent blocks |
+| ECH | Removes each block it touches, from the first row and from a lower one; text written there then stands in place |
+| Two backgrounds | The block's own background fills all its cells |
+| Parts | None in 0.45.0; not tried |
+| Flicker | Not judged: screenshots cannot show it |
+
+**What was built differs from the design above** in these:
+
+- Terminals draw only level 1 large, at scale 2, and no fraction: `DisplayInfo::whole_font_scales`. No gaps arise.
+- A block is one cluster, whose place, pen and erasing are its own.
+- Parts are not sent, as there is no released kitty or published specification to build them against.
+- A run is written as cells when the cells of one *block* differ in background, not those of the run.
+
 If the blocks cannot be made even, or cannot be replaced cleanly, the step stops there: kitty keeps the headings at
 normal size with their styles, and steps 5 and 6 go on without it.
 

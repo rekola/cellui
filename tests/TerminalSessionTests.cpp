@@ -81,6 +81,34 @@ TEST(session_negotiates_draws_reads_and_restores) {
   CHECK(after.c_lflag == before.c_lflag && after.c_iflag == before.c_iflag);
 }
 
+TEST(session_draws_scaled_text_in_blocks_where_the_terminal_has_them) {
+  for (const bool sizes : {true, false}) {
+    std::string replies = readFixture("kitty");
+    if (sizes) replies.insert(replies.rfind("\x1b[?"), "\x1b[?1;1R\x1b[?1;1R\x1b[?1;3R\x1b[?1;5R");
+    FakeTerminal term(replies);
+    std::string error;
+    auto session = TerminalSession::open(testOptions(term.slave()), &error);
+    CHECK(session != nullptr);
+    if (!session) return;
+    StyleProvider styles;
+    CellBuffer cells(session->rows(), session->cols());
+    SurfacePlane root(cells, styles);
+    root.setMaxFontScale(session->capabilities().display.max_font_scale);
+    root.setWholeFontScales(session->capabilities().display.whole_font_scales);
+    root.putText(0, 0, TextBox{2, 20, 2.0}, "Large", TextStyle{});
+    root.refresh();
+    FrameInfo info;
+    info.text_runs = root.takeTextRuns();
+    session->present(cells, {}, {}, &info);
+    session->write("drawn");
+    CHECK(term.waitFor("drawn"));
+    CHECK((term.output().find("\x1b]66;s=2;Large\x1b\\") != std::string::npos) == sizes);
+    // The probes in the queries are the only other ones.
+    if (!sizes) CHECK(term.output().find("66;s=2;Large") == std::string::npos);
+    session->close();
+  }
+}
+
 TEST(session_asks_the_terminal_to_copy_text_with_osc_52) {
   FakeTerminal term(readFixture("kitty"));
   std::string error;

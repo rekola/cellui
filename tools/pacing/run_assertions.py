@@ -140,9 +140,11 @@ def t4(probe):
 
 
 # 5. A reply that arrives in pieces is still matched; its text never reaches the application.
+# The first six replies go whole: start-up asks for five cursor reports, and this terminal never ends discovery, so a split
+# there would be cut off by its deadline.
 def t5(probe):
-    a_res, a = run(probe, Link(split_reply=(3, 0.2, 4, 3)), ["--mode", "churn", "--seconds", "6", "--img", "16x16"])
-    b_res, b = run(probe, Link(split_reply=(1, 0.2, 4, 3)), ["--mode", "churn", "--seconds", "6", "--img", "16x16"])
+    a_res, a = run(probe, Link(split_reply=(3, 0.2, 4, 6)), ["--mode", "churn", "--seconds", "6", "--img", "16x16"])
+    b_res, b = run(probe, Link(split_reply=(1, 0.2, 4, 6)), ["--mode", "churn", "--seconds", "6", "--img", "16x16"])
     ra, rb = a["result"], b["result"]
     stray_a = [k for _, k in a["keys"]]
     stray_b = [k for _, k in b["keys"] if k != 27]

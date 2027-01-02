@@ -35,7 +35,7 @@ void show(SurfacePlane & root, CellBuffer & b, term::BackdropEmulation & emulati
 class CountingRasterizer : public CellRasterizer {
  public:
   Image render(const CellBuffer &, const std::vector<ImagePlacement> &, int, int, int rows, int cols, int cell_h, int cell_w,
-               int scale, Color, Color) override {
+               int scale, Color, Color, const std::vector<TextRun> &) override {
     calls++;
     Image out;
     out.width = std::max(1, cols * cell_w / scale);
@@ -324,4 +324,59 @@ TEST(backdropemulation_cells_mode_makes_no_pictures_and_flat_mode_does_not_blur)
   show(root, b, emulation, display, images);
   // Only dimmed: the glyph stays.
   CHECK(images.empty() && b.at(0, 0).text == "x");
+}
+
+namespace {
+
+// A heading two rows high under a scrim over the whole screen, and what is drawn of it.
+struct ScaledUnderScrim {
+  std::vector<TextRun> runs;
+  CellBuffer frame{8, 40};
+  std::vector<BackdropLayer> layers;
+
+  explicit ScaledUnderScrim(const std::string & text, int blur) {
+    TextRun run;
+    run.text = text;
+    run.box_cols = 40;
+    run.box_rows = 2;
+    run.font_scale = 2;
+    runs = {run};
+    BackdropLayer layer{CellBuffer(8, 40), Backdrop{}, 0, 0, 8, 40, {}, 0, 0};
+    for (int r = 0; r < 2; r++) {
+      for (int c = 0; c < 40; c++) {
+        CellBuffer::Cell cell;
+        cell.text = " ";
+        cell.fg = Color(255, 255, 255);
+        cell.bg = Color(0, 0, 0);
+        cell.text_run = 1;
+        layer.cells.put(r, c, cell);
+      }
+    }
+    layer.backdrop.blur = blur;
+    layer.backdrop.dim = 0.25f;
+    layers = {layer};
+  }
+};
+
+}  // namespace
+
+TEST(backdropemulation_blurs_a_scaled_heading_as_colours_and_leaves_no_sharp_one) {
+  ScaledUnderScrim with("WWWWWWWW", 1), without("", 1);
+  DisplayInfo display;
+  for (ScaledUnderScrim * scene : {&with, &without}) {
+    term::BackdropEmulation emulation;
+    std::vector<ImagePlacement> images;
+    emulation.apply(scene->frame, images, scene->layers, display, scene->runs);
+  }
+  CHECK(with.frame.at(0, 1).text_run == 0 && with.frame.at(1, 1).text_run == 0);
+  // The ink of the characters is in the blur.
+  CHECK(with.frame.at(1, 4).bg->luminance() > without.frame.at(1, 4).bg->luminance());
+}
+
+TEST(backdropemulation_only_dimming_keeps_a_scaled_heading) {
+  ScaledUnderScrim scene("Title", 0);
+  term::BackdropEmulation emulation;
+  std::vector<ImagePlacement> images;
+  emulation.apply(scene.frame, images, scene.layers, DisplayInfo{}, scene.runs);
+  CHECK(scene.frame.at(1, 4).text_run == 1);
 }

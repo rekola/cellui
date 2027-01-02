@@ -98,6 +98,7 @@ class TerminalOutput {
     std::vector<ImagePlacement> images;
     std::vector<BackdropLayer> layers;
     std::vector<CellBorder> borders;
+    std::vector<TextRun> runs;
   };
   struct Mark {
     uint64_t end;  // the queue position after the frame (or the fence in front of it)
@@ -122,7 +123,8 @@ class TerminalOutput {
   ImageEncoder::Profile imageProfile() const;
   std::vector<ImagePlacement> flattenPictures(const std::vector<ImagePlacement> & images, bool backdrop);
   void sendFrame(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & images,
-                 const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders);
+                 const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders,
+                 const std::vector<TextRun> & runs);
   std::string fenceBytes();
   void logPacerFrame(TimePoint at);
   void logLinkStats(TimePoint now);

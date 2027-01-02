@@ -375,7 +375,7 @@ void TerminalOutput::pump() {
   if (!frame_presented_ && held_) {
     Held held = std::move(*held_);
     held_.reset();
-    sendFrame(held.frame, held.cursor, held.images, held.layers, held.borders);
+    sendFrame(held.frame, held.cursor, held.images, held.layers, held.borders, held.runs);
   }
 }
 
@@ -389,14 +389,16 @@ void TerminalOutput::present(const CellBuffer & frame, const CursorRequest & cur
   static const std::vector<CellBorder> kNoBorders;
   const std::vector<BackdropLayer> & layers = info ? info->backdrops : kNoLayers;
   const std::vector<CellBorder> & borders = info ? info->borders : kNoBorders;
+  static const std::vector<TextRun> kNoRuns;
+  const std::vector<TextRun> & runs = info ? info->text_runs : kNoRuns;
   if (!pacing_ || in_frame_) {
     held_.reset();
-    sendFrame(frame, cursor, images, layers, borders);
+    sendFrame(frame, cursor, images, layers, borders, runs);
     return;
   }
   // Presented outside a turn of the pacer's (a status message, say): the
   // latest one is kept and sent when a frame may start.
-  held_ = Held{frame, cursor, images, layers, borders};
+  held_ = Held{frame, cursor, images, layers, borders, runs};
   pacer_.requestFrame();
 }
 
@@ -441,7 +443,8 @@ std::vector<ImagePlacement> TerminalOutput::flattenPictures(const std::vector<Im
 }
 
 void TerminalOutput::sendFrame(const CellBuffer & frame, const CursorRequest & cursor, const std::vector<ImagePlacement> & raw_images,
-                                const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders) {
+                                const std::vector<BackdropLayer> & layers, const std::vector<CellBorder> & borders,
+                                const std::vector<TextRun> & runs) {
   frame_presented_ = true;
   const bool backdrop = !layers.empty() || backdrops_.holdsState();
   const bool needs_pixels = std::any_of(raw_images.begin(), raw_images.end(), [backdrop](const ImagePlacement & p) {
@@ -463,7 +466,7 @@ void TerminalOutput::sendFrame(const CellBuffer & frame, const CursorRequest & c
     settled_frame = frame;
     settled_images = images;
     settle_.hide(settled_frame, settled_images);
-    settle_held_ = Held{frame, cursor, raw_images, layers, borders};
+    settle_held_ = Held{frame, cursor, raw_images, layers, borders, runs};
   } else {
     settle_held_.reset();
   }
@@ -476,12 +479,12 @@ void TerminalOutput::sendFrame(const CellBuffer & frame, const CursorRequest & c
     CellBuffer shown = base;
     std::vector<ImagePlacement> placements = drawn;
     backdrops_.setMode(backdropModeFor(quality, caps_.display.pictures && caps_.display.cell_px_height > 0));
-    backdrops_.apply(shown, placements, layers, caps_.display);
+    backdrops_.apply(shown, placements, layers, caps_.display, runs);
     std::string pixels = images_.encode(shown, placements, encoder_.willClear(shown), borders);
-    body = encoder_.encode(shown, cursor, pixels);
+    body = encoder_.encode(shown, cursor, pixels, runs);
   } else {
     std::string pixels = images_.encode(base, drawn, encoder_.willClear(base), borders);
-    body = encoder_.encode(base, cursor, pixels);
+    body = encoder_.encode(base, cursor, pixels, runs);
   }
   if (body.empty()) {  // nothing changed: no bytes, no frame
     pacer_.onFrameEmpty();

@@ -1,4 +1,5 @@
 #include <cellui/CellRasterizer.h>
+#include <cellui/term/TextBlocks.h>
 #include <cellui/Utf8.h>
 
 #include <canvas/Context.h>
@@ -74,7 +75,8 @@ class CanvasRasterizer : public CellRasterizer {
   CanvasRasterizer(std::string family, bool cell_shapes) : family_(family), fonts_(std::move(family)), cell_shapes_(cell_shapes) { }
 
   Image render(const CellBuffer & cells, const std::vector<ImagePlacement> & images, int row, int col, int rows, int cols, int cell_h,
-               int cell_w, int scale, Color default_fg, Color default_bg) override {
+               int cell_w, int scale, Color default_fg, Color default_bg,
+               const std::vector<TextRun> & runs) override {
     scale = std::max(1, scale);
     Image out;
     out.width = std::max(1, cols * cell_w / scale);
@@ -96,11 +98,11 @@ class CanvasRasterizer : public CellRasterizer {
         }
         if (cell.continuation) continue;
         if (cell.bg) px.fill(x, y, w, h, *cell.bg);
-        if (!drawShape(px, cell, x, y, w, h, cell.fg.value_or(default_fg))) any_text = true;
+        if (!drawShape(px, cell, x, y, w, h, cell.fg.value_or(default_fg)) || (cell.text_run > 0 && !runs.empty())) any_text = true;
       }
     }
     auto rgba = px.rgba();
-    if (any_text) drawText(rgba, cells, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
+    if (any_text) drawText(rgba, cells, runs, row, col, r_lo, r_hi, c_lo, c_hi, out.width, out.height, s, cell_h, cell_w, default_fg);
     for (size_t i = 0; i < out.pixels.size(); i++) out.pixels[i] = Image::pack(rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2]);
     return out;
   }
@@ -160,13 +162,14 @@ class CanvasRasterizer : public CellRasterizer {
 
   // The text, a cell at a time in runs of one colour and weight, over the picture,
   // in the system's font sized so that its advance is a cell's width.
-  void drawText(std::vector<unsigned char> & rgba, const CellBuffer & cells, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
+  void drawText(std::vector<unsigned char> & rgba, const CellBuffer & cells, const std::vector<TextRun> & runs, int row, int col, int r_lo, int r_hi, int c_lo, int c_hi,
                 int width, int height, double s, int cell_h, int cell_w, const Color & default_fg) {
     auto context = cellui::nativeContext(static_cast<unsigned>(width), static_cast<unsigned>(height));
     canvas::Context & ctx = *context;
     canvas::ImageData base(rgba.data(), static_cast<unsigned>(width), static_cast<unsigned>(height), 4);
     ctx.drawImage(base, 0, 0, width, height);
     drawTextRuns(ctx, cells, row, col, r_lo, r_hi, c_lo, c_hi, s, cell_h, cell_w, default_fg);
+    drawBlocks(ctx, cells, runs, row, col, cell_h, cell_w, default_fg);
     // The surface's own layout is bytes B, G, R, A (opaque here).
     auto result = ctx.getDefaultSurface().createImage(1.0f);
     const canvas::ImageData & data = result->getData();
@@ -254,6 +257,33 @@ class CanvasRasterizer : public CellRasterizer {
         }
       }
     }
+  }
+
+  // The characters of scaled runs, each in its block, in the context drawTextRuns() has set up.
+  void drawBlocks(canvas::Context & ctx, const CellBuffer & cells, const std::vector<TextRun> & runs, int row, int col, int cell_h,
+                  int cell_w, const Color & default_fg) {
+    const float size = fontSize(ctx, cell_h, cell_w);
+    for (size_t i = 0; i < runs.size(); i++) {
+      const int scale = term::blockScale(runs[i]);
+      if (!scale) continue;
+      for (const term::TextBlock & block : term::textBlocks(runs[i], scale)) {
+        // As the terminal shows it: whole, or not at all.
+        bool whole = block.row >= 0 && block.col >= 0 && block.row + scale <= cells.rows() && block.col + block.cells <= cells.cols();
+        for (int r = block.row; whole && r < block.row + scale; r++) {
+          for (int c = block.col; c < block.col + block.cells; c++) whole &= cells.at(r, c).text_run == static_cast<int>(i) + 1;
+        }
+        if (!whole) continue;
+        const CellBuffer::Cell & under = cells.at(block.row, block.col);
+        auto fg = (under.fg == runs[i].fg ? block.pen.fg : under.fg).value_or(default_fg).toSrgb8();
+        ctx.fillStyle = canvas::Color(fg[0] / 255.0f, fg[1] / 255.0f, fg[2] / 255.0f, 1.0f);
+        ctx.font.family = family_;
+        ctx.font.size = size * static_cast<float>(scale);
+        ctx.font.weight = block.pen.bold() ? "bold" : "normal";
+        ctx.font.style = block.pen.italic ? canvas::Font::ITALIC : canvas::Font::NORMAL_STYLE;
+        ctx.fillText(block.text, (block.col - col) * cell_w, (block.row - row) * cell_h + scale * cell_h / 2.0);
+      }
+    }
+    ctx.font.size = size;
   }
 
   // The size at which the font's advance is a cell's width (and its height

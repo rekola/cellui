@@ -44,7 +44,8 @@ class BackdropEmulation {
   // cells above. `images` gains the pictures the tiles are. With no layers
   // the frame stays as it is.
   void apply(CellBuffer & frame, std::vector<ImagePlacement> & images, const std::vector<BackdropLayer> & layers,
-             const DisplayInfo & display);
+             const DisplayInfo & display,
+             const std::vector<TextRun> & runs = {});
 
   // How many tiles the last apply() drew anew.
   int redrawnTiles() const { return redrawn_tiles_; }
@@ -74,9 +75,9 @@ class BackdropEmulation {
     bool used = false;
   };
 
-  void applyLayer(CellBuffer & out, std::vector<ImagePlacement> & images, const BackdropLayer & layer, const DisplayInfo & display);
+  void applyLayer(CellBuffer & out, std::vector<ImagePlacement> & images, const BackdropLayer & layer, const DisplayInfo & display, const std::vector<TextRun> & runs);
   int tile(const CellBuffer & below, std::vector<ImagePlacement> & images, int row, int col, int rows, int cols, const Backdrop & backdrop,
-           const DisplayInfo & display);
+           const DisplayInfo & display, const std::vector<TextRun> & runs);
   std::shared_ptr<const Image> filtered(const ImagePlacement & placement, const Backdrop & backdrop, const DisplayInfo & display);
 
   std::shared_ptr<CellRasterizer> rasterizer_;

@@ -4,6 +4,8 @@
 #include <cellui/Ansi16.h>
 
 #include <algorithm>
+#include <utility>
+#include <iterator>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -56,6 +58,32 @@ bool sameCell(const CellBuffer::Cell & a, const CellBuffer::Cell & b) {
          a.underline == b.underline && sameColor(a.fg, b.fg) && sameColor(a.bg, b.bg);
 }
 
+bool sameBlock(const TextBlock & a, const TextBlock & b) {
+  return a.row == b.row && a.col == b.col && a.scale == b.scale && a.width == b.width && a.text == b.text && sameCell(a.pen, b.pen);
+}
+
+bool printableAscii(const TextBlock & b) { return b.text.size() == 1 && static_cast<unsigned char>(b.text[0]) < 0x80; }
+
+// The cells of `block` are all on the screen, of its run and under no picture: what a terminal can draw.
+bool showsWhole(const CellBuffer & frame, const TextBlock & block, int mark) {
+  if (block.row < 0 || block.col < 0 || block.row + block.scale > frame.rows() || block.col + block.cells > frame.cols()) return false;
+  for (int r = block.row; r < block.row + block.scale; r++) {
+    for (int c = block.col; c < block.col + block.cells; c++) {
+      if (frame.at(r, c).text_run != mark || frame.at(r, c).image) return false;
+    }
+  }
+  return true;
+}
+
+// The pen a block takes from the cell under it: its background, and its colour where something has changed the run's
+// (a dimmed backdrop, say).
+CellBuffer::Cell penOver(const TextBlock & block, const CellBuffer::Cell & under, const TextRun & run) {
+  CellBuffer::Cell pen = block.pen;
+  pen.bg = under.bg;
+  if (!sameColor(under.fg, run.fg)) pen.fg = under.fg;
+  return pen;
+}
+
 }  // namespace
 
 int nearest256(const Color & c) {
@@ -101,6 +129,7 @@ EncoderProfile EncoderProfile::from(const Capabilities & caps) {
   p.colors = caps.colors;
   p.column_move = caps.column_move;
   p.sync = caps.sync;
+  p.text_sizing = caps.text_sizing;
   if (caps.distinct_default_bg) p.distinct_from = caps.display.default_bg;
   p.default_fg = caps.display.default_fg;
   p.default_bg = caps.display.default_bg;
@@ -235,9 +264,51 @@ void FrameEncoder::pen(std::string & out, const CellBuffer::Cell & cell) {
   dim_ = dim;
 }
 
-std::string FrameEncoder::encode(const CellBuffer & frame, const CursorRequest & cursor, const std::string & images) {
+std::vector<TextBlock> FrameEncoder::wholeBlocks(const CellBuffer & frame, const std::vector<TextRun> & runs,
+                                                 std::optional<CellBuffer> & flat) const {
+  std::vector<TextBlock> out;
+  for (size_t i = 0; i < runs.size(); i++) {
+    const TextRun & run = runs[i];
+    const int scale = blockScale(run), mark = static_cast<int>(i) + 1;
+    if (!scale) continue;
+    std::vector<TextBlock> whole;
+    bool one_background = true;
+    for (TextBlock & block : textBlocks(run, scale)) {
+      if (!showsWhole(frame, block, mark)) continue;
+      const CellBuffer::Cell & first = frame.at(block.row, block.col);
+      for (int r = block.row; r < block.row + block.scale; r++) {
+        for (int c = block.col; c < block.col + block.cells; c++) one_background &= sameColor(first.bg, frame.at(r, c).bg);
+      }
+      block.pen = penOver(block, first, run);
+      whole.push_back(std::move(block));
+    }
+    if (one_background) {
+      std::move(whole.begin(), whole.end(), std::back_inserter(out));
+      continue;
+    }
+    // A block has one background: the run is written as cells, on the box's text row.
+    if (!flat) flat = frame;
+    for (const TextBlock & block : textBlocks(run, 1)) {
+      if (!showsWhole(frame, block, mark)) continue;
+      for (int k = 0; k < block.cells; k++) {
+        CellBuffer::Cell cell = penOver(block, frame.at(block.row, block.col + k), run);
+        cell.text = k == 0 ? block.text : std::string();
+        cell.continuation = k > 0;
+        flat->put(block.row, block.col + k, cell);
+      }
+    }
+  }
+  return out;
+}
+
+std::string FrameEncoder::encode(const CellBuffer & composed, const CursorRequest & cursor, const std::string & images,
+                                 const std::vector<TextRun> & runs) {
   StageTimer timer(Stage::CELL_ENCODE);
-  int rows = frame.rows(), cols = frame.cols();
+  int rows = composed.rows(), cols = composed.cols();
+  std::optional<CellBuffer> flat;
+  std::vector<TextBlock> blocks;
+  if (profile_.text_sizing) blocks = wholeBlocks(composed, runs, flat);
+  const CellBuffer & frame = flat ? *flat : composed;
   std::string body;
   if (full_ || !last_ || last_->rows() != rows || last_->cols() != cols) {
     // After a clear the screen is all blank cells in the default colours.
@@ -247,12 +318,38 @@ std::string FrameEncoder::encode(const CellBuffer & frame, const CursorRequest &
     bold_ = italic_ = underline_ = reverse_ = dim_ = false;
     cursor_y_ = cursor_x_ = 0;
     last_.emplace(rows, cols);
+    blocks_.clear();
     full_ = false;
   }
   CellBuffer & last = *last_;
+  auto among = [](const std::vector<TextBlock> & list, const TextBlock & block) {
+    return std::any_of(list.begin(), list.end(), [&](const TextBlock & other) { return sameBlock(other, block); });
+  };
+  // Text written over a block moves past it or takes all of it, and blank cells where one was look unchanged: a block
+  // that goes or changes is erased first, and everything where it was is written again.
+  for (const TextBlock & old : blocks_) {
+    if (among(blocks, old)) continue;
+    moveTo(body, old.row, old.col);
+    body += "\x1b[" + std::to_string(old.cells) + "X";
+    CellBuffer::Cell unknown;
+    unknown.text = "\x01";
+    for (int r = old.row; r < old.row + old.scale; r++) {
+      for (int c = old.col; c < old.col + old.cells; c++) last.put(r, c, unknown);
+    }
+  }
+  std::vector<char> in_block(static_cast<size_t>(rows) * static_cast<size_t>(cols));
+  for (const TextBlock & block : blocks) {
+    for (int r = block.row; r < block.row + block.scale; r++) {
+      for (int c = block.col; c < block.col + block.cells; c++) in_block[static_cast<size_t>(r * cols + c)] = 1;
+    }
+  }
   for (int r = 0; r < rows; r++) {
     for (int c = 0; c < cols; c++) {
       const CellBuffer::Cell & raw = frame.at(r, c);
+      if (in_block[static_cast<size_t>(r * cols + c)]) {
+        last.put(r, c, raw);
+        continue;
+      }
       // A lit cell is bold for as long as it is lit; the cell the terminal is sent (and
       // compared with the next frame) is that one.
       CellBuffer::Cell lit_cell;
@@ -299,6 +396,33 @@ std::string FrameEncoder::encode(const CellBuffer & frame, const CursorRequest &
       if (cursor_x_ >= cols || (!invisible && widthRisky(cell.text))) cursor_x_ = -1;
       if (wide) c++;
     }
+  }
+
+  const std::vector<TextBlock> sent = std::exchange(blocks_, std::move(blocks));
+  auto penned = [](const TextBlock & b) {
+    CellBuffer::Cell cell = b.pen;
+    if (litBold(cell) && !cell.bold()) cell.weight = 700;
+    return cell;
+  };
+  for (size_t i = 0; i < blocks_.size(); i++) {
+    const TextBlock & first = blocks_[i];
+    if (among(sent, first)) continue;
+    moveTo(body, first.row, first.col);
+    pen(body, penned(first));
+    // ASCII, which every terminal measures alike, goes in one sequence without a width: a block for each character.
+    const bool ascii = printableAscii(first);
+    std::string text = first.text;
+    int end = first.col + first.cells;
+    while (ascii && i + 1 < blocks_.size()) {
+      const TextBlock & next = blocks_[i + 1];
+      if (next.row != first.row || next.col != end || next.scale != first.scale || !printableAscii(next) ||
+          !sameCell(next.pen, first.pen) || among(sent, next)) break;
+      text += next.text;
+      end += next.cells;
+      i++;
+    }
+    body += "\x1b]66;s=" + std::to_string(first.scale) + (ascii ? "" : ":w=" + std::to_string(first.width)) + ";" + text + "\x1b\\";
+    cursor_x_ = end >= cols ? -1 : end;
   }
 
   bool cursor_changed = cursor.visible != cursor_visible_ ||

@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <string>
+#include <vector>
 
 namespace cellui::term {
 
@@ -22,6 +23,8 @@ class Discovery {
   // so bytes a terminal fails to consume land there. The first query is a
   // cursor position report: tell the parser to expect one.
   std::string queries() const;
+  // How many DEC cursor position reports they ask for: the parser is told to expect them.
+  int decCursorReports() const { return preIdentified() ? 1 : 4; }
 
   void ingest(const TermEvent & reply);
   // The cell size the kernel's window size gives, for a terminal that does
@@ -46,6 +49,8 @@ class Discovery {
   Environment env_;
   bool complete_ = false;
   bool cursor_report_ = false, dec_cursor_report_ = false;
+  // The column of each DEC cursor report, in order: the first query's, then those around the text sizing probes.
+  std::vector<int> report_columns_;
 
   std::string da3_name_;
   std::string xtversion_name_, xtversion_version_;

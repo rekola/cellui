@@ -68,6 +68,8 @@ struct DisplayInfo {
   bool proportional_text = false;
   // The largest font scale of a text the display draws (TextBox): 1 where it draws text at one size only.
   double max_font_scale = 1.0;
+  // Only whole font scales are drawn (a terminal's blocks); any other is drawn at the normal size.
+  bool whole_font_scales = false;
   // Whether menus and popups are glass: the display blurs the pixels below a plane's backdrop and draws
   // text over them (Plane::setFrosted()). The terminal's cell blur cannot keep text readable, so there
   // they stay opaque.

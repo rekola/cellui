@@ -191,6 +191,8 @@ class SurfacePlane : public Plane {
   }
   double maxFontScale() const override { return root().max_font_scale_; }
   void setMaxFontScale(double scale) { max_font_scale_ = scale; }
+  bool wholeFontScales() const override { return root().whole_font_scales_; }
+  void setWholeFontScales(bool whole) { whole_font_scales_ = whole; }
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
   void erase() override {
@@ -427,6 +429,7 @@ class SurfacePlane : public Plane {
   // Writes `run` into its box, of which what lies in the plane is blanked and marked.
   void markRun(TextRun run);
   double max_font_scale_ = 1.0;
+  bool whole_font_scales_ = false;
   std::vector<TextRun> texts_;
   bool themed_bases_ = false;
   int cell_px_h_ = 0, cell_px_w_ = 0;

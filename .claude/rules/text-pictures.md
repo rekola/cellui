@@ -37,7 +37,8 @@ paths:
   own padding; centred text does not. A text that fits its box only without the margin gives some of it up, not letters.
 - A box may be several rows high with a font scale (`putText(y, x, TextBox, text, style, emphasis)`). Only a writer that
   asks gets one. Every cell of the box that lies in the plane is marked, so writing into any of them takes that cell from
-  the box. Where the display does not draw the scale (`DisplayInfo::max_font_scale`) it is plain text on row `rows / 2`.
+  the box. Where the display does not draw the scale (`DisplayInfo::max_font_scale`, and
+  `whole_font_scales` in a terminal) it is plain text on row `rows / 2`.
 - A box may have any height. Marking, composing and drawing go over what shows of it, never over `box_rows`; the text
   sheet keeps the mask in tiles, and a window lays the text out once for the whole box and clips it, so what covers a
   part of it moves nothing.

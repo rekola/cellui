@@ -29,6 +29,7 @@ Capabilities discover(const std::string & replies, Environment env = xtermEnv(),
   Discovery d(env);
   InputParser p;
   p.expectCursorReport();
+  for (int i = 0; i < d.decCursorReports(); i++) p.expectDecCursorReport();
   for (size_t i = 0; i < replies.size(); i += chunk) {
     p.feed(replies.substr(i, chunk), InputParser::TimePoint{});
     while (p.hasEvents()) d.ingest(p.pop());
@@ -332,4 +333,39 @@ TEST(discovery_asks_for_the_modes_it_reads) {
   const std::string q = Discovery(xtermEnv()).queries();
   CHECK(q.find("\x1b[?2026$p") != std::string::npos);
   CHECK(q.find("\x1b[?1016$p") != std::string::npos);
+}
+
+TEST(discovery_takes_text_sizing_only_where_both_widths_and_scales_move_the_cursor) {
+  const std::string queries = Discovery(xtermEnv()).queries();
+  CHECK(queries.find("\x1b]66;w=2; \x1b\\") != std::string::npos);
+  CHECK(queries.find("\x1b]66;s=2; \x1b\\") != std::string::npos);
+  Environment console = xtermEnv();
+  console.linux_console = true;
+  CHECK(Discovery(console).queries().find("\x1b]66") == std::string::npos);
+
+  // The replies around the probes, ahead of the sentinel that ends discovery.
+  auto with = [](const std::string & columns) {
+    std::string replies = readFixture("kitty");
+    replies.insert(replies.rfind("\x1b[?"), columns);
+    return replies;
+  };
+  auto reply = [](int column) { return "\x1b[?1;" + std::to_string(column) + "R"; };
+  const std::string start = reply(1);  // of the query that starts them all
+  const std::string kitty = start + reply(1) + reply(3) + reply(5);
+  const Capabilities sized = discover(with(kitty));
+  CHECK(sized.text_sizing);
+  CHECK(sized.display.max_font_scale == 7 && sized.display.whole_font_scales);
+  // foot has the widths alone, and a terminal with neither does not move.
+  CHECK(!discover(with(start + reply(1) + reply(3) + reply(3))).text_sizing);
+  CHECK(!discover(with(start + reply(1) + reply(1) + reply(1))).text_sizing);
+  CHECK(!discover(with(start + reply(1) + reply(3))).text_sizing);
+  CHECK(!discover(readFixture("kitty")).text_sizing);
+  CHECK(discover(readFixture("kitty")).display.max_font_scale == 1);
+
+  Environment tmux = xtermEnv();
+  tmux.tmux = true;
+  CHECK(!discover(with(kitty), tmux).text_sizing);
+  Environment off = xtermEnv();
+  off.text_sizing_override = "0";
+  CHECK(!discover(with(kitty), off).text_sizing);
 }

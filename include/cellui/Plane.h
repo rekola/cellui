@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cellui/DisplayInfo.h>
 #include <cellui/Hatch.h>
 #include <cellui/UiContext.h>
@@ -133,7 +134,10 @@ class Plane {
   // The largest TextBox::font_scale the display draws (DisplayInfo::max_font_scale), and whether it draws this one. Text
   // at a scale it does not draw is set, and measured, at the normal size.
   virtual double maxFontScale() const { return 1.0; }
-  bool scalesText(double font_scale) const { return font_scale <= maxFontScale(); }
+  virtual bool wholeFontScales() const { return false; }
+  bool scalesText(double font_scale) const {
+    return font_scale <= maxFontScale() && (!wholeFontScales() || font_scale == std::floor(font_scale));
+  }
   // This plane's top-left corner on the screen: its own position plus its parents'.
   virtual std::pair<int, int> screenPosition() const { return getPosition(); }
   // The size of the plane this one was made on, {0, 0} where there is none.

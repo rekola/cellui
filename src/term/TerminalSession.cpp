@@ -138,7 +138,7 @@ void TerminalSession::negotiate(const Environment & env) {
   // The alternate screen first, so whatever a terminal fails to consume
   // lands there.
   parser.expectCursorReport();
-  parser.expectDecCursorReport();
+  for (int i = 0; i < discovery.decCursorReports(); i++) parser.expectDecCursorReport();
   restoration::writeBlocking(fd_, "\x1b[?1049h" + discovery.queries());
   auto deadline = std::chrono::steady_clock::now() + discovery.timeout();
   char buf[4096];
