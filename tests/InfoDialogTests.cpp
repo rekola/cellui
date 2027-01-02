@@ -10,6 +10,9 @@
 
 #include <cellui/SurfacePlane.h>
 #include <cellui/InfoDialog.h>
+#include <cellui/InfoModal.h>
+#include <cellui/InputDispatcher.h>
+#include <cellui/PlatformEventLoop.h>
 
 #include <algorithm>
 
@@ -273,4 +276,88 @@ TEST(infodialog_matches_its_golden_files) {
   checkGolden("infodialog_large.txt", described(Shown(source, 20, 8)));
   checkGolden("infodialog_no_room.txt", described(Shown(source, 13, 8)));
   checkGolden("infodialog_unscaled.txt", described(Shown(source, 20, 1)));
+}
+
+namespace {
+
+Input key(int id) { return Input(id, 0, 0, false, false, false, false, Input::Kind::PRESS); }
+
+// An InfoModal on a screen of `rows` x 40 that is given one input a turn, and what the screen showed after each.
+struct ModalRun {
+  StyleProvider styles;
+  CellBuffer buffer;
+  SurfacePlane screen;
+  Widget root;
+  InputDispatcher dispatcher{root};
+  PlatformEventLoop loop;
+  std::vector<Input> script;
+  std::vector<std::string> seen;
+  std::vector<CellArea> controls;
+
+  explicit ModalRun(int rows) : buffer(rows, 40), screen(buffer, styles) {
+    screen.setMaxFontScale(7);
+    screen.setWholeFontScales(true);
+  }
+  void run(const std::string & text) {
+    InfoModal modal(root, screen, loop, "Title", text);
+    loop.setBefore([] { return 0; });
+    size_t turn = 0;
+    auto frame = loop.onFrame([&] {
+      screen.refresh();
+      seen.push_back(buffer.toPlainText());
+      controls.push_back(modal.pointerControl());
+      if (turn < script.size()) dispatcher.offer(script[turn++]);
+      else loop.quit();
+    });
+    modal.showModal();
+  }
+};
+
+bool has(const std::string & screen, const std::string & text) { return screen.find(text) != std::string::npos; }
+
+const char * const kLong = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nlast line";
+
+}  // namespace
+
+TEST(infomodal_scrolls_a_long_text_to_its_last_line_by_keys_wheel_and_scrollbar) {
+  ModalRun keys(10);
+  keys.script = {key(Key::Down), key(Key::Down), key(Key::End), key(Key::Home), key(Key::PageDown)};
+  keys.run(kLong);
+  CHECK(has(keys.seen[0], "one") && !has(keys.seen[0], "last line"));
+  CHECK(!has(keys.seen[2], "one") && has(keys.seen[2], "two"));
+  CHECK(has(keys.seen[3], "last line") && has(keys.seen[3], "Title"));
+  CHECK(has(keys.seen[4], "one"));
+  CHECK(!has(keys.seen[5], "one"));
+
+  ModalRun wheel(10);
+  wheel.script = std::vector<Input>(20, Input(Key::Button5, 5, 5, false, false, false, false, Input::Kind::PRESS));
+  wheel.run(kLong);
+  CHECK(has(wheel.seen.back(), "last line"));
+
+  ModalRun bar(10);
+  bar.run(kLong);
+  const CellArea control = bar.controls.back();
+  CHECK(control.cols == 1 && control.rows == 6);
+  bar.seen.clear();
+  bar.script = {Input(Key::Button1, control.row + control.rows - 1, control.col, false, false, false, false, Input::Kind::PRESS),
+                Input(Key::Button1, control.row + control.rows - 1, control.col, false, false, false, false, Input::Kind::RELEASE)};
+  bar.run(kLong);
+  CHECK(has(bar.seen.back(), "last line"));
+}
+
+TEST(infomodal_keeps_large_headings_when_the_text_scrolls) {
+  ModalRun run(10);
+  run.script = {key(Key::End)};
+  run.run("# Big\n\none\n\ntwo\n\nthree\n\nfour\n\n# Bigger");
+  // A large heading's cells hold no characters: its rows are empty here, where a normal one would show.
+  CHECK(!has(run.seen[0], "Big"));
+  CHECK(has(run.seen[0], "one") && has(run.seen[1], "four") && !has(run.seen[1], "Bigger"));
+}
+
+TEST(infomodal_has_no_scrollbar_for_a_text_that_fits) {
+  ModalRun run(12);
+  run.script = {key(Key::End)};
+  run.run("short");
+  CHECK(run.controls.back() == CellArea{});
+  CHECK(run.seen[0] == run.seen[1]);
 }

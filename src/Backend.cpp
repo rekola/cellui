@@ -106,6 +106,7 @@ void Backend::send(const BackendRequest & request) {
     void operator()(const SetClipboardText & r) { b.setClipboardText(r.text); }
     void operator()(const SetFullscreen & r) { b.setFullscreen(r.on); }
     void operator()(const SetNativeSelection & r) { b.setNativeSelection(r.on); }
+    void operator()(const SetSelectionExclusion & r) { b.setSelectionExclusion(r.area); }
     void operator()(const SetPointerDetail & r) { b.setPointerDetail(r.hover, r.shapes); }
     void operator()(const SetQualityPin & r) { b.setQualityPin(r.pin); }
     void operator()(const SetCadencePin & r) { b.setCadencePin(r.pin); }

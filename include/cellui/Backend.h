@@ -143,6 +143,8 @@ class Backend {
   // Whether the user selects text with the mouse instead of the application
   // getting the clicks. Default no-op.
   virtual void setNativeSelection(bool) { }
+  // A drag with the left button that begins in `area` reaches the application all the same. Default no-op.
+  virtual void setSelectionExclusion(const CellArea &) { }
   // Puts `text` (UTF-8) on the system clipboard, for a program that selects and copies by itself. A terminal asks its
   // own terminal to (OSC 52, which one may refuse); default no-op.
   virtual void setClipboardText(const std::string &) { }

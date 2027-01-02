@@ -447,6 +447,8 @@ class Application {
   bool light_;
   std::unique_ptr<class DialogSelection> selection_;  // while text is selected from dialogs
   bool selection_changed_ = false;
+  bool on_control_ = false;  // a drag of the left button is a dialog control's
+  CellArea told_control_;
   std::shared_ptr<UiContext> ui_context_;
   bool clock_driven_ = false;  // the frames ease by the UI clock (a ManualClock was set)
   SurfacePlane root_plane_;
@@ -488,6 +490,7 @@ class Application {
   void dropComposition();
   std::optional<Composing> composing_;  // while an input method has unfinished text in a field
   std::shared_ptr<const FrameNotes> frameNotes(bool changed);
+  bool forControl(const Input & in);
   std::shared_ptr<const FrameNotes> notes_sent_;
   // The frame step: the hook, the animations by the time since the last, the program's drawing, and the commit. `asked` is
   // false for one the hook has no say in. False when it was refused.

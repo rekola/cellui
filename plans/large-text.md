@@ -492,6 +492,9 @@ while a terminal selects text natively it may report no mouse. A text that fits 
 
 An owner that uses `InfoDialog` without `InfoModal` passes it no input, and its text is cut as before.
 
+As built: while the display selects text itself, a press on the scrollbar is the dialog's
+(`ModalDialog::pointerControl()`); a terminal then reports no mouse, so there it is the keys.
+
 **The order of fallbacks** is then:
 
 | | `InfoDialog`, and `InfoModal` until then | `InfoModal`, once it scrolls |

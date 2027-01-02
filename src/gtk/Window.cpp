@@ -477,6 +477,8 @@ struct Window::Impl {
     int row = 0, col = 0;
   };
   bool native_selection = false;
+  CellArea selection_exclusion;  // a press here is the application's all the same
+  bool excluded_drag = false;
   Selection selection;
   void clearSelection();
   Spot spotAt(int row, int col) const;
@@ -2451,6 +2453,11 @@ bool Window::Impl::keyEvent(GtkEventController * controller, guint keyval, GdkMo
     if (!text.empty()) gdk_clipboard_set_text(gtk_widget_get_clipboard(view), text.c_str());
     return true;
   }
+  // These may scroll what shows under a selection.
+  if (pressed && native_selection && (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down ||
+                                      keyval == GDK_KEY_Home || keyval == GDK_KEY_End)) {
+    clearSelection();
+  }
   // A latched Caps Lock changes the text a letter types but not which key it is: Shift alone does that, as
   // key bindings and note entry expect. The true-case id is what a text field is fed.
   if (GdkEvent * event = gtk_event_controller_get_current_event(controller)) {
@@ -2509,7 +2516,10 @@ void Window::Impl::buttonEvent(int button, double x, double y, bool pressed, Gdk
   last_col = col;
   last_fy = fy;
   last_fx = fx;
-  if (native_selection && button == 1) {
+  if (button == 1 && pressed) excluded_drag = selection_exclusion.contains(row, col);
+  const bool excluded = button == 1 && excluded_drag;
+  if (button == 1 && !pressed) excluded_drag = false;
+  if (native_selection && button == 1 && !excluded) {
     if (pressed) {
       selection = beginSelection(row, col);
     } else if (selection.dragging) {
@@ -2546,7 +2556,7 @@ void Window::Impl::motionEvent(double x, double y, GdkModifierType state) {
   last_fy = fy;
   last_fx = fx;
   updateMouseCursor();
-  if (native_selection) {
+  if (native_selection && !excluded_drag) {
     if (selection.dragging) {
       selection.to_row = std::clamp(row, selection.min_row, selection.max_row);
       selection.to_col = std::clamp(col, selection.min_col, selection.max_col);
@@ -2904,6 +2914,8 @@ double Window::textWidthWithoutMargin(const std::string & text, const TextFace &
 void Window::releaseCapsLock() {
   x11ClearCapsLock(gtk_widget_get_display(impl_->view));
 }
+
+void Window::setSelectionExclusion(const CellArea & area) { impl_->selection_exclusion = area; }
 
 void Window::setNativeSelection(bool on) {
   if (on == impl_->native_selection) return;

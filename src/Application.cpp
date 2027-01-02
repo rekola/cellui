@@ -879,6 +879,21 @@ void Application::setNativeSelection(bool on) {
   selection_changed_ = true;
   requestFrame();
 }
+// A drag begun on a dialog's control, a scrollbar say, is the dialog's to its release and selects nothing.
+bool Application::forControl(const Input & in) {
+  const int id = in.getId();
+  if (id != Key::Button1 && id != Key::Motion) return false;
+  const bool release = in.getKind() == Input::Kind::RELEASE;
+  if (id == Key::Button1 && !release) {
+    const ModalDialog * dialog = dispatcher_->activeModal();
+    on_control_ = dialog && dialog->pointerControl().contains(in.getY(), in.getX());
+    return on_control_;
+  }
+  const bool its = on_control_;
+  if (id == Key::Button1) on_control_ = false;
+  return its;
+}
+
 void Application::setPointerDetail(bool hover, bool shapes) { backend_->send(SetPointerDetail{hover, shapes}); }
 void Application::setQualityPin(std::optional<QualityLevel> pin) {
   if (apart_) apart_->costs.pinQuality(pin);
@@ -1119,7 +1134,7 @@ void Application::handle(const BackendEvent & event) {
       break;
     case BackendEvent::Type::INPUT: {
       if (selection_) selection_->shown(feedback_->text());
-      if (selection_ && selection_->input(event.input, *backend_, root_plane_)) {
+      if (selection_ && !forControl(event.input) && selection_->input(event.input, *backend_, root_plane_)) {
         selection_changed_ = true;
         break;
       }
@@ -1464,6 +1479,8 @@ void Application::ownStep() {
 std::shared_ptr<const FrameNotes> Application::frameNotes(bool changed) {
   auto notes = std::make_shared<FrameNotes>();
   const ModalDialog * dialog = dispatcher_->activeModal();
+  const CellArea control = dialog ? dialog->pointerControl() : CellArea{};
+  if (control != std::exchange(told_control_, control)) tellBackend(SetSelectionExclusion{control});
   notes->covered = palette_.isOpen() || dialog;
   if (palette_.isOpen()) notes->text_at = palette_.textCursor();
   else if (dialog) notes->text_at = dialog->textCursor();
