@@ -69,17 +69,10 @@ struct TextRunRasterizer::Faces {
     return fontSpans(text, [&](uint32_t cp) -> const std::string & { return fonts.familyFor(cp); });
   }
 
+  // How far the pen moves over the text, its spaces and side bearings included.
   double advance(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic) const {
     face(ctx, font, weight, italic);
-    // The ink's width, as text of one font is measured here; text that brings in an application's font is measured by
-    // how far the pen moves.
-    if (usesApplicationFont(text)) return spansAdvance(ctx, spans(text, font));
-    double total = 0.0;
-    for (const FontSpan & span : spans(text, font)) {
-      face(ctx, font, weight, italic, span.family);
-      total += ctx.measureText(span.text).width;
-    }
-    return total;
+    return spansAdvance(ctx, spans(text, font));
   }
 
   // Draws the text from `pen` on, stretch by stretch; says where it ends.
@@ -89,7 +82,7 @@ struct TextRunRasterizer::Faces {
     for (const FontSpan & span : spans(text, font)) {
       face(ctx, font, weight, italic, span.family);
       ctx.fillText(span.text, pen, y);
-      pen += ctx.measureText(span.text).width;
+      pen += textAdvance(ctx, span.text);
     }
     return pen;
   }

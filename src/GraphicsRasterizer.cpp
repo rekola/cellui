@@ -1,4 +1,5 @@
 #include "scene/GraphicsRasterizer.h"
+#include "CoveragePainter.h"
 #include "scene/PlainTraceRasterizer.h"
 #include "scene/LinearPixel.h"
 
@@ -10,7 +11,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <span>
+#include <string_view>
 
 namespace cellui {
 namespace {
@@ -163,6 +167,37 @@ struct CachedOverlay {
 };
 thread_local std::optional<CachedOverlay> overlay_cache;
 
+// A batch drawn without canvas over premultiplied linear pixels. What the painter cannot draw (text without a provider
+// for it) comes from canvas, one layer for each run of such commands.
+void paintBatch(const Graphics & drawing, std::span<const graphics::Command> batch, float * pixels) {
+  const graphics::LinearTarget target{pixels, drawing.width(), drawing.height()};
+  for (size_t n = 0; n < batch.size();) {
+    if (graphics::paintCommand(batch[n], drawing.scale(), target)) {
+      ++n;
+      continue;
+    }
+    size_t end = n + 1;
+    while (end < batch.size() && !graphics::canPaint(batch[end])) ++end;
+    const Picture layer = replayCanvas(drawing, batch.subspan(n, end - n), true);
+    const size_t count = static_cast<size_t>(layer.width) * static_cast<size_t>(layer.height);
+    for (size_t i = 0; i < count; ++i) over(pixels + i * 4, linearPixel(layer, i));
+    n = end;
+  }
+}
+
+// The same as a layer of its own: each covered pixel once, as compositeCanvasBatch gives it.
+template <typename Blend>
+void compositePaintedBatch(const Graphics & drawing, std::span<const graphics::Command> batch, Blend blend) {
+  if (batch.empty()) return;
+  const size_t count = static_cast<size_t>(drawing.width()) * static_cast<size_t>(drawing.height());
+  std::vector<float> layer(count * 4, 0.0f);
+  paintBatch(drawing, batch, layer.data());
+  for (size_t i = 0; i < count; ++i) {
+    const float * p = layer.data() + i * 4;
+    if (p[3] > 0) blend(i, Pixel{p[0], p[1], p[2], p[3]});
+  }
+}
+
 template <typename Blend>
 void compositeCanvasBatch(const Graphics & drawing, std::span<const graphics::Command> batch, Blend blend) {
   if (batch.empty()) return;
@@ -266,6 +301,29 @@ void replayImage(Picture & result, const graphics::DrawImage & cmd, double scale
   }
 }
 
+uint32_t encodePixel(const Pixel & p);
+
+// Colours are converted once: antialiased edges and text repeat a small set of them.
+class Encoder {
+ public:
+  uint32_t operator()(const float * p) {
+    std::array<uint32_t, 4> bits;
+    std::memcpy(bits.data(), p, sizeof(bits));
+    const uint32_t hash = ((bits[0] * 2654435761u) ^ (bits[1] * 2246822519u) ^ (bits[2] * 3266489917u) ^ (bits[3] * 668265263u)) >> 24;
+    Entry & e = entries_[hash];
+    if (!e.used || e.bits != bits) e = {bits, encodePixel({p[0], p[1], p[2], p[3]}), true};
+    return e.value;
+  }
+
+ private:
+  struct Entry {
+    std::array<uint32_t, 4> bits;
+    uint32_t value;
+    bool used;
+  };
+  std::array<Entry, 256> entries_{};
+};
+
 uint32_t encodePixel(const Pixel & p) {
   const auto rgb = Color::linear(p[0], p[1], p[2]).toSrgb8();
   return Image::pack(rgb[0], rgb[1], rgb[2], static_cast<uint8_t>(std::lround(std::clamp(p[3], 0.0f, 1.0f) * 255.0f)));
@@ -276,7 +334,7 @@ uint32_t encodePixel(const Pixel & p) {
 // Ordinary overlays still composite in linear light (only covered pixels
 // need blending). This is the fast case for sampled grids, not a separate
 // chart primitive. All other image lists use the general path below.
-Picture rasterizeOpaqueImage(const Graphics & drawing, bool hdr) {
+Picture rasterizeOpaqueImage(const Graphics & drawing, bool hdr, bool painted) {
   const std::span<const graphics::Command> commands(drawing.commands());
   if (commands.empty()) return {};
   const auto * cmd = std::get_if<graphics::DrawImage>(&commands.front());
@@ -317,7 +375,7 @@ Picture rasterizeOpaqueImage(const Graphics & drawing, bool hdr) {
       else result.pixels[i] = encoded[src];
     }
   }
-  compositeCanvasBatch(drawing, commands.subspan(1), [&](size_t i, const Pixel & ink) {
+  auto blend = [&](size_t i, const Pixel & ink) {
     if (hdr) {
       over(result.hdr.data() + i * 4, ink);
     } else {
@@ -326,21 +384,39 @@ Picture rasterizeOpaqueImage(const Graphics & drawing, bool hdr) {
       over(p.data(), ink);
       result.pixels[i] = encodePixel(p);
     }
-  });
+  };
+  if (painted) compositePaintedBatch(drawing, commands.subspan(1), blend);
+  else compositeCanvasBatch(drawing, commands.subspan(1), blend);
+  if (painted && hdr)  // as the general compositor says it
+    for (size_t i = 0; i < width * height; ++i) {
+      const float * p = result.hdr.data() + i * 4;
+      result.hdr_peak = std::max({result.hdr_peak, p[0], p[1], p[2]});
+    }
   return result;
 }
 
-Picture rasterizeImages(const Graphics & drawing, bool hdr) {
+// Any list of commands, over a buffer of linear light.
+Picture rasterizeImages(const Graphics & drawing, bool hdr, bool painted) {
   Picture result;
   result.width = drawing.width();
   result.height = drawing.height();
   const size_t count = static_cast<size_t>(result.width) * static_cast<size_t>(result.height);
+  // An SDR picture keeps none of the linear buffer, so a thread keeps one of moderate size for the next.
+  constexpr size_t kKept = size_t{1} << 20;
+  static thread_local std::vector<float> kept;
+  if (!hdr && count <= kKept) result.hdr.swap(kept);
   result.hdr.assign(count * 4, 0.0f);
   const std::span<const graphics::Command> commands(drawing.commands());
+  size_t start = 0;  // past the latest image
   auto overlay = [&](std::span<const graphics::Command> batch) {
-    compositeCanvasBatch(drawing, batch, [&](size_t i, const Pixel & ink) { over(result.hdr.data() + i * 4, ink); });
+    auto blend = [&](size_t i, const Pixel & ink) { over(result.hdr.data() + i * 4, ink); };
+    // A batch that is all canvas' goes through its cache of overlays.
+    if (!painted || std::none_of(batch.begin(), batch.end(), graphics::canPaint)) return compositeCanvasBatch(drawing, batch, blend);
+    // Over an image the batch is a layer of its own, as the shortcut for an opaque image composites it: painted straight
+    // on, it rounds differently where the compiler fuses the arithmetic.
+    if (start) compositePaintedBatch(drawing, batch, blend);
+    else paintBatch(drawing, batch, result.hdr.data());
   };
-  size_t start = 0;
   for (size_t i = 0; i < commands.size(); ++i) {
     if (const auto * image = std::get_if<graphics::DrawImage>(&commands[i])) {
       overlay(commands.subspan(start, i - start));
@@ -350,26 +426,36 @@ Picture rasterizeImages(const Graphics & drawing, bool hdr) {
   }
   overlay(commands.subspan(start));
 
-  // Return straight alpha as required by Picture. For the common nearest
-  // grid, adjacent pixels have the same colour: avoid mapping that colour
-  // to sRGB again for every enlarged pixel.
-  if (!hdr) result.pixels.resize(count);
-  Pixel previous{};
+  // Return straight alpha as required by Picture. Adjacent pixels often have the same colour (a flat fill, an enlarged
+  // grid), which is then not converted again.
+  if (hdr) {
+    for (size_t i = 0; i < count; ++i) {
+      float * p = result.hdr.data() + i * 4;
+      if (p[3] > 0 && p[3] < 1)
+        for (size_t c = 0; c < 3; ++c) p[c] /= p[3];
+      if (painted && p[3] > 0) result.hdr_peak = std::max({result.hdr_peak, p[0], p[1], p[2]});
+    }
+    return result;
+  }
+  result.pixels.resize(count);
+  Encoder encode;
+  std::array<float, 4> previous{};
   uint32_t encoded = 0;
   for (size_t i = 0; i < count; ++i) {
     float * p = result.hdr.data() + i * 4;
-    if (p[3] > 0 && p[3] < 1)
-      for (size_t c = 0; c < 3; ++c) p[c] /= p[3];
-    if (!hdr) {
-      const Pixel current{p[0], p[1], p[2], p[3]};
-      if (current != previous) {
-        encoded = encodePixel(current);
-        previous = current;
+    if (std::memcmp(p, previous.data(), sizeof(previous)) != 0) {
+      std::memcpy(previous.data(), p, sizeof(previous));
+      if (p[3] > 0 && p[3] < 1) {
+        const float straight[4] = {p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3]};
+        encoded = encode(straight);
+      } else {
+        encoded = p[3] > 0 ? encode(p) : 0;
       }
-      result.pixels[i] = encoded;
     }
+    result.pixels[i] = encoded;
   }
-  if (!hdr) std::vector<float>().swap(result.hdr);
+  if (count <= kKept) kept.swap(result.hdr);
+  std::vector<float>().swap(result.hdr);
   return result;
 }
 
@@ -382,19 +468,25 @@ std::optional<CellBuffer> renderGraphicsCells(const CellGraphicsRenderer & rende
   return renderer(drawing, cell_width, cell_height, background);
 }
 
-Picture rasterizeGraphics(const Graphics & drawing, bool hdr, std::optional<OptionalFeature> feature) {
+Picture rasterizeGraphics(const Graphics & drawing, bool hdr, std::optional<OptionalFeature> feature, RasterEngine engine) {
+  static const bool canvas_asked = [] {
+    const char * value = std::getenv("CELLUI_RASTER");
+    return value && std::string_view(value) == "canvas";
+  }();
+  const bool painted = engine == RasterEngine::COVERAGE || (engine == RasterEngine::ENVIRONMENT && !canvas_asked);
   StageTimer update(feature);
   StageTimer timer(Stage::PICTURE_RENDER);
   if (drawing.commands().size() == 1) {
     if (const auto * trace = std::get_if<graphics::PlainTrace>(&drawing.commands().front()))
       return rasterizePlainTrace(*trace, static_cast<unsigned>(drawing.width()), static_cast<unsigned>(drawing.height()), static_cast<float>(drawing.scale()), hdr);
   }
+  const bool output_hdr = hdr && drawing.colorRange() == graphics::ColorRange::DISPLAY;
   if (std::any_of(drawing.commands().begin(), drawing.commands().end(), [](const auto & cmd) { return std::holds_alternative<graphics::DrawImage>(cmd); })) {
-    const bool output_hdr = hdr && drawing.colorRange() == graphics::ColorRange::DISPLAY;
-    if (auto picture = rasterizeOpaqueImage(drawing, output_hdr); picture.width) return picture;
-    return rasterizeImages(drawing, output_hdr);
+    if (auto picture = rasterizeOpaqueImage(drawing, output_hdr, painted); picture.width) return picture;
+    return rasterizeImages(drawing, output_hdr, painted);
   }
   if (auto picture = rasterizeOpaqueRects(drawing); picture.width) return picture;
+  if (painted) return rasterizeImages(drawing, output_hdr, true);
   return replayCanvas(drawing, drawing.commands(), hdr);
 }
 

@@ -77,7 +77,7 @@ inline constexpr uint64_t kScrollbarPicture = 0x7363726f6c6c0000;
 
 // Draws it in column `col` of `plane`, the track from row `row` down: a thin line with a wider thumb on it, the
 // look every scrolling list shares. Nothing when the content fits. The thumb stands between cells: a picture where the
-// display shows them, else the left half of the finest block characters it has (Plane::cellBlocks()), to a third or a
+// display shows them, else the right half of the finest block characters it has (Plane::cellBlocks()), to a third or a
 // half of a cell. `glass`: over glass, the track and thumb have no background.
 inline void drawScrollbar(Plane & plane, int row, int col, int track, int content, int view, double shown, const Color & background,
                           const Color & track_color, const Color & thumb_color, bool glass = false) {
@@ -97,6 +97,11 @@ inline void drawScrollbar(Plane & plane, int row, int col, int track, int conten
     const int size = std::max(1, static_cast<int>(std::lround(thumb->size * cell_h)));
     const int top = std::clamp(static_cast<int>(std::lround(thumb->top * cell_h)), 0, std::max(0, height - size));
     graphics::Context ctx(static_cast<unsigned>(cell_w), static_cast<unsigned>(height));
+    // Opaque where there is a colour for it: a Sixel terminal keeps the old pixels under the new picture's clear ones.
+    if (!glass) {
+      ctx.fillStyle = graphics::Ink{background};
+      ctx.fillRect(0, 0, cell_w, height);
+    }
     ctx.fillStyle = graphics::Ink{track_color};
     ctx.fillRect((cell_w - line) / 2, 0, line, height);
     ctx.fillStyle = graphics::Ink{thumb_color};
@@ -107,8 +112,8 @@ inline void drawScrollbar(Plane & plane, int row, int col, int track, int conten
   }
   // The thumb's glyph for the parts [from, to) of a cell, in halves or thirds of it.
   static constexpr const char * kHalves[3] = {"▀", "▄", "█"};
-  static constexpr const char * kQuadrants[3] = {"▘", "▖", "▌"};
-  static constexpr const char * kSextants[6] = {"🬀", "🬄", "▌", "🬃", "🬓", "🬏"};  // 0-1, 0-2, 0-3, 1-2, 1-3, 2-3
+  static constexpr const char * kQuadrants[3] = {"▝", "▗", "▐"};
+  static constexpr const char * kSextants[6] = {"🬁", "🬉", "▐", "🬇", "🬦", "🬞"};  // 0-1, 0-2, 0-3, 1-2, 1-3, 2-3
   const CellBlocks blocks = plane.cellBlocks();
   const int steps = blocks == CellBlocks::SEXTANTS ? 3 : 2;
   const int size = std::clamp(static_cast<int>(std::lround(thumb->size * steps)), steps, track * steps);

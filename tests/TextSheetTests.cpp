@@ -72,6 +72,34 @@ TEST(atlas_sheet_says_which_rows_changed) {
   CHECK(sheet.changedRows() == std::make_pair(5, 7));
 }
 
+TEST(text_run_width_counts_the_spaces_at_its_ends) {
+  auto text = fonts(20, 40);
+  if (!text) return;
+  const double word = text->width("word", 400, false, TextFont::PROPORTIONAL), space = text->width(" ", 400, false, TextFont::PROPORTIONAL);
+  CHECK(space > 1.0);
+  CHECK_NEAR(text->width("word ", 400, false, TextFont::PROPORTIONAL), word + space, 0.5);
+  CHECK_NEAR(text->width(" word", 400, false, TextFont::PROPORTIONAL), word + space, 0.5);
+}
+
+TEST(text_run_cut_into_parts_keeps_the_place_of_each) {
+  auto text = fonts(20, 40);
+  if (!text) return;
+  // Marked parts in the run's own face stand where they do in the text drawn whole.
+  const int cols = 20, w = cols * 20;
+  for (const auto & [from, to] : {std::pair(0, 1), std::pair(1, 11), std::pair(4, 7), std::pair(8, 11)}) {
+    TextRun run = runOf("iii lil iii");
+    std::vector<uint8_t> whole, none, rest, marked;
+    CHECK(text->draw(run, 1, cols, whole, none));
+    run.emphasis = {{from, to}};
+    run.emphasis_bold = false;
+    CHECK(text->draw(run, 1, cols, rest, marked));
+    for (size_t i = 0; i < rest.size(); i++) rest[i] = std::max(rest[i], marked[i]);
+    const auto expected = inkColumns(whole, w), got = inkColumns(rest, w);
+    CHECK(std::abs(expected.first - got.first) <= 1);
+    CHECK(std::abs(expected.second - got.second) <= 1);
+  }
+}
+
 TEST(glyph_sheet_draws_a_glyph_once) {
   std::string error;
   auto glyphs = GlyphSheet::create(8, 16, "monospace", {}, &error);

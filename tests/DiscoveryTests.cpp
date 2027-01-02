@@ -326,3 +326,10 @@ TEST(no_kitty_graphics_query_is_sent_inside_tmux) {
   ssh_screen.term = "screen-256color";
   CHECK(Discovery(ssh_screen).queries().find("\x1b_G") == std::string::npos);
 }
+
+// A terminal says whether it reports the mouse in pixels only when asked.
+TEST(discovery_asks_for_the_modes_it_reads) {
+  const std::string q = Discovery(xtermEnv()).queries();
+  CHECK(q.find("\x1b[?2026$p") != std::string::npos);
+  CHECK(q.find("\x1b[?1016$p") != std::string::npos);
+}
