@@ -42,6 +42,9 @@ class Shade {
     std::stable_sort(stops_.begin(), stops_.end(), [](const At & a, const At & b) { return a.offset < b.offset; });
   }
 
+  bool solid() const { return stops_.empty(); }
+  const Pixel & colour() const { return solid_; }
+
   // At the centre of pixel (x, y).
   Pixel at(int x, int y) const {
     if (stops_.empty()) return solid_;
@@ -71,25 +74,47 @@ float * pixelAt(const LinearTarget & target, int x, int y) {
 }
 
 void lay(const raster::Mask & mask, const Shade & shade, const LinearTarget & target) {
-  for (int y = 0; y < mask.height; y++)
-    for (int x = 0; x < mask.width; x++) {
-      const float coverage = mask.coverage[static_cast<size_t>(y) * static_cast<size_t>(mask.width) + static_cast<size_t>(x)];
-      if (coverage <= 0) continue;
-      const int tx = mask.left + x, ty = mask.top + y;
-      over(pixelAt(target, tx, ty), shade.at(tx, ty), coverage);
+  const bool opaque = shade.solid() && shade.colour()[3] >= 1.0f;
+  for (int y = 0; y < mask.height; y++) {
+    const float * coverage = mask.coverage.data() + static_cast<size_t>(y) * static_cast<size_t>(mask.width);
+    float * out = pixelAt(target, mask.left, mask.top + y);
+    for (int x = 0; x < mask.width; x++, out += 4) {
+      const float c = coverage[x];
+      if (c <= 0) continue;
+      if (opaque && c >= 1.0f) std::copy_n(shade.colour().data(), 4, out);
+      else over(out, shade.solid() ? shade.colour() : shade.at(mask.left + x, mask.top + y), c);
     }
+  }
 }
 
+// A rectangle's coverage is the product of what each axis covers, so it needs no mask, and an opaque one is a fill.
 void paintRect(const FillRect & r, double scale, const LinearTarget & target) {
-  const double x = r.x * scale, y = r.y * scale, right = (r.x + r.width) * scale, bottom = (r.y + r.height) * scale;
-  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(right) || !std::isfinite(bottom)) return;
-  raster::Path path;
-  path.moveTo(x, y);
-  path.lineTo(right, y);
-  path.lineTo(right, bottom);
-  path.lineTo(x, bottom);
-  path.close();
-  lay(raster::rasterize(path.contours(), target.width, target.height), Shade(r.paint, scale), target);
+  double x0 = r.x * scale, y0 = r.y * scale, x1 = (r.x + r.width) * scale, y1 = (r.y + r.height) * scale;
+  if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1)) return;
+  if (x1 < x0) std::swap(x0, x1);
+  if (y1 < y0) std::swap(y0, y1);
+  x0 = std::clamp(x0, 0.0, static_cast<double>(target.width)), x1 = std::clamp(x1, 0.0, static_cast<double>(target.width));
+  y0 = std::clamp(y0, 0.0, static_cast<double>(target.height)), y1 = std::clamp(y1, 0.0, static_cast<double>(target.height));
+  if (!(x1 > x0 && y1 > y0)) return;
+  const Shade shade(r.paint, scale);
+  const bool opaque = shade.solid() && shade.colour()[3] >= 1.0f;
+  const int left = static_cast<int>(x0), right = static_cast<int>(std::ceil(x1));
+  const int top = static_cast<int>(y0), bottom = static_cast<int>(std::ceil(y1));
+  auto covered = [](int i, double from, double to) {
+    return static_cast<float>(std::min<double>(i + 1, to) - std::max<double>(i, from));
+  };
+  const int whole_left = static_cast<int>(std::ceil(x0)), whole_right = static_cast<int>(x1);
+  for (int y = top; y < bottom; y++) {
+    const float tall = covered(y, y0, y1);
+    float * out = pixelAt(target, left, y);
+    for (int x = left; x < right; x++, out += 4) {
+      if (opaque && tall >= 1.0f && x == whole_left && whole_right > whole_left) {
+        for (; x < whole_right; x++, out += 4) std::copy_n(shade.colour().data(), 4, out);
+        if (x >= right) break;
+      }
+      over(out, shade.solid() ? shade.colour() : shade.at(x, y), tall * covered(x, x0, x1));
+    }
+  }
 }
 
 void paintPath(const DrawPath & d, double scale, const LinearTarget & target) {
@@ -124,10 +149,11 @@ int weightOf(const std::string & weight) {
   return error == std::errc() ? std::clamp(value, 100, 900) : 400;
 }
 
+bool canPaintText(const FillText & t) { return !usesApplicationFont(t.text) && provider(); }
+
 bool paintText(const FillText & t, double scale, const LinearTarget & target) {
-  if (usesApplicationFont(t.text)) return false;
+  if (!canPaintText(t)) return false;
   text::TextProvider * fonts = provider();
-  if (!fonts) return false;
   text::Font font;
   font.family = t.font.family;
   font.pixels = static_cast<double>(t.font.size) * scale;
@@ -163,11 +189,17 @@ bool paintText(const FillText & t, double scale, const LinearTarget & target) {
 
 #else
 
+bool canPaintText(const FillText &) { return false; }
 bool paintText(const FillText &, double, const LinearTarget &) { return false; }
 
 #endif
 
 }  // namespace
+
+bool canPaint(const Command & command) {
+  if (const auto * t = std::get_if<FillText>(&command)) return canPaintText(*t);
+  return std::holds_alternative<FillRect>(command) || std::holds_alternative<DrawPath>(command);
+}
 
 bool paintCommand(const Command & command, double scale, const LinearTarget & target) {
   if (const auto * rect = std::get_if<FillRect>(&command)) {

@@ -134,9 +134,40 @@ TEST(raster_stroked_circle_meets_itself_without_a_notch) {
   const Mask m = stroked(p, 4);
   for (int x = 22; x < 25; x++) {
     CHECK_NEAR(m.at(x, 15), m.at(x, 16), 1e-3);
-    CHECK(m.at(x, 16) > 0.999f);
+    CHECK(m.at(x, 16) > 0.995f);  // within the flattening
   }
   CHECK_NEAR(area(m), 2 * kPi * 8 * 4, 1.0);
+}
+
+// A smooth curve's stroke is one outline, covered by another method than crossing shapes are: it has to agree with the
+// points that lie within half the width of the line.
+TEST(raster_stroke_of_a_curve_agrees_with_distances) {
+  for (const double width : {0.8, 2.0, 5.0}) {
+    std::vector<Point> line;
+    for (int i = 0; i <= 60; i++) line.push_back({4.3 + i * 0.9, 20.2 + 9.0 * std::sin(i * 0.12)});
+    Path p;
+    p.moveTo(line[0].x, line[0].y);
+    for (const Point & q : line) p.lineTo(q.x, q.y);
+    CHECK(strokeOutline(p, width).size() == 1);
+    const Mask m = stroked(p, width);
+    auto near = [&](double x, double y) {
+      for (size_t i = 1; i < line.size(); i++) {
+        const double dx = line[i].x - line[i - 1].x, dy = line[i].y - line[i - 1].y;
+        const double t = std::clamp(((x - line[i - 1].x) * dx + (y - line[i - 1].y) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+        if (std::hypot(x - line[i - 1].x - t * dx, y - line[i - 1].y - t * dy) <= width / 2) return true;
+      }
+      return false;
+    };
+    double worst = 0;
+    for (int y = 6; y < 36; y++)
+      for (int x = 10; x < 52; x++) {  // away from the ends, where a butt cap and a distance differ
+        int inside = 0;
+        for (int j = 0; j < 16; j++)
+          for (int i = 0; i < 16; i++) inside += near(x + (i + 0.5) / 16, y + (j + 0.5) / 16);
+        worst = std::max(worst, std::fabs(m.at(x, y) - inside / 256.0));
+      }
+    CHECK(worst < 0.04);
+  }
 }
 
 TEST(raster_stroke_of_a_line_is_its_rectangle) {

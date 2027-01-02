@@ -107,6 +107,83 @@ void join(std::vector<Contour> & out, const Segment & a, const Segment & b, doub
   }
 }
 
+// Where the lines of two offset sides meet, on the inner side of a corner. False if that is past an end of either
+// segment: the sides then overlap in a way one outline cannot follow.
+bool innerCorner(const Segment & a, const Segment & b, double offset, double limit_a, double limit_b, Point & out) {
+  const double along = 1.0 + a.dx * b.dx + a.dy * b.dy;
+  const double turn = a.dx * b.dy - a.dy * b.dx;
+  if (!(along > 1e-6)) return false;
+  const double trim = std::fabs(offset * turn / along);
+  if (trim > limit_a || trim > limit_b) return false;
+  out = {b.from.x + (-a.dy - b.dy) * offset / along, b.from.y + (a.dx + b.dx) * offset / along};
+  return true;
+}
+
+// The side of a line that lies `offset` from it (to the left of its direction if positive), corners and all.
+bool side(std::vector<Point> & out, const std::vector<Segment> & segments, bool closed, double offset, double miter_limit) {
+  const size_t count = segments.size();
+  auto shifted = [&](const Segment & s, const Point & p) { return Point{p.x - s.dy * offset, p.y + s.dx * offset}; };
+  auto corner = [&](const Segment & a, const Segment & b) {
+    const double turn = a.dx * b.dy - a.dy * b.dx;
+    const double along = 1.0 + a.dx * b.dx + a.dy * b.dy;
+    if (std::fabs(turn) < 1e-12 && along > 1.0) return out.push_back(shifted(b, b.from)), true;  // straight on
+    if (turn * offset > 0) {  // the inner side
+      Point p;
+      // Each end of a segment may be trimmed by up to half of it, so that the trims never pass one another.
+      const double half_a = std::hypot(a.to.x - a.from.x, a.to.y - a.from.y) / 2.0;
+      const double half_b = std::hypot(b.to.x - b.from.x, b.to.y - b.from.y) / 2.0;
+      if (innerCorner(a, b, offset, half_a, half_b, p)) {
+        out.push_back(p);
+      } else {
+        // The very short chord at an arc's end (Path::arc) has no room for the corner, and needs none: the side runs
+        // from the end's own point to the next corner.
+        const bool at_end = !closed && ((&a == &segments.front() && half_a < 0.002) || (&b == &segments.back() && half_b < 0.002));
+        return at_end;
+      }
+    } else if (along > 0 && std::sqrt(2.0 / along) <= miter_limit) {
+      out.push_back({b.from.x + (-a.dy - b.dy) * offset / along, b.from.y + (a.dx + b.dx) * offset / along});
+    } else {
+      out.push_back(shifted(a, b.from));
+      out.push_back(shifted(b, b.from));
+    }
+    return true;
+  };
+  if (!closed) out.push_back(shifted(segments.front(), segments.front().from));
+  for (size_t i = 0; i + 1 < count; i++)
+    if (!corner(segments[i], segments[i + 1])) return false;
+  if (closed) return corner(segments.back(), segments.front());
+  out.push_back(shifted(segments.back(), segments.back().to));
+  return true;
+}
+
+// The stroke of one line as its two sides: a single outline for an open line, a ring for a closed one.
+bool wholeOutline(std::vector<Contour> & out, const std::vector<Segment> & segments, bool closed, double half,
+                  double miter_limit) {
+  std::vector<Point> left, right;
+  if (!side(left, segments, closed, half, miter_limit) || !side(right, segments, closed, -half, miter_limit)) return false;
+  std::reverse(right.begin(), right.end());
+  if (closed) {
+    out.push_back({std::move(left), true});
+    out.push_back({std::move(right), true});
+  } else {
+    left.insert(left.end(), right.begin(), right.end());
+    out.push_back({std::move(left), true});
+  }
+  // Turned so that the outline goes the way the other polygons of a stroke do.
+  double area = 0;
+  for (size_t c = out.size() - (closed ? 2 : 1); c < out.size(); c++) {
+    const auto & points = out[c].points;
+    for (size_t i = 0; i < points.size(); i++) {
+      const Point & a = points[i];
+      const Point & b = points[(i + 1) % points.size()];
+      area += a.x * b.y - b.x * a.y;
+    }
+  }
+  if (area < 0)
+    for (size_t c = out.size() - (closed ? 2 : 1); c < out.size(); c++) std::reverse(out[c].points.begin(), out[c].points.end());
+  return true;
+}
+
 }  // namespace
 
 std::vector<Contour> strokeOutline(const Path & path, double width, double miter_limit) {
@@ -122,6 +199,8 @@ std::vector<Contour> strokeOutline(const Path & path, double width, double miter
     };
     for (size_t i = 1; i < c.points.size(); i++) take(c.points[i - 1], c.points[i]);
     if (c.closed) take(c.points.back(), c.points.front());
+    if (segments.empty()) continue;
+    if (wholeOutline(out, segments, c.closed && segments.size() > 1, half, miter_limit)) continue;
     for (size_t i = 0; i < segments.size(); i++) {
       const Segment & s = segments[i];
       const double nx = -s.dy * half, ny = s.dx * half;
@@ -185,6 +264,103 @@ void span(std::vector<double> & part, std::vector<double> & whole, double from, 
   if (last < part.size()) part[last] += (to - static_cast<double>(last)) * weight;
 }
 
+// Whether no edge crosses another. Gives up, saying no, where finding out would cost more than it saves.
+bool crossesItself(const std::vector<Edge> & edges) {  // sorted by their tops
+  size_t budget = edges.size() * 24 + 64;
+  for (size_t i = 0; i < edges.size(); i++) {
+    const Edge & a = edges[i];
+    const double a_end = a.x + (a.bottom - a.top) * a.slope;
+    const double a_low = std::min(a.x, a_end), a_high = std::max(a.x, a_end);
+    for (size_t j = i + 1; j < edges.size() && edges[j].top < a.bottom; j++) {
+      if (budget-- == 0) return true;
+      const Edge & b = edges[j];
+      const double b_end = b.x + (b.bottom - b.top) * b.slope;
+      if (std::min(b.x, b_end) >= a_high || std::max(b.x, b_end) <= a_low) continue;
+      // How far a is right of b, at the top and the bottom of the heights they share.
+      const double y0 = b.top, y1 = std::min(a.bottom, b.bottom);
+      const double first = xAt(a, y0) - xAt(b, y0), last = xAt(a, y1) - xAt(b, y1);
+      if ((first > 1e-7 && last < -1e-7) || (first < -1e-7 && last > 1e-7)) return true;
+    }
+  }
+  return false;
+}
+
+// Whether two contours that turn the same way may cover the same ground. Edges that only coincide, or lie along a row,
+// do not cross, and would be counted twice.
+bool mayOverlap(const std::vector<Contour> & contours) {
+  struct Box { double left, top, right, bottom; bool positive; };
+  if (contours.size() > 16) return true;
+  std::vector<Box> boxes;
+  for (const Contour & c : contours) {
+    if (c.points.size() < 3) continue;
+    Box b{c.points[0].x, c.points[0].y, c.points[0].x, c.points[0].y, true};
+    double area = 0;
+    for (size_t i = 0; i < c.points.size(); i++) {
+      const Point & p = c.points[i];
+      const Point & q = c.points[(i + 1) % c.points.size()];
+      area += p.x * q.y - q.x * p.y;
+      b.left = std::min(b.left, p.x), b.right = std::max(b.right, p.x);
+      b.top = std::min(b.top, p.y), b.bottom = std::max(b.bottom, p.y);
+    }
+    b.positive = area > 0;
+    for (const Box & o : boxes)
+      if (o.positive == b.positive && o.left < b.right && b.left < o.right && o.top < b.bottom && b.top < o.bottom) return true;
+    boxes.push_back(b);
+  }
+  return false;
+}
+
+// Exact coverage of edges that do not cross: each adds the area right of it, signed by its direction, as differences
+// along the row, and a running sum gives each pixel its share.
+void accumulate(const std::vector<Edge> & edges, Mask & mask) {  // sorted by their tops
+  const auto width = static_cast<size_t>(mask.width);
+  const double limit = static_cast<double>(width);
+  std::vector<double> d(width + 2);
+  std::vector<const Edge *> active;
+  size_t next = 0;
+  // The integral of clamp(v, 0, 1) up to u.
+  auto filled = [](double u) { return u <= 0 ? 0.0 : u >= 1 ? u - 0.5 : u * u / 2.0; };
+  for (int row = 0; row < mask.height; row++) {
+    const double top = mask.top + row, bottom = top + 1.0;
+    std::erase_if(active, [&](const Edge * e) { return e->bottom <= top; });
+    for (; next < edges.size() && edges[next].top < bottom; next++)
+      if (edges[next].bottom > top) active.push_back(&edges[next]);
+    if (active.empty()) continue;
+    for (const Edge * e : active) {
+      const double y0 = std::max(e->top, top), y1 = std::min(e->bottom, bottom);
+      const double x0 = xAt(*e, y0) - mask.left, x1 = xAt(*e, y1) - mask.left;
+      const double lo = std::min(x0, x1), hi = std::max(x0, x1), weight = (y1 - y0) * e->winding;
+      if (lo >= limit) continue;
+      const auto from = static_cast<size_t>(std::max(lo, 0.0));
+      const auto to = static_cast<size_t>(std::ceil(std::clamp(hi, 0.0, limit)));  // pixels from here on are whole
+      double before = 0;
+      if (hi - lo < 1e-9) {
+        for (size_t x = from; x < to; x++) {
+          const double share = std::clamp(static_cast<double>(x + 1) - lo, 0.0, 1.0);
+          d[x] += weight * (share - before);
+          before = share;
+        }
+      } else {
+        const double per = 1.0 / (hi - lo);
+        for (size_t x = from; x < to; x++) {
+          const double share = per * (filled(static_cast<double>(x + 1) - lo) - filled(static_cast<double>(x + 1) - hi));
+          d[x] += weight * (share - before);
+          before = share;
+        }
+      }
+      d[to] += weight * (1.0 - before);
+    }
+    float * out = mask.coverage.data() + static_cast<size_t>(row) * width;
+    double running = 0;
+    for (size_t x = 0; x < width; x++) {
+      running += d[x];
+      const double c = std::fabs(running);
+      out[x] = c < 1e-6 ? 0.0f : c > 1.0 - 1e-6 ? 1.0f : static_cast<float>(c);
+    }
+    std::fill(d.begin(), d.end(), 0.0);
+  }
+}
+
 }  // namespace
 
 Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
@@ -219,6 +395,10 @@ Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
   mask.coverage.assign(static_cast<size_t>(mask.width) * static_cast<size_t>(mask.height), 0.0f);
 
   std::sort(edges.begin(), edges.end(), [](const Edge & a, const Edge & b) { return a.top < b.top; });
+  if (!mayOverlap(contours) && !crossesItself(edges)) {
+    accumulate(edges, mask);
+    return mask;
+  }
   std::sort(level.begin(), level.end());
   level.erase(std::unique(level.begin(), level.end()), level.end());
   auto flat = level.cbegin();

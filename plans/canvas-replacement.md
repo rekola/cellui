@@ -214,15 +214,15 @@ stay; reuse their colour/coverage code instead of making them draw through the g
 
 ### The rasteriser
 
-`src/raster/PathRasterizer.h`: a pixel row is sampled in 8 or 16 bands, cut also at horizontal edges, with exact
-coverage across. Overlapping contours are a true union, so a stroke is a quad for each segment and a polygon for each
-corner. Flattened arcs bound the area of the true ones. Coordinates are not snapped: a painter that wants a sharp
-hairline puts it on a pixel's centre.
+`src/raster/PathRasterizer.h`: outlines that do not cross themselves, and do not share ground turning the same way, are
+covered exactly by summing signed areas along each row. Others are sampled in 8 or 16 bands of a row, cut also at
+horizontal edges, which makes overlaps a true union. A stroke is one outline where its corners allow, and otherwise a
+quad for each segment and a polygon for each corner. Flattened arcs bound the area of the true ones. Coordinates are
+not snapped: a painter that wants a sharp hairline puts it on a pixel's centre.
 
-`src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied
-linear light; `CELLUI_RASTER=cellui` in the environment has `rasterizeGraphics()` use it. Text without a provider for it
-(Windows, macOS, an application's font) is still canvas'. It is not the default: a sample of rings, lines, a gradient
-and text took 1.0 ms where canvas took 0.3, past the speed gate of trial 6.
+`src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied linear
+light. It is what `rasterizeGraphics()` does; `CELLUI_RASTER=canvas` in the environment has canvas draw them instead.
+Text without a provider for it (Windows, macOS, an application's font) is still canvas'.
 
 ## Canvas is the reference until the switch
 

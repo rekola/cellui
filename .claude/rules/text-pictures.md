@@ -72,7 +72,8 @@ same. The terminal's cells cannot have it.
 - `drawSharedImageFitted()` is for a picture with proportions of its own (icons, logos): the display scales it, and the caller
   knows nothing of cell pixels or the display's scale.
 
-- `CELLUI_RASTER=cellui` draws recordings without canvas (`src/raster/`, `src/CoveragePainter.cpp`).
+- Recordings are drawn by `src/CoveragePainter.cpp` (coverage from `src/raster/` and `src/text/`), in linear light;
+  canvas draws only the text it has no provider for. `CELLUI_RASTER=canvas` has canvas draw them whole.
 - `graphics::Context` records canvas-style drawing calls as immutable owned values. `drawGraphicsAt()` publishes
   the recording, and only the compositor rasterises it; drawing does not create hit regions. Add operations
   and state only when a migrated painter needs them.
@@ -87,7 +88,7 @@ same. The terminal's cells cannot have it.
 - The application asks `Charts` for a trace, heatmap, sparkline, graph or waveform row and the display draws it as it can.
   `Backend::createCharts()` supplies the display's; `Application::charts()` stays valid when the display changes. A background
   producer makes a renderer of its own.
-- Pixel waveforms and sparklines publish immutable Graphics recordings; the compositor rasterises them using canvas. Other
+- Pixel waveforms and sparklines publish immutable Graphics recordings, which the compositor rasterises. Other
   pixel chart painters still draw pictures directly. Cell versions are by hand (`term/CellCharts.h`), never through canvas.
   A window never substitutes the cell version.
 - `trace_image` rasterises a plain trace (line and fill) itself, as a table draws dozens between two frames; one with marks, a

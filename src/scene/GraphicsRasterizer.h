@@ -9,7 +9,7 @@
 
 namespace cellui {
 
-// What draws a recording. ENVIRONMENT is canvas, unless the environment says CELLUI_RASTER=cellui.
+// What draws a recording. ENVIRONMENT is COVERAGE, unless the environment says CELLUI_RASTER=canvas.
 enum class RasterEngine { ENVIRONMENT, CANVAS, COVERAGE };
 
 // The transitional CPU adapter. All contexts live on the calling thread;

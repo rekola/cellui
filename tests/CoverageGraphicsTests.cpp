@@ -37,6 +37,20 @@ TEST(coverage_graphics_fills_by_the_fraction_of_a_pixel) {
   CHECK(channel(p, 5, 5, 3) == 0);
 }
 
+TEST(coverage_graphics_fills_a_rectangle_as_it_fills_its_path) {
+  for (const double w : {0.4, 1.0, 5.3, -3.0}) {
+    graphics::Context rect(12, 8), path(12, 8);
+    rect.fillStyle = graphics::Ink{kWhite};
+    path.fillStyle = graphics::Ink{kWhite};
+    rect.fillRect(4.7, 1.5, w, 20);
+    path.beginPath().moveTo(4.7, 1.5).lineTo(4.7 + w, 1.5).lineTo(4.7 + w, 21.5).lineTo(4.7, 21.5).closePath().fill();
+    const Picture a = draw(std::move(rect)), b = draw(std::move(path));
+    float worst = 0;
+    for (size_t i = 0; i < a.hdr.size(); i++) worst = std::max(worst, std::abs(a.hdr[i] - b.hdr[i]));
+    CHECK(worst < 1e-5f);
+  }
+}
+
 TEST(coverage_graphics_composites_in_linear_light_in_order) {
   graphics::Context ctx(4, 4);
   ctx.fillStyle = graphics::Ink{kBlack};

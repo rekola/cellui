@@ -13,8 +13,12 @@ struct LinearTarget {
   int width, height;
 };
 
-// Draws `command`, its coordinates times `scale`, over what the target holds. False for a command this cannot draw,
-// the target untouched: an image, a trace, and text where there is no text provider or it needs an application's font.
+// Whether paintCommand() draws it: not an image or a trace, and text only where there is a text provider for it, which
+// an application's font has none.
+bool canPaint(const Command & command);
+
+// Draws `command`, its coordinates times `scale`, over what the target holds. False for what canPaint() refuses, the
+// target untouched.
 bool paintCommand(const Command & command, double scale, const LinearTarget & target);
 
 }  // namespace cellui::graphics
