@@ -233,8 +233,9 @@ stay; reuse their colour/coverage code instead of making them draw through the g
 covered exactly by summing signed areas along each row. Others are sampled in 8 or 16 bands of a row, cut also at
 horizontal edges, which makes overlaps a true union. A stroke is one outline where its corners allow, and otherwise a
 quad for each segment and a polygon for each corner. Flattened arcs bound the area of the true ones. Coordinates are
-not snapped: a painter that wants a sharp hairline puts it on a pixel's centre. A large outline of few points is covered
-a band of rows at a time, so that a long slanted line costs by its length and not by the box round it.
+not snapped: a painter that wants a sharp hairline puts it on a pixel's centre. Coverage goes to the painter
+a row at a time, each row only as far as edges reach in it, so that a long slanted line costs by its length and not by
+the box round it.
 
 `src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied linear
 light. It is what `rasterizeGraphics()` does; `CELLUI_RASTER=canvas` in the environment has canvas draw them instead.

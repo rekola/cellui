@@ -231,25 +231,38 @@ TEST(raster_takes_what_is_not_a_shape) {
   CHECK(strokeOutline(rectangle(1, 1, 5, 5), 0).empty());
 }
 
-TEST(raster_rows_taken_a_band_at_a_time_are_covered_as_the_whole_is) {
-  // A slanted line, and two that cross, so that both ways of covering are tried.
+TEST(raster_a_slanted_lines_rows_are_as_short_as_the_line_is_wide) {
+  // Both ways of covering: one line, and two that cross.
   Path line, cross;
   line.moveTo(3, 5);
   line.lineTo(190, 143);
   cross.moveTo(3, 5);
   cross.lineTo(190, 143);
-  cross.moveTo(180, 2);
-  cross.lineTo(-20, 160);
+  cross.moveTo(190, 5);
+  cross.lineTo(3, 143);
   for (const Path * path : {&line, &cross}) {
-    const auto outline = strokeOutline(*path, 3.0);
-    const Mask whole = rasterize(outline, 200, 150);
-    double most = 0;
-    for (int from = 0; from < 150; from += 16) {
-      const Mask band = rasterize(outline, 200, 150, from, from + 16);
-      CHECK(band.height <= 16);
-      for (int y = from; y < std::min(from + 16, 150); y++)
-        for (int x = 0; x < 200; x++) most = std::max(most, static_cast<double>(std::fabs(band.at(x, y) - whole.at(x, y))));
-    }
-    CHECK(most < 1e-5);
+    const auto outline = strokeOutline(*path, 2.0);
+    int rows = 0, widest = 0;
+    rasterize(outline, 200, 150, [&](int, int left, int count, const float *) {
+      rows++;
+      CHECK(left >= 0 && left + count <= 200);
+      if (path == &line) widest = std::max(widest, count);
+    });
+    CHECK(rows >= 138);
+    CHECK(widest <= 8);
   }
+}
+
+// Past the target's right edge a shape is cut off: its rows are covered to that edge.
+TEST(raster_a_shape_over_the_right_edge_is_covered_up_to_it) {
+  Path box;
+  box.moveTo(5, 2);
+  box.lineTo(30, 2);
+  box.lineTo(30, 6);
+  box.lineTo(5, 6);
+  box.close();
+  const Mask m = rasterize(box.contours(), 10, 10);
+  CHECK(m.at(4, 3) == 0);
+  CHECK(m.at(5, 3) == 1);
+  CHECK(m.at(9, 3) == 1);
 }
