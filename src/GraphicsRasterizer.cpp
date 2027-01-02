@@ -407,12 +407,16 @@ Picture rasterizeImages(const Graphics & drawing, bool hdr, bool painted) {
   if (!hdr && count <= kKept) result.hdr.swap(kept);
   result.hdr.assign(count * 4, 0.0f);
   const std::span<const graphics::Command> commands(drawing.commands());
+  size_t start = 0;  // past the latest image
   auto overlay = [&](std::span<const graphics::Command> batch) {
+    auto blend = [&](size_t i, const Pixel & ink) { over(result.hdr.data() + i * 4, ink); };
     // A batch that is all canvas' goes through its cache of overlays.
-    if (painted && std::any_of(batch.begin(), batch.end(), graphics::canPaint)) return paintBatch(drawing, batch, result.hdr.data());
-    compositeCanvasBatch(drawing, batch, [&](size_t i, const Pixel & ink) { over(result.hdr.data() + i * 4, ink); });
+    if (!painted || std::none_of(batch.begin(), batch.end(), graphics::canPaint)) return compositeCanvasBatch(drawing, batch, blend);
+    // Over an image the batch is a layer of its own, as the shortcut for an opaque image composites it: painted straight
+    // on, it rounds differently where the compiler fuses the arithmetic.
+    if (start) compositePaintedBatch(drawing, batch, blend);
+    else paintBatch(drawing, batch, result.hdr.data());
   };
-  size_t start = 0;
   for (size_t i = 0; i < commands.size(); ++i) {
     if (const auto * image = std::get_if<graphics::DrawImage>(&commands[i])) {
       overlay(commands.subspan(start, i - start));
