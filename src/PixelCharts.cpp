@@ -84,8 +84,7 @@ class PixelCharts : public Charts {
   void drawGraph(Plane & plane, int row, int col, int rows, int cols, const GraphDrawing & graph, const GraphLook & look, uint64_t id) const override {
     int cell_h = 0, cell_w = 0;
     if (rows <= 0 || cols <= 0 || !plane.cellPixelSize(cell_h, cell_w) || cell_h <= 0 || cell_w <= 0) return;
-    const Picture picture = graph_image::renderPicture(graph, look, cols, rows, cell_w, cell_h, static_cast<float>(plane.displayScale()), row, col);
-    if (!picture.pixels.empty()) drawPictureAt(plane, row, col, picture, id);
+    plane.drawGraphicsAt(row, col, graph_image::record(graph, look, cols, rows, cell_w, cell_h, static_cast<float>(plane.displayScale()), row, col), id);
   }
 
  private:

@@ -243,9 +243,8 @@ Text on Windows and macOS, which have no provider yet, is still canvas'.
 
 A graph is a recording too, with `erase()` for the holes round its nodes in a glass picture. Against canvas' own drawing
 of it (x86-64, `-O3`), pictures of 30 nodes at 800x480, 200 at 1600x900 and 1000 at 1920x1080 take about as long: 3,
-36 and 150 to 165 ms.
-`Charts` still publishes it as a picture: published as a recording, a graph that the display moves was missing the tile
-coming into view (`graph_moved_by_the_display_is_as_when_each_step_is_drawn`).
+31 and 155 to 160 ms.
+`Charts` publishes the recording, which is rasterised on the render worker.
 
 ## Canvas is the reference until the switch
 
