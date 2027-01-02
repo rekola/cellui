@@ -724,7 +724,7 @@ add_executable(cellui_tests
   tests/ImageLoaderTests.cpp
   tests/Utf8Tests.cpp)
 if(TARGET cellui_text)
-  target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER)
+  target_compile_definitions(cellui_tests PRIVATE CELLUI_TEXT_PROVIDER CELLUI_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
 endif()
 if(NOT WIN32)
   target_sources(cellui_tests PRIVATE tests/BackdropEmulationTests.cpp tests/CanvasRasterizerTests.cpp tests/TextSheetTests.cpp tests/EventLoopTests.cpp tests/ThreadPostsTests.cpp tests/TerminalSessionTests.cpp tests/TerminalWorkerTests.cpp tests/HeatmapImageTests.cpp tests/HdrSplitTests.cpp tests/HdrBloomTests.cpp tests/LampTests.cpp tests/GaugeTests.cpp tests/ControlTests.cpp

@@ -233,7 +233,7 @@ not snapped: a painter that wants a sharp hairline puts it on a pixel's centre.
 
 `src/CoveragePainter.cpp` draws the commands of a recording with it and with the text provider, in premultiplied linear
 light. It is what `rasterizeGraphics()` does; `CELLUI_RASTER=canvas` in the environment has canvas draw them instead.
-Text without a provider for it (Windows, macOS, an application's font) is still canvas'.
+Text on Windows and macOS, which have no provider yet, is still canvas'.
 
 ## Canvas is the reference until the switch
 

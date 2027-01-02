@@ -13,8 +13,7 @@ struct LinearTarget {
   int width, height;
 };
 
-// Whether paintCommand() draws it: not an image or a trace, and text only where there is a text provider for it, which
-// an application's font has none.
+// Whether paintCommand() draws it: not an image or a trace, and text only where there is a text provider.
 bool canPaint(const Command & command);
 
 // Draws `command`, its coordinates times `scale`, over what the target holds. False for what canPaint() refuses, the
