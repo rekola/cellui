@@ -103,13 +103,12 @@ TEST(text_provider_draws_a_span_in_a_mask_of_its_own) {
   CHECK(plain.left < strong.left);
 }
 
-TEST(text_provider_draws_at_fractions_of_a_pixel) {
+TEST(text_provider_draws_at_fractions_of_a_pixel_across) {
   auto p = makeTextProvider(setup());
   const Shaped line = p->shape("l", dejavu());
-  const Coverage a = p->draw(line, 10, 30), b = p->draw(line, 10.5, 30), c = p->draw(line, 11, 30), d = p->draw(line, 10, 30.5);
+  const Coverage a = p->draw(line, 10, 30), b = p->draw(line, 10.5, 30), c = p->draw(line, 11, 30);
   CHECK(a.mask != b.mask);
   CHECK(a.mask == c.mask && c.left == a.left + 1);
-  CHECK(a.mask != d.mask);
   CHECK(a.colour.empty());
 }
 
@@ -177,4 +176,25 @@ TEST(text_provider_takes_the_applications_font_for_its_characters) {
   // U+E002 is a low box on the baseline in its font; centred, it is off it.
   const Shaped low = shaped("\xee\x80\x82");
   CHECK(low.glyphs.size() == 1 && low.glyphs[0].y < 0 && low.ink.bottom < 0);
+}
+
+TEST(text_provider_puts_the_baseline_on_a_whole_pixel) {
+  const Shaped line = shaped("Hx=");
+  const auto provider = makeTextProvider(sharedFontSetup());
+  const Coverage at = provider->draw(line, 3.25, 20), below = provider->draw(line, 3.25, 20.4), over = provider->draw(line, 3.25, 19.6);
+  CHECK(at.top == below.top && at.mask == below.mask && at.top == over.top && at.mask == over.mask);
+  CHECK(provider->draw(line, 3.25, 20.6).top == at.top + 1);
+}
+
+// A hyphen is one horizontal bar: hinted, it has a row that is wholly covered. Below 12 pixels it is too short to cover a
+// whole pixel across.
+TEST(text_provider_hints_horizontal_bars_onto_pixels) {
+  const auto provider = makeTextProvider(sharedFontSetup());
+  for (int pixels = 12; pixels <= 24; pixels++) {
+    Font font;
+    font.family = "DejaVu Sans";
+    font.pixels = pixels;
+    const Coverage c = provider->draw(provider->shape("-", font), 2, 30);
+    CHECK(!c.mask.empty() && *std::max_element(c.mask.begin(), c.mask.end()) >= 250);
+  }
 }

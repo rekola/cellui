@@ -17,6 +17,8 @@ namespace cellui::text {
 // fonts is a new setup. Loading reads the font configuration, which takes a while.
 class FontSetup;
 std::shared_ptr<const FontSetup> loadFontSetup();
+// The one setup of the process, loaded when first asked for.
+std::shared_ptr<const FontSetup> sharedFontSetup();
 
 enum class Direction { AUTO, LTR, RTL };  // AUTO: by the first letter with a direction
 
@@ -93,12 +95,15 @@ class TextProvider {
   virtual ~TextProvider() = default;
   virtual Shaped shape(std::string_view text, const Font & font, const std::vector<Span> & spans = {},
                        Direction direction = Direction::AUTO) = 0;
-  // The line with its left end at x and its baseline at y, fractions and all. Of `group` only, when 0 or more (0 is what
-  // no span covers).
+  // The line with its left end at x and its baseline at y. A glyph's baseline goes on the nearest whole pixel and its
+  // outline is hinted up and down only, so that bars and baselines are sharp; across, it stays where the shaping put it.
+  // Of `group` only, when 0 or more (0 is what no span covers).
   virtual Coverage draw(const Shaped & line, double x, double y, int group = -1) = 0;
 };
 
 // Null where the font libraries cannot be started.
 std::unique_ptr<TextProvider> makeTextProvider(std::shared_ptr<const FontSetup> fonts);
+// One on the shared setup for text that canvas set before: null also where the environment says CELLUI_TEXT=canvas.
+std::unique_ptr<TextProvider> switchedTextProvider();
 
 }  // namespace cellui::text

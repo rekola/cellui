@@ -155,11 +155,15 @@ Found on x86-64 Linux (`sans-serif` was Inter), 120 lines of three styles at fou
   by that face's own metrics, so those move within a line; the provider keeps one baseline. Putting the provider's
   baseline on a whole pixel agrees less often, so it stays fractional.
 
-### The switch: proportional runs first
+### The switch: runs and cells
 
-`TextRunRasterizer` sets proportional text with the provider, for measuring and drawing alike. `CELLUI_TEXT=canvas`
-in the environment brings canvas back while the two are being compared in programs. Monospace runs stay with canvas:
-they have to line up with the cells, which move with the glyph sheets. Windows and macOS are unchanged.
+`TextRunRasterizer` sets text runs with the provider, for measuring and drawing alike, and `CanvasRasterizer` the
+characters of cells, which the glyph sheets are made from. `CELLUI_TEXT=canvas` in the environment brings canvas back
+while the two are being compared in programs. Windows and macOS are unchanged.
+
+Every glyph's baseline is on a whole pixel and its outline is hinted up and down only (FreeType's light hinting), so
+bars and baselines are sharp while widths stay the shaping's. A cell's character, a monospace run and an underline are
+on whole pixels across as well; proportional text is not.
 
 - Sizes, margins, the middle baseline and the underline are as before.
 - A run is shaped as one line, its emphasised and italic parts as spans, so an ellipsis is placed by the run's own width.
