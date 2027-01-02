@@ -325,6 +325,7 @@ struct Application::Apart {
 
 namespace {
 constexpr std::chrono::seconds kStalledAfter{1};
+constexpr auto kPrefixEchoDelay = std::chrono::seconds(1);
 
 // Backends that a stuck thread is still using, for as long as the process lives.
 void keepForever(std::unique_ptr<Backend> backend) {
@@ -754,12 +755,11 @@ bool Application::prefixedKey(const KeyDown & e) {
   // The Shift of a sequence's second key comes ahead of it.
   if (!pending_prefix_ || isModifierKey(e.key)) return false;
   uint64_t prefix = *pending_prefix_;
-  pending_prefix_.reset();
+  dropPrefix();
   uint64_t stroke = strokeOf(e, profile());
   // A started sequence takes the key after it, bound or not, so a half-typed prefix never does something else.
   if (const Command * command = keymap_.lookupPrefixed(prefix, stroke, profile())) {
     Command binding = *command;
-    message.emit("");
     runBinding(std::move(binding));
   } else {
     message.emit(KeyStroke::describe({prefix, stroke}, profile()) + " is undefined");
@@ -770,8 +770,16 @@ bool Application::prefixedKey(const KeyDown & e) {
 bool Application::keyBinding(const KeyDown & e) {
   uint64_t stroke = strokeOf(e, profile());
   if (keymap_.isPrefix(stroke, profile())) {
+    dropPrefix();
     pending_prefix_ = stroke;
-    message.emit(KeyStroke::describe({stroke}, profile()) + "-");
+    // Emacs's echo-keystrokes: a sequence typed without a pause says nothing, so a quit leaves no half of itself on screen.
+    prefix_echo_ = eventLoop().addTimer(now() + kPrefixEchoDelay, [this] {
+      prefix_echo_.disconnect();
+      if (!pending_prefix_) return;
+      prefix_echoed_ = true;
+      message.emit(KeyStroke::describe({*pending_prefix_}, profile()) + "-");
+      requestFrame();
+    });
     return true;
   }
   if (const Command * command = keymap_.lookup(stroke, profile())) return runBinding(*command);
@@ -820,8 +828,14 @@ std::vector<std::string> Application::commandNamesShown() const {
   return names;
 }
 
-void Application::openCommandPalette() {
+void Application::dropPrefix() {
   pending_prefix_.reset();
+  prefix_echo_.disconnect();
+  if (std::exchange(prefix_echoed_, false)) message.emit("");
+}
+
+void Application::openCommandPalette() {
+  dropPrefix();
   std::vector<std::string> names = commandNamesShown();
   std::vector<PaletteEntry> entries;
   for (const std::string & name : names) {

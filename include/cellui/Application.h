@@ -229,7 +229,7 @@ class Application {
   Signal<> closed;
 
   // What the application has to say on the echo line: a prefix waiting for its
-  // key ("C-x-"), a key sequence that is not bound, a bare Escape waiting on a
+  // key for a second ("C-x-", as Emacs echoes), a key sequence that is not bound, a bare Escape waiting on a
   // terminal for the key it may be the Meta of ("ESC-"). The program shows it where
   // it shows messages (StatusLine::setMessage()).
   Signal<std::string> message;
@@ -293,7 +293,7 @@ class Application {
   // (offerKey()), for one whose bindings come ahead of the focused widget but
   // after layers of its own (synth: an open editor, a prompt that takes every
   // key). Either way the key after a prefix is the prefix's, whatever has the
-  // focus, and `message` says "C-x-" and what is undefined.
+  // focus, and `message` says "C-x-" once it has waited and what is undefined.
   enum class KeymapOrder { AFTER_FOCUS, PROGRAM };
   void setKeymapOrder(KeymapOrder order) { keymap_order_ = order; }
   // keymap() for `e` now: runs what it is bound to or starts a prefix; false
@@ -525,6 +525,10 @@ class Application {
   std::unique_ptr<Widget> palette_node_;  // the palette in the widget tree (DialogNode), made when it first opens; says nothing while closed
   // The prefix key (C-x) of a sequence, while it waits for the key after it.
   std::optional<uint64_t> pending_prefix_;
+  // Says "C-x-" once the prefix has waited for its key; the echo is cleared only if it was said.
+  Connection prefix_echo_;
+  bool prefix_echoed_ = false;
+  void dropPrefix();
   CommandSource command_source_;
   KeymapOrder keymap_order_ = KeymapOrder::AFTER_FOCUS;
   // Runs what a key is bound to: commands(), then the source's.
