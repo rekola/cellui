@@ -1,5 +1,7 @@
 #include "TestFramework.h"
 
+#include "DialogSelection.h"
+
 #include <cellui/SurfacePlane.h>
 #include <cellui/InfoDialog.h>
 
@@ -88,7 +90,7 @@ TEST(infodialog_sets_each_line_as_one_proportional_run_where_the_display_lays_te
   CellBuffer b(9, 30);
   SurfacePlane root(b, styles);
   root.setProportionalText(true);
-  root.setTextMeasure([](const std::string & text, const TextFace &) { return static_cast<double>(text.size()) / 2; });
+  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis &) { return static_cast<double>(text.size()) / 2; });
   InfoDialog d;
   // 39 letters: two lines in cells, one where a letter is half a cell wide.
   d.show(root, "T", "plain **bold** and *italic* or **some *both* here**", 28, 9);
@@ -122,4 +124,28 @@ TEST(infodialog_is_glass_where_the_display_blurs_pixels_with_a_border_instead_of
     CHECK(bordered);
     CHECK(root.takeBackdropLayers().empty() != frosted);
   }
+}
+
+TEST(text_selected_after_a_bold_part_is_the_text_that_is_marked) {
+  StyleProvider styles;
+  CellBuffer b(3, 40);
+  SurfacePlane root(b, styles);
+  root.setProportionalText(true);
+  // Bold letters are three cells wide, the others one.
+  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis & emphasis) {
+    double width = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+      bool bold = false;
+      for (const auto & [from, to] : emphasis.ranges) bold |= static_cast<int>(i) >= from && static_cast<int>(i) < to;
+      width += bold ? 3 : 1;
+    }
+    return width;
+  });
+  root.putEmphasisedText(1, 0, 40, "aaa bcdef", TextStyle{}, TextEmphasis{ { { 0, 3 } }, Color{}, {}, true, {} });
+  root.refresh();
+  FrameInfo info;
+  info.text_runs = root.takeTextRuns();
+  const ComposedText composed(b, info);
+  TextRange range{ { 0, 0, 3, 40, 1 }, { 1, 10 }, { 1, 12 } };
+  CHECK(composed.copy(range, root) == "bcd");
 }

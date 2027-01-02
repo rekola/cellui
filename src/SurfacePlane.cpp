@@ -1,5 +1,7 @@
 #include <cellui/SurfacePlane.h>
 
+#include "TextParts.h"
+
 #include "CellGridSize.h"
 #include "FrameState.h"
 #include "Presenter.h"
@@ -270,25 +272,12 @@ void SurfacePlane::putRun(int y, int x, int cols, const std::string & text, cons
   // run: the display draws the text over them, and writing over a cell
   // takes it back.
   putstr(y, x, std::string(static_cast<size_t>(cols), ' '), kPlainFace);
-  TextRun run;
-  run.text = text;
+  TextRun run = textRunOf(text, style, emphasis ? *emphasis : TextEmphasis{});
   run.box_row = y;
   run.box_col = x;
   run.box_cols = cols;
   run.fg = style_.fg;
-  run.weight = std::clamp(style.face.weight, 100, 900);
-  run.italic = style.face.slant == TextSlant::ITALIC;
   run.underline = style_.underline;
-  run.font = style.font;
-  run.overflow = style.overflow;
-  run.align = style.align;
-  if (emphasis) {
-    run.emphasis = emphasis->ranges;
-    if (!emphasis->ranges.empty()) run.emphasis_fg = emphasis->colorOf(0);
-    run.italic_ranges = emphasis->italic;
-    run.emphasis_bold = emphasis->bold;
-    if (!emphasis->colors.empty()) run.emphasis_colors = emphasis->colors;
-  }
   // The same run again (a widget redrawing without an erase) is the same one.
   auto same = [&](const TextRun & o) {
     return o == run;

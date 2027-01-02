@@ -64,3 +64,29 @@ TEST(markdown_layout_keeps_styles_and_glues_adjacent_runs) {
   CHECK(lines[0][1].text == "cd " && !lines[0][1].bold);
   CHECK(lines[0][2].text == "e" && lines[0][2].italic);
 }
+
+TEST(markdown_layout_never_breaks_inside_a_word_whose_style_changes) {
+  const Document doc = parse("aa bb cc**dddd**ee f *gg*hh");
+  for (int width = 1; width <= 30; width++) {
+    std::vector<std::string> words;
+    for (const Line & line : layout(doc, width)) {
+      std::string text;
+      for (const Run & run : line) text += run.text;
+      for (size_t from = 0; from < text.size();) {
+        const size_t to = std::min(text.find(' ', from), text.size());
+        words.push_back(text.substr(from, to - from));
+        from = to + 1;
+      }
+    }
+    CHECK((words == std::vector<std::string>{"aa", "bb", "ccddddee", "f", "gghh"}));
+  }
+}
+
+TEST(markdown_layout_gives_a_space_the_style_its_neighbours_share) {
+  const auto heading = layout(parse("# Two bold words"), 40);
+  CHECK(heading.size() == 1 && heading[0].size() == 1 && heading[0][0].bold);
+  const auto mixed = layout(parse("**a** b **c** **d**"), 40);
+  CHECK(mixed.size() == 1 && mixed[0].size() == 3);
+  CHECK(mixed[0][1].text == " b " && !mixed[0][1].bold);
+  CHECK(mixed[0][2].text == "c d" && mixed[0][2].bold);
+}

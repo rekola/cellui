@@ -1,6 +1,8 @@
 // Text set, drawn and packed in memory: no display, no graphics device.
 #include "GlyphSheet.h"
 #include "TestFramework.h"
+
+#include "TextParts.h"
 #include "TextRunRasterizer.h"
 #include "TextRunSheet.h"
 
@@ -142,6 +144,31 @@ TEST(text_run_is_drawn_as_wide_as_it_is_measured) {
     // Set against the right edge, the text moves by the room its measured width leaves.
     // The measure has one margin in it, the box keeps one at either end it is set against.
     CHECK_NEAR(right.first - left.first, 320 - measure->width(text, kPlainFace) * 8 - set->margin(), 1.5);
+  }
+}
+
+TEST(text_run_of_several_styles_is_measured_as_it_is_drawn) {
+  auto set = fonts(10, 20);
+  if (!set) return;
+  const auto measure = canvasTextMeasure(10, 20, "sans-serif", "monospace");
+  const std::string text = "Mill un believable Hill and a bold end";
+  unsigned seed = 7;
+  auto next = [&](int below) { return static_cast<int>((seed = seed * 1103515245 + 12345) >> 16) % below; };
+  for (int round = 0; round < 40; round++) {
+    TextEmphasis emphasis;
+    for (auto * ranges : {&emphasis.ranges, &emphasis.italic}) {
+      const int from = next(static_cast<int>(text.size()) - 1);
+      ranges->emplace_back(from, from + 1 + next(static_cast<int>(text.size()) - from));
+    }
+    TextRun run = textRunOf(text + "|", TextStyle{}, emphasis);
+    const int w = 60 * 10;
+    std::vector<uint8_t> plain, strong;
+    CHECK(set->draw(run, 1, 60, plain, strong));
+    const int end = std::max(inkColumns(plain, w).second, inkColumns(strong, w).second);
+    // The last glyph is a stroke with a little room on either side of it.
+    const double width = measure->width(text + "|", TextStyle{}, emphasis, 1.0) * 10;
+    CHECK(end < width && end > width - set->margin() - 7);
+    CHECK_NEAR(width, set->width(run) + set->margin(), 1e-9);
   }
 }
 

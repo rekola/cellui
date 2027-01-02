@@ -177,9 +177,15 @@ class SurfacePlane : public Plane {
   void setCellBlocks(CellBlocks blocks) { setDisplayValue(cell_blocks_, blocks); }
   CellBlocks cellBlocks() const override { return root().cell_blocks_; }
   // How the display measures text it lays out itself (TextMeasure); unset, cells' own width.
-  void setTextMeasure(std::function<double(const std::string &, const TextFace &)> measure) { text_measure_ = std::move(measure); }
+  void setTextMeasure(std::function<double(const std::string &, const TextStyle &, const TextEmphasis &)> measure) { text_measure_ = std::move(measure); }
   double textWidth(const std::string & text, const TextFace & face) const override {
-    return root().text_measure_ && root().proportional_text_ ? root().text_measure_(text, face) : Plane::textWidth(text, face);
+    TextStyle style;
+    style.face = face;
+    return textWidth(text, style, {});
+  }
+  double textWidth(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis = {}) const override {
+    const bool laid_out = root().text_measure_ && root().proportional_text_ && style.font == TextFont::PROPORTIONAL;
+    return laid_out ? root().text_measure_(text, style, emphasis) : Plane::textWidth(text, style, emphasis);
   }
   void setCellBorders(bool on) { cell_borders_ = on; }
   bool cellBorders() const override { return root().cell_borders_ || root().smooth_scroll_; }
@@ -404,7 +410,7 @@ class SurfacePlane : public Plane {
   bool png_uploads_ = false;
   bool smooth_scroll_ = false;
   CellBlocks cell_blocks_ = CellBlocks::HALVES;
-  std::function<double(const std::string &, const TextFace &)> text_measure_;
+  std::function<double(const std::string &, const TextStyle &, const TextEmphasis &)> text_measure_;
   bool cell_borders_ = false;
   bool proportional_text_ = false;
   bool frosted_popups_ = false;

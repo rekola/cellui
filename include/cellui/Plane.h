@@ -125,6 +125,9 @@ class Plane {
   // How wide `text` comes out in cells when putText() sets it in `face`: the display lays text out in a proportional
   // face itself, so it is not the count of cells it takes as cell text. The application measures nothing else.
   virtual double textWidth(const std::string & text, const TextFace &) const { return utf8::displayWidth(text); }
+  // The same for a whole line with its parts, as putEmphasisedText() sets it: parts measured one by one need not add up
+  // to it.
+  virtual double textWidth(const std::string & text, const TextStyle &, const TextEmphasis & = {}) const { return utf8::displayWidth(text); }
   // This plane's top-left corner on the screen: its own position plus its parents'.
   virtual std::pair<int, int> screenPosition() const { return getPosition(); }
   // The size of the plane this one was made on, {0, 0} where there is none.

@@ -123,10 +123,15 @@ class ComposedText {
  private:
   static std::string piece(const Plane & plane, const TextRun & run, int width, int a, int b) {
     if (a <= 0 && b >= width) return run.text;
-    TextFace face{run.weight, run.italic ? TextSlant::ITALIC : TextSlant::UPRIGHT};
-    auto measure = [&](const std::string & text) {
-      return run.font == TextFont::PROPORTIONAL ? plane.textWidth(text, face) : double(utf8::displayWidth(text));
-    };
+    // Measured with the run's parts, as it is drawn.
+    TextStyle style;
+    style.font = run.font;
+    style.face = {run.weight, run.italic ? TextSlant::ITALIC : TextSlant::UPRIGHT};
+    TextEmphasis emphasis;
+    emphasis.ranges = run.emphasis;
+    emphasis.italic = run.italic_ranges;
+    emphasis.bold = run.emphasis_bold;
+    auto measure = [&](const std::string & text) { return plane.textWidth(text, style, emphasis); };
     double slack = std::max(0., width - measure(run.text));
     double offset = run.align == TextAlign::RIGHT ? slack : run.align == TextAlign::CENTER ? slack / 2 : 0;
     std::string prefix, result;

@@ -1,5 +1,7 @@
 #include "TextRunRasterizer.h"
 
+#include "TextParts.h"
+
 #include "FontFallback.h"
 #include "FontSpans.h"
 #include "NativeContext.h"
@@ -75,6 +77,13 @@ struct TextRunRasterizer::Faces {
     return spansAdvance(ctx, spans(text, font));
   }
 
+  // The advance of `text` in the parts of `run`, one after the other.
+  double advanceOfParts(canvas::Context & ctx, const TextRun & run, const std::string & text) const {
+    double total = 0.0;
+    for (const TextPart & p : textParts(run, text)) total += advance(ctx, text.substr(p.from, p.to - p.from), run.font, p.weight, p.italic);
+    return total;
+  }
+
   // Draws the text from `pen` on, stretch by stretch; says where it ends.
   double draw(canvas::Context & ctx, const std::string & text, TextFont font, int weight, bool italic, double pen, double y) const {
     face(ctx, font, weight, italic);
@@ -110,28 +119,10 @@ namespace {
 // The groups the parts of a run are drawn by.
 constexpr int kPlain = 1, kStrong = 2;
 
-// The run's text cut wherever an emphasised or an italic part begins or ends.
-std::vector<text::Span> partsOf(const TextRun & run, const std::string & s) {
-  auto clamped = [&](int byte) { return std::min(static_cast<size_t>(std::max(byte, 0)), s.size()); };
-  std::vector<size_t> cuts = {0, s.size()};
-  for (const auto * ranges : {&run.emphasis, &run.italic_ranges}) {
-    for (const auto & [from, to] : *ranges) {
-      cuts.push_back(clamped(from));
-      cuts.push_back(clamped(to));
-    }
-  }
-  std::sort(cuts.begin(), cuts.end());
-  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-  auto within = [&](const std::vector<std::pair<int, int>> & ranges, size_t at) {
-    return std::any_of(ranges.begin(), ranges.end(), [&](const auto & r) { return at >= clamped(r.first) && at < clamped(r.second); });
-  };
-  std::vector<text::Span> parts;
-  for (size_t i = 0; i + 1 < cuts.size(); i++) {
-    const bool emphasised = within(run.emphasis, cuts[i]);
-    parts.push_back({cuts[i], cuts[i + 1], emphasised && run.emphasis_bold ? std::max(run.weight, 700) : run.weight,
-                     run.italic || within(run.italic_ranges, cuts[i]), emphasised ? kStrong : kPlain});
-  }
-  return parts;
+std::vector<text::Span> spansOf(const TextRun & run, const std::string & s) {
+  std::vector<text::Span> spans;
+  for (const TextPart & p : textParts(run, s)) spans.push_back({p.from, p.to, p.weight, p.italic, p.emphasised ? kStrong : kPlain});
+  return spans;
 }
 
 // Lays coverage into a mask of w x h, within [left, right) across.
@@ -150,7 +141,7 @@ void lay(const text::Coverage & c, std::vector<uint8_t> & out, int w, int h, dou
 
 bool TextRunRasterizer::Faces::drawProvided(const TextRun & run, int w, int h, std::vector<uint8_t> & plain,
                                             std::vector<uint8_t> & strong) const {
-  auto set = [&](const std::string & s) { return shape(s, run.weight, run.italic, partsOf(run, s)); };
+  auto set = [&](const std::string & s) { return shape(s, run.weight, run.italic, spansOf(run, s)); };
   text::Shaped line = set(run.text);
   const TextRoom fit = textRoom(w, line.advance, run.align, margin);
   if (run.overflow == TextOverflow::ELLIPSIS && line.advance > fit.width) {
@@ -222,6 +213,15 @@ double TextRunRasterizer::width(const std::string & text, int weight, bool itali
   return faces_->advance(*faces_->probe, text, font, weight, italic);
 }
 
+double TextRunRasterizer::width(const TextRun & run) {
+#ifdef CELLUI_TEXT_PROVIDER
+  if (faces_->provider && run.font == TextFont::PROPORTIONAL) {
+    return faces_->shape(run.text, run.weight, run.italic, spansOf(run, run.text)).advance;
+  }
+#endif
+  return faces_->advanceOfParts(*faces_->probe, run, run.text);
+}
+
 bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vector<uint8_t> & text_coverage, std::vector<uint8_t> & emphasis_coverage) {
   const int w = cols * cell_w_, h = rows * cell_h_;
   if (w <= 0 || h <= 0) return false;
@@ -232,22 +232,20 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
   std::string text = run.text;
   const Faces & d = *faces_;
   canvas::Context & probe = *d.probe;
-  auto spanWidth = [&](const std::string & s) { return d.advance(probe, s, run.font, run.weight, run.italic); };
+  auto spanWidth = [&](const std::string & s) { return d.advanceOfParts(probe, run, s); };
   const double natural = spanWidth(text);
   const TextRoom fit = textRoom(w, natural, run.align, run.font == TextFont::PROPORTIONAL ? d.margin : 0);
   if (run.overflow == TextOverflow::ELLIPSIS && natural > fit.width) {
     const std::string ellipsis = "\xE2\x80\xA6";
-    const double room = fit.width - spanWidth(ellipsis);
     size_t end = text.size();
     while (end > 0) {
       do end--;
       while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80);
-      if (spanWidth(text.substr(0, end)) <= room) break;
+      if (spanWidth(text.substr(0, end) + ellipsis) <= fit.width) break;
     }
     text = text.substr(0, end) + ellipsis;
   }
-  // The pieces in order, each of one face and colour, drawn after the one before it: the text cut wherever an
-  // emphasised or an italic part begins or ends.
+  // The pieces in order, each of one face and colour, drawn after the one before it.
   struct Piece {
     std::string text;
     bool emphasised;
@@ -255,24 +253,7 @@ bool TextRunRasterizer::draw(const TextRun & run, int rows, int cols, std::vecto
     bool italic;
   };
   std::vector<Piece> pieces;
-  auto clamped = [&](int byte) { return std::min(static_cast<size_t>(std::max(byte, 0)), text.size()); };
-  std::vector<size_t> cuts = {0, text.size()};
-  for (const auto * ranges : {&run.emphasis, &run.italic_ranges}) {
-    for (const auto & [from, to] : *ranges) {
-      cuts.push_back(clamped(from));
-      cuts.push_back(clamped(to));
-    }
-  }
-  std::sort(cuts.begin(), cuts.end());
-  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
-  auto within = [&](const std::vector<std::pair<int, int>> & ranges, size_t at) {
-    return std::any_of(ranges.begin(), ranges.end(), [&](const auto & r) { return at >= clamped(r.first) && at < clamped(r.second); });
-  };
-  for (size_t i = 0; i + 1 < cuts.size(); i++) {
-    const bool emphasised = within(run.emphasis, cuts[i]);
-    pieces.push_back({text.substr(cuts[i], cuts[i + 1] - cuts[i]), emphasised, emphasised && run.emphasis_bold ? std::max(run.weight, 700) : run.weight,
-                      run.italic || within(run.italic_ranges, cuts[i])});
-  }
+  for (const TextPart & p : textParts(run, text)) pieces.push_back({text.substr(p.from, p.to - p.from), p.emphasised, p.weight, p.italic});
   std::vector<double> advances;
   double total = 0.0;
   for (const Piece & p : pieces) {
@@ -313,8 +294,15 @@ class CanvasTextMeasure : public TextMeasure {
  public:
   explicit CanvasTextMeasure(std::unique_ptr<TextRunRasterizer> fonts) : fonts_(std::move(fonts)) { }
   double width(const std::string & text, const TextFace & face) override {
-    // With the margin, so a box sized by this keeps all of it.
-    const double pixels = fonts_->width(text, face.weight, face.slant == TextSlant::ITALIC, TextFont::PROPORTIONAL);
+    TextStyle style;
+    style.face = face;
+    return width(text, style, {}, 1.0);
+  }
+  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
+    TextRun run = textRunOf(text, style, emphasis);
+    run.font = TextFont::PROPORTIONAL;
+    // With the margin, once, so a box sized by this keeps all of it.
+    const double pixels = fonts_->width(run);
     return (pixels > 0 ? pixels + fonts_->margin() : 0.0) / fonts_->cellWidth();
   }
 

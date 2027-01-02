@@ -1,5 +1,7 @@
 #include "TextFormats.h"
 
+#include "TextParts.h"
+
 #include "TextMargin.h"
 
 #include <algorithm>
@@ -47,10 +49,22 @@ class DirectWriteMeasure : public TextMeasure {
   DirectWriteMeasure(const std::string & font, double points, UINT dpi, int cell_w)
       : formats_(font, points, dpi), cell_w_(std::max(cell_w, 1)), margin_(textMargin(dpi / 96.0)) { }
   double width(const std::string & text, const TextFace & face) override {
+    TextStyle style;
+    style.face = face;
+    return width(text, style, {}, 1.0);
+  }
+  double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
     if (text.empty()) return 0.0;
-    IDWriteTextFormat * format = formats_.format(TextFont::PROPORTIONAL, face.weight, face.slant == TextSlant::ITALIC);
+    const TextRun run = textRunOf(text, style, emphasis);
+    IDWriteTextFormat * format = formats_.format(TextFont::PROPORTIONAL, run.weight, run.italic);
     Com<IDWriteTextLayout> layout;
-    if (!format || !formats_.layout(text, format, 0.0f, 0.0f, layout)) return TextMeasure::width(text, face);
+    if (!format || !formats_.layout(text, format, 0.0f, 0.0f, layout)) return TextMeasure::width(text, style.face);
+    auto utf16_at = [&](size_t byte) { return static_cast<UINT32>(widen(text.substr(0, byte)).size()); };
+    for (const TextPart & p : textParts(run, text)) {
+      const DWRITE_TEXT_RANGE range{ utf16_at(p.from), utf16_at(p.to) - utf16_at(p.from) };
+      if (p.weight != run.weight) layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+      if (p.italic != run.italic) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range);
+    }
     const double pixels = TextFormats::width(*layout.get());
     return pixels > 0 ? (pixels + margin_) / cell_w_ : 0.0;
   }

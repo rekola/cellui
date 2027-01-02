@@ -1040,8 +1040,8 @@ void Application::configurePlane() {
   root_plane_.setProportionalText(display.proportional_text);
   root_plane_.setFrostedPopups(display.frosted_popups);
   root_plane_.setDisplayReportsCapsLock(display.caps_lock_key);
-  root_plane_.setTextMeasure([measure = known_.display.text](const std::string & text, const TextFace & face) {
-    return measure->width(text, face);
+  root_plane_.setTextMeasure([measure = known_.display.text](const std::string & text, const TextStyle & style, const TextEmphasis & emphasis) {
+    return measure->width(text, style, emphasis, 1.0);
   });
   root_plane_.setSmoothScroll(display.smooth_scroll);
   root_plane_.setCellBlocks(display.cell_blocks);

@@ -32,6 +32,8 @@ class TextRunRasterizer {
 
   // How wide `text` is set, in pixels.
   double width(const std::string & text, int weight, bool italic, TextFont font);
+  // The same for a run, its emphasised and italic parts as they are drawn.
+  double width(const TextRun & run);
 
   // The coverage of the run in a box of `rows` x `cols` cells, a byte a pixel: of its own text, and of its emphasised
   // parts. False when nothing can be drawn.

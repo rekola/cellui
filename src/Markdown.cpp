@@ -162,9 +162,21 @@ void appendRun(Line & line, const string & text, bool bold, bool italic) {
 }
 
 double lineWidth(const Line & line, const Measure & measure) {
+  if (measure) return measure(line);
   double width = 0;
-  for (auto & run : line) width += measure ? measure(run) : utf8::displayWidth(run.text);
+  for (auto & run : line) width += utf8::displayWidth(run.text);
   return width;
+}
+
+// `line` with the pieces of one word after it, and a space before them where the line has something. The space has the
+// style of the words round it where both have the same, and is regular otherwise.
+Line withWord(Line line, const vector<Word>::const_iterator begin, const vector<Word>::const_iterator end) {
+  if (!line.empty() && begin->space_before) {
+    const bool same = line.back().bold == begin->bold && line.back().italic == begin->italic;
+    appendRun(line, " ", same && begin->bold, same && begin->italic);
+  }
+  for (auto word = begin; word != end; ++word) appendRun(line, word->text, word->bold, word->italic);
+  return line;
 }
 
 } // namespace
@@ -176,16 +188,19 @@ vector<Line> layout(const Document & doc, int width, const Measure & measure) {
   for (auto & block : doc) {
     if (!lines.empty()) lines.emplace_back();
     Line current;
-    for (auto & word : splitWords(block.spans, block.kind == Block::Kind::HEADING)) {
+    const vector<Word> words = splitWords(block.spans, block.kind == Block::Kind::HEADING);
+    for (auto begin = words.begin(); begin != words.end();) {
+      // All the pieces up to the next space are one word: no line breaks inside it.
+      auto end = begin + 1;
+      while (end != words.end() && !end->space_before) ++end;
       // The line with the word on it, measured whole: the parts' widths need not add up to it.
-      Line longer = current;
-      if (word.space_before && !longer.empty()) appendRun(longer, " ", false, false);
-      appendRun(longer, word.text, word.bold, word.italic);
+      Line longer = withWord(current, begin, end);
       if (!current.empty() && lineWidth(longer, measure) > width) {
-	lines.push_back(std::move(current));
-	longer = { { word.text, word.bold, word.italic } };
+        lines.push_back(std::move(current));
+        longer = withWord({}, begin, end);
       }
       current = std::move(longer);
+      begin = end;
     }
     if (!current.empty()) lines.push_back(std::move(current));
   }

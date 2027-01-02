@@ -1,3 +1,4 @@
+#include "TextParts.h"
 #include <cellui/HdrBloom.h>
 #include <cellui/HdrSplit.h>
 #include <cellui/gtk/Window.h>
@@ -2854,12 +2855,34 @@ std::unique_ptr<TextMeasure> Window::makeTextMeasure() const {
   struct Measure : TextMeasure {
     explicit Measure(const Window & w) : window(w) { }
     double width(const std::string & text, const TextFace & face) override { return window.textWidth(text, face); }
+    // By parts, with the margin in it once.
+    double width(const std::string & text, const TextStyle & style, const TextEmphasis & emphasis, double) override {
+      const TextRun run = textRunOf(text, style, emphasis);
+      double total = 0.0;
+      for (const TextPart & p : textParts(run, text)) {
+        const TextFace face{p.weight, p.italic ? TextSlant::ITALIC : TextSlant::UPRIGHT};
+        total += window.textWidthWithoutMargin(text.substr(p.from, p.to - p.from), face);
+      }
+      return total > 0.0 ? total + window.textMarginCells() : 0.0;
+    }
     const Window & window;
   };
   return std::make_unique<Measure>(*this);
 }
 
+double Window::textMarginCells() const {
+  const Impl & i = *impl_;
+  if (!i.proportional || i.cell_w <= 0) return 0.0;
+  return static_cast<double>(textMargin(i.display_info.display_scale)) / i.cell_w;
+}
+
 double Window::textWidth(const std::string & text, const TextFace & face) const {
+  // With the margin, so a box sized by this keeps all of it.
+  const double width = textWidthWithoutMargin(text, face);
+  return width > 0 ? width + textMarginCells() : width;
+}
+
+double Window::textWidthWithoutMargin(const std::string & text, const TextFace & face) const {
   const Impl & i = *impl_;
   if (!i.proportional || i.cell_w <= 0) return utf8::displayWidth(text);
   PangoFontDescription * font = pango_font_description_copy(i.proportional);
@@ -2873,8 +2896,6 @@ double Window::textWidth(const std::string & text, const TextFace & face) const 
   pango_layout_get_pixel_size(layout, &w, &h);
   g_object_unref(layout);
   pango_font_description_free(font);
-  // With the margin, so a box sized by this keeps all of it.
-  if (w > 0) w += textMargin(i.display_info.display_scale);
   return static_cast<double>(w) / i.cell_w;
 }
 

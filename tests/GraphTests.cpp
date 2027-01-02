@@ -887,7 +887,7 @@ TEST(graph_a_label_takes_the_room_the_display_gives_its_text) {
   CellBuffer buffer(5, 60);
   SurfacePlane root(buffer, styles);
   root.setProportionalText(true);
-  root.setTextMeasure([](const std::string & text, const TextFace &) { return static_cast<double>(text.size()) / 2; });
+  root.setTextMeasure([](const std::string & text, const TextStyle &, const TextEmphasis &) { return static_cast<double>(text.size()) / 2; });
   test::TestBackend display(5, 60);
   const auto charts = display.createCharts();
   Graph graph(root, *charts);
