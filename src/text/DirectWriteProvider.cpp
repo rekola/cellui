@@ -142,12 +142,10 @@ class FontSetup {
         FAILED(shared->QueryInterface(__uuidof(IDWriteFactory2), reinterpret_cast<void **>(factory.put()))))
       return;
     factory->GetSystemFontCollection(fonts.put(), FALSE);
-    application.load(*factory.get());
   }
   Com<IDWriteFactory> shared;
   Com<IDWriteFactory2> factory;  // null where there is no DirectWrite to shape with
   Com<IDWriteFontCollection> fonts;
-  win32::ApplicationFontCollections application;
 };
 
 std::shared_ptr<const FontSetup> loadFontSetup() { return std::make_shared<const FontSetup>(); }
@@ -170,6 +168,8 @@ class DirectWriteProvider final : public TextProvider {
   void rasterise(const DWRITE_GLYPH_RUN & run, double x, double y, std::vector<Pixels> & out) const;
 
   std::shared_ptr<const FontSetup> setup_;
+  win32::ApplicationFontCollections application_;
+  size_t registered_ = 0;  // the application's fonts when application_ read them: they are only added to
   std::map<std::pair<std::string, int>, Com<IDWriteFontFace>> open_;  // by file, and index and simulations
 };
 
@@ -274,7 +274,11 @@ Shaped DirectWriteProvider::shape(std::string_view text, const Font & font, cons
   format->SetReadingDirection(rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
   Com<IDWriteTextLayout> layout;
   if (FAILED(setup_->factory->CreateTextLayout(code.units.data(), units, format.get(), kRoom, kRoom, layout.put()))) return line;
-  setup_->application.apply(*layout.get(), code.units);
+  if (applicationFonts().size() != registered_) {
+    application_.load(*setup_->factory.get());
+    registered_ = applicationFonts().size();
+  }
+  application_.apply(*layout.get(), code.units);
 
   // A span's units. Ligatures are off where there are spans, so that no glyph is of two groups.
   std::vector<int> groups(units, 0);

@@ -181,8 +181,8 @@ still sets the text there.
   the fraction across kept. A colour glyph is its layers, composed here.
 - Where there are spans, standard ligatures are off, so that no glyph is of two groups.
 - `Face::colour` carries `Font::colour` to `draw`, as one face has both forms.
-- Tested by CI on Windows. Under Wine, whose DirectWrite is a partial one, the emboldening, hinting, fraction, bounds,
-  trailing-space and application-font cases fail.
+- Tested by CI on Windows. Wine's DirectWrite is a partial one: the emboldening, hinting, fraction, bounds and
+  trailing-space cases fail there and pass on Windows.
 
 ## Geometry and pictures: small, one general path
 
