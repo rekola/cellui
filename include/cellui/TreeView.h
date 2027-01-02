@@ -18,7 +18,7 @@
 // rows under it, the names in the display's proportional face, headings heavier. Like ScrollBody it is not a widget
 // but a part of one: it has a plane of its own over the owner's, which scrolls by parts of a row where the display
 // does, and the owner passes it keys, the wheel and the pointer as plain values and decides what they mean outside
-// the tree (a heading above it, a button bar over its last rows, a details popup).
+// the tree (a heading above it, a button bar over its last rows, a dialog with the details of a row).
 //
 // The rows are given whole, in order, each with its level; a row has children when the next one is deeper. What
 // is open is the tree's own: a heading is named by the path of labels down to it ("/Library/Instruments"), and the

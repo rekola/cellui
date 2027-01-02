@@ -10,7 +10,8 @@ namespace cellui {
 
 // A text box on its own raised plane, its content Markdown (Markdown.h), in the
 // proportional face where the display lays text out and in cells elsewhere.
-// Used both as a modal dialog and as a details popup.
+// It only draws: what opens and closes it, and where the input goes meanwhile,
+// is its owner's. InfoModal is the modal dialog made of it.
 class InfoDialog {
  public:
   bool isOpen() const { return plane_ != nullptr; }
