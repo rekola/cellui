@@ -247,7 +247,7 @@ Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> ren
   int box = std::min(36, width - 2);
   for (auto & line : markdown::layout(doc, box, plane)) {
     page.plain();
-    markdown::drawLine(plane, line, page.row(), 0, box, {theme.text_primary, theme.accent, theme.text_disabled});
+    markdown::drawLine(plane, line, page.row(), 0, box, {theme.text_primary, theme.accent, theme.text_secondary});
     page.skip(line.rows);
   }
   page.plain();

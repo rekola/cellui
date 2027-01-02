@@ -361,3 +361,17 @@ TEST(infomodal_has_no_scrollbar_for_a_text_that_fits) {
   CHECK(run.controls.back() == CellArea{});
   CHECK(run.seen[0] == run.seen[1]);
 }
+
+TEST(infodialog_text_has_the_strong_ink_and_a_muted_heading_the_secondary_one) {
+  StyleProvider styles;
+  styles.window_accent_fg_color = Color(200, 10, 10);
+  styles.theme.text_secondary = Color(10, 200, 10);
+  CellBuffer b(10, 30);
+  SurfacePlane root(b, styles);
+  InfoDialog d;
+  d.show(root, "T", "plain\n\n###### muted", 28, 10);
+  d.move(0, 0);
+  root.refresh();
+  CHECK(b.at(3, 2).fg == styles.window_accent_fg_color);
+  CHECK(b.at(5, 2).fg == styles.theme.text_secondary);
+}
