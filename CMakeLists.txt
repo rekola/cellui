@@ -135,7 +135,7 @@ if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(cellui_scene PUBLIC Threads::Threads)
 endif()
-add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp
+add_library(cellui_compositor STATIC src/scene/SceneCompositor.cpp src/CoveragePainter.cpp src/GraphicsRasterizer.cpp src/PlainTraceRasterizer.cpp src/NativeContext.cpp
   src/ApplicationFonts.cpp)
 add_library(cellui::compositor ALIAS cellui_compositor)
 target_link_libraries(cellui_compositor PUBLIC cellui_scene PRIVATE canvas)
@@ -201,6 +201,17 @@ if(UNIX AND NOT APPLE)
   else()
     message(STATUS "cellui text provider: not built (FreeType, HarfBuzz, FriBidi or fontconfig not found)")
   endif()
+endif()
+
+# The geometry rasteriser that is to replace canvas' (plans/canvas-replacement.md), and with the text provider what
+# draws Graphics recordings where CELLUI_RASTER=cellui asks for it.
+add_library(cellui_raster STATIC src/raster/PathRasterizer.cpp)
+target_compile_features(cellui_raster PUBLIC cxx_std_20)
+target_link_libraries(cellui_compositor PRIVATE cellui_raster)
+target_include_directories(cellui_compositor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(TARGET cellui_text)
+  target_link_libraries(cellui_compositor PRIVATE cellui_text)
+  target_compile_definitions(cellui_compositor PRIVATE CELLUI_TEXT_PROVIDER)
 endif()
 
 add_library(cellui_testing STATIC EXCLUDE_FROM_ALL src/testing/Driver.cpp)
@@ -603,6 +614,10 @@ if(TARGET cellui_text)
   target_link_libraries(cellui_text_tests PRIVATE cellui_text)
   add_test(NAME cellui_text_tests COMMAND cellui_text_tests)
 endif()
+add_executable(cellui_raster_tests tests/test_main.cpp tests/PathRasterizerTests.cpp)
+target_include_directories(cellui_raster_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(cellui_raster_tests PRIVATE cellui_raster)
+add_test(NAME cellui_raster_tests COMMAND cellui_raster_tests)
 add_executable(cellui_compositor_tests tests/test_main.cpp tests/SceneCompositorTests.cpp tests/SceneFuzzTests.cpp)
 target_include_directories(cellui_compositor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(cellui_compositor_tests PRIVATE cellui::compositor)
@@ -692,6 +707,7 @@ add_executable(cellui_tests
   tests/FrameRequestTests.cpp
   tests/ImageSlotTests.cpp
   tests/GraphicsImageTests.cpp
+  tests/CoverageGraphicsTests.cpp
   tests/TerminalGraphicsTests.cpp
   tests/CellSlotTests.cpp
   tests/SystemInfoTests.cpp
