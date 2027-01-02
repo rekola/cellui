@@ -1,6 +1,8 @@
 #include <cellui/Markdown.h>
 #include <cellui/Utf8.h>
 
+#include "MarkdownLayout.h"
+
 #include <algorithm>
 
 using namespace std;
@@ -134,11 +136,14 @@ struct Word {
   bool space_before; // whitespace separated it from the previous word
 };
 
-vector<Word> splitWords(const vector<Span> & spans, bool force_bold) {
+// The words of a block, in the weight and slant of its level.
+vector<Word> splitWords(const vector<Span> & spans, int level) {
   vector<Word> words;
   bool pending_space = false;
   for (auto & span : spans) {
-    bool bold = span.bold || force_bold;
+    const bool bold = span.bold || (level >= 1 && level <= 3);
+    // Levels 5 and 6 are italic, with what is italic in them upright.
+    const bool italic = level >= 5 ? !span.italic : span.italic;
     size_t i = 0;
     while (i < span.text.size()) {
       if (span.text[i] == ' ') {
@@ -148,7 +153,7 @@ vector<Word> splitWords(const vector<Span> & spans, bool force_bold) {
       }
       auto end = span.text.find(' ', i);
       if (end == string::npos) end = span.text.size();
-      words.push_back({ span.text.substr(i, end - i), bold, span.italic, pending_space });
+      words.push_back({ span.text.substr(i, end - i), bold, italic, pending_space });
       pending_space = false;
       i = end;
     }
@@ -157,54 +162,99 @@ vector<Word> splitWords(const vector<Span> & spans, bool force_bold) {
 }
 
 void appendRun(Line & line, const string & text, bool bold, bool italic) {
-  if (!line.empty() && line.back().bold == bold && line.back().italic == italic) line.back().text += text;
-  else line.push_back({ text, bold, italic });
+  auto & runs = line.runs;
+  if (!runs.empty() && runs.back().bold == bold && runs.back().italic == italic) runs.back().text += text;
+  else runs.push_back({ text, bold, italic });
 }
 
 double lineWidth(const Line & line, const Measure & measure) {
   if (measure) return measure(line);
   double width = 0;
-  for (auto & run : line) width += utf8::displayWidth(run.text);
+  for (auto & run : line.runs) width += utf8::displayWidth(run.text);
   return width;
 }
 
 // `line` with the pieces of one word after it, and a space before them where the line has something. The space has the
 // style of the words round it where both have the same, and is regular otherwise.
 Line withWord(Line line, const vector<Word>::const_iterator begin, const vector<Word>::const_iterator end) {
-  if (!line.empty() && begin->space_before) {
-    const bool same = line.back().bold == begin->bold && line.back().italic == begin->italic;
+  if (!line.runs.empty() && begin->space_before) {
+    const bool same = line.runs.back().bold == begin->bold && line.runs.back().italic == begin->italic;
     appendRun(line, " ", same && begin->bold, same && begin->italic);
   }
   for (auto word = begin; word != end; ++word) appendRun(line, word->text, word->bold, word->italic);
   return line;
 }
 
+// A line of a block, with nothing on it yet.
+Line emptyLine(const Block & block, const Sizes & sizes) {
+  Line line;
+  if (block.kind != Block::Kind::HEADING) return line;
+  const int level = block.level;
+  if (level <= 3) {
+    const Size & size = sizes[static_cast<size_t>(level - 1)];
+    line.rows = size.rows;
+    line.font_scale = size.scale;
+    // At the normal size the levels are told apart by style.
+    if (size.scale <= 1.0) {
+      line.underline = level <= 2;
+      if (level == 1) line.role = Role::ACCENT;
+    }
+  } else {
+    line.underline = level == 4;
+    if (level == 6) line.role = Role::MUTED;
+  }
+  return line;
+}
+
 } // namespace
 
-vector<Line> layout(const Document & doc, int width, const Measure & measure) {
+vector<Line> layoutSized(const Document & doc, int width, const Sizes & sizes, const Measure & measure) {
   vector<Line> lines;
   if (width <= 0) return lines;
 
   for (auto & block : doc) {
     if (!lines.empty()) lines.emplace_back();
-    Line current;
-    const vector<Word> words = splitWords(block.spans, block.kind == Block::Kind::HEADING);
+    const Line empty = emptyLine(block, sizes);
+    Line current = empty;
+    const vector<Word> words = splitWords(block.spans, block.kind == Block::Kind::HEADING ? block.level : 0);
     for (auto begin = words.begin(); begin != words.end();) {
       // All the pieces up to the next space are one word: no line breaks inside it.
       auto end = begin + 1;
       while (end != words.end() && !end->space_before) ++end;
       // The line with the word on it, measured whole: the parts' widths need not add up to it.
       Line longer = withWord(current, begin, end);
-      if (!current.empty() && lineWidth(longer, measure) > width) {
+      if (!current.runs.empty() && lineWidth(longer, measure) > width) {
         lines.push_back(std::move(current));
-        longer = withWord({}, begin, end);
+        longer = withWord(empty, begin, end);
       }
       current = std::move(longer);
       begin = end;
     }
-    if (!current.empty()) lines.push_back(std::move(current));
+    if (!current.runs.empty()) lines.push_back(std::move(current));
   }
   return lines;
+}
+
+vector<Line> layout(const Document & doc, int width, const Plane & plane, int max_rows) {
+  const Measure measure = [&](const Line & line) {
+    TextEmphasis emphasis;
+    const string text = textOf(line, emphasis);
+    return plane.textWidth(text, TextStyle{}, emphasis, line.font_scale);
+  };
+  bool large = std::all_of(kLargeSizes.begin(), kLargeSizes.end(), [&](const Size & size) { return plane.scalesText(size.scale); });
+  if (large) {
+    auto lines = layoutSized(doc, width, kLargeSizes, measure);
+    // Words are not broken, so one wider than the width at its size would be cut.
+    const bool too_wide = std::any_of(lines.begin(), lines.end(), [&](const Line & line) { return line.font_scale > 1.0 && measure(line) > width; });
+    if (!too_wide && screenRows(lines) <= max_rows) return lines;
+  }
+  return layoutSized(doc, width, kNormalSizes, measure);
+}
+
+int screenRows(const vector<Line> & lines) {
+  int rows = 0;
+  for (auto & line : lines) rows += line.rows;
+  return rows;
 }
 
 } // namespace cellui::markdown

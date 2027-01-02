@@ -49,7 +49,15 @@ box.
 
 Second
 
-And a second paragraph.
+Third
+
+Fourth
+
+Fifth
+
+Sixth
+
+And a last paragraph.
 
 Choice list
  Device 3

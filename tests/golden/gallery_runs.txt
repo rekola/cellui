@@ -4,27 +4,37 @@
 31,0 1x36 |Text with something over its end here| shows 31:0-25 31:34-35
 32,0 1x36 |Text with something over its middle part| shows 32:0-11 32:20-35
 33,56 1x36 |Text cut by the edge of the page| shows 33:56-71
-86,7 1x1 |◂| shows 86:7-7
-86,8 1x3 |4| shows 86:8-10
-86,11 1x1 |▸| shows 86:11-11
-87,0 1x2 |◁| shows 87:0-1
-87,7 1x3 |D| shows 87:7-9
-87,10 1x3 |E| shows 87:10-12
-87,13 1x3 |F| shows 87:13-15
-87,16 1x3 |G| shows 87:16-18
-87,19 1x3 |A| shows 87:19-21
-87,28 1x2 |▷| shows 87:28-29
-119,5 1x3 |one| shows 119:5-7
-119,33 1x4 |four| shows 119:33-36
-121,19 1x3 |hub| shows 121:19-21
-123,34 1x5 |alone| shows 123:34-38
-125,14 1x3 |two| shows 125:14-16
-125,28 1x5 |three| shows 125:28-32
-62,2 1x40 |About| shows 62:2-41
-64,2 1x41 |cellui| shows 64:2-42
-66,2 1x41 |A small toolkit for text interfaces,| shows 66:2-42
-67,2 1x41 |drawn here from Markdown.| shows 67:2-42
-71,9 1x26 |Built-in Audio| shows 71:9-34
-72,9 1x26 |USB Interface (port 2-1)| shows 72:9-34
-73,9 1x26 |HDMI Output| shows 73:9-34
-74,9 1x26 |Bluetooth Speaker| shows 74:9-34
+43,0 1x7 |Heading| shows 43:0-6
+45,0 1x36 |A paragraph with italic and bold| shows 45:0-35
+46,0 1x36 |words that wraps at the width of the| shows 46:0-35
+47,0 1x36 |box.| shows 47:0-35
+49,0 1x6 |Second| shows 49:0-5
+51,0 1x36 |Third| shows 51:0-35
+53,0 1x6 |Fourth| shows 53:0-5
+55,0 1x36 |Fifth| shows 55:0-35
+57,0 1x36 |Sixth| shows 57:0-35
+59,0 1x36 |And a last paragraph.| shows 59:0-35
+94,7 1x1 |◂| shows 94:7-7
+94,8 1x3 |4| shows 94:8-10
+94,11 1x1 |▸| shows 94:11-11
+95,0 1x2 |◁| shows 95:0-1
+95,7 1x3 |D| shows 95:7-9
+95,10 1x3 |E| shows 95:10-12
+95,13 1x3 |F| shows 95:13-15
+95,16 1x3 |G| shows 95:16-18
+95,19 1x3 |A| shows 95:19-21
+95,28 1x2 |▷| shows 95:28-29
+127,5 1x3 |one| shows 127:5-7
+127,33 1x4 |four| shows 127:33-36
+129,19 1x3 |hub| shows 129:19-21
+131,34 1x5 |alone| shows 131:34-38
+133,14 1x3 |two| shows 133:14-16
+133,28 1x5 |three| shows 133:28-32
+70,2 1x40 |About| shows 70:2-41
+72,2 1x6 |cellui| shows 72:2-7
+74,2 1x41 |A small toolkit for text interfaces,| shows 74:2-42
+75,2 1x41 |drawn here from Markdown.| shows 75:2-42
+79,9 1x26 |Built-in Audio| shows 79:9-34
+80,9 1x26 |USB Interface (port 2-1)| shows 80:9-34
+81,9 1x26 |HDMI Output| shows 81:9-34
+82,9 1x26 |Bluetooth Speaker| shows 82:9-34

@@ -15,6 +15,8 @@
 #include <cellui/ChoiceList.h>
 #include <cellui/InfoDialog.h>
 #include <cellui/Markdown.h>
+
+#include "MarkdownLayout.h"
 #include <cellui/Charts.h>
 #include <cellui/Utf8.h>
 
@@ -240,18 +242,15 @@ Gallery::Gallery(Plane & plane, const Theme & theme, std::unique_ptr<Charts> ren
   page.skip();
 
   page.heading("Markdown");
-  auto doc = markdown::parse("# Heading\n\nA paragraph with *italic* and **bold** words that wraps at the width of the box.\n\n## Second\n\nAnd a second paragraph.");
+  auto doc = markdown::parse("# Heading\n\nA paragraph with *italic* and **bold** words that wraps at the width of the box.\n\n## Second\n\n"
+                             "### Third\n\n#### Fourth\n\n##### Fifth\n\n###### Sixth\n\nAnd a last paragraph.");
   int box = std::min(36, width - 2);
-  for (auto & line : markdown::layout(doc, box)) {
-    int col = 0;
-    for (auto & run : line) {
-      page.style(run.bold, run.italic, false);
-      page.text(col, run.text);
-      col += utf8::displayWidth(run.text);
-    }
-    page.style(false, false, false);
-    page.skip();
+  for (auto & line : markdown::layout(doc, box, plane)) {
+    page.plain();
+    markdown::drawLine(plane, line, page.row(), 0, box, {theme.text_primary, theme.accent, theme.text_disabled});
+    page.skip(line.rows);
   }
+  page.plain();
   page.skip();
 
   page.heading("Choice list");
