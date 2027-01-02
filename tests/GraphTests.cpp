@@ -266,7 +266,6 @@ TEST(graph_picture_shows_nodes_edges_and_weights) {
   const std::vector<Color> colors(4, Color(255, 0, 0));
   GraphLook look{Color(0, 0, 0), Color(255, 255, 255), Color(0, 0, 255), Color(0, 255, 0)};
   const Picture picture = graph_image::renderPicture({graph.get(), at, colors, std::nullopt}, look, 20, 7, 10, 20, 1.0f);
-  if (picture.pixels.empty()) return;  // no canvas backend for pictures
   CHECK(picture.width == 200 && picture.height == 140);
   auto channel = [&](int x, int y, int c) {
     return static_cast<int>(reinterpret_cast<const uint8_t *>(&picture.pixels[static_cast<size_t>(y * picture.width + x)])[c]);
@@ -316,7 +315,6 @@ TEST(graph_picture_over_glass_has_a_hole_wherever_nothing_is_drawn) {
   GraphLook look{Color(0, 0, 0), Color(255, 255, 255), Color(0, 0, 255), Color(0, 255, 0)};
   look.transparent = true;
   const Picture picture = graph_image::renderPicture({graph.get(), at, colors, std::nullopt}, look, 20, 4, 10, 20, 1.0f);
-  if (picture.pixels.empty()) return;  // no canvas backend for pictures
   auto pixel = [&](int x, int y) { return picture.pixels[static_cast<size_t>(y * picture.width + x)]; };
   CHECK(Image::alpha(pixel(100, 70)) == 0);
   CHECK(Image::alpha(pixel(60, 30)) == 255);                                      // the edge

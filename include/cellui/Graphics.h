@@ -113,6 +113,8 @@ struct DrawPath {
   std::vector<PathElement> path;
   Paint paint;
   std::optional<float> strokeWidth;  // absent for a fill
+  // Takes the shape out of what the recording drew before, as far as the next picture before it, instead of painting.
+  bool erase = false;
   bool operator==(const DrawPath &) const = default;
 };
 
@@ -241,6 +243,13 @@ class Context {
   Context & stroke() {
     if (!path_.empty() && std::isfinite(lineWidth) && lineWidth > 0)
       commands_.emplace_back(DrawPath{path_, strokeStyle, lineWidth});
+    return *this;
+  }
+
+  // The current path's fill made clear again: a hole for what lies below the picture to show through. It reaches what
+  // was drawn since the last drawImage().
+  Context & erase() {
+    if (!path_.empty()) commands_.emplace_back(DrawPath{path_, Ink{Color(0, 0, 0)}, std::nullopt, true});
     return *this;
   }
 

@@ -326,6 +326,7 @@ void accumulate(const std::vector<Edge> & edges, Mask & mask) {  // sorted by th
     for (; next < edges.size() && edges[next].top < bottom; next++)
       if (edges[next].bottom > top) active.push_back(&edges[next]);
     if (active.empty()) continue;
+    size_t first = width + 1, last = 0;  // the differences that were touched
     for (const Edge * e : active) {
       const double y0 = std::max(e->top, top), y1 = std::min(e->bottom, bottom);
       const double x0 = xAt(*e, y0) - mask.left, x1 = xAt(*e, y1) - mask.left;
@@ -349,23 +350,32 @@ void accumulate(const std::vector<Edge> & edges, Mask & mask) {  // sorted by th
         }
       }
       d[to] += weight * (1.0 - before);
+      first = std::min(first, from), last = std::max(last, to);
     }
+    if (first > last) continue;
     float * out = mask.coverage.data() + static_cast<size_t>(row) * width;
     double running = 0;
-    for (size_t x = 0; x < width; x++) {
+    // Left of the first of them nothing is covered, and right of the last the coverage stays what it was.
+    auto covered = [](double sum) {
+      const double c = std::fabs(sum);
+      return c < 1e-6 ? 0.0f : c > 1.0 - 1e-6 ? 1.0f : static_cast<float>(c);
+    };
+    for (size_t x = first; x < std::min(last + 1, width); x++) {
       running += d[x];
-      const double c = std::fabs(running);
-      out[x] = c < 1e-6 ? 0.0f : c > 1.0 - 1e-6 ? 1.0f : static_cast<float>(c);
+      out[x] = covered(running);
     }
-    std::fill(d.begin(), d.end(), 0.0);
+    if (last + 1 < width && covered(running) > 0) std::fill(out + last + 1, out + width, covered(running));
+    std::fill(d.begin() + static_cast<std::ptrdiff_t>(first), d.begin() + static_cast<std::ptrdiff_t>(last) + 1, 0.0);
   }
 }
 
 }  // namespace
 
-Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
+Mask rasterize(const std::vector<Contour> & contours, int width, int height, int from, int to) {
   Mask mask;
-  if (width <= 0 || height <= 0) return mask;
+  from = std::max(from, 0);
+  to = std::min(to, height);
+  if (width <= 0 || from >= to) return mask;
   std::vector<Edge> edges;
   std::vector<double> level;  // where horizontal edges lie
   constexpr double kFar = std::numeric_limits<double>::infinity();
@@ -373,7 +383,6 @@ Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
   for (const Contour & c : contours) {
     for (size_t i = 0; i < c.points.size(); i++) {
       Point a = c.points[i], b = c.points[(i + 1) % c.points.size()];
-      min_x = std::min(min_x, a.x), max_x = std::max(max_x, a.x);
       min_y = std::min(min_y, a.y), max_y = std::max(max_y, a.y);
       if (a.y == b.y) {
         level.push_back(a.y);
@@ -381,16 +390,19 @@ Mask rasterize(const std::vector<Contour> & contours, int width, int height) {
       }
       const int winding = a.y < b.y ? 1 : -1;
       if (winding < 0) std::swap(a, b);
-      if (b.y <= 0 || a.y >= height) continue;
-      edges.push_back({a.y, b.y, a.x, (b.x - a.x) / (b.y - a.y), winding});
+      if (b.y <= from || a.y >= to) continue;
+      const Edge edge{a.y, b.y, a.x, (b.x - a.x) / (b.y - a.y), winding};
+      const double first = xAt(edge, from), last = xAt(edge, to);
+      min_x = std::min({min_x, first, last}), max_x = std::max({max_x, first, last});
+      edges.push_back(edge);
     }
   }
   if (edges.empty()) return mask;
   auto bound = [](double v, int limit) { return static_cast<int>(std::clamp(v, 0.0, static_cast<double>(limit))); };
   mask.left = bound(std::floor(min_x), width);
-  mask.top = bound(std::floor(min_y), height);
+  mask.top = std::max(bound(std::floor(min_y), height), from);
   mask.width = bound(std::ceil(max_x), width) - mask.left;
-  mask.height = bound(std::ceil(max_y), height) - mask.top;
+  mask.height = std::min(bound(std::ceil(max_y), height), to) - mask.top;
   if (mask.width <= 0 || mask.height <= 0) return Mask{};
   mask.coverage.assign(static_cast<size_t>(mask.width) * static_cast<size_t>(mask.height), 0.0f);
 

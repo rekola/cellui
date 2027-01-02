@@ -2,9 +2,7 @@
 
 #include <cellui/StageStats.h>
 
-#include "NativeContext.h"
-
-#include <canvas/Context.h>
+#include "scene/GraphicsRasterizer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,44 +39,23 @@ namespace {
 
 // How far outside a picture a line is cut, in pixels.
 constexpr float kCutPast = 8192.0f;
-// What is drawn round a picture and left out of it, in pixels: a rasteriser rounds a line where it crosses the edge of its surface.
-constexpr unsigned kMargin = 16;
-
-// The picture without its margin.
-Picture withoutMargin(Picture picture) {
-  if (picture.pixels.empty()) return picture;
-  const size_t from = static_cast<size_t>(picture.width);
-  picture.width -= 2 * static_cast<int>(kMargin);
-  picture.height -= 2 * static_cast<int>(kMargin);
-  const size_t width = static_cast<size_t>(picture.width), height = static_cast<size_t>(picture.height);
-  for (size_t y = 0; y < height; y++) std::copy_n(picture.pixels.begin() + static_cast<std::ptrdiff_t>((y + kMargin) * from + kMargin), width, picture.pixels.begin() + static_cast<std::ptrdiff_t>(y * width));
-  picture.pixels.resize(width * height);
-  return picture;
-}
-
-canvas::Color toCanvas(const Color & c) { return canvas::Color(c.r(), c.g(), c.b(), 1.0f); }
 
 }  // namespace
 
-Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
-  StageTimer timer(Stage::PICTURE_RENDER);
+std::shared_ptr<const Graphics> record(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
   if (cols <= 0 || rows <= 0 || cell_width <= 0 || cell_height <= 0) return {};
-  const unsigned width = static_cast<unsigned>(cols * cell_width) + 2 * kMargin, height = static_cast<unsigned>(rows * cell_height) + 2 * kMargin;
-  auto drawn = nativeLinearContext(width, height, 1.0f, false);
-  if (!drawn.context) return {};
-  canvas::Context & ctx = *drawn.context;
+  const unsigned width = static_cast<unsigned>(cols * cell_width), height = static_cast<unsigned>(rows * cell_height);
+  graphics::Context ctx(width, height);
   const float w = static_cast<float>(width), h = static_cast<float>(height), px = std::max(1.0f, scale);
-  if (look.transparent) {
-    ctx.clearRect(0, 0, w, h);
-  } else {
-    ctx.fillStyle = toCanvas(look.background);
+  if (!look.transparent) {
+    ctx.fillStyle = look.background;
     ctx.fillRect(0, 0, w, h);
   }
-  if (!graph.topology) return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
+  if (!graph.topology) return std::move(ctx).finish(graphics::ColorRange::SDR);
 
   // A node's middle, in the picture's pixels: a 256th of a pixel in the graph's own, so that it is the same place in every part drawn.
   auto place = [&](uint32_t node) {
-    auto along = [](float at, int cell, int from) { return std::floor(at * static_cast<float>(cell) * 256.0f + 0.5f) / 256.0f - static_cast<float>(from * cell - static_cast<int>(kMargin)); };
+    auto along = [](float at, int cell, int from) { return std::floor(at * static_cast<float>(cell) * 256.0f + 0.5f) / 256.0f - static_cast<float>(from * cell); };
     return GraphPoint{along(graph.positions[node].x, cell_width, col), along(graph.positions[node].y, cell_height, row)};
   };
   const auto edges = graph.topology->edges();
@@ -86,8 +63,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     const GraphEdge & e = edges[index];
     if (e.from == e.to) return;
     const GraphPoint a = place(e.from), b = place(e.to);
-    // Whether any of it is in the picture, and its ends if so: cut only far outside, since a rasteriser rounds the ends and a line cut at
-    // the picture's edge would lie otherwise in each part.
+    // Whether any of it is in the picture, and its ends if so: cut only far outside, so that a line lies the same in each part.
     auto cut = [&](float past) -> std::optional<std::pair<GraphPoint, GraphPoint>> {
       float x0 = a.x + past, y0 = a.y + past, x1 = b.x + past, y1 = b.y + past;
       if (!clipLine(x0, y0, x1, y1, w + 2.0f * past, h + 2.0f * past)) return std::nullopt;
@@ -97,7 +73,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     const auto ends = cut(kCutPast);
     if (!ends) return;
     const float weight = graph.topology->weight(index);
-    ctx.strokeStyle = toCanvas(look.background.blend(edgeStrength(weight), color));
+    ctx.strokeStyle = look.background.blend(edgeStrength(weight), color);
     ctx.lineWidth = (0.75f + 2.25f * weight) * px;
     ctx.beginPath().moveTo(ends->first.x, ends->first.y).lineTo(ends->second.x, ends->second.y);
     ctx.stroke();
@@ -115,7 +91,7 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
   auto disc = [&](uint32_t node, float r, const Color & color) {
     const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
-    ctx.fillStyle = toCanvas(color);
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(x, y, r, 0.0, 6.2831853);
     ctx.fill();
@@ -125,12 +101,9 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     if (!look.transparent) return disc(node, r, look.background);
     const auto [x, y] = place(node);
     if (!(x > -r && x < w + r && y > -r && y < h + r)) return;
-    ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, r, 0.0, 6.2831853);
-    ctx.clip();
-    ctx.clearRect(x - r - 1.0f, y - r - 1.0f, 2.0f * r + 2.0f, 2.0f * r + 2.0f);
-    ctx.restore();
+    ctx.erase();
   };
   // Each node is set apart from the edges that pass behind it by a rim of the background.
   const uint32_t node_count = graph.nodes ? static_cast<uint32_t>(graph.nodes->size()) : graph.topology->nodeCount();
@@ -156,7 +129,13 @@ Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int co
     hole(*graph.hovered, radius + (on_cursor ? 1.0f : 3.0f) * px);
     disc(*graph.hovered, radius, graph.colors[*graph.hovered]);
   }
-  return withoutMargin(readPicture(drawn, width, height, 1.0f, look.transparent));
+  return std::move(ctx).finish(graphics::ColorRange::SDR);
+}
+
+Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row, int col) {
+  StageTimer timer(Stage::PICTURE_RENDER);
+  const auto drawing = record(graph, look, cols, rows, cell_width, cell_height, scale, row, col);
+  return drawing ? rasterizeGraphics(*drawing, false) : Picture{};
 }
 
 }  // namespace graph_image

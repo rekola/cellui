@@ -2,10 +2,12 @@
 
 #include <cellui/Color.h>
 #include <cellui/GraphLayout.h>
+#include <cellui/Graphics.h>
 #include <cellui/Picture.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 
@@ -54,8 +56,10 @@ inline float nodeRadius(int cell_width, int cell_height) {
 // How far from its middle anything of a node is drawn, in pixels; an edge is thinner.
 inline float markReach(int cell_width, int cell_height, float scale) { return nodeRadius(cell_width, cell_height) + kRingReach * std::max(1.0f, scale); }
 
-// The part of the graph in `cols` x `rows` cells of cell_width x cell_height pixels from cell (row, col), as a picture: opaque unless the look is
-// transparent. Pictures of parts side by side join as one. 8-bit: a graph has no light past white. No pixels where canvas has no backend for them.
+// The part of the graph in `cols` x `rows` cells of cell_width x cell_height pixels from cell (row, col), as a recording: opaque unless the look is
+// transparent. Pictures of parts side by side join as one. SDR: a graph has no light past white. Null where there is nothing to draw on.
+std::shared_ptr<const Graphics> record(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row = 0, int col = 0);
+// record(), rasterised here.
 Picture renderPicture(const GraphDrawing & graph, const GraphLook & look, int cols, int rows, int cell_width, int cell_height, float scale, int row = 0, int col = 0);
 
 }  // namespace graph_image
