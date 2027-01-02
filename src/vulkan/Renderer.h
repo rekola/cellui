@@ -88,12 +88,12 @@ class Renderer {
   bool prepareHdr10(std::string * error);
   // HDR10 target of the presentation extent, not necessarily the scene's size.
   Image makeHdr10Target(uint32_t width, uint32_t height, std::string * error) const;
-  // Rec.2020 PQ in packed 10-bit UNORM. The scene lies `margin` pixels in from the top left; the default
+  // Rec.2020 PQ in packed 10-bit UNORM. The scene lies at `origin`, in pixels from the top left; the default
   // background is outside it.
-  bool toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error, int margin = 0);
+  bool toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error, VkOffset2D origin = {});
   // As for the 8-bit one.
   bool checkHdr10(const Image & scene, const Image & out, float reference_white_nits, float headroom, std::string * error);
-  void recordHdr10(VkCommandBuffer commands, size_t slot, Image & scene, Image & out, float reference_white_nits, float headroom, Color background, int margin = 0);
+  void recordHdr10(VkCommandBuffer commands, size_t slot, Image & scene, Image & out, float reference_white_nits, float headroom, Color background, VkOffset2D origin = {});
 
   // Optional scene-only timestamp queries. Rendering already waits for its
   // offscreen scene submission; reading the queries does not wait again.

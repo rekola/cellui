@@ -763,7 +763,7 @@ bool Renderer::prepareHdr10(std::string * error) {
     desc.frag = output_hdr10_frag_spv;
     desc.frag_bytes = sizeof output_hdr10_frag_spv;
     desc.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-    desc.push_bytes = sizeof(float) * 7;
+    desc.push_bytes = sizeof(float) * 8;
     desc.set_layout = s.output_sets.layout();
     desc.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
     s.hdr10_output = Pipeline::create(*s.device, desc, error);
@@ -773,10 +773,10 @@ bool Renderer::prepareHdr10(std::string * error) {
 }
 
 bool Renderer::toHdr10(Image & scene, Image & out, float reference_white_nits, float headroom, Color background, std::string * error,
-                       int margin) {
+                       VkOffset2D origin) {
   if (!checkHdr10(scene, out, reference_white_nits, headroom, error)) return false;
   return impl_->device->submitAndWait(
-      [&](VkCommandBuffer commands) { recordHdr10(commands, 0, scene, out, reference_white_nits, headroom, background, margin); }, error);
+      [&](VkCommandBuffer commands) { recordHdr10(commands, 0, scene, out, reference_white_nits, headroom, background, origin); }, error);
 }
 
 bool Renderer::checkHdr10(const Image & scene, const Image & out, float reference_white_nits, float headroom, std::string * error) {
@@ -789,11 +789,11 @@ bool Renderer::checkHdr10(const Image & scene, const Image & out, float referenc
 }
 
 void Renderer::recordHdr10(VkCommandBuffer commands, size_t slot, Image & scene, Image & out, float reference_white_nits, float headroom, Color background,
-                           int margin) {
+                           VkOffset2D origin) {
   Impl & s = *impl_;
   const float push[] = {background.r(), background.g(), background.b(), 1,
                         reference_white_nits, std::min(headroom, 10000.0f / reference_white_nits),
-                        static_cast<float>(margin)};
+                        static_cast<float>(origin.x), static_cast<float>(origin.y)};
   s.output_sets.write(s.output_set[slot], 0, scene, s.sampler);
   scene.transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   out.beginRendering(commands, false);

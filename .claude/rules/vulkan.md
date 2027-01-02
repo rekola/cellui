@@ -52,6 +52,8 @@ See `plans/vulkan-hdr-output.md` for the remaining display checks.
   can crash mutter 46.2.
 - `SdlHost` is the window, on the system's SDL3 (`CELLUI_ENABLE_SDL`: AUTO, ON, OFF), Linux only and never built from source;
   `OffscreenHost` is for tests.
-- `SdlHost` keeps a margin of 2 logical pixels round the cells, as the GTK window does, in the default background. The grid,
-  pointer positions, the input method's place and both output paths allow for it; the renderer's scene is the cells alone.
+- `SdlHost` centres the cells: what is left over of a whole number of them is shared between opposite sides, in the default
+  background. A window that does not fill the screen also keeps at least 2 logical pixels round them, as the GTK window does.
+  The grid, pointer positions, the input method's place and both output paths allow for the origin; the renderer's scene is
+  the cells alone.
 - A window whose frames stop reaching the screen reports a `FAILURE` event (`Backend::report()`).
