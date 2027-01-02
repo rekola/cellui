@@ -642,7 +642,7 @@ The program is there: [`tools/driver_wait`](../tools/driver_wait/README.md), wit
 | Wayland, frames of 100 ms, mailbox: `busy`, `busy-done` | 0.4, 0.3 ms | **126, 334 ms** | 137, 187 ms |
 | X11: minimised, covered, `busy`, `busy-done` | 0.2, 0.2, 0.3, 0.3 ms | 0.6, 0.5, 0.9, 0.9 ms | 1.0, 1.0, 0.2, 0.1 s |
 
-In `resize` the application's own descriptor took 4.6 ms (FIFO) and 7.4 ms (mailbox), all else as with NVK.
+In `resize` the application's own descriptor took 4.6 ms (FIFO) and 7.4 ms (mailbox), all else as with NVK. The nested window may have been covered during the first runs, `idle` and `stand-in` with FIFO, which show no frames. From `visible` on it was not: that showed 481 frames in 8 s, and `busy` 78, where a covered window gets about one a second.
 
 **The late answers are not the application's**: its thread was free in every run but the stand-in, with no read of the connection above about 1 ms, and the compositor's answer came late, by about the time the GPU took or more.
 
