@@ -30,7 +30,8 @@ Direct2D and DirectWrite, built on Windows only.
 - Its target has no blend modes or effects. A blended band or plane is drawn again from the cells with every colour blended
   (`Painter::blendRegion()`; only cells and scrolled planes below show it, not images or blurs), a blur by drawing the region
   small and large again offscreen, a shadow as fading rings.
-- Text is set by `TextFormats`, for drawing and for `makeTextMeasure()`, each with one of its own.
+- Text is set by `TextFormats`, for drawing and for `makeTextMeasure()`, each with one of its own. Text in a Graphics
+  recording is set by the text provider (`src/text/DirectWriteProvider.cpp`).
 - It draws cells itself, so `canvasRasterizer()` is null there. A face for another font weight is made on demand.
 - It lets go of held keys and buttons on focus loss.
 - `Win32EventLoop` waits on the message queue and up to 63 different handles; the newest beyond that are reported `INVALID`.
