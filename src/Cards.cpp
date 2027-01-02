@@ -21,7 +21,7 @@ void Cards::init() {
     return Handled::no;
   });
   handle<FrameStarted>([this](const FrameStarted &, EventContext &) {
-    if (view_.animating()) render();
+    if (draw_due_ || view_.animating()) render();
     return Handled::no;
   });
   handle<KeyDown>([this](const KeyDown & e, EventContext &) { return keyDown(e) ? Handled::yes : Handled::no; });
